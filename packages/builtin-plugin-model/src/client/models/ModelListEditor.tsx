@@ -4,8 +4,9 @@ import type { LlmDiscoveredModel } from '../types/remotes.ts'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { en } from './locales.ts'
 import type { ModelsOperations } from './operations.ts'
-import { Button, Modal, rankByName } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Plus } from 'dsh-tauri-ui/client'
+import { TextSearchIndex } from 'dsh-tauri/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useModelRowKeys } from '../hooks/use-model-row-keys'
 import { TEMPLATE_COMPAT_PROTOCOL } from '../service/model-compat'
@@ -256,15 +257,10 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const activeCandidates = candidates ?? []
-  const visibleCandidates = rankByName(
-    activeCandidates.map(candidate => ({
-      name: candidate.id,
-      ...candidate.name === undefined ? {} : { label: candidate.name },
-      candidate,
-    })),
-    candidateQuery.trim(),
-  ).map(ranked => ranked.candidate)
+  const candidateIndex = useMemo(() => new TextSearchIndex(candidates ?? [], candidate => ({
+    fuzzy: [candidate.id, candidate.name],
+  })), [candidates])
+  const visibleCandidates = candidateIndex.search(candidateQuery.trim())
   const activeCandidateIndex = Math.min(activeCandidate, Math.max(visibleCandidates.length - 1, 0))
   const candidateRowsRef = useRef(new Map<string, HTMLLIElement>())
   const allVisibleCandidatesPicked = visibleCandidates.length > 0

@@ -6,5 +6,6 @@ export default defineDshConfig({
   publint: false,
   client: {
     dts: true,
+    noExternal: ['@deepseek-ai/dsh-util-text-search'],
   },
 })

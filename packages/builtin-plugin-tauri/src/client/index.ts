@@ -16,7 +16,6 @@ export * from './modules/lodash-es'
 export * from './modules/reause'
 export * from './modules/tailwind-variants'
 export * from './modules/valtio-define'
-
 export * from './panel'
 export * from './register'
 export * from './request'
@@ -27,6 +26,8 @@ export type * from './types/adapter'
 export type * from './types/harness'
 
 export * from './utils/device'
+
+export { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
 
 export const name = PLUGIN_ID
 

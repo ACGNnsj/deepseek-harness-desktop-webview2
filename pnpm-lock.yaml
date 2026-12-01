@@ -47,6 +47,9 @@ catalogs:
     '@choochmeque/tauri-plugin-notifications-api':
       specifier: 0.5.0-rc.14
       version: 0.5.0-rc.14
+    '@deepseek-ai/dsh-util-text-search':
+      specifier: 0.2.3-alpha.2
+      version: 0.2.3-alpha.2
     '@genapi/core':
       specifier: ^4.1.4
       version: 4.1.4
@@ -1286,6 +1289,9 @@ importers:
         specifier: catalog:utils
         version: 1.17.6(idb-keyval@6.3.0)
     devDependencies:
+      '@deepseek-ai/dsh-util-text-search':
+        specifier: 'catalog:'
+        version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.1.0)
       '@reause/core':
         specifier: catalog:runtime
         version: 0.1.9(react@19.3.1)
@@ -2364,6 +2370,11 @@ packages:
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
 
+  '@deepseek-ai/dsh-package-manifest@0.2.3-alpha.2':
+    resolution: {integrity: sha512-FzYYIj0fkGYGMjbUBfv6jO0EIkeEd18gkPz/DyENI9Xuq1Yq2T0JuXtY+Zf46POTvyAdDrqrlYvknS7c+9C+6A==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.0-alpha.1
+
   '@deepseek-ai/dsh-permission-presets@0.2.2-rc.2':
     resolution: {integrity: sha512-K6MwD9gnf21tD8TI31uwIoQ4rIo51OQINnWgv7EvoE5YbyES4Rtr4WB1LhfNb6quNWB7GuLL0p75O0YarE8iXw==}
     peerDependencies:
@@ -2645,6 +2656,11 @@ packages:
     resolution: {integrity: sha512-nmPF4brPb7Qgl5h5mG4JWeTqtXbvk4pCS5dVOyCQ5mDm7e0OcEYTUWlCb8C90CNxnqwGM1bEWe3sZZObA+FM4w==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
+
+  '@deepseek-ai/dsh-util-text-search@0.2.3-alpha.2':
+    resolution: {integrity: sha512-2xTc9rmifwgbv1V5IOYmDtZEWcmvShRYaSnV41TuccyPSl3Jbbpm4PZKsrQie/0TJUSYe5ynWz04IE2VEvT85Q==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.0-alpha.1
 
   '@deepseek-ai/dsh-util-time@0.2.2-rc.2':
     resolution: {integrity: sha512-ptrFczIPlrtXBS7OZSBFr7yEnlFfnxFViB+itEMbAXFM5VhaFmL14Mu7HQJONtWye1HFkj72zbYXesP19JgsCg==}
@@ -6275,6 +6291,9 @@ packages:
   function-timeout@1.0.2:
     resolution: {integrity: sha512-939eZS4gJ3htTHAldmyyuzlrD58P03fHG49v2JfFXbV6OhvZKRC9j2yAtdHw/zrp2zXHuv05zMIy40F0ge7spA==}
     engines: {node: '>=18'}
+
+  fuzzysort@4.0.2:
+    resolution: {integrity: sha512-3c7yD6rK1EXIsqpcu1ZVzXJugODWNMzvUij6yTiziaAHrpNS8kzFOI9mJLE8pmG4K9JOaVgzQRgklfOEk8f4Tg==}
 
   gaxios@7.3.1:
     resolution: {integrity: sha512-kB3rzJV7d9juLZh8/56QTXCwQfxyhdOMdyYk1HdQKFtF8TJTDTZQJtixWIwXdE9Jji91mC41DUNpjleo4L4eAQ==}
@@ -10496,6 +10515,10 @@ snapshots:
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
 
+  '@deepseek-ai/dsh-package-manifest@0.2.3-alpha.2(@deepseek-ai/cordis@4.1.0)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+
   '@deepseek-ai/dsh-permission-presets@0.2.2-rc.2(941d1df354d2ec39d8d737505e6ecfb3)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
@@ -10806,6 +10829,12 @@ snapshots:
   '@deepseek-ai/dsh-util-crypto@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+
+  '@deepseek-ai/dsh-util-text-search@0.2.3-alpha.2(@deepseek-ai/cordis@4.1.0)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/dsh-package-manifest': 0.2.3-alpha.2(@deepseek-ai/cordis@4.1.0)
+      fuzzysort: 4.0.2
 
   '@deepseek-ai/dsh-util-time@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)':
     dependencies:
@@ -14775,6 +14804,8 @@ snapshots:
   function-bind@1.1.2: {}
 
   function-timeout@1.0.2: {}
+
+  fuzzysort@4.0.2: {}
 
   gaxios@7.3.1:
     dependencies:

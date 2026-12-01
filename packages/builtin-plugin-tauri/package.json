@@ -67,6 +67,7 @@
     "unstorage": "catalog:utils"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-util-text-search": "catalog:",
     "@reause/core": "catalog:runtime",
     "@types/lodash-es": "catalog:types",
     "css-render": "catalog:ui",
