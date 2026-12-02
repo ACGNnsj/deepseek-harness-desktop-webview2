@@ -88,9 +88,9 @@ pub(crate) fn node_executable<R: tauri::Runtime>(
 
 /// 随包运行时真实能兑现的堆上限（MB）。
 ///
-/// 用 `Electron::heap_size_limit` 以设置允许的最大请求探测一次：Electron 的 V8 带
-/// pointer compression cage，超过 4 GB 的请求会被静默钳住，只有运行时自己知道
-/// 真实上限。探测失败时返回 None，调用方回退到原有范围而不是凭空猜测。
+/// 用设置允许的最大请求探测一次运行时自己报的 `v8.getHeapStatistics().heap_size_limit`：
+/// 运行时可能把超过自身能力的请求静默钳住，只有它自己知道真实上限。探测失败时返回
+/// None，调用方回退到原有范围而不是凭空猜测。
 pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
     if let Some(cap) = HEAP_CAP.get() {
         return *cap;
@@ -158,7 +158,7 @@ async fn measure_heap_limit(binary: &Path, requested_mib: u64) -> Result<u64, St
             .output(),
     )
     .await
-    .map_err(|_| format!("the runtime did not report its heap limit within {PROBE_TIMEOUT:?}")))?
+    .map_err(|_| format!("the runtime did not report its heap limit within {PROBE_TIMEOUT:?}"))?
     .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!(
