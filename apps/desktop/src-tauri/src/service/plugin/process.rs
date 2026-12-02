@@ -26,6 +26,8 @@ use std::process::{Command, Stdio};
 /// 前端监听的控制台事件名（进程输出行）
 pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
 
+const EMITTER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// 进程输出行事件载荷
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -518,8 +520,10 @@ pub(crate) async fn run_plugin_process(
         let cancelled = pid_guard.cancelled.clone();
         log::info!("dsh plugin install started, pid {pid}");
 
-        spawn_line_emitter(stdout, window.clone(), captured.clone());
-        spawn_line_emitter(stderr, window.clone(), captured.clone());
+        let (done_tx, mut done_rx) = tokio::sync::mpsc::channel::<()>(2);
+        spawn_line_emitter(stdout, window.clone(), captured.clone(), done_tx.clone());
+        spawn_line_emitter(stderr, window.clone(), captured.clone(), done_tx.clone());
+        drop(done_tx);
 
         let handle = WaitableHandle(handle);
         let exit_code = tauri::async_runtime::spawn_blocking(move || {
@@ -545,7 +549,7 @@ pub(crate) async fn run_plugin_process(
         .await
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        wait_emitters_done(&mut done_rx, 2).await;
         cancelled_outcome(&cancelled)?;
         Ok((exit_code, drain_captured(captured)))
     }
@@ -573,12 +577,17 @@ pub(crate) async fn run_plugin_process(
         // 若 spawn_blocking 因错误提前 `?` 返回，守卫同样会 Drop 复位。
         log::info!("dsh plugin install started, pid {pid}");
 
+        let (done_tx, mut done_rx) = tokio::sync::mpsc::channel::<()>(2);
+        let mut emitters = 0usize;
         if let Some(stdout) = child.stdout.take() {
-            spawn_line_emitter(stdout, window.clone(), captured.clone());
+            spawn_line_emitter(stdout, window.clone(), captured.clone(), done_tx.clone());
+            emitters += 1;
         }
         if let Some(stderr) = child.stderr.take() {
-            spawn_line_emitter(stderr, window.clone(), captured.clone());
+            spawn_line_emitter(stderr, window.clone(), captured.clone(), done_tx.clone());
+            emitters += 1;
         }
+        drop(done_tx);
 
         let exit_code = tauri::async_runtime::spawn_blocking(move || {
             crate::service::workflow::instances::scope_sync(profile, || {
@@ -590,7 +599,7 @@ pub(crate) async fn run_plugin_process(
         .await
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
 
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        wait_emitters_done(&mut done_rx, emitters).await;
         cancelled_outcome(&cancelled)?;
         Ok((exit_code, drain_captured(captured)))
     }
@@ -611,45 +620,62 @@ fn spawn_line_emitter<R: Read + Send + 'static>(
     reader: R,
     window: Window,
     captured: Arc<Mutex<String>>,
+    done: tokio::sync::mpsc::Sender<()>,
 ) {
     std::thread::spawn(move || {
-        let mut buf = BufReader::new(reader);
-        let mut acc_buf = Vec::new();
-        loop {
-            acc_buf.clear();
-            match buf.read_until(b'\n', &mut acc_buf) {
-                Ok(0) => break,
-                Ok(_) => {
-                    // 非法 UTF-8 不能中断本线程：管道读端一关，子进程写 stderr
-                    // 就收到 EPIPE，安装进程可能因此以非 0 退出码失败而被误判为
-                    // 安装失败。解码先走 ANSI 代码页（`decode_process_line`），
-                    // zh-CN Windows 下 python MCP 插件的 GBK 日志才不会变乱码。
-                    // 行尾剥离与上游 utils.rs 的 #197 修复一致：只剥 \r\n/\n，
-                    // 保留行内尾随空白以对齐 BufRead::lines() 语义。
-                    let line = decode_process_line(&acc_buf);
-                    let trimmed = line
-                        .strip_suffix("\r\n")
-                        .or_else(|| line.strip_suffix('\n'))
-                        .unwrap_or(&line)
-                        .to_string();
-                    let _ = window.emit(
-                        PREINSTALL_LOG_EVENT,
-                        PreinstallLogPayload {
-                            line: trimmed.clone(),
-                        },
-                    );
-                    if let Ok(mut acc) = captured.lock() {
-                        acc.push_str(&trimmed);
-                        acc.push('\n');
-                    }
-                }
-                Err(e) => {
-                    log::error!("Failed to read plugin process output: {}", e);
-                    break;
+        read_lines(reader, &captured, |line| {
+            let _ = window.emit(
+                PREINSTALL_LOG_EVENT,
+                PreinstallLogPayload {
+                    line: line.to_string(),
+                },
+            );
+        });
+        let _ = done.try_send(());
+    });
+}
+
+fn read_lines<R: Read, F: FnMut(&str)>(reader: R, captured: &Mutex<String>, mut on_line: F) {
+    let mut buf = BufReader::new(reader);
+    let mut acc_buf = Vec::new();
+    loop {
+        acc_buf.clear();
+        match buf.read_until(b'\n', &mut acc_buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                // 非法 UTF-8 不能中断本线程：管道读端一关，子进程写 stderr
+                // 就收到 EPIPE，安装进程可能因此以非 0 退出码失败而被误判为
+                // 安装失败。解码先走 ANSI 代码页（`decode_process_line`），
+                // zh-CN Windows 下 python MCP 插件的 GBK 日志才不会变乱码。
+                // 行尾剥离与上游 utils.rs 的 #197 修复一致：只剥 \r\n/\n，
+                // 保留行内尾随空白以对齐 BufRead::lines() 语义。
+                let line = decode_process_line(&acc_buf);
+                let trimmed = line
+                    .strip_suffix("\r\n")
+                    .or_else(|| line.strip_suffix('\n'))
+                    .unwrap_or(&line)
+                    .to_string();
+                on_line(&trimmed);
+                if let Ok(mut acc) = captured.lock() {
+                    acc.push_str(&trimmed);
+                    acc.push('\n');
                 }
             }
+            Err(e) => {
+                log::error!("Failed to read plugin process output: {}", e);
+                break;
+            }
         }
-    });
+    }
+}
+
+async fn wait_emitters_done(done_rx: &mut tokio::sync::mpsc::Receiver<()>, expected: usize) {
+    for _ in 0..expected {
+        match tokio::time::timeout(EMITTER_DRAIN_TIMEOUT, done_rx.recv()).await {
+            Ok(Some(())) => {}
+            _ => return,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -665,6 +691,44 @@ mod tests {
             cancelled_outcome(&cancelled).unwrap_err(),
             "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled"
         );
+    }
+
+    #[test]
+    fn line_emitter_captures_output_before_signalling_completion() {
+        let captured = Arc::new(Mutex::new(String::new()));
+        let sink = captured.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(2);
+        let handle = std::thread::spawn(move || {
+            read_lines(std::io::Cursor::new(b"first\nsecond\n".to_vec()), &sink, |_| {});
+            let _ = tx.try_send(());
+        });
+        handle.join().unwrap();
+        assert_eq!(captured.lock().unwrap().as_str(), "first\nsecond\n");
+        assert!(rx.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn emitter_drain_returns_as_soon_as_the_reader_finishes() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(2);
+        let captured = Arc::new(Mutex::new(String::new()));
+        let sink = captured.clone();
+        let handle = std::thread::spawn(move || {
+            read_lines(std::io::Cursor::new(b"done\n".to_vec()), &sink, |_| {});
+            let _ = tx.try_send(());
+        });
+        let started = Instant::now();
+        wait_emitters_done(&mut rx, 1).await;
+        assert!(started.elapsed() < Duration::from_millis(100));
+        handle.join().unwrap();
+        assert_eq!(captured.lock().unwrap().as_str(), "done\n");
+    }
+
+    #[tokio::test]
+    async fn emitter_drain_is_bounded_when_the_reader_never_finishes() {
+        let (_tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+        let started = Instant::now();
+        wait_emitters_done(&mut rx, 1).await;
+        assert!(started.elapsed() <= EMITTER_DRAIN_TIMEOUT + Duration::from_millis(100));
     }
 
     #[tokio::test]
