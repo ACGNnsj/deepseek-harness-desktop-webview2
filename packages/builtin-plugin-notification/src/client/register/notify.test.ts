@@ -60,7 +60,7 @@ it('opens a session from a historical notification before creating any new notif
   expect(mocks.listeners.size).toBe(0)
 })
 
-function notificationHarness() {
+function notificationHarness(splitStatus = false) {
   const document = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: () => undefined, removeEventListener: () => undefined }
   vi.stubGlobal('document', document)
   const listListeners = new Set<() => void>()
@@ -81,8 +81,17 @@ function notificationHarness() {
       return () => currentListeners.delete(fn)
     },
   }
-  const uiSession = { adapter: { current }, sessionStatus: { getSnapshot: () => new Map([['session-1', { running }]]), subscribe: () => () => undefined } }
-  const ctx = { get: (name: string) => name === 'sessions' ? { list } : name === 'uiSession' ? uiSession : undefined }
+  const statusSource = { getSnapshot: () => new Map([['session-1', { running }]]), subscribe: () => () => undefined }
+  const uiSession = splitStatus
+    ? new Proxy({ adapter: { current } }, {
+        get(target, property, receiver) {
+          if (property === 'sessionStatus')
+            throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+          return Reflect.get(target, property, receiver)
+        },
+      })
+    : { adapter: { current }, sessionStatus: statusSource }
+  const ctx = { get: (name: string) => name === 'sessions' ? { list } : name === 'uiSession' ? uiSession : name === 'uiSession.sessionStatus' && splitStatus ? statusSource : undefined }
   const adapter = defineAdapter(ctx)
   const controller = createLifecycleController()
   const setup = notifyFeature as unknown as (controller: LifecycleController, ctx: unknown, adapter: unknown) => void
@@ -99,6 +108,21 @@ function notificationHarness() {
     },
   }
 }
+
+it('uses the split session status service without reading the legacy uiSession member', async () => {
+  vi.useFakeTimers()
+  Object.assign(notificationSettings.$state, { turnComplete: 'always', sound: 'default' })
+  const harness = notificationHarness(true)
+  try {
+    harness.setRunning(false)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(mocks.show).toHaveBeenCalledOnce()
+  }
+  finally {
+    harness.controller.dispose()
+    vi.useRealTimers()
+  }
+})
 
 it('retries failed notification dismissal when the visible current session changes away and back', async () => {
   vi.useFakeTimers()

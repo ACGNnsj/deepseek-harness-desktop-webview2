@@ -58,6 +58,17 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
 
   const readSessions = (): SessionsFace | undefined => ctx.get('sessions') as SessionsFace | undefined
   const readUiSession = (): UiSessionFace | undefined => ctx.get('uiSession') as UiSessionFace | undefined
+  const readStatus = (): UiSessionFace | undefined => {
+    const sessionStatus = ctx.get('uiSession.sessionStatus') as UiSessionFace['sessionStatus'] | undefined
+    if (sessionStatus)
+      return { sessionStatus }
+    const uiSession = readUiSession()
+    if (!uiSession)
+      return undefined
+    // 旧 core 从自有描述符读取，避开 traceable 代理把成员访问改道到点号服务。
+    const legacy = Object.getOwnPropertyDescriptor(uiSession, 'sessionStatus')?.value as UiSessionFace['sessionStatus'] | undefined
+    return legacy ? { sessionStatus: legacy } : undefined
+  }
 
   const sessionTitle = (sessionId: string): string => {
     const summary = readSessions()?.list.getSnapshot().byId[sessionId]
@@ -161,13 +172,13 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   const approveFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await approveInteraction(readUiSession(), sessionId, identity)
+    const result = await approveInteraction(readStatus(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] approve from notification failed: ${result.error ?? 'unknown'}`)
   }
 
   const rejectFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await rejectInteraction(readUiSession(), sessionId, identity)
+    const result = await rejectInteraction(readStatus(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] reject from notification failed: ${result.error ?? 'unknown'}`)
   }
@@ -218,7 +229,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
    * 最后一轮才真正提交；整批提交前后都用身份挡掉过期点击。
    */
   async function replyFromNotification(sessionId: string, text: string, identity: string): Promise<void> {
-    const uiSession = readUiSession()
+    const uiSession = readStatus()
     const pending = readPendingInteraction(uiSession, sessionId)
     if (!pending || (pending.kind !== 'question' && pending.kind !== 'plan-review')) {
       console.warn(`[${PLUGIN_ID}] reply from notification failed: QUESTION_UNAVAILABLE`)
@@ -255,7 +266,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     if (!changed)
       return
     settle(`${sessionId}:pending`, () => {
-      const current = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction
+      const current = readStatus()?.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction
       if (!current || pendingIdentity(current) !== pendingIdentity(pending))
         return
       const kind = pendingNotificationKind(current)
@@ -314,7 +325,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     settle(`${sessionId}:turn`, () => {
       if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
         return
-      const status = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)
+      const status = readStatus()?.sessionStatus.getSnapshot().get(sessionId)
       const summary = readSessions()?.list.getSnapshot().byId[sessionId]
       if (status ? status.running === true : summary?.running === true)
         return
@@ -330,7 +341,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
         if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
           return
         // 问宿主是异步的，等待期间会话可能又跑起来了：再确认一次，别给正在干活的会话弹「已完成」。
-        const currentStatus = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)
+        const currentStatus = readStatus()?.sessionStatus.getSnapshot().get(sessionId)
         const currentSummary = readSessions()?.list.getSnapshot().byId[sessionId]
         if (currentStatus ? currentStatus.running === true : currentSummary?.running === true)
           return
@@ -388,7 +399,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     const list = readSessions()?.list.getSnapshot()
     if (!list)
       return
-    const statuses = readUiSession()?.sessionStatus.getSnapshot()
+    const statuses = readStatus()?.sessionStatus.getSnapshot()
     const entries = new Map<string, SessionObservation>()
     for (const sessionId of list.ids) {
       const summary = list.byId[sessionId]
@@ -416,7 +427,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   // `uiSession` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
   let statusAttempts = 0
   const attachStatus = (): void => {
-    const source = readUiSession()?.sessionStatus
+    const source = readStatus()?.sessionStatus
     if (!source) {
       if (statusAttempts < UI_SESSION_WAIT_LIMIT && !controller.isDisposed()) {
         statusAttempts += 1
