@@ -2,8 +2,8 @@ use crate::AppHandle;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
+use std::time::Duration;
 use tauri::Manager;
-use tauri_runtime_electron::Electron;
 
 use super::heap::{self, RuntimeHeapCap};
 
@@ -120,21 +120,20 @@ async fn probe_runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
         );
         return None;
     }
-    match Electron::from_env()
-        .binary(binary)
-        .heap_size_limit(heap::RUNTIME_HEAP_PROBE_MB)
-        .await
-    {
-        Ok(probe) => {
-            if probe.limit_mib() < u64::from(crate::config::HARNESS_HEAP_MIN_MB) {
+    let requested_mib = heap::RUNTIME_HEAP_PROBE_MB;
+    match measure_heap_limit(binary, requested_mib).await {
+        Ok(limit_bytes) => {
+            let limit_mib = limit_bytes / (1024 * 1024);
+            if limit_mib < u64::from(crate::config::HARNESS_HEAP_MIN_MB) {
                 log::warn!(
-                    "Runtime heap probe answered below the minimum setting: {probe}"
+                    "Runtime heap probe answered below the minimum setting: {limit_mib} MiB"
                 );
                 return None;
             }
-            let cap = RuntimeHeapCap::from_probe(probe.limit_mib(), probe.is_clamped());
+            let clamped = limit_bytes < requested_mib.saturating_mul(1024 * 1024);
+            let cap = RuntimeHeapCap::from_probe(limit_mib, clamped);
             log::info!(
-                "Runtime heap probe: {probe} (max request {} MB)",
+                "Runtime heap probe: {requested_mib} MiB requested, {limit_mib} MiB enforced (max request {} MB)",
                 cap.max_request_mb
             );
             Some(cap)
@@ -144,6 +143,35 @@ async fn probe_runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
             None
         }
     }
+}
+
+async fn measure_heap_limit(binary: &Path, requested_mib: u64) -> Result<u64, String> {
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+    const PROBE: &str =
+        "process.stdout.write(String(require('node:v8').getHeapStatistics().heap_size_limit))";
+    let output = tokio::time::timeout(
+        PROBE_TIMEOUT,
+        tokio::process::Command::new(binary)
+            .arg(format!("--max-old-space-size={requested_mib}"))
+            .args(["-e", PROBE])
+            .env("ELECTRON_RUN_AS_NODE", "1")
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("the runtime did not report its heap limit within {PROBE_TIMEOUT:?}")))?
+    .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!(
+            "the runtime exited with {} ({})",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u64>()
+        .filter(|limit| *limit > 0)
+        .ok_or_else(|| format!("the runtime reported no heap limit ({:?})", String::from_utf8_lossy(&output.stdout).trim()))
 }
 
 #[allow(dead_code)]
