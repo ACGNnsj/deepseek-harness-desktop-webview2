@@ -121,18 +121,34 @@ pub(crate) async fn terminate_owned_install(owner: ProcessOwner) -> bool {
 }
 
 #[cfg(windows)]
+const TASKKILL_TARGET_MISSING: i32 = 128;
+
+#[cfg(windows)]
 pub(crate) fn terminate_pid_tree(pid: u32) -> bool {
     use std::os::windows::process::CommandExt;
     let mut command = std::process::Command::new("taskkill");
     command
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .creation_flags(0x08000000);
-    let ok = command
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
-    log::warn!("plugin install cancel: taskkill pid {pid} success={ok}");
+    let code = command.status().ok().and_then(|status| status.code());
+    let ok = taskkill_confirms_cleanup(code, || super::process::plugin_process_has_exited(pid));
+    if ok && code != Some(0) {
+        log::info!(
+            "plugin install cancel: taskkill pid {pid} found no such process, process tree already gone"
+        );
+    } else {
+        log::warn!("plugin install cancel: taskkill pid {pid} success={ok}");
+    }
     ok
+}
+
+#[cfg(windows)]
+fn taskkill_confirms_cleanup(code: Option<i32>, target_exited: impl FnOnce() -> bool) -> bool {
+    match code {
+        Some(0) => true,
+        Some(TASKKILL_TARGET_MISSING) => target_exited(),
+        _ => false,
+    }
 }
 
 #[cfg(not(windows))]
@@ -299,5 +315,50 @@ mod tests {
 
         drop(guard);
         assert_eq!(super::super::process::active_plugin_pid(owner), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn taskkill_not_found_for_an_exited_target_confirms_cleanup() {
+        assert!(taskkill_confirms_cleanup(
+            Some(TASKKILL_TARGET_MISSING),
+            || true
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn taskkill_failures_stay_unconfirmed() {
+        assert!(taskkill_confirms_cleanup(Some(0), || false));
+        assert!(!taskkill_confirms_cleanup(
+            Some(TASKKILL_TARGET_MISSING),
+            || false
+        ));
+        assert!(!taskkill_confirms_cleanup(Some(1), || true));
+        assert!(!taskkill_confirms_cleanup(None, || true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn terminate_pid_tree_confirms_a_target_that_already_exited() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("cmd.exe")
+            .creation_flags(0x08000000)
+            .args(["/D", "/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let started = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "test child did not exit"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            terminate_pid_tree(pid),
+            "a probe that exited on its own must count as confirmed cleanup"
+        );
     }
 }
