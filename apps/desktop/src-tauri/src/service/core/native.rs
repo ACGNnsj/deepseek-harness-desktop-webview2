@@ -63,7 +63,10 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let paths: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(Path::new(&paths[0]), archive);
+        assert_eq!(
+            dunce::canonicalize(Path::new(&paths[0])).unwrap(),
+            dunce::canonicalize(&archive).unwrap()
+        );
         let cache = Path::new(&paths[1]);
         assert_eq!(cache.file_name().unwrap().len(), 64);
         let cache_root = cache.parent().unwrap();

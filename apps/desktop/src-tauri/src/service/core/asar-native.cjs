@@ -13,12 +13,89 @@ const CACHE_VERSION = '3'
 const SOURCES_FILE = '.dsh-native-sources.json'
 const registrations = new Map()
 
+// 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
+// 否则本机 C:\Users\<user>\AppData\Roaming\dsh-tauri 指向 E:\DSH-Tauri-data 时，
+// 归档里解析出来的模块路径会被判成“归档之外”，缓存永远不生效，Electron 只能每个进程
+// 重新解包一次原生模块，在 %TEMP% 里留下一份 .tmp.node。
+// 注意用 fs.realpathSync 而不是 fs.realpathSync.native：归档内部的路径只有前者能解析。
+const realpaths = new Map()
+function identity(filename) {
+  const resolved = path.resolve(filename)
+  const known = realpaths.get(resolved)
+  if (known !== undefined)
+    return known
+  let real
+  try {
+    real = fs.realpathSync(resolved)
+  }
+  catch {
+    // 目录还没建出来时解析失败，结果不能缓存：缓存根可能落在目录联接上，
+    // 建好之后再解析才能拿到真实路径。
+    return resolved
+  }
+  realpaths.set(resolved, real)
+  realpaths.set(real, real)
+  return real
+}
+
+const refused = new Set()
+function refuse(name, message, log) {
+  if (!refused.has(name)) {
+    refused.add(name)
+    console.error(log)
+  }
+  throw Object.assign(new Error(message), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
+}
+
+const SHARP_PREBUILT = /@img[\\/](sharp-(?:libvips-)?linux[^\\/]*)/
+
+function sharpPrebuiltName(specifier) {
+  if (typeof specifier !== 'string')
+    return null
+  const match = SHARP_PREBUILT.exec(specifier)
+  return match ? `@img/${match[1]}` : null
+}
+
+/// Electron 以 Node 模式运行、核心来自普通目录（本地核心）时归档物化不参与，但
+/// sharp 的预编译 Linux 二进制同样会撞上 Electron 导出的系统 GLib：可执行文件的
+/// 导出符号先于 libvips 自带的 GLib 解析 g_object_*，断言刷屏后 SIGTRAP 杀掉整个
+/// Harness（issue #1641）。这里只按 specifier 拒绝预编译包，sharp 自身回落
+/// @img/sharp-wasm32 或抛普通 JS 错误，进程存活。
+function guardElectronLinuxSharp() {
+  if (process.platform !== 'linux' || process.versions.electron === undefined)
+    return { deregister() {} }
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const name = sharpPrebuiltName(specifier)
+      if (name) {
+        refuse(
+          name,
+          `${name} is disabled under Electron on Linux: its prebuilt binaries conflict with Electron's bundled glibc and terminate the Harness process (issues #1490, #1641)`,
+          `[asar-native] refusing ${name}: Electron's bundled glibc conflicts with sharp's prebuilt Linux binaries and terminates the Harness process, so image decoders stay unavailable (issues #1490, #1641)`,
+        )
+      }
+      return nextResolve(specifier, context)
+    },
+  })
+}
+
 module.exports = function registerNativePackages(archive, cache) {
-  archive = path.resolve(archive)
-  cache = path.resolve(cache)
+  // 同一组入参在缓存目录建出来前后要认成同一次注册，否则会重复挂 hook 和包装器。
+  // 字面路径稳定，先按它去重；再按解析后的真实路径去重，别名和真实写法只注册一次。
+  const requested = `${path.resolve(archive)}\0${path.resolve(cache)}`
+  if (registrations.has(requested))
+    return registrations.get(requested)
+  archive = identity(archive)
+  cache = identity(cache)
   const key = `${archive}\0${cache}`
   if (registrations.has(key))
     return registrations.get(key)
+  // 缓存目录可能在注册后才建出来，那时才解析得到真实路径；后一次用真实路径注册
+  // 要认出前一次的字面注册，不能再挂一套 hook。
+  for (const existing of registrations.values()) {
+    if (identity(existing.archive) === archive && identity(existing.cache) === cache)
+      return existing
+  }
   const packages = new Map()
   const completed = new Set()
   const archived = archive.endsWith('.asar')
@@ -30,40 +107,83 @@ module.exports = function registerNativePackages(archive, cache) {
     return null
   }
 
+  // 模块路径经别名写法进入时字面比较会落空，按真实路径再试一次。
+  // 缓存根可能在注册后才创建，指向它的目录联接也到那时才能解析成真实路径。
+  function cacheRoots() {
+    const real = identity(cache)
+    return real === cache ? [cache] : [cache, real]
+  }
+
+  function entryIn(roots, filename) {
+    for (const root of roots) {
+      const entry = relative(root, filename)
+      if (entry !== null)
+        return entry
+    }
+    return null
+  }
+
+  function inArchive(filename) {
+    const entry = relative(archive, filename)
+    if (entry !== null)
+      return entry
+    const real = identity(filename)
+    return real === filename ? null : relative(archive, real)
+  }
+
+  function inCache(filename) {
+    const entry = entryIn(cacheRoots(), filename)
+    if (entry !== null)
+      return entry
+    const real = identity(filename)
+    return real === filename ? null : entryIn(cacheRoots(), real)
+  }
+
   // 提升依赖复制进物化目录后，路径不再与归档一一对应（cache/<pkg>/node_modules/a 来自
   // 归档根 node_modules/a）。这里记录副本 → 真实来源，才能让 resolve hook 还原到存在的文件。
   const sources = new Map()
 
   function original(filename) {
-    const entry = relative(cache, filename)
+    const entry = inCache(filename)
     if (entry !== null) {
-      for (let directory = path.dirname(filename); relative(cache, directory) !== null; directory = path.dirname(directory)) {
-        const root = path.join(archive, path.relative(cache, directory))
+      for (let directory = path.dirname(filename); ; directory = path.dirname(directory)) {
+        const cached = inCache(directory)
+        if (cached === null)
+          break
+        const root = path.join(archive, cached)
         if (completed.has(root))
           break
         if (complete(directory)) {
           materialize(root)
           break
         }
-        if (directory === cache)
+        if (cached === '')
           break
       }
     }
+    const real = identity(filename)
+    const mapped = sourceOf(filename) ?? (real === filename ? null : sourceOf(real))
+    if (mapped !== null)
+      return mapped
+    if (entry === null)
+      return filename
+    const source = path.join(archive, entry)
+    return fs.existsSync(source) ? source : filename
+  }
+
+  // 命中提升副本时优先返回归档里的真实来源。别名写法和真实写法都要查：inCache() 会把
+  // 别名解析成真实路径，先走它就会返回一个归档里不存在的路径。
+  function sourceOf(filename) {
     let best
     for (const [copy, source] of sources) {
       const entry = relative(copy, filename)
       if (entry !== null && (best === undefined || copy.length > best.copy.length))
         best = { copy, source, entry }
     }
-    if (best)
-      return path.join(best.source, best.entry)
-    return entry === null ? filename : path.join(archive, entry)
+    return best ? path.join(best.source, best.entry) : null
   }
 
-  function packageRoot(filename) {
-    const entry = relative(archive, filename)
-    if (entry === null)
-      return null
+  function packageRoot(entry) {
     const parts = entry.split(path.sep)
     const index = parts.lastIndexOf('node_modules')
     if (index < 0 || !parts[index + 1])
@@ -99,15 +219,6 @@ module.exports = function registerNativePackages(archive, cache) {
     const native = name === 'node-pty' || name === 'sharp' || name === 'koffi' || hasNativeResources(root)
     packages.set(root, native)
     return native
-  }
-
-  const refused = new Set()
-  function refuse(name, message, log) {
-    if (!refused.has(name)) {
-      refused.add(name)
-      console.error(log)
-    }
-    throw Object.assign(new Error(message), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
   }
 
   function refuseElectronLinuxSharp(root) {
@@ -326,7 +437,7 @@ module.exports = function registerNativePackages(archive, cache) {
       for (let index = 0; index < parts.length; index++) {
         if (parts[index] !== 'node_modules')
           continue
-        const ancestor = packageRoot(path.join(archive, ...parts.slice(0, index)))
+        const ancestor = packageRoot(parts.slice(0, index).join(path.sep))
         if (ancestor && isNative(ancestor))
           materialize(ancestor)
       }
@@ -353,11 +464,12 @@ module.exports = function registerNativePackages(archive, cache) {
   function materializedFilename(filename) {
     if (!path.isAbsolute(filename))
       return filename
-    const root = packageRoot(filename)
+    const entry = inArchive(filename)
+    const root = entry === null ? null : packageRoot(entry)
     if (!root || !isNative(root))
       return filename
     refuseElectronLinuxSharp(root)
-    return path.join(materialize(root), path.relative(root, filename))
+    return path.join(materialize(root), path.relative(root, path.join(archive, entry)))
   }
 
   // HMR 会在同步 resolve hook 之前预解析 require，必须先还原缓存模块的依赖查找位置。
@@ -397,7 +509,10 @@ module.exports = function registerNativePackages(archive, cache) {
 
   function inside(filename) {
     const resolved = path.resolve(filename)
-    return relative(archive, resolved) !== null || relative(cache, resolved) !== null
+    if (relative(archive, resolved) !== null || inCache(resolved) !== null)
+      return true
+    const real = identity(resolved)
+    return real !== resolved && (relative(archive, real) !== null || inCache(real) !== null)
   }
 
   function entrypoint(filename, candidates) {
@@ -434,9 +549,10 @@ module.exports = function registerNativePackages(archive, cache) {
         rest[0] = environment(rest[0] || {})
       }
       else {
-        const root = packageRoot(filename)
+        const entry = inArchive(filename)
+        const root = entry === null ? null : packageRoot(entry)
         if (root)
-          filename = path.join(materialize(root), path.relative(root, filename))
+          filename = path.join(materialize(root), path.relative(root, path.join(archive, entry)))
       }
       return Reflect.apply(method, this, [filename, args, ...rest])
     }
@@ -495,8 +611,10 @@ module.exports = function registerNativePackages(archive, cache) {
   process.env.DSH_CORE_NATIVE_CACHE = cache
   handOffWindowsRunner()
   const registration = {
+    archive,
+    cache,
     deregister() {
-      if (!registrations.has(key))
+      if (!registrations.has(key) && !registrations.has(requested))
         return
       hook.deregister()
       if (Module._resolveFilename === resolveFromArchive)
@@ -511,13 +629,24 @@ module.exports = function registerNativePackages(archive, cache) {
       if (previousCache === undefined)
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
-      registrations.delete(key)
+      // 联接可能已经改指向，缓存下来的真实路径不能跨注册沿用。
+      realpaths.clear()
+      for (const [name, value] of registrations) {
+        if (value === registration)
+          registrations.delete(name)
+      }
     },
   }
   registrations.set(key, registration)
+  registrations.set(requested, registration)
   return registration
 }
 
+module.exports.guardElectronLinuxSharp = guardElectronLinuxSharp
+
 if (process.env.DSH_CORE_ARCHIVE && process.env.DSH_CORE_NATIVE_CACHE) {
   module.exports(process.env.DSH_CORE_ARCHIVE, process.env.DSH_CORE_NATIVE_CACHE)
+}
+else {
+  module.exports.guardElectronLinuxSharp()
 }
