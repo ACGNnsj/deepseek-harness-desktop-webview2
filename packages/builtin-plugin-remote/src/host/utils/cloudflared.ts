@@ -120,11 +120,6 @@ export function isCloudflaredVersion(output: string): boolean {
   return RE_VERSION.test(output)
 }
 
-/**
- * cloudflared 自报的 metrics 地址（`INF Starting metrics server on 127.0.0.1:41143/metrics`）。
- * 运行时健康探针只能从这里拿到入口；解析不到返回 undefined，调用方据此显式告警而不是静默停摆。
- * 端口必须落在 1..65535：畸形地址会让 `fetch` 直接抛错，探针本身不能成为新的故障源。
- */
 export function parseMetricsAddress(line: string): string | undefined {
   const found = RE_METRICS_ADDRESS.exec(line)?.[1]
   if (found === undefined)
@@ -136,11 +131,6 @@ export function parseMetricsAddress(line: string): string | undefined {
   return Number.isInteger(port) && port >= 1 && port <= 65_535 ? found : undefined
 }
 
-/**
- * 探活判据与 cloudflared 官方 `/ready` 语义一致：HTTP 200 且 `readyConnections > 0`。
- * `readyConnections` 取自 `CountActiveConns()`，正常重连期间同样是 0，所以单次失败不能说明假死——
- * 阈值分级由调用方决定。任何异常都折成不健康原因，绝不向外抛（探针跑在定时器里，抛错会拖垮宿主）。
- */
 export async function probeCloudflaredReady(address: string, timeoutMs: number): Promise<{ healthy: boolean, reason?: string }> {
   try {
     const response = await fetch(`http://${address}/ready`, { signal: AbortSignal.timeout(timeoutMs) })
@@ -157,11 +147,6 @@ export async function probeCloudflaredReady(address: string, timeoutMs: number):
   }
 }
 
-/**
- * 子进程输出落盘（事故复盘时 journal 里查不到 cloudflared 日志，无法定位断连时间点）。
- * Token 一律替换为 `***`：不依赖上游是否自行脱敏。超过上限轮转为 `.1` 并覆盖旧的。
- * 写失败只吞掉——排障日志不能反噬隧道本身。
- */
 export function cloudflaredLogSink(path: string, secret: string | null, maxBytes: number = CLOUDFLARED_LOG_MAX_BYTES): (text: string) => void {
   let written = fileSize(path)
   return (text) => {
@@ -179,9 +164,7 @@ export function cloudflaredLogSink(path: string, secret: string | null, maxBytes
       appendFileSync(path, line)
       written += bytes
     }
-    catch {
-      // keep: 日志落盘是排障辅助，任何写失败都不能反噬隧道本身
-    }
+    catch {}
   }
 }
 
@@ -336,10 +319,6 @@ async function downloadInto(url: string, asset: CloudflaredAsset, target: string
   }
 }
 
-/**
- * 跨 chunk 的行切分。流结束时必须 flush：子进程猝死时最后那行往往没有换行，
- * 而它正是唯一能说明死因的诊断信息，丢掉等于白落盘。
- */
 export function createLineReader(listener: (line: string) => void): { push: (chunk: string) => void, flush: () => void } {
   let pending = ''
   const emit = (line: string): void => {

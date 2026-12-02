@@ -17,7 +17,6 @@ const SYNC_MARKER = `${REMOTE_PLUGINS_DIR}/.sync.json`
 /** 接线状态按档案各放各的：接线是档案级的事，不放在共享的插件目录里。 */
 const PROFILE_STATE_DIR = `${REMOTE_ROOT}/profiles-sync`
 const REMOTE_PLUGIN_PACKAGE = 'dsh-tauri-remote'
-/** 只在发起端成立的插件：远端没有对应宿主，接过去只会多出用不了的入口。issue #1625 */
 const LAUNCHER_ONLY_PLUGINS = ['dsh-tauri-pet', 'dsh-tauri-remote']
 /** 换树脚本发现远端标记已变时的退出码：这轮判定作废，桌面端重新读标记再判。 */
 const MARKER_CHANGED_EXIT = 22
@@ -26,9 +25,6 @@ const DECISION_ATTEMPTS = 3
 export const WIRE_SCRIPT = `const fs = require('fs')
 const path = require('path')
 const [profilePkg, base, profileStatePath, wiringState, allowlist] = process.argv.slice(2)
-// 接线集合以资源清单声明的内置插件为准：远端这份目录里可能留着旧版本部署的包，
-// 它们和新核心不兼容，接进档案就会 import failed。远端这份可能是别的桌面部署的，
-// 所以还要按远端实际目录取交集，不能只信本机的名字。issue #1625
 const allowed = new Set(JSON.parse(allowlist))
 const names = fs.existsSync(base)
   ? fs.readdirSync(base, { withFileTypes: true })
@@ -128,13 +124,6 @@ export function findBundledPluginsTree(ownPkgDir = dirname(realpathSync(fileURLT
   return undefined
 }
 
-/**
- * 资源清单（与插件目录同级的 `manifest.jsonc`）声明的内置插件包名。
- *
- * 插件目录会留下旧版本部署的包：它们同样带 `dsh` 字段，但和新核心不兼容，
- * 接进远端档案后一启动就 import failed。清单缺失或没有声明时返回 undefined，
- * 宁可不同步也不按「带 dsh 字段就算」把旧包接过去。issue #1625
- */
 function declaredBuiltinPlugins(root: string): string[] | undefined {
   try {
     const raw = readFileSync(join(dirname(root), 'manifest.jsonc'), 'utf8')
@@ -153,7 +142,6 @@ function declaredBuiltinPlugins(root: string): string[] | undefined {
   }
 }
 
-/** `dsh-third-kernel@0.1.0` 取 `dsh-third-kernel`；作用域包名里的 `@` 不是版本分隔。 */
 function packageNameOf(spec: string): string {
   const at = spec.lastIndexOf('@')
   return at > 0 ? spec.slice(0, at) : spec
@@ -169,12 +157,6 @@ function declaresDsh(root: string, name: string): boolean {
   }
 }
 
-/**
- * 清单是 JSONC：注释与尾逗号都要先摘掉再交给 JSON.parse。
- *
- * 尾逗号不能靠「逗号后面看一眼」判断：逗号和收尾括号之间可能夹着注释，注释摘掉之后
- * 才看得出它是尾逗号。所以记下逗号的位置，等下一个实义字符出现时再定。
- */
 function stripJsonc(raw: string): string {
   let out = ''
   let inString = false
@@ -193,7 +175,6 @@ function stripJsonc(raw: string): string {
       continue
     }
     if (char === '"') {
-      // 字符串本身就是「下一个实义字符」：待定的逗号是元素分隔符，不是尾逗号。
       comma = -1
       inString = true
       out += char
@@ -310,7 +291,6 @@ export function pluginSyncMarkerCommand(): string {
   return `cat "$HOME/${SYNC_MARKER}" 2>/dev/null || true`
 }
 
-/** 这个档案接过线的状态（内容哈希 + 插件名单指纹）：没接过线就是空。 */
 export function pluginSyncProfileStateCommand(profileName: string): string {
   return `cat "$HOME/${PROFILE_STATE_DIR}/${profileName}" 2>/dev/null || true`
 }
@@ -339,9 +319,6 @@ export interface PluginSyncPlan {
  *
  * 换树与接线分开：插件目录是整台远端共享的，接线是按档案的。远端这份由别的桌面部署时，
  * 本机不换树，但本机这个档案还没接过线，就只补接线——否则那个档案会一直缺捆绑插件。
- *
- * 接线状态里带名单指纹：清单少一个内置插件时，插件目录的内容哈希可能一点没变
- * （旧包还留在目录里），只看哈希就会跳过接线，旧插件一直挂在档案上。
  */
 export function planPluginSync(remote: PluginSyncMarker | undefined, ours: PluginSyncMarker, wired: string | undefined, pluginNames: string[]): PluginSyncPlan {
   if (remote === undefined) {
@@ -357,7 +334,6 @@ export function planPluginSync(remote: PluginSyncMarker | undefined, ours: Plugi
   return { replaceTree, wireProfile, treeHash, treeVersion, reason }
 }
 
-/** 一个档案「接过线」的完整身份：接到哪份插件目录，以及接的是哪一批插件。 */
 export function wiringStateOf(treeHash: string, pluginNames: string[]): string {
   const digest = createHash('sha256').update(pluginNames.join('\n')).digest('hex').slice(0, 16)
   return `${treeHash}:${digest}`
@@ -393,7 +369,6 @@ export function pluginSyncApplyCommand(options: {
   replaceTree: boolean
   treeHash: string
   treeVersion: string
-  /** 要接进档案的插件名：资源清单声明的内置插件，不含只在发起端成立的插件。 */
   pluginNames: string[]
 }): string {
   const profile = `.dsh/profiles/${options.profileName}`
@@ -453,6 +428,9 @@ export function pluginSyncApplyCommand(options: {
     // 接线：档案的 package.json 与 node_modules 指向这份插件目录。
     `[ -f "$HOME/${profile}/package.json" ] || "$HOME/${REMOTE_ROOT}/runtime/bin/node" "$HOME/${REMOTE_ROOT}/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile ${options.profileName} --from-default-profile web --help >/dev/null 2>&1`,
     `"$HOME/${REMOTE_ROOT}/runtime/bin/node" "$TMP/_wire.js" "$HOME/${profile}/package.json" "$BASE/node_modules" "$HOME/${PROFILE_STATE_DIR}/${options.profileName}" "${wiringState}" '${JSON.stringify(options.pluginNames)}'`,
+    ...(options.replaceTree
+      ? [`printf '%s\\n' '{"hash":"${options.treeHash}","version":"${options.treeVersion}"}' > "$HOME/${SYNC_MARKER}"`]
+      : []),
     'echo PLUGINS_SYNCED',
   ].join('\n')
 }
@@ -480,8 +458,6 @@ export async function syncBundledPlugins(
         hooks.onEvent?.('install', plan.reason)
       return false
     }
-    // 捆绑插件同步会写远端档案目录、可能重启实例。处于后台 connect 路径、没有 UI 确认点，
-    // 因此三态发现为 mismatch 时只记警告并跳过本次同步，绝不静默覆盖别人的实例（issue #1600 C 策略）。
     const listener = await readListenerState(session, remotePort, profileName)
     if (listener.verdict === 'mismatch') {
       hooks.onEvent?.('install', `跳过捆绑插件同步：端口 ${remotePort} 上的实例用的是档案「${listener.actual}」，与本机配置的「${profileName}」不符；为避免打断别人的实例，未写入，请在档案面板确认后再处理`)

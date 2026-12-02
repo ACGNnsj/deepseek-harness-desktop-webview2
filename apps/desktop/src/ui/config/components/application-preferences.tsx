@@ -7,12 +7,6 @@ import { ConfigAutoUpdate } from './auto-update'
 import { ConfigCloseAction } from './close-action'
 import { ConfigLaunchOnLogin } from './launch-on-login'
 
-/**
- * 桌面应用自身的偏好设置：语言、更新、开机自启、关闭行为。
- *
- * 这几项属于发起端这台机器上的桌面应用，与「当前窗口挂在哪台核心上」无关，
- * 因此本机面板与远端窗口共用同一份实现。
- */
 export function ApplicationPreferences() {
   const { t, i18n } = useTranslation()
 

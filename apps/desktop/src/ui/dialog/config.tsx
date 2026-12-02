@@ -50,9 +50,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
   ]
 
   const [activeTab, setActiveTab] = useState<ConfigTab>(props.tab ?? 'application')
-  /** 当前窗口挂在哪台远端机器上；非空表示本窗口的 dsh 文档来自该机器，undefined 表示还没查出来 */
   const remoteMachineId = useRemoteShellMachine()
-  /** 远端窗口里档案/插件/数据管的是发起端本机状态，只给提示；核心面板改为管理这台远端机器 */
   const remoteBlocked = remoteMachineId !== null && remoteMachineId !== undefined
 
   // 服务重启/退出前由 store 触发，命令式收起本对话框（卸载时自动注销）
@@ -106,18 +104,25 @@ export function ConfigDialog(props: ConfigDialogProps) {
                     <ConfigAppearance />
                   </Case>
                   <Case cond="profiles">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.profiles')} /> : <ConfigProfile />}
+                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.profiles')} />} else={<ConfigProfile />} />
                   </Case>
                   <Case cond="plugins">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.plugins')} /> : <ConfigPlugin />}
+                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.plugins')} />} else={<ConfigPlugin />} />
                   </Case>
                   <Case cond="harness">
-                    {remoteMachineId === undefined
-                      ? null
-                      : remoteMachineId === null ? <ConfigCore /> : <RemoteCoreSection machineId={remoteMachineId} />}
+                    <If
+                      cond={remoteMachineId !== undefined}
+                      then={(
+                        <If
+                          cond={remoteMachineId === null}
+                          then={<ConfigCore />}
+                          else={<RemoteCoreSection machineId={remoteMachineId ?? ''} />}
+                        />
+                      )}
+                    />
                   </Case>
                   <Case cond="dataDir">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.dataDir')} /> : <ConfigDataDir />}
+                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.dataDir')} />} else={<ConfigDataDir />} />
                   </Case>
                 </Switch>
               </div>

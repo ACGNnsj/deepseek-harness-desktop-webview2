@@ -20,7 +20,6 @@ const NAMES = ['plugin-alpha']
 const WIRED = wiringStateOf(HASH, NAMES)
 
 const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v tar >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0
-/** 接线脚本按目录建符号链接；Windows 未开开发者模式时建链接会被拒绝，只能在支持的平台跑。 */
 const SYMLINK_AVAILABLE = (() => {
   const probe = mkdtempSync(join(tmpdir(), 'dsh-symlink-probe-'))
   try {
@@ -219,7 +218,6 @@ function writePackage(dir: string, manifest: Record<string, unknown>): void {
   writeFileSync(join(ensureDirectory(dir), 'package.json'), JSON.stringify(manifest))
 }
 
-/** 造一份安装目录：与插件目录同级的资源清单 + `node_modules`。 */
 function createResources(options: { manifest?: string, plugins: string[], legacy?: string[] }): string {
   const resources = ensureDirectory(join(scratch(), 'resources'))
   const modules = ensureDirectory(join(resources, 'node_modules'))
@@ -349,7 +347,6 @@ describe('远端捆绑插件换树与接线怎么排', () => {
 
 const RESOURCE_MANIFEST = `{
   "plugins": {
-    // 已弃用的包：旧版本部署留下的残留
     "depercated": ["dsh-tauri-panel",],
     "built-in": [
       { "id": "dsh-tauri", "spec": "dsh-tauri" },
@@ -654,11 +651,28 @@ describe.skipIf(!SHELL_AVAILABLE)('plugins-sync 远端换树脚本', () => {
     expect(existsSync(others), '写入方还活着的暂存目录不能被删掉').toBe(true)
   })
 
+  it('只补接线时不上传插件包，也不换目录', () => {
+    const wiring = pluginSyncApplyCommand({
+      profileName: PROFILE,
+      remotePort: REMOTE_PORT,
+      expectedHash: 'other-hash',
+      replaceTree: false,
+      treeHash: 'other-hash',
+      treeVersion: '0.6.8',
+      pluginNames: ['plugin-alpha'],
+    })
+
+    expect(wiring, '不换树时不该收插件包').not.toContain('tar -xzf')
+    expect(wiring, '不换树时不该动插件目录').not.toContain('mv "$NEW" "$BASE"')
+    expect(wiring, '接线脚本要用当前这份实现').toContain('DSH_WIRE_EOF')
+  })
+
   it('只补接线时不换远端那份插件目录', () => {
     const sandbox = createSandbox()
     // 远端这份是别的桌面部署的：本机只给档案补接线。
     writeFileSync(join(ensureDirectory(join(sandbox.plugins, 'node_modules', 'plugin-alpha')), 'package.json'), '{"name":"plugin-alpha","dsh":{}}')
     writeFileSync(join(sandbox.plugins, '.sync.json'), JSON.stringify({ hash: 'other-hash', version: '0.6.8' }))
+    writeFileSync(join(ensureDirectory(join(sandbox.home, '.dsh-desktop', 'profiles-sync')), PROFILE), 'other-hash\n')
 
     const result = runSyncScript(sandbox, { replaceTree: false, expectedHash: 'other-hash', treeHash: 'other-hash', treeVersion: '0.6.8' })
 

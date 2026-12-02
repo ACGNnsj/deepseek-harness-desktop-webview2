@@ -76,7 +76,6 @@ export interface RemoteMachineIdBody {
 export interface RemoteInstallRequestBody {
   machineId?: string
   reinstall?: boolean
-  /** 用户已确认端口上实例档案不符、仍要强制重装（issue #1600 C 策略）。 */
   ackProfileMismatch?: boolean
 }
 

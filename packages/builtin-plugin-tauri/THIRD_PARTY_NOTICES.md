@@ -9,6 +9,7 @@
 - Source: `source/deepseek-harness`
 - Support policy: recommended core `0.2.2-rc.2`, minimum core `0.2.1-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<./docs/compatibility-0.2.2-rc.2.md>). Earlier version comparisons below are historical, not a current support promise.
 - License: MIT — Copyright (c) 2026 DeepSeek
+- Additionally bundled: @deepseek-ai/dsh-util-text-search@0.2.3-alpha.2 from the same repository, under the license below.
 
 Derived (upstream → this package):
 
@@ -52,6 +53,37 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## farzher/fuzzysort
+
+- Repository: <https://github.com/farzher/fuzzysort>
+- Version: 4.0.2 (ac4d42ec894a2125d78802ec9b5e74e43518d0fc)
+- License: MIT — Copyright (c) 2018 Stephen Kamenar
+- Bundled as a transitive dependency of @deepseek-ai/dsh-util-text-search@0.2.3-alpha.2.
+
+~~~text
+MIT License
+
+Copyright (c) 2018 Stephen Kamenar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~
 
 ## primer/primitives
 

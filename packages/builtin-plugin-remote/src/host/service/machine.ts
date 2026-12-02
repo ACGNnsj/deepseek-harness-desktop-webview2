@@ -242,12 +242,9 @@ export const machine = defineService({
     requireCapabilities(machineId, profile, ['exec'])
     const target = ensureState(machineId)
     refuseWhileReconnecting(machineId, target)
-    // 重装与重启都会停掉端口上的实例：让它们互相排队，别把对方刚拉起的实例停掉。
     if (target.restarting !== undefined)
       throw new RemoteError('machine-install-failed', machineId, 'machine is restarting; wait for it to finish before installing')
     if (target.installing === undefined) {
-      // 强制重装要先断开再装：断开可能要等上几秒，期间必须已经登记 installing，
-      // 否则另一个入口（重启）会在这段空档里进来停/起同一个实例。
       const attempt = (async () => {
         if (options.force === true && target.link !== undefined)
           await machine.disconnect(machineId)
@@ -262,13 +259,6 @@ export const machine = defineService({
     return target.installing
   },
 
-  /**
-   * 重启远端实例：停掉端口上的实例，再按同一份档案拉起并等它重新就绪。
-   *
-   * 隧道与网关建在 SSH 会话上，实例重启期间它们仍在，所以这里不重建连接、也不动
-   * 安装目录：新实例起来后网关按请求重新取启动令牌即可恢复。窗口里的文档会在这
-   * 期间断流，调用方负责重新加载。
-   */
   async restart(machineId: MachineId): Promise<void> {
     const profile = requireProfile(machineId)
     requireCapabilities(machineId, profile, ['exec'])
@@ -891,9 +881,10 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
     await assertRemoteDshVersion(session, true)
     const profileName = safeProfileName(profile.profileName)
     if (force) {
-      // 强装会打断端口上的实例。三态发现：认得出且不符时，先要求显式确认（issue #1600 C 策略），
-      // 不再是「错误的档案就硬拦」。确认后放行并记录警告；认不出仍不误判（#1574 口径）。
       const state = await readListenerState(session, profile.remotePort, profileName)
+      if (state.verdict === 'mismatch' && state.createdByDesktop === true) {
+        throw new Error(`REMOTE_INSTANCE_PROFILE_MISMATCH: 端口 ${profile.remotePort} 上跑的是远端档案「${state.actual}」，本机这条远端机器配的是「${profileName}」`)
+      }
       if (state.verdict === 'mismatch' && options.ackProfileMismatch !== true) {
         throw new Error(`REMOTE_PROFILE_MISMATCH_CONFIRM_REQUIRED: 端口 ${profile.remotePort} 上跑的是远端档案「${state.actual}」，本机这条远端机器配的是「${profileName}」。强制重装会中断该实例，确认后重试。`)
       }

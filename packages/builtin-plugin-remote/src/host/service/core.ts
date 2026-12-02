@@ -48,12 +48,6 @@ export const core = defineService({
     }
   },
 
-  /**
-   * 只读发现某台机器端口上的实例状态（P3-0，issue #1600）。
-   *
-   * 期望值取机器条目配置的档案，仅用于 verdict 比对，不覆盖实例自报的 actual。
-   * 不写远端；SSH / 快照失败收敛为 unknown，不向 UI 抛错。
-   */
   async instanceStatus(machineId: MachineId): Promise<RemoteInstanceStatus> {
     const profile = machine.profile(machineId)
     const expected = safeProfileName(profile.profileName)
@@ -63,8 +57,6 @@ export const core = defineService({
       session = await machine.openSession(machineId)
     }
     catch {
-      // 只读发现：SSH 建连失败与快照读取失败一样收敛为 unknown，不向 UI 抛错。
-      // 机器配置不存在（machine.profile 抛错）仍照常报错。
       return unknown()
     }
     try {

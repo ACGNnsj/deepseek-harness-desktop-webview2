@@ -777,7 +777,6 @@ export function startCommandFor(profile: MachineProfile, plan?: RemoteInstallPla
   if (profile.startCommand !== undefined)
     return `mkdir -p "$HOME/.dsh" && ( ${profile.startCommand} >>"$HOME/${remoteWebLog(profile.remotePort)}" 2>&1 < /dev/null & ) &`
   const node = `$HOME/${REMOTE_ROOT}/runtime/bin/node`
-  // 入口可以显式给（远端实际装的那份），缺省按安装计划推断。
   const dshBin = entry ?? layoutDshEntry(plan)
   const profileName = safeProfileName(profile.profileName)
   return [
@@ -1040,17 +1039,8 @@ export async function ensureRemoteInstance(
   )
 }
 
-/**
- * 重启远端实例的远端脚本：先占住活动槽位声明，再停实例、按实际装的那份入口拉起。
- *
- * 停与起必须在同一条脚本里、同一份声明之下：分两次 exec 的话，中间那段没有任何占用，
- * 别的桌面客户端的安装或插件同步会插进来动同一个实例（本进程内的 restarting/installing
- * 只挡得住自己）。入口也不能猜：ZIP 布局与 npm 布局的入口不同，猜错就是先停成功、
- * 再起不来。
- */
 export function buildRestartScript(profile: MachineProfile): string {
   const profileName = safeProfileName(profile.profileName)
-  // 自定义启动命令不依赖受管入口，别拿入口检查把它挡下来。
   const managed = profile.startCommand === undefined
   const entrySection = managed
     ? [
@@ -1068,7 +1058,6 @@ export function buildRestartScript(profile: MachineProfile): string {
     `ROOT="$HOME/${REMOTE_ROOT}"`,
     `TMP="$ROOT/tmp/restart.$$"`,
     'mkdir -p "$ROOT/dependencies" "$TMP"',
-    // 占用声明的路径在拿到声明之前是空的：退出清理按它判断自己有没有占住槽位。
     'CLAIM=""',
     'cleanup() { rm -rf "$TMP"; rm -f "$CLAIM"; }',
     'trap cleanup EXIT',
@@ -1080,12 +1069,6 @@ export function buildRestartScript(profile: MachineProfile): string {
   ].join('\n')
 }
 
-/**
- * 重启远端实例：停掉端口上的实例，再按同一份档案拉起并等它重新就绪。
- *
- * 只动实例，不动安装目录、也不重新规划安装：隧道与网关建在 SSH 会话上，实例重启
- * 期间它们仍在，新实例起来后网关按请求重新取启动令牌即可恢复。
- */
 export async function restartRemoteInstance(
   session: RemoteSession,
   profile: MachineProfile,

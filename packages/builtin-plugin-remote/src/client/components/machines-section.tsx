@@ -724,7 +724,6 @@ export function MachinesSection({ t, bridge = desktopBridge }: MachinesSectionPr
       void service.install({ machineId: id, reinstall: false })
       return
     }
-    // 强制重装会打断端口上的实例：先用只读发现预检档案，不符则弹确认框（issue #1600）。
     void service.profileMismatchOf(id).then((mismatch) => {
       if (mismatch !== undefined) {
         setReinstallTarget({ id, actual: mismatch.actual, expected: mismatch.expected })
@@ -732,7 +731,6 @@ export function MachinesSection({ t, bridge = desktopBridge }: MachinesSectionPr
       }
       void service.install({ machineId: id, reinstall: true })
     }).catch(() => {
-      // 预检失败（如远端暂不可达）不阻断重装；host 端三态断言仍是最终护栏。
       void service.install({ machineId: id, reinstall: true })
     })
   }

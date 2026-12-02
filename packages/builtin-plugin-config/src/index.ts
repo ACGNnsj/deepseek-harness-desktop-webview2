@@ -79,6 +79,8 @@ const dshClientInline: Array<string | RegExp> = [
 
 export function defineDshConfig(options: DshConfigOptions = {}) {
   const { noExternal: clientNoExternal, ...clientOptions } = options.client ?? {}
+  const clientInline = [...dshClientInline, ...(clientNoExternal ?? [])]
+  const matches = (rules: Array<string | RegExp>, id: string) => rules.some(rule => typeof rule === 'string' ? rule === id : rule.test(id))
   const common: TsdownOptions = {
     outDir: 'dist',
     format: 'esm',
@@ -104,7 +106,8 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
       // CJS output is required so its exports remain inside the loader factory.
       format: 'cjs',
       // UnJS 四库内联（模块表不认识的依赖不能留 require，见 dshClientInline 注释）。
-      noExternal: [...dshClientInline, ...(clientNoExternal ?? [])],
+      external: (id: string) => !matches(clientInline, id) && matches(dshExternal, id),
+      noExternal: clientInline,
       // CJS must not use `.js` in a `"type": "module"` package — publint would
       // flag the ESM/CJS mismatch. Emit `.cjs` (declarations pair as `.d.cts`).
       outExtensions: () => ({ js: '.cjs' }),

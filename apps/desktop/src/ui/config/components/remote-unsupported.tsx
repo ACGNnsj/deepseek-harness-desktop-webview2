@@ -1,7 +1,6 @@
 import { Typography } from '@heroui/react'
 import { useTranslation } from 'react-i18next'
 
-/** 远端 SSH 会话下，这些页面管理的是发起端本机状态，远端实例不从壳层改写 */
 export function RemoteUnsupported({ title }: { title: string }) {
   const { t } = useTranslation()
   return (

@@ -1,6 +1,6 @@
 use std::fs;
-use std::io::copy;
 use std::io::Cursor;
+use std::io::copy;
 use std::path::Path;
 use std::time::Duration;
 

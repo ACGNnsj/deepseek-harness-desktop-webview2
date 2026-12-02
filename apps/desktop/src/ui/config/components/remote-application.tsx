@@ -14,7 +14,6 @@ import { writeClipboardText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 import { ApplicationPreferences } from './application-preferences'
 
-/** 远端连接状态 → Chip 颜色 */
 const STATE_COLOR: Record<string, 'success' | 'warning' | 'danger' | 'default'> = {
   'connected': 'success',
   'connecting': 'warning',
@@ -24,19 +23,10 @@ const STATE_COLOR: Record<string, 'success' | 'warning' | 'danger' | 'default'> 
   'disconnected': 'default',
 }
 
-/**
- * 远端窗口的「应用」面板。
- *
- * 这个窗口的文档本身就是经隧道加载的那台远端实例，所以这里描述的是远端机器上的
- * 实例：地址取该机器的隧道入口，版本取远端核心的当前槽位。本机核心的生命周期
- * （端口、内存上限、代理、CLI 链接、重启/停止）不在这里出现——远端窗口里按下去
- * 只会动到发起端，正是 issue #1630 报的那个问题。
- */
 export function RemoteApplication({ machineId }: { machineId: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
-  // 1. 数据查询 (Queries)
   const machinesQuery = useQuery({ queryKey: queryKeys.remoteMachines, queryFn: loadRemoteMachines })
   const targetQuery = useQuery({
     queryKey: queryKeys.remoteCoreTarget(machineId),
@@ -48,7 +38,6 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
     },
   })
 
-  // 4. 派生数据提取
   const machine = machinesQuery.data?.machines.find(item => item.id === machineId)
   const target = targetQuery.data
   const address = machine?.tunnelBaseUrl ?? ''
@@ -57,10 +46,8 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
     ? target.slots.find(slot => slot.kind === 'installed' && slot.active)
     : undefined
   const version = activeSlot?.kind === 'installed' ? activeSlot.version : undefined
-  /** 机器列表读不出来时不能把「读不到」说成「已断开」 */
   const machinesError = machinesQuery.error == null ? '' : String(machinesQuery.error)
 
-  // 5. 使用 useMutation 封装动作流程
   const copyAddress = useMutation({
     mutationFn: () => writeClipboardText(address, t('messages.copy_success')),
     onError: (err: unknown) => {
@@ -79,7 +66,6 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
   const restart = useMutation({
     mutationFn: () => postMachinesRestart({ machineId }),
     onSuccess: () => {
-      // 实例重启期间本窗口的文档已经断流，重新加载才会重新取到新实例的启动令牌。
       globalThis.location.reload()
     },
     onError: (err: unknown) => {
@@ -90,8 +76,6 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
 
   const disconnect = useMutation({
     mutationFn: async () => {
-      // 本窗口的文档正是经这条隧道加载的：先把文档切回本机，再断开这台机器。
-      // 导航失败就停下——断开后窗口会停在一个再也收不到消息的页面上。
       await invoke('navigate_remote_harness', { machineId: null })
       await postMachinesDisconnect({ machineId })
     },

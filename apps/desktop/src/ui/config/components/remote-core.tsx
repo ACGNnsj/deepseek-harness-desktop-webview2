@@ -171,7 +171,6 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
   )
 }
 
-/** 远端机器上的核心面板：窗口挂在远端 SSH 时替代本机核心面板 */
 export function RemoteCoreSection({ machineId }: { machineId: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()

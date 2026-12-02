@@ -27,10 +27,6 @@ const RESTART_MAX_DELAY_MS = 16_000
 
 const RESTART_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, RESTART_MAX_DELAY_MS]
 
-// 运行时健康探针：cloudflared 连接器"假死"（进程存活但边缘连接全掉）既不退出也不报错，
-// 只监听 onExit 的旧逻辑永远发现不了，面板一直显示运行中而公网地址实际已死。
-// /ready 在正常重连期间同样是 503，单次失败无法区分"假死"与"正在自行重连"，
-// 只有持续时长能区分，故两级升级：先可见降级，再强制重建。
 const HEALTH_PROBE_INTERVAL_MS = 30_000
 
 const HEALTH_PROBE_TIMEOUT_MS = 5_000
@@ -83,18 +79,10 @@ let probeFailures = 0
 
 let probing = false
 
-/**
- * 健康探针判定假死后触发的重建链路：此期间不允许进入终态，网络恢复后仍要自愈。
- * 只有探活成功才清除——域名到达不证明边缘连接健康，且与 metrics 地址的先后顺序无关。
- * 代价是替代进程若始终不报 metrics 地址，重建会一直停在「启动中」而不是转成 error，
- * 与上游「健康重建永不进终态」的取舍一致；用户仍可手动停止。
- */
 let rebuilding = false
 
-/** 降级前的状态：探活自行恢复时据此还原面板文案，避免长期停在「启动中」。 */
 let degradedFrom: RemoteTunnelState | undefined
 
-/** 已退出的代次：进程退出后仍可能吐出缓冲中的日志，迟到的就绪不得再把状态改回运行中。 */
 let exitedGeneration = -1
 
 let killTimer: NodeJS.Timeout | undefined
@@ -430,8 +418,6 @@ function onExit(code: number | null, signal: NodeJS.Signals | null, generation: 
 function scheduleRestart(generation: number, reason: string): void {
   note('state', reason)
   const exhausted = restartAttempt >= RESTART_DELAYS_MS.length
-  // 健康探针触发的重建不设终态上限：长时断网时 cloudflared 自身也是无限退避重连，
-  // 这里保持同样语义，网络恢复后仍会自愈；退避仍随次数增长并封顶，不会变成重启风暴。
   if (exhausted && !rebuilding) {
     void enqueue(async () => {
       if (generation !== activation)
@@ -472,13 +458,10 @@ async function exhaust(reason: string): Promise<void> {
   await deactivate(undefined)
 }
 
-/** 探活只在拿到 metrics 地址后才有意义；地址迟到时由 onLine 补启，避免安全网永久不启用。 */
 function startProbe(generation: number): void {
   if (metricsAddress === undefined)
     return
   stopProbe()
-  // 探针跑在定时器里：任何逃逸异常都会变成未捕获异常直接结束宿主进程，
-  // 那正是探针本该防止的事故，所以这里必须自己兜住。
   probeTimer = setInterval(() => {
     probeOnce(generation).catch(() => undefined)
   }, HEALTH_PROBE_INTERVAL_MS)
@@ -509,8 +492,6 @@ async function probeOnce(generation: number): Promise<void> {
   finally {
     probing = false
   }
-  // 退出后到达的探活结果必须作废：onExit 不推进代次，此时 state 是 starting 而非 stopped，
-  // 放行它会把 rebuilding 清掉、把状态还原成退出前的样子，重建上限随之重新生效。
   if (generation !== activation || generation === exitedGeneration || state === 'stopped')
     return
   if (result.healthy) {
@@ -520,8 +501,6 @@ async function probeOnce(generation: number): Promise<void> {
   probeFailures += 1
   const reason = result.reason ?? '未知原因'
   if (probeFailures === HEALTH_DEGRADED_FAILURES) {
-    // 第一级只让降级可见，不杀进程：/ready 为 503 也可能只是 cloudflared 正按自身退避重连，
-    // 过早介入会把本可自愈的故障变成人工故障。
     degradedFrom = state
     state = 'starting'
     note('state', `健康探活连续 ${probeFailures} 次失败（${reason}）：连接器已无健康边缘连接，观察能否自行恢复（${probeFailures}/${HEALTH_REBUILD_FAILURES}）`)
@@ -546,7 +525,6 @@ function markHealthy(): void {
   rebuilding = false
 }
 
-/** 第二级：持续不恢复即判定假死。只终止进程，重建交给既有 onExit → scheduleRestart 链路。 */
 function forceRebuild(): void {
   const running = child
   note('state', `健康探活连续 ${HEALTH_REBUILD_FAILURES} 次失败（约 ${Math.round(HEALTH_REBUILD_FAILURES * HEALTH_PROBE_INTERVAL_MS / 60_000)} 分钟）：判定连接器假死，终止进程以触发重建`)

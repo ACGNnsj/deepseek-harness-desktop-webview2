@@ -76,30 +76,17 @@ export async function readListenerProfile(session: RemoteSession, port: number):
   return (await readListenerState(session, port)).actual
 }
 
-/** 档案核对的三态结果：相符 / 不符 / 认不出，替代原来「抛错或不抛」的二值语义。issue #1600。 */
 export type ProfileVerdict = 'match' | 'mismatch' | 'unknown'
 
-/** 端口上实例的可只读发现状态，供契约层暴露与三处写操作按场景决策共用。issue #1600。 */
 export interface ListenerState {
   verdict: ProfileVerdict
-  /** 实例 argv 自报的档案；认不出为 undefined，不猜。 */
   actual?: string
-  /** 机器条目配置的期望档案；仅用于比对，不覆盖 actual 的展示。 */
   expected: string
   port: number
   pid?: string
   createdByDesktop?: boolean
 }
 
-/**
- * 只读发现端口上的实例状态，一次 exec 拿全身份，避免二次探测的竞态。
- *
- * - match：认得出档案且与期望一致；
- * - mismatch：认得出档案但与期望不符（调用点据此按场景决定报错还是确认）；
- * - unknown：认不出（缺 lsof/ss、非桌面拉起、argv 无 --profile）——不算错，也不猜测档案。
- *
- * 判定权留给调用点：本函数只报告事实，不抛异常。issue #1600。
- */
 export async function readListenerState(session: RemoteSession, port: number, expectedProfile = ''): Promise<ListenerState> {
   const base: ListenerState = { verdict: 'unknown', expected: expectedProfile, port }
   try {

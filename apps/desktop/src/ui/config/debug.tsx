@@ -42,19 +42,11 @@ const PROXY_TEST_MESSAGE: Record<string, string> = {
   status: 'network.test_status',
 }
 
-/**
- * 「应用」面板：本机窗口描述本机核心，远端窗口描述那台机器上的实例。
- *
- * 两块内容互不相通——远端窗口里点本机的重启/停止动的是发起端的核心，正是
- * issue #1630 报的问题，所以这里按窗口归属分叉，不做「同一套按钮两处生效」。
- */
 export function ConfigDebug() {
   const machineId = useRemoteShellMachine()
-  // 窗口归属还没落地时先不渲染：按「本机」渲染会先闪一帧本机面板，
-  // 并把 get_runtime_info / get_cli_link_status 真的发到发起端去。
   if (machineId === undefined)
     return null
-  return machineId === null ? <LocalApplication /> : <RemoteApplication machineId={machineId} />
+  return <If cond={machineId === null} then={<LocalApplication />} else={<RemoteApplication machineId={machineId ?? ''} />} />
 }
 
 function LocalApplication() {

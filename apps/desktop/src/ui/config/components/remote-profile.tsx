@@ -31,7 +31,6 @@ export function RemoteProfileSection({ machine }: { machine: RemoteMachineRow })
     },
   })
 
-  // 端口上实例的实际档案（P3-0，issue #1600）：按实例自报展示，不用机器配置的档案覆盖。
   const instanceQuery = useQuery({
     queryKey: queryKeys.remoteCoreInstance(machine.id),
     queryFn: async () => {
