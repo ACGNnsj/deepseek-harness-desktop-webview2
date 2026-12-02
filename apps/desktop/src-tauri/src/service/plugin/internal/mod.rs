@@ -1058,7 +1058,7 @@ async fn finish_internal_install(
 ) -> Result<(tokio::sync::OwnedMutexGuard<()>, Result<(), String>), String> {
     let process = super::process::acquire_process_lock().await?;
     if result.as_ref().is_err_and(|reason| {
-        reason.starts_with("PLUGIN_OPERATION_CANCELLED:")
+        reason.starts_with(super::process::OPERATION_CANCELLED_PREFIX)
             || reason.starts_with("INTERNAL_PLUGIN_INSTALL_CANCELLED:")
     }) {
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());

@@ -145,7 +145,7 @@ pub(crate) struct InstallTarget {
 
 pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_cancel(app_handle, &targets, None, new_process_owner()).await
+    install_with_cancel_cleanup(app_handle, &targets).await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -168,7 +168,78 @@ pub async fn install_specs(app_handle: &AppHandle, specs: &[String]) -> Result<(
     if targets.is_empty() {
         return Err("PLUGIN_SPECS_EMPTY: no plugin specs provided".to_string());
     }
-    install_with_cancel(app_handle, &targets, None, new_process_owner()).await
+    install_with_cancel_cleanup(app_handle, &targets).await
+}
+
+/// 安装被取消后的收尾：把「本次安装写进清单、却没装完」的插件离线卸载；安装前就在
+/// 清单里的插件属于更新，直接卸载会连用户原本的插件一起丢掉。
+async fn install_with_cancel_cleanup(
+    app_handle: &AppHandle,
+    targets: &[InstallTarget],
+) -> Result<(), String> {
+    let installed_before = super::installed::declared_packages(app_handle);
+    let result = install_with_cancel(app_handle, &targets, None, new_process_owner()).await;
+    let Err(error) = result else {
+        return result;
+    };
+    if !error.starts_with(super::process::OPERATION_CANCELLED_PREFIX) {
+        return Err(error);
+    }
+    cleanup_cancelled_install(app_handle, targets, installed_before.as_ref(), error).await
+}
+
+/// 半装插件 = 安装前不在清单、安装后进了清单的包名。判定用包名而不是预设 id：清单登
+/// 记的是包名，两者不同的插件按 id 判定会把已装插件误认成新装。
+fn half_installed_plugins(
+    targets: &[InstallTarget],
+    installed_before: Option<&std::collections::HashSet<String>>,
+    installed_now: Option<&std::collections::HashSet<String>>,
+) -> Vec<String> {
+    let (Some(before), Some(now)) = (installed_before, installed_now) else {
+        return Vec::new();
+    };
+    targets
+        .iter()
+        .filter_map(|target| target.name.clone())
+        .filter(|name| !before.contains(name) && now.contains(name))
+        .collect()
+}
+
+async fn cleanup_cancelled_install(
+    app_handle: &AppHandle,
+    targets: &[InstallTarget],
+    installed_before: Option<&std::collections::HashSet<String>>,
+    error: String,
+) -> Result<(), String> {
+    let installed_now = super::installed::declared_packages(app_handle);
+    let half_installed = half_installed_plugins(targets, installed_before, installed_now.as_ref());
+    if half_installed.is_empty() {
+        return Err(error);
+    }
+    let _operation = match acquire_operation_lock().await {
+        Ok(operation) => operation,
+        Err(lock_error) => {
+            return Err(format!("{error}; PLUGIN_CANCEL_CLEANUP_FAILED: {lock_error}"));
+        }
+    };
+    let mut cleanup_errors = Vec::new();
+    for name in half_installed {
+        if !is_actionable_plugin_ref(&name) {
+            log::warn!("PLUGIN_CANCEL_CLEANUP_SKIPPED: protected package {name}");
+            continue;
+        }
+        if let Err(cleanup) = uninstall_recovery(app_handle, &name) {
+            cleanup_errors.push(format!("{name}: {cleanup}"));
+        }
+    }
+    if cleanup_errors.is_empty() {
+        Err(error)
+    } else {
+        Err(format!(
+            "{error}; PLUGIN_CANCEL_CLEANUP_FAILED: {}",
+            cleanup_errors.join("; ")
+        ))
+    }
 }
 
 /// 预设 id → 安装目标：解析捆绑目录与清单 spec，规范化为 `git+https://`。
@@ -984,6 +1055,45 @@ pub(super) fn append_command_output(all_output: &mut String, captured: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_installed_selection_reports_package_names_instead_of_preset_ids() {
+        let targets = vec![InstallTarget {
+            id: "preset-id".to_string(),
+            name: Some("package-name".to_string()),
+            spec: "package-name".to_string(),
+        }];
+        let before = std::collections::HashSet::from(["other".to_string()]);
+        let now =
+            std::collections::HashSet::from(["other".to_string(), "package-name".to_string()]);
+        assert_eq!(
+            half_installed_plugins(&targets, Some(&before), Some(&now)),
+            vec!["package-name".to_string()]
+        );
+    }
+
+    #[test]
+    fn half_installed_selection_skips_previously_installed_packages() {
+        let targets = vec![InstallTarget {
+            id: "preset-id".to_string(),
+            name: Some("package-name".to_string()),
+            spec: "package-name".to_string(),
+        }];
+        let installed = std::collections::HashSet::from(["package-name".to_string()]);
+        assert!(half_installed_plugins(&targets, Some(&installed), Some(&installed)).is_empty());
+    }
+
+    #[test]
+    fn half_installed_selection_skips_unreadable_manifests() {
+        let targets = vec![InstallTarget {
+            id: "preset-id".to_string(),
+            name: Some("package-name".to_string()),
+            spec: "package-name".to_string(),
+        }];
+        let installed = std::collections::HashSet::from(["package-name".to_string()]);
+        assert!(half_installed_plugins(&targets, None, Some(&installed)).is_empty());
+        assert!(half_installed_plugins(&targets, Some(&installed), None).is_empty());
+    }
 
     // ---- 本地目录 spec 的安装目标解析 ----
 

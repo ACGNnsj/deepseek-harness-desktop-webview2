@@ -8,6 +8,7 @@
 
 use crate::{AppHandle};
 use serde::Serialize;
+use std::sync::atomic::Ordering;
 use tauri::{ Emitter, Manager};
 
 use super::process::{ActivePluginProcess, ProcessOwner};
@@ -74,12 +75,14 @@ pub(crate) fn terminate_registered_process(
     terminate: impl FnOnce(u32) -> bool,
 ) -> bool {
     let Some(child) = &process.child else {
+        process.cancelled.store(true, Ordering::Relaxed);
         return terminate(process.pid);
     };
     let mut child = child.lock().unwrap_or_else(|error| error.into_inner());
     let terminated = match child.try_wait() {
         Ok(Some(_)) => return true,
         Ok(None) => {
+            process.cancelled.store(true, Ordering::Relaxed);
             let tree_killed = terminate(process.pid);
             let _ = child.kill();
             tree_killed
@@ -315,6 +318,22 @@ mod tests {
 
         drop(guard);
         assert_eq!(super::super::process::active_plugin_pid(owner), None);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_registered_process_marks_the_shared_cancel_flag() {
+        let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
+        let mut child = spawn_hung_child();
+        let pid = child.id();
+        let owner = super::super::process::new_process_owner();
+        let guard = super::super::process::PidGuard::set(owner, pid);
+        let process = super::super::process::active_plugin_process(owner).unwrap();
+        assert!(!process.cancelled.load(Ordering::Relaxed));
+        terminate_registered_process(owner, &process, |_| true);
+        assert!(process.cancelled.load(Ordering::Relaxed));
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(guard);
     }
 
     #[cfg(windows)]

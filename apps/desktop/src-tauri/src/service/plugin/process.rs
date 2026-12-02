@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
@@ -45,7 +45,10 @@ pub(crate) struct ProcessOwner(u64);
 pub(crate) struct ActivePluginProcess {
     pub(crate) pid: u32,
     pub(crate) child: Option<Arc<Mutex<std::process::Child>>>,
+    pub(crate) cancelled: Arc<AtomicBool>,
 }
+
+pub(crate) const OPERATION_CANCELLED_PREFIX: &str = "PLUGIN_OPERATION_CANCELLED:";
 
 static NEXT_PROCESS_OWNER: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_PLUGIN_PIDS: OnceLock<Mutex<HashMap<ProcessOwner, ActivePluginProcess>>> =
@@ -409,19 +412,26 @@ pub(crate) async fn acquire_operation_lock() -> Result<tokio::sync::OwnedMutexGu
 pub(crate) struct PidGuard {
     owner: ProcessOwner,
     pid: u32,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl PidGuard {
     pub(crate) fn set(owner: ProcessOwner, pid: u32) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
         active_pid_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(owner, ActivePluginProcess { pid, child: None });
-        Self { owner, pid }
+            .insert(owner, ActivePluginProcess {
+                pid,
+                child: None,
+                cancelled: cancelled.clone(),
+            });
+        Self { owner, pid, cancelled }
     }
 
     pub(crate) fn set_child(owner: ProcessOwner, child: &Arc<Mutex<std::process::Child>>) -> Self {
         let pid = child.lock().unwrap_or_else(|error| error.into_inner()).id();
+        let cancelled = Arc::new(AtomicBool::new(false));
         active_pid_lock()
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -430,9 +440,10 @@ impl PidGuard {
                 ActivePluginProcess {
                     pid,
                     child: Some(child.clone()),
+                    cancelled: cancelled.clone(),
                 },
             );
-        Self { owner, pid }
+        Self { owner, pid, cancelled }
     }
 }
 
@@ -456,6 +467,16 @@ struct WaitableHandle(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 unsafe impl Send for WaitableHandle {}
+
+fn cancelled_outcome(cancelled: &AtomicBool) -> Result<(), String> {
+    if cancelled.load(Ordering::Relaxed) {
+        Err(format!(
+            "{OPERATION_CANCELLED_PREFIX} plugin operation was cancelled"
+        ))
+    } else {
+        Ok(())
+    }
+}
 
 /// 启动 `dsh plugin` 进程并等待结束，返回 `(退出码, 捕获的完整输出)`。
 ///
@@ -494,6 +515,7 @@ pub(crate) async fn run_plugin_process(
             workflow::win_spawn::spawn_with_hidden_console_owned(node, args, Some(cwd), envs, &[])
                 .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
         let pid_guard = PidGuard::set(owner, pid);
+        let cancelled = pid_guard.cancelled.clone();
         log::info!("dsh plugin install started, pid {pid}");
 
         spawn_line_emitter(stdout, window.clone(), captured.clone());
@@ -524,6 +546,7 @@ pub(crate) async fn run_plugin_process(
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        cancelled_outcome(&cancelled)?;
         Ok((exit_code, drain_captured(captured)))
     }
 
@@ -544,6 +567,7 @@ pub(crate) async fn run_plugin_process(
 
         let pid = child.id();
         let pid_guard = PidGuard::set(owner, pid);
+        let cancelled = pid_guard.cancelled.clone();
         // 绑定守卫实例：本 cfg 块作用域结束时自动把共享 PID 槽复位为 None，
         // 避免把「这一次安装」的 PID 泄漏给之后的取消/下一次安装（误杀无关进程）。
         // 若 spawn_blocking 因错误提前 `?` 返回，守卫同样会 Drop 复位。
@@ -567,6 +591,7 @@ pub(crate) async fn run_plugin_process(
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        cancelled_outcome(&cancelled)?;
         Ok((exit_code, drain_captured(captured)))
     }
 }
@@ -630,6 +655,17 @@ fn spawn_line_emitter<R: Read + Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_flag_decides_the_operation_cancelled_error() {
+        let cancelled = AtomicBool::new(false);
+        assert!(cancelled_outcome(&cancelled).is_ok());
+        cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(
+            cancelled_outcome(&cancelled).unwrap_err(),
+            "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled"
+        );
+    }
 
     #[tokio::test]
     async fn waiting_profile_mutation_leaves_core_transitions_available() {
