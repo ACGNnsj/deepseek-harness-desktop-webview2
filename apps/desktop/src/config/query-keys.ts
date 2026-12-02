@@ -12,6 +12,8 @@ export const queryKeys = {
   taskManagerLogs: ['task_manager_logs'] as const,
   /** 运行时信息（版本 / 端口 / 路径，debug 面板） */
   info: ['info'] as const,
+  /** 当前堆上限与运行时实际上限（debug 面板） */
+  heapLimitInfo: ['heap_limit_info'] as const,
   /** CLI 链接状态（debug 面板） */
   cliStatus: ['cli_status'] as const,
   /** 开机自启开关 */
