@@ -50,8 +50,10 @@ pub fn run() -> Result<(), String> {
     // 把持久化的 DSH_HOME 补回进程环境（issue #871、#1195）。必须在桌面端装配之前，
     // 否则首次 get_dsh_data_path 会落到默认目录，日志、store 与 shim 全部写错位置。
     service::data_dir::restore_process_env();
+    eprintln!("STARTUP_STEP restore_env_ms={}", started.elapsed().as_millis());
 
     let mut context = application_context();
+    eprintln!("STARTUP_STEP generate_context_ms={}", started.elapsed().as_millis());
     if let Some(directory) = config::e2e_app_data_dir()? {
         context.config_mut().app.app_directories_override = Some(
             tauri::utils::config::AppDirectoriesOverride::Root(directory),
