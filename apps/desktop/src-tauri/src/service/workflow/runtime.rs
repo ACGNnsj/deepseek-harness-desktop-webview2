@@ -170,6 +170,7 @@ async fn measure_heap_limit(binary: &Path, requested_mib: u64) -> Result<u64, St
     String::from_utf8_lossy(&output.stdout)
         .trim()
         .parse::<u64>()
+        .ok()
         .filter(|limit| *limit > 0)
         .ok_or_else(|| format!("the runtime reported no heap limit ({:?})", String::from_utf8_lossy(&output.stdout).trim()))
 }
