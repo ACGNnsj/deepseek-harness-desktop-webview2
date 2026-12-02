@@ -56,6 +56,17 @@ interface BrowserWindow {
   dispatchEvent: (event: Event) => boolean
 }
 
+class BrowserKeyboardEvent extends Event {
+  readonly key: string
+  readonly shiftKey: boolean
+
+  constructor(type: string, options: { key?: string, shiftKey?: boolean, cancelable?: boolean } = {}) {
+    super(type, { cancelable: options.cancelable ?? false })
+    this.key = options.key ?? ''
+    this.shiftKey = options.shiftKey ?? false
+  }
+}
+
 class BrowserMessageEvent extends Event {
   readonly data: unknown
   readonly origin: string
@@ -101,7 +112,7 @@ function createBrowser(options: { locationOrigin?: string, topFrame?: boolean, h
   const appendChild = vi.fn((style: BrowserStyle) => {
     styles.set(style.id, style)
   })
-  const documentElement = { ...browserElement(), appendChild }
+  const documentElement = { ...browserElement(), appendChild, style: { height: '' } }
   const body = browserElement()
   const mutations: Array<{ callback: () => void, observe: ReturnType<typeof vi.fn>, disconnect: ReturnType<typeof vi.fn> }> = []
   class BrowserMutationObserver {
@@ -139,10 +150,8 @@ function createBrowser(options: { locationOrigin?: string, topFrame?: boolean, h
     dispatchEvent: vi.fn((event: Event) => documentEvents.dispatchEvent(event)),
   }
   const location = { origin: options.locationOrigin ?? origin }
-  const execCommand = vi.fn<(command: string) => boolean>().mockReturnValue(true)
-  Object.assign(document, { execCommand })
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 404 }))
-  const context = createVmContext({ window, document, location, fetch, MutationObserver: BrowserMutationObserver, Event, CustomEvent, MessageEvent: BrowserMessageEvent, Date, setTimeout, clearTimeout })
+  const context = createVmContext({ window, document, location, fetch, MutationObserver: BrowserMutationObserver, Event, CustomEvent, KeyboardEvent: BrowserKeyboardEvent, MessageEvent: BrowserMessageEvent, Date, setTimeout, clearTimeout })
   function run(script: string): unknown {
     return runInContext(script, context, { timeout: 1000 })
   }
@@ -156,7 +165,7 @@ function createBrowser(options: { locationOrigin?: string, topFrame?: boolean, h
   function postMessage(data: unknown, eventOrigin = origin, source: unknown = window) {
     window.dispatchEvent(new BrowserMessageEvent('message', { data, origin: eventOrigin, source }))
   }
-  return { window, document, documentElement, body, styles, appendChild, mutations, location, posts, fetch, execCommand, run, inject, postMessage }
+  return { window, document, documentElement, body, styles, appendChild, mutations, location, posts, fetch, run, inject, postMessage }
 }
 
 function sessionNode(attributes: Record<string, string>): SessionNode {
@@ -1184,12 +1193,39 @@ describe('keyboardHeightScript', () => {
     expect(seen.map(event => event.detail)).toEqual([{ height: 401 }])
   })
 
+  it('shrinks the page root by the reported keyboard height', () => {
+    const { browser } = keyboardEvents()
+
+    browser.run(keyboardHeightScript(origin, 400.7))
+
+    expect(browser.documentElement.style.height).toBe('calc(100% - 401px)')
+  })
+
+  it('restores the page root height once the keyboard is dismissed', () => {
+    const { browser } = keyboardEvents()
+    browser.run(keyboardHeightScript(origin, 400))
+
+    browser.run(keyboardHeightScript(origin, 0))
+
+    expect(browser.documentElement.style.height).toBe('')
+  })
+
   it('clamps a dismissed keyboard to zero', () => {
     const { browser, seen } = keyboardEvents()
 
     browser.run(keyboardHeightScript(origin, -1))
 
     expect(seen.map(event => event.detail)).toEqual([{ height: 0 }])
+    expect(browser.documentElement.style.height).toBe('')
+  })
+
+  it('reports without a document root', () => {
+    const browser = createBrowser({ rootAvailable: false })
+    const seen: CustomEvent<{ height: number }>[] = []
+    browser.window.addEventListener('dsh-mobile-keyboard', event => void seen.push(event as CustomEvent<{ height: number }>))
+
+    expect(browser.run(keyboardHeightScript(origin, 400))).toBe(true)
+    expect(seen.map(event => event.detail)).toEqual([{ height: 400 }])
   })
 
   it.each([{ locationOrigin: 'https://evil.test:3080' }, { topFrame: false }])('ignores untrusted documents or subframes %j', (options) => {
@@ -1199,12 +1235,22 @@ describe('keyboardHeightScript', () => {
 
     expect(browser.run(keyboardHeightScript(origin, 400))).toBe(true)
     expect(seen).toHaveLength(0)
+    expect(browser.documentElement.style.height).toBe('')
   })
 })
 
 describe('composer Enter gesture', () => {
-  function composerKeydown(browser: ReturnType<typeof createBrowser>, init: { key?: string, shiftKey?: boolean, composing?: boolean, inComposer?: boolean } = {}) {
-    const input = { closest: (selector: string) => (init.inComposer === false ? null : selector === '[data-composer-input]' ? input : null) }
+  function composerKeydown(browser: ReturnType<typeof createBrowser>, init: { key?: string, shiftKey?: boolean, composing?: boolean, inComposer?: boolean, editorTakesLineBreak?: boolean } = {}) {
+    const lineBreaks: Event[] = []
+    const input = {
+      closest: (selector: string) => (init.inComposer === false ? null : selector === '[data-composer-input]' ? input : null),
+      dispatchEvent: (event: Event) => {
+        lineBreaks.push(event)
+        if (init.editorTakesLineBreak ?? true)
+          event.preventDefault()
+        return !event.defaultPrevented
+      },
+    }
     const event = new Event('keydown', { cancelable: true })
     Object.defineProperties(event, {
       key: { value: init.key ?? 'Enter' },
@@ -1219,16 +1265,17 @@ describe('composer Enter gesture', () => {
     const preventDefault = vi.spyOn(event, 'preventDefault')
     const stopImmediatePropagation = vi.spyOn(event, 'stopImmediatePropagation')
     browser.document.dispatchEvent(event)
-    return { preventDefault, stopImmediatePropagation }
+    return { preventDefault, stopImmediatePropagation, lineBreaks }
   }
 
-  it('turns a soft-keyboard Enter into a line break instead of sending', () => {
+  it('replays a soft-keyboard Enter as the editor line break instead of sending', () => {
     const browser = createBrowser()
     browser.inject()
 
-    const { preventDefault, stopImmediatePropagation } = composerKeydown(browser)
+    const { preventDefault, stopImmediatePropagation, lineBreaks } = composerKeydown(browser)
 
-    expect(browser.execCommand).toHaveBeenCalledExactlyOnceWith('insertLineBreak')
+    expect(lineBreaks).toHaveLength(1)
+    expect(lineBreaks[0]).toMatchObject({ type: 'keydown', key: 'Enter', shiftKey: true, cancelable: true })
     expect(preventDefault).toHaveBeenCalledOnce()
     expect(stopImmediatePropagation).toHaveBeenCalledOnce()
   })
@@ -1241,9 +1288,9 @@ describe('composer Enter gesture', () => {
     const browser = createBrowser()
     browser.inject()
 
-    const { preventDefault } = composerKeydown(browser, init)
+    const { preventDefault, lineBreaks } = composerKeydown(browser, init)
 
-    expect(browser.execCommand).not.toHaveBeenCalled()
+    expect(lineBreaks).toHaveLength(0)
     expect(preventDefault).not.toHaveBeenCalled()
   })
 
@@ -1251,19 +1298,19 @@ describe('composer Enter gesture', () => {
     const browser = createBrowser()
     browser.inject()
 
-    const { preventDefault } = composerKeydown(browser, { inComposer: false })
+    const { preventDefault, lineBreaks } = composerKeydown(browser, { inComposer: false })
 
-    expect(browser.execCommand).not.toHaveBeenCalled()
+    expect(lineBreaks).toHaveLength(0)
     expect(preventDefault).not.toHaveBeenCalled()
   })
 
-  it('falls back to the page behavior when the line break cannot be inserted', () => {
+  it('falls back to the page behavior when the editor does not take the line break', () => {
     const browser = createBrowser()
-    browser.execCommand.mockReturnValue(false)
     browser.inject()
 
-    const { preventDefault, stopImmediatePropagation } = composerKeydown(browser)
+    const { preventDefault, stopImmediatePropagation, lineBreaks } = composerKeydown(browser, { editorTakesLineBreak: false })
 
+    expect(lineBreaks).toHaveLength(1)
     expect(preventDefault).not.toHaveBeenCalled()
     expect(stopImmediatePropagation).not.toHaveBeenCalled()
   })
@@ -1273,9 +1320,9 @@ describe('composer Enter gesture', () => {
     browser.inject()
     browser.window.__dshBridgeDispose?.()
 
-    const { preventDefault } = composerKeydown(browser)
+    const { preventDefault, lineBreaks } = composerKeydown(browser)
 
-    expect(browser.execCommand).not.toHaveBeenCalled()
+    expect(lineBreaks).toHaveLength(0)
     expect(preventDefault).not.toHaveBeenCalled()
   })
 })
