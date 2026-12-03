@@ -1070,6 +1070,7 @@ mod tests {
             setting.active_core = Some("app".to_string());
             setting.dsh_pkg_tag = Some(tag.to_string());
             setting.dsh_pkg_commit = Some("old".to_string());
+            setting.core_asar = true;
         });
         config::dependencies::record(app, config::dependencies::DEP_DSH, Some(default.clone()));
         super::super::legacy::retire_directory_core(app).unwrap();

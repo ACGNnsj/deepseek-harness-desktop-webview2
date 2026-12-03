@@ -141,9 +141,9 @@ pub fn default_local_plugin_hmr() -> bool {
     true
 }
 
-/// 核心引擎默认以 asar 归档分发：归档体积更小、解压更快，也是既有的安装形态。
+/// 核心引擎默认以目录分发：纯 Node 运行时无法读取 asar 归档内部路径。
 pub fn default_core_asar() -> bool {
-    true
+    false
 }
 
 /// 把外部或旧存储中的关闭行为收敛到白名单，未知值一律回落到默认行为。
@@ -734,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn core_asar_defaults_on_and_survives_stale_full_writes() {
+    fn core_asar_defaults_off_and_survives_stale_full_writes() {
         let legacy: Setting = serde_json::from_value(serde_json::json!({
             "installed": true,
             "port": 3080,
@@ -743,8 +743,14 @@ mod tests {
         }))
         .expect("legacy setting should deserialize");
         assert!(
-            legacy.core_asar,
-            "旧配置缺失 core_asar 时应回落默认的 asar 核心，不能把老用户静默切到目录核心"
+            !legacy.core_asar,
+            "旧配置缺失 core_asar 时应回落到纯 Node 可读的目录核心"
+        );
+        let download_url = crate::config::get_dsh_download_url(legacy.core_asar)
+            .expect("default core download url");
+        assert!(
+            download_url.ends_with(".zip") && !download_url.ends_with(".asar.zip"),
+            "默认核心发行资产不得是纯 Node 无法穿越的 asar：{download_url}"
         );
 
         let current = Setting {
@@ -754,7 +760,7 @@ mod tests {
         let merged = preserve_persisted_fields(Setting::default(), &current);
         assert!(
             !merged.core_asar,
-            "整对象写入不得把用户显式关闭的 ASAR 开关翻回开启"
+            "整对象写入不得把目录核心翻回纯 Node 无法读取的 ASAR"
         );
     }
 
