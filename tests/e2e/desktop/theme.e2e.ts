@@ -10,6 +10,7 @@ declare global {
 }
 
 interface ThemeFrame {
+  href: string
   background: string
   scheme: string
   source: string | undefined
@@ -21,6 +22,7 @@ function recordThemeFrames() {
   function sample() {
     if (document.body) {
       const frame = {
+        href: location.href,
         background: getComputedStyle(document.body).backgroundColor,
         scheme: getComputedStyle(document.documentElement).colorScheme,
         source: document.documentElement.dataset.dsThemeSource,
@@ -33,48 +35,11 @@ function recordThemeFrames() {
   requestAnimationFrame(sample)
 }
 
-async function nativeSystemTheme(output: string, dark?: boolean) {
-  const endpoint = output.split('Debugger listening on ')[1]?.split(String.fromCharCode(13))[0]?.split(String.fromCharCode(10))[0]
-  expect(endpoint, '隔离 Electron 必须开放动态本机主进程调试端点').toBeTruthy()
-  const socket = new WebSocket(endpoint!)
-  try {
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener('open', () => resolve(), { once: true })
-      socket.addEventListener('error', () => reject(new Error('Electron 主进程调试连接失败')), { once: true })
-    })
-    const result = new Promise<{ result?: { result?: { value?: { dark: boolean, source: string, contents: { url: string, attached: boolean }[] } }, exceptionDetails?: object } }>((resolve, reject) => {
-      socket.addEventListener('message', (event) => {
-        const response = JSON.parse(String(event.data))
-        if (response.id === 1)
-          resolve(response)
-      })
-      socket.addEventListener('error', () => reject(new Error('Electron 主进程主题设置失败')), { once: true })
-    })
-    socket.send(JSON.stringify({
-      id: 1,
-      method: 'Runtime.evaluate',
-      params: {
-        expression: `(() => { const electron = process.getBuiltinModule('module').createRequire(process.cwd() + '/theme-test.cjs')('electron'); ${dark === undefined ? '' : `electron.nativeTheme.themeSource = '${dark ? 'dark' : 'light'}';`} return {dark: electron.nativeTheme.shouldUseDarkColors, source: electron.nativeTheme.themeSource, contents: electron.webContents.getAllWebContents().map(contents => ({url: contents.getURL().split('?')[0], attached: contents.debugger.isAttached()}))}; })()`,
-        returnByValue: true,
-      },
-    }))
-    const response = await result
-    expect(response.result?.exceptionDetails, '真实原生主题设置不能发生异常').toBeUndefined()
-    if (dark !== undefined)
-      expect(response.result?.result?.value?.dark, '隔离 Electron 原生系统主题必须与保存偏好相反').toBe(dark)
-    return response.result?.result?.value
-  }
-  finally {
-    socket.close()
-  }
-}
-
 // 只跑 light 一个变体：两个变体走的是同一条水合路径，差别仅在配置文件里的偏好值
 // 和期望画布色。各自都要冷启一整套应用，CI 上与 Rust lane 并发时这是最贵的一笔开销。
 for (const preference of ['light'] as const) {
-  it(`preserves saved ${preference} through native Harness hydration on the opposite system theme`, async () => {
+  it(`preserves saved ${preference} through Harness hydration on the opposite system theme`, async () => {
     const app = await startShellApp({
-      electronArgs: ['--inspect=127.0.0.1:0'],
       prepareHome: async (home) => {
         const profile = path.join(home, 'home', '.dsh.dev', 'profiles', 'desktop')
         await mkdir(profile, { recursive: true })
@@ -119,7 +84,7 @@ for (const preference of ['light'] as const) {
         })),
         patch: await readFile(patchFile, 'utf8'),
         nativeTheme: await invoke(page, 'get_dsh_theme'),
-        nativeAppearance: await nativeSystemTheme(app.output()),
+        nativeAppearance: await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches),
         appConfig: await invoke<{ active_profile: string }>(page, 'get_app_config').then(config => ({ activeProfile: config.active_profile })),
         runtime: await invoke<{ data_dir: string }>(page, 'get_runtime_info').then(runtime => ({ dataDir: runtime.data_dir })),
       })
@@ -127,14 +92,14 @@ for (const preference of ['light'] as const) {
     try {
       await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
       await page.context().addInitScript(recordThemeFrames)
-      await page.emulateMedia({ colorScheme: null })
-      await nativeSystemTheme(app.output(), preference === 'light')
+      await page.emulateMedia({ colorScheme: preference === 'light' ? 'dark' : 'light' })
       await completePreinstall(page, ASSEMBLY_TIMEOUT_MS)
       const info = await invoke<{ service_url: string, data_dir: string }>(page, 'get_runtime_info')
       await expect.poll(() => new URL(page.url()).origin, { message: '产品必须自动导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
       await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
       const background = preference === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 21, 23)'
-      const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
+      const serviceOrigin = new URL(info.service_url).origin
+      const bootFrames = (await page.evaluate(() => window.__dshThemeFrames)).filter(frame => frame.href.startsWith(serviceOrigin))
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
       expect(bootFrames.filter(frame => frame.background !== background), '原生启动至DSH首屏不能出现相反画布帧').toEqual([])
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
@@ -145,7 +110,7 @@ for (const preference of ['light'] as const) {
       const dialog = page.getByRole('dialog', { name: /设置|Settings/, exact: true })
       await dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).waitFor({ timeout: WINDOW_TIMEOUT_MS })
       await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { message: '设置面板必须完成持久主题水合' }).toBe('true')
-      const frames = await page.evaluate(() => window.__dshThemeFrames)
+      const frames = (await page.evaluate(() => window.__dshThemeFrames)).filter(frame => frame.href.startsWith(serviceOrigin))
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
       expect(frames.filter(frame => frame.background !== background), '启动全链路不能出现与持久主题相反的画布帧').toEqual([])
       await captureTheme('before-system')

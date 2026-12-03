@@ -6,11 +6,6 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { waitHealthy } from '../setup/harness'
 import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, diagnose, installErrorCollector, invoke, NAVBAR_MENU_CONFIG, NAVBAR_MENU_POPOVER, pageErrors, SHELL_ROOT, shellAppScope, WINDOW_TIMEOUT_MS } from '../setup/shell'
 
-interface BrowserReservation {
-  lease: string
-  partition: string
-}
-
 const app = shellAppScope()
 
 beforeAll(async () => {
@@ -30,11 +25,11 @@ beforeAll(async () => {
 }, ASSEMBLY_TIMEOUT_MS)
 
 describe('desktop boot and profile lifecycle', () => {
-  it('boots an isolated Electron shell with a ready Harness runtime', async () => {
+  it('boots an isolated wry shell with a ready Harness runtime', async () => {
     const shell = app.get()
     await shell.window.page.context().addInitScript(collectPageErrors)
     await installErrorCollector(shell.window.page)
-    await expect.poll(() => shell.window.page.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: 'Electron 壳层必须完成首屏渲染' }).toBe(true)
+    await expect.poll(() => shell.window.page.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '壳层必须完成首屏渲染' }).toBe(true)
 
     const health = await waitHealthy(shell.window.page)
     const info = await invoke<RuntimeInfo>(shell.window.page, 'get_runtime_info')
@@ -66,30 +61,6 @@ describe('desktop boot and profile lifecycle', () => {
       const bridge = (globalThis as { __DSH_HOST_PATHS__?: { pathFor: (file: File) => string } }).__DSH_HOST_PATHS__
       return bridge === undefined ? 'missing' : bridge.pathFor(new File([], 'synthetic.txt'))
     }), '无宿主路径的文件必须回落为空串，而不是抛错').toBe('')
-  })
-
-  it('acquires and releases a Browser guest partition through the native bridge', async () => {
-    const main = app.get().window.page
-    await waitHealthy(main)
-    const workspace = `e2e-${randomUUID()}`
-    const reservation = await main.evaluate(async (value) => {
-      const bridge = (window as Window & { dshDesktop?: { browser?: { acquire: (workspace: string) => Promise<BrowserReservation>, release: (lease: string) => Promise<void> } } }).dshDesktop?.browser
-      if (!bridge)
-        throw new Error('Native Browser bridge is unavailable')
-      return await bridge.acquire(value)
-    }, workspace)
-    try {
-      expect(reservation.lease, '原生 Browser bridge 必须返回 guest lease').toMatch(/^[0-9a-f-]{36}$/i)
-      expect(reservation.partition, '原生 Browser bridge 必须返回隔离 session partition').toMatch(/^electron-browser-[0-9a-f-]{36}$/i)
-    }
-    finally {
-      await main.evaluate(async (lease) => {
-        const bridge = (window as Window & { dshDesktop?: { browser?: { release: (lease: string) => Promise<void> } } }).dshDesktop?.browser
-        if (!bridge)
-          throw new Error('Native Browser bridge disappeared before release')
-        await bridge.release(lease)
-      }, reservation.lease)
-    }
   })
 
   it.runIf(process.platform !== 'darwin')('keeps the hosted DSH document intact while shell popovers open and close', async () => {

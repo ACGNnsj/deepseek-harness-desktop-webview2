@@ -7,7 +7,7 @@
 
 ## 1. L3 准入与分层判据
 
-### 准入范围（Electron 原生产物）
+### 准入范围（wry 原生产物）
 
 * OS 独立窗口（创建/销毁，通过 `__TAURI_INTERNALS__.metadata.currentWindow.label` 识别）。
 * 窗口几何属性与尺寸限制。
@@ -27,12 +27,12 @@
 | 维度 | 规范与约定 |
 | --- | --- |
 | **车道入口** | `tests/e2e/setup/shell.ts`。用例自行调用 `startShellApp()` / `shellAppScope()` 启动实例，`fileParallelism: false` 保证串行。 |
-| **运行平台** | Windows / macOS / Linux 三平台，按发布矩阵逐架构覆盖（`windows-latest` x64、`macos-26` arm64、`macos-26-intel` x64、`ubuntu-22.04` x64、`ubuntu-22.04-arm` arm64，Linux 下强制 `xvfb-run`）。CI 会校验 `runner.arch` 与矩阵声明一致，标签写错直接失败。 |
+| **运行平台** | L3 车道只在 `windows-latest` x64 跑：壳层已迁 wry(WebView2)，只有 Windows 的 WebView2 暴露 CDP 端点；Linux(WebKitGTK)/macOS(WKWebView) 没有 CDP，驱动无从接入。Rust 车道仍按发布矩阵逐架构覆盖，CI 会校验 `runner.arch` 与矩阵声明一致。 |
 | **构建产物** | 先构建 renderer (`pnpm --filter dsh-desktop build`) 再构建 Cargo。按调试二进制路径顺序探测，测试中不重新构建。 |
 | **前端 fallback** | `dist/` 缺失时回退 `devUrl` (`http://localhost:1420`)。 |
-| **端口策略** | **CDP 端口**：`freePort()` 动态获取，通过 `TAURI_RUNTIME_ELECTRON_ARGS=--remote-debugging-port` 注入（严禁硬编码）；**服务端口**自动递增。 |
+| **端口策略** | **CDP 端口**：`freePort()` 动态获取，通过 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` 注入 WebView2（严禁硬编码）；**服务端口**自动递增。 |
 | **E2E 哨兵** | `TAURI_WEBDRIVER_PORT` 仅作为 Rust 侧 `is_e2e_run()` 开关（触发 `.store.test.dat` 与 `DSH_E2E_HOME` 重定向）。 |
-| **多实例与残留** | 使用 `TAURI_RUNTIME_ELECTRON_OWNER=dsh-e2e` 隔离 `userData`。启动前必须创建 `<home>/home`、AppData 子目录及 `<home>/app-data`，否则 Rust 侧 panic (101)。 |
+| **多实例与残留** | WebView2 的用户数据目录随 `LOCALAPPDATA` 重定向到 scratch 根，实例之间天然隔离。启动前必须创建 `<home>/home`、AppData 子目录及 `<home>/app-data`，否则 Rust 侧 panic (101)。 |
 | **网络要求** | 冷装配需联网下载 Node 与内核。 |
 
 ---
@@ -50,13 +50,13 @@
 ## 4. 驱动与运行机制
 
 ```
-Vitest (Node) ──> spawn(debug 二进制, TAURI_RUNTIME_ELECTRON_ARGS=--remote-debugging-port=N)
+Vitest (Node) ──> spawn(debug 二进制, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=N)
               ──> 轮询 http://127.0.0.1:N/json/list 获取壳层 page target
               ──> playwright chromium.connectOverCDP(127.0.0.1:N)
 
 ```
 
-* **驱动组合**：通过 `playwright` 的 `chromium.connectOverCDP` 直连 DevTools 协议（**不使用** WebDriver / `@wdio/*`）。
+* **驱动组合**：通过 `playwright` 的 `chromium.connectOverCDP` 直连 WebView2 的 DevTools 协议（**不使用** WebDriver / `@wdio/*`）。
 * **壳层判定**：`SHELL_PAGE = /^(?:tauri:\/\/localhost|https?:\/\/tauri\.localhost|http:\/\/localhost:1420)/`。
 * **执行约束**：CDP 就绪检测上限 120s；冷装配超时 `900s`（mac 为 `300s`），普通用例 `180s`。
 
@@ -64,7 +64,7 @@ Vitest (Node) ──> spawn(debug 二进制, TAURI_RUNTIME_ELECTRON_ARGS=--remot
 
 ## 5. 断言与稳定性规范
 
-1. **真实产物驱动**：仅针对真实 Electron 窗口、尺寸及 IPC 断言，禁止在 E2E 层 Mock 后端命令。
+1. **真实产物驱动**：仅针对真实 wry 窗口、尺寸及 IPC 断言，禁止在 E2E 层 Mock 后端命令。
 2. **选择器规范**：
   * **壳层**：`data-testid="dsh-<域>-<元素名>"`（必须引用 `shell.ts` 导出的常量）。
   * **插件注入**：`data-dsh-*`。
@@ -94,7 +94,7 @@ vitest run --project desktop apps/desktop/tests/e2e/<域>/<用例>.e2e.ts
 
 ### CI 流程
 
-* **流水线**：`.github/workflows/ci.yml`（与发布矩阵同构，每个架构各跑一次；见 §2 运行平台）。
+* **流水线**：`.github/workflows/ci.yml`（Rust 车道与发布矩阵同构，每个架构各跑一次；L3 E2E 车道只随 `windows-latest` 跑，见 §2 运行平台）。
 * **排查路径**：dsh 服务日志位于 `<DSH_DOWNLOAD_CACHE_DIR>/logs/dsh-web.dev.log`。
 
 ---
@@ -103,3 +103,4 @@ vitest run --project desktop apps/desktop/tests/e2e/<域>/<用例>.e2e.ts
 
 | # | 现象描述 | 根本原因 | 标准处置方案 |
 | --- | --- | --- | --- |
+| 1 | `等待 WebView2 CDP 就绪超时` | 壳层已迁 wry，Linux/macOS 的 WebKitGTK/WKWebView 不提供 `/json/list` | L3 车道只在 `windows-latest` 跑；需要跨平台覆盖时另接 WebDriver 方案 |

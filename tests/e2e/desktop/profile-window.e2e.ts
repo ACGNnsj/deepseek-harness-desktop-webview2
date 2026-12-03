@@ -18,7 +18,7 @@ describe('desktop window lifecycle', () => {
         await expect.poll(async () => {
           opened = (await shell.windows()).find(candidate => !before.some(window => window.label === candidate.label))
           return Boolean(opened)
-        }, { timeout: WINDOW_TIMEOUT_MS, message: `远端命令必须创建独立 Electron 壳层（url=${url}）` }).toBe(true)
+        }, { timeout: WINDOW_TIMEOUT_MS, message: `远端命令必须创建独立壳层（url=${url}）` }).toBe(true)
         const remote = opened!
         await expect.poll(() => remote.page.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '远端壳层必须完成首屏渲染' }).toBe(true)
         expect(new URL(remote.page.url()).pathname).toBe('/index.html')
@@ -36,7 +36,7 @@ describe('desktop window lifecycle', () => {
     }
   })
 
-  it('creates and destroys a real secondary Electron window through Tauri IPC', async () => {
+  it('creates and destroys a real secondary native window through Tauri IPC', async () => {
     const shell = app.get()
     await shell.window.page.context().addInitScript(collectPageErrors)
     await installErrorCollector(shell.window.page)
@@ -52,7 +52,7 @@ describe('desktop window lifecycle', () => {
       expect(opened.label, '新窗口必须使用独立的原生窗口标签').not.toBe('main')
       expect(opened.page, '新窗口必须使用独立的 CDP 页面').not.toBe(shell.window.page)
       expect(await opened.page.evaluate(() => window.__TAURI_INTERNALS__.metadata?.currentWindow?.label), 'CDP 页面元数据必须指向新窗口').toBe(opened.label)
-      expect((await shell.windows()).map(window => window.label), '新窗口必须真实出现在 Electron 窗口集合中').toContain(opened.label)
+      expect((await shell.windows()).map(window => window.label), '新窗口必须真实出现在原生窗口集合中').toContain(opened.label)
       expect(await pageErrors(opened.page), '新窗口 IPC 交互不应产生页面异常').toEqual([])
       expect(await pageErrors(shell.window.page), '主窗口 IPC 交互不应产生页面异常').toEqual([])
     }

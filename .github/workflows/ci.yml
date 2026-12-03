@@ -310,8 +310,8 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
           Write-Host "pnpm.exe: $($exe.FullName)"
 
-      # 不能加 --ignore-scripts：桌面端 E2E 依赖 electron 的 postinstall 落
-      # node_modules/electron/dist，缺了 dist 二进制就只能等运行时再下载。
+      # 不能加 --ignore-scripts：部分工作区依赖的 postinstall 要落原生产物，
+      # 跳过脚本只能等运行时再下载。
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -335,15 +335,6 @@ jobs:
           echo "::error::apt-get failed after 3 attempts"
           exit 1
 
-      - name: Cache Electron distribution
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/electron
-            ~/Library/Caches/electron
-            ~/AppData/Local/electron/Cache
-          key: electron-45.0.0-${{ runner.os }}-${{ runner.arch }}
-
       # 工具链固定到仓库验证过的版本（issue #1384）：@stable 会在任意一次运行时换
       # 版本，rustup 组件下载与校验随之抖动，日志里表现为莫名的 checksum 失败重试。
       - name: Install Rust 1.98.1
@@ -364,7 +355,7 @@ jobs:
       # dist 与 debug 产物必须就绪：Run 阶段的两条车道都要用到它们。
       # 先编译一次二进制，Rust 测试与 E2E 随后并发跑，不再各自编译一遍。
       - name: Build bundled plugins
-        if: env.DSH_DESKTOP_SCOPE == 'true'
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         run: pnpm run build:plugins
 
       - name: Build renderer
@@ -372,13 +363,13 @@ jobs:
         run: pnpm --filter dsh-desktop build
 
       - name: Build debug binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
 
       # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
       # target/debug 下的同名产物，Windows 上被占用的 exe 还会让链接直接失败。
       - name: Stage E2E binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/dsh-e2e"
@@ -404,8 +395,10 @@ jobs:
           fi
 
       # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
-      # E2E 只起 Electron 进程、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
+      # E2E 只起 wry 壳层、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
       # 每条车道加 [rust] / [e2e] 前缀流式打印，卡在哪一侧一眼能看出来。
+      # L3 E2E 只随 Windows 跑：壳层已迁 wry(WebView2)，只有 WebView2 暴露 CDP 端点，
+      # Linux(WebKitGTK)/macOS(WKWebView) 没有 CDP，驱动无从接入。
       # 稳定性和 macOS 登录项变体验证需要多轮，按需在本地/手动触发执行，
       # 仍随 PR 跑的是 Rust 侧既有用例，准入前需本地连跑 5 次无 Flake（issue #1059）。
       - name: Run Rust tests and Desktop CDP E2E in parallel
@@ -426,13 +419,8 @@ jobs:
           }
 
           e2e_lane() {
-            export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
-            if [[ "$RUNNER_OS" == "Windows" ]]; then DSH_E2E_BINARY="$DSH_E2E_BINARY.exe"; export DSH_E2E_BINARY; fi
-            if [[ "$RUNNER_OS" == "Linux" ]]; then
-              DSH_E2E_HEADLESS=1 xvfb-run --auto-servernum node node_modules/vitest/vitest.mjs run --project desktop
-            else
-              node node_modules/vitest/vitest.mjs run --project desktop
-            fi
+            export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop.exe"
+            node node_modules/vitest/vitest.mjs run --project desktop
           }
 
           start_lane() {
@@ -443,7 +431,7 @@ jobs:
           }
 
           if [[ "$DSH_RUST_SCOPE" == 'true' ]]; then start_lane rust rust_lane; fi
-          if [[ "$DSH_DESKTOP_SCOPE" == 'true' ]]; then start_lane e2e e2e_lane; fi
+          if [[ "$DSH_DESKTOP_SCOPE" == 'true' && "$RUNNER_OS" == "Windows" ]]; then start_lane e2e e2e_lane; fi
           if [[ ${#pids[@]} -eq 0 ]]; then
             echo "no lane selected"
             exit 0

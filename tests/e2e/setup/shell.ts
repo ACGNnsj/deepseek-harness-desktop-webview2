@@ -127,7 +127,7 @@ ${tail()}`)
     }
     await new Promise(resolve => setTimeout(resolve, 500))
   }
-  throw new Error(`等待 Electron CDP 就绪超时：${lastError}
+  throw new Error(`等待 WebView2 CDP 就绪超时：${lastError}
 ${tail()}`)
 }
 
@@ -178,7 +178,7 @@ export async function diagnose(app: ShellApp): Promise<string> {
     let text = ''
     child.stdout.on('data', chunk => text += chunk.toString())
     child.on('error', () => resolve(''))
-    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|Electron|deepseek/i.test(line)).slice(0, 40).join('\n')))
+    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|msedgewebview2|deepseek/i.test(line)).slice(0, 40).join('\n')))
   })
   return [
     `主进程 exit=${app.process.exitCode} signal=${app.process.signalCode}`,
@@ -192,7 +192,9 @@ export async function diagnose(app: ShellApp): Promise<string> {
   ].join('\n')
 }
 
-export async function startShellApp(options: { downloadCacheDir?: string, prepareHome?: (home: string) => Promise<void>, electronArgs?: string[] } = {}): Promise<ShellApp> {
+export async function startShellApp(options: { downloadCacheDir?: string, prepareHome?: (home: string) => Promise<void>, browserArgs?: string[] } = {}): Promise<ShellApp> {
+  if (process.platform !== 'win32')
+    throw new Error('wry 壳层只在 Windows(WebView2) 暴露 CDP 端点；Linux/macOS 的 WebKitGTK/WKWebView 没有 CDP，桌面 L3 车道只在 windows-latest 运行')
   const candidates = process.env.DSH_E2E_BINARY ? [process.env.DSH_E2E_BINARY] : BINARIES
   const binary = candidates.map(candidate => path.resolve(ROOT, candidate)).find(existsSync)
   expect(binary, `缺少 debug 产物：${candidates.join(' 或 ')}；先执行 pnpm --filter dsh-desktop build 与 cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml`).toBeTruthy()
@@ -258,8 +260,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
         XDG_CACHE_HOME: path.join(home, 'cache'),
         XDG_STATE_HOME: path.join(home, 'state'),
         TAURI_WEBDRIVER_PORT: '4445',
-        TAURI_RUNTIME_ELECTRON_OWNER: path.basename(home),
-        TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} ${(options.electronArgs ?? []).join(' ')}`,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} ${(options.browserArgs ?? []).join(' ')}`,
       },
     })
 
@@ -275,7 +276,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
 
     const connected = browser
     const context = connected.contexts()[0]
-    expect(context, '未获取到 Electron 默认上下文').toBeTruthy()
+    expect(context, '未获取到 WebView2 默认上下文').toBeTruthy()
     let host: ShellWindow | undefined
     const deadline = Date.now() + WINDOW_TIMEOUT_MS
     while (Date.now() < deadline && !host) {
@@ -283,7 +284,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
       if (!host)
         await new Promise(resolve => setTimeout(resolve, 250))
     }
-    expect(host, 'CDP 页面必须暴露主 Electron 窗口元数据').toBeTruthy()
+    expect(host, 'CDP 页面必须暴露主窗口元数据').toBeTruthy()
     const shellWindow: ShellWindow = { label: MAIN_LABEL, page: host!.page }
 
     return {
