@@ -31,7 +31,7 @@ mod tests {
         assert_eq!(
             merged(Some("  --remote-debugging-port=1234 ")),
             Some(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=1234"
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=1234"
                     .to_string()
             )
         );
