@@ -855,6 +855,11 @@ fn with_shell_chrome<'a>(
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = app;
 
+    let builder = match crate::desktop::webview_args::from_env() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+
     Ok(builder)
 }
 

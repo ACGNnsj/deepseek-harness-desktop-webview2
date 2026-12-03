@@ -739,6 +739,9 @@ pub async fn prepare_harness_webview(
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
         });
+    if let Some(args) = crate::desktop::webview_args::from_env() {
+        builder = builder.additional_browser_args(&args);
+    }
     if let Some(navigation) = navigation {
         let session = navigation
             .get("sessionId")

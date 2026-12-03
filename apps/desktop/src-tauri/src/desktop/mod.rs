@@ -10,6 +10,7 @@ pub mod session_key;
 pub(crate) mod single_instance;
 pub mod shell;
 pub mod startup;
+pub mod webview_args;
 pub mod window;
 pub mod zoom;
 

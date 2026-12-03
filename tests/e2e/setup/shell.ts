@@ -167,19 +167,34 @@ ${(await readFile(full, 'utf8').catch(() => '')).slice(-6000)}`)
   }
 }
 
+async function processSnapshot(): Promise<string> {
+  const windows = process.platform === 'win32'
+  return await new Promise<string>((resolve) => {
+    const child = spawn(
+      windows ? 'powershell' : 'ps',
+      windows
+        ? [
+            '-NoProfile',
+            '-Command',
+            `Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'msedgewebview2.exe' -or $_.Name -like 'deepseek-harness-desktop.exe' -or $_.Name -like 'node.exe' -or $_.Name -like 'pnpm.exe' } | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Csv -NoTypeInformation`,
+          ]
+        : ['-axo', 'pid,ppid,stat,command'],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    let text = ''
+    child.stdout.on('data', chunk => text += chunk.toString())
+    child.on('error', () => resolve(''))
+    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|msedgewebview2|deepseek/i.test(line)).slice(0, 40).join('\n')))
+  })
+}
+
 export async function diagnose(app: ShellApp): Promise<string> {
   const tree: string[] = []
   await listTree(app.home, 4, tree)
   const logs: string[] = []
   await logTails(app.home, 6, logs)
   await logTails(app.downloadCacheDir, 6, logs)
-  const ps = await new Promise<string>((resolve) => {
-    const child = spawn('ps', ['-axo', 'pid,ppid,stat,command'], { stdio: ['ignore', 'pipe', 'ignore'] })
-    let text = ''
-    child.stdout.on('data', chunk => text += chunk.toString())
-    child.on('error', () => resolve(''))
-    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|msedgewebview2|deepseek/i.test(line)).slice(0, 40).join('\n')))
-  })
+  const ps = await processSnapshot()
   return [
     `主进程 exit=${app.process.exitCode} signal=${app.process.signalCode}`,
     '--- 目录',
@@ -330,7 +345,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
     }
   }
   catch (error) {
-    console.error(`[e2e-startup] ${home}\n${output}`)
+    console.error(`[e2e-startup] ${home}\n${await processSnapshot()}\n${output}`)
     try {
       await stop()
     }
