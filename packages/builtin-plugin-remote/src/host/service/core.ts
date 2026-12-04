@@ -97,7 +97,10 @@ export const core = defineService({
     try {
       const copies = await readRemoteCopies(session)
       const active = copies.find(copy => copy.name === 'dsh')
-      if (active !== undefined && active.unreadable !== undefined) {
+      const healthy = copies.filter(copy => copy.unreadable === undefined)
+      if (copies.length === 0)
+        return { ...base, availability: 'absent', slots: [] }
+      if (active !== undefined && active.unreadable !== undefined && healthy.length === 0) {
         return {
           ...base,
           availability: 'unreadable',
@@ -106,8 +109,6 @@ export const core = defineService({
           slots: [],
         }
       }
-      if (copies.length === 0)
-        return { ...base, availability: 'absent', slots: [] }
       return {
         ...base,
         availability: 'present',

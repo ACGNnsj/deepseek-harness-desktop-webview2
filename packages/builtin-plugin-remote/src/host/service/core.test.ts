@@ -347,6 +347,44 @@ describe('remote core contract', () => {
     })
   })
 
+  it('keeps healthy copies visible when the active copy has unreadable metadata', async () => {
+    const healthyEntry = '/home/remote/.dsh-desktop/dependencies/dsh-0.2.3-43000000000/node_modules/@deepseek-ai/dsh/lib/bin.js'
+    const session = sessionWithRemote([
+      {
+        name: 'dsh',
+        dir: '/home/remote/.dsh-desktop/dependencies/dsh',
+        entry: entryPath,
+        pkg: '{ broken json',
+      },
+      {
+        name: 'dsh-0.2.3-43000000000',
+        dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.3-43000000000',
+        entry: healthyEntry,
+        pkg: JSON.stringify({ version: '0.2.3' }),
+      },
+    ])
+    vi.mocked(machine.openSession).mockResolvedValue(session)
+
+    await expect(core.resolve(machineId)).resolves.toMatchObject({
+      availability: 'present',
+      slots: [
+        {
+          kind: 'unreadable',
+          slotKey: 'dsh',
+          path: entryPath,
+          error: expect.stringContaining('REMOTE_DSH_PACKAGE_INVALID'),
+        },
+        {
+          kind: 'installed',
+          slotKey: 'dsh-0.2.3-43000000000',
+          version: '0.2.3',
+          active: false,
+          removable: true,
+        },
+      ],
+    })
+  })
+
   it('returns absent only when the machine has no core copy at all', async () => {
     const session = sessionWithRemote([])
     vi.mocked(machine.openSession).mockResolvedValue(session)
