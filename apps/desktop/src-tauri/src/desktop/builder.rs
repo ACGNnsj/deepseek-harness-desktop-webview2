@@ -889,7 +889,8 @@ pub fn build_main_window(
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
             .title(crate::desktop::product_name(app))
             .initialization_script(include_str!("browser.js.inc"))
-            .initialization_script(page_locale_script(&setting));
+            .initialization_script(page_locale_script(&setting))
+            .initialization_script(include_str!("open_in_app.js.inc"));
     if let Some(injection) = (!cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")
         || app.config().build.dev_url.is_none())
@@ -975,7 +976,8 @@ pub fn build_shell_window(
         WebviewWindowBuilder::new(app, label, WebviewUrl::App(path))
             .title(title)
             .initialization_script(include_str!("browser.js.inc"))
-            .initialization_script(page_locale_script(&setting)),
+            .initialization_script(page_locale_script(&setting))
+            .initialization_script(include_str!("open_in_app.js.inc")),
     )?;
     if let Some(injection) = (!cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")

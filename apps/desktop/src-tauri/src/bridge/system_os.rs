@@ -100,15 +100,22 @@ pub async fn copy_service_url(
 /// 这里改由 Electron 主进程的 `shell` 重新交接一次同一目录，激活走的是与双击
 /// 一致的系统路径。只有 Core 受理成功才会调到本命令，失败时页面保留窗口与错误。
 ///
-/// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）：远程窗口的
-/// webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
+/// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
+/// 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
 #[tauri::command]
 pub async fn open_in_app(
     webview: crate::Webview,
-    _app_handle: AppHandle,
+    app_handle: AppHandle,
     path: Option<String>,
 ) -> Result<(), String> {
-    if !webview.label().starts_with("harness-") {
+    let is_remote = crate::desktop::window::remote_shell_state(
+        &app_handle,
+        webview.window().label(),
+    )
+    .is_some();
+    let shell_or_guest = webview.label().starts_with("harness-")
+        || crate::desktop::window::require_shell(&webview).is_ok();
+    if !open_in_app_source_allowed(shell_or_guest, is_remote) {
         return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
     }
     if let Some(path) = path {
@@ -120,6 +127,9 @@ pub async fn open_in_app(
         .map_err(|error| format!("OPEN_IN_APP_MINIMIZE_FAILED: {error}"))
 }
 
+fn open_in_app_source_allowed(shell_or_guest_allowed: bool, is_remote: bool) -> bool {
+    !is_remote && shell_or_guest_allowed
+}
 /// 在系统文件管理器中定位指定文件（Session 日志下载完成后的"在文件夹中显示"）
 #[tauri::command]
 pub fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(), String> {
@@ -499,5 +509,12 @@ mod tests {
     fn tail_bytes_shorter_than_limit_returns_whole() {
         assert_eq!(tail_bytes("中文", 10), "中文");
         assert_eq!(tail_bytes("", 10), "");
+    }
+
+    #[test]
+    fn open_in_app_rejects_remote_shell_even_when_shell_is_authenticated() {
+        assert!(super::open_in_app_source_allowed(true, false));
+        assert!(!super::open_in_app_source_allowed(false, false));
+        assert!(!super::open_in_app_source_allowed(true, true));
     }
 }
