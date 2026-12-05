@@ -240,6 +240,41 @@
 
   let pasteQueue = Promise.resolve()
   let firingSyntheticPaste = false
+  const IMAGE_PASTE_MAX_EDGE = 2560
+  const IMAGE_PASTE_QUALITY = 0.88
+  async function compactPastedImage(file) {
+    if (typeof createImageBitmap !== 'function') return null
+    if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) return null
+    let bitmap = null
+    try {
+      bitmap = await createImageBitmap(file)
+    } catch {
+      return null
+    }
+    const edge = Math.max(bitmap.width, bitmap.height)
+    if (edge <= IMAGE_PASTE_MAX_EDGE) {
+      if (typeof bitmap.close === 'function') bitmap.close()
+      return null
+    }
+    const scale = IMAGE_PASTE_MAX_EDGE / edge
+    const width = Math.max(1, Math.round(bitmap.width * scale))
+    const height = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (context === null) {
+      if (typeof bitmap.close === 'function') bitmap.close()
+      return null
+    }
+    context.fillStyle = '#ffffff'
+    context.fillRect(0, 0, width, height)
+    context.drawImage(bitmap, 0, 0, width, height)
+    if (typeof bitmap.close === 'function') bitmap.close()
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', IMAGE_PASTE_QUALITY))
+    if (blob === null || blob.size >= file.size) return null
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+  }
   async function resolvePaste(event) {
     if (firingSyntheticPaste) return
     const source = event.clipboardData
@@ -314,8 +349,16 @@
           console.warn(`[dsh-host-paths] paste file unresolved: ${snap.name}`)
           continue
         }
-        if (match) dropPathByFile.set(snap.file, match.path)
-        transfer.items.add(snap.file)
+        let file = snap.file
+        if (match === null) {
+          const compact = await compactPastedImage(file)
+          if (compact !== null) {
+            console.info(`[dsh-host-paths] paste image compacted ${file.size} -> ${compact.size}`)
+            file = compact
+          }
+        }
+        if (match) dropPathByFile.set(file, match.path)
+        transfer.items.add(file)
       }
       if (plain !== '') transfer.setData('text/plain', plain)
       if (html !== '') transfer.setData('text/html', html)
