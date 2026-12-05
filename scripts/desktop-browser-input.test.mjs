@@ -78,7 +78,7 @@ function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }
     width: 0,
     height: 0,
     getContext: () => ({ fillRect() {}, drawImage() {} }),
-    toBlob: (resolve) => resolve(new Blob([new Uint8Array(image.blobSize)])),
+    toBlob: resolve => resolve(new Blob([new Uint8Array(image.blobSize)])),
   })
   const context = { window, document, DataTransfer, DataTransferItem, File, Element, ClipboardEvent, DragEvent: ClipboardEvent, console: { warn() {}, info() {}, error() {} }, atob, Uint8Array, navigator: { userAgent: 'test' }, createImageBitmap }
   runInNewContext(script, context)
