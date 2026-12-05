@@ -7,7 +7,8 @@
   if (typeof location !== 'undefined' && location.hostname === '127.0.0.1') {
     try { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }) }
     catch {}
-  }6 (fix(desktop): 覆写 127.0.0.1 文档的网络状态，修复离线宿主下连接循环停摆)
+  }
+
   const ipc = window.__TAURI_INTERNALS__
   const listeners = new Map()
   let subscription
