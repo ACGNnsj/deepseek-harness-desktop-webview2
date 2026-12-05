@@ -12,7 +12,7 @@
     "build:shell": "vite build --config vite.shell.config.ts",
     "watch:shell": "vite build --watch --config vite.shell.config.ts",
     "dev:desktop": "tauri dev --config src-tauri/tauri.dev.conf.json",
-    "dev:shell:desktop": "tauri dev --config src-tauri/tauri.shell.conf.json --features dsh-shell-dev",
+    "dev:shell:desktop": "pnpm build:shell && tauri dev --config src-tauri/tauri.shell.conf.json --features dsh-shell-dev",
     "build:desktop": "tauri build"
   },
   "dependencies": {

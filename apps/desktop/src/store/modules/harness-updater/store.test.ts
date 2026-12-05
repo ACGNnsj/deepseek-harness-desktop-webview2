@@ -66,7 +66,7 @@ it('renders the prompt with the new tag and replays the update action', async ()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
   const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void } }]
-  expect(message).toBe(`update.available:${UPDATE.tag}`)
+  expect(message).toBe('update.available:0.2.2-rc.3')
   options.actionProps.onPress()
   expect(onUpdate).toHaveBeenCalledTimes(1)
 })

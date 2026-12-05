@@ -28,8 +28,9 @@ export function useAppearance() {
     sendAppearance()
   }
   useListen<void>('dsh://appearance:ready', onReady)
-  useWatch([appearance, dshStyle.colorScheme], () => {
-    if (readyRef.current)
+  // 插件注册时只发一次 ready，壳层晚到会错过握手；设置就绪后主动推一次。
+  useWatch([appearance, hydrated, dshStyle.colorScheme], () => {
+    if (readyRef.current || hydrated)
       sendAppearance()
   }, { immediate: true })
   useWatch([appearance, hydrated], () => {
