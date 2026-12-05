@@ -73,7 +73,7 @@ reqwest = { version = "0.12", features = [
 ] }
 zip = "0.6"
 futures-util = "0.3"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 tar = "0.4"
 rayon = "1.10"
 zstd = { version = "0.13", features = [ "zstdmt" ] }
