@@ -175,7 +175,6 @@ async fn measure_heap_limit(binary: &Path, requested_mib: u64) -> Result<u64, St
         .ok_or_else(|| format!("the runtime reported no heap limit ({:?})", String::from_utf8_lossy(&output.stdout).trim()))
 }
 
-#[allow(dead_code)]
 pub(crate) fn node_command<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
 ) -> Result<std::process::Command, String> {
