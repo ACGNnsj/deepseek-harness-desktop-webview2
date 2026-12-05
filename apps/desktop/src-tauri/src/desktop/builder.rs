@@ -877,6 +877,16 @@ fn main_shell_theme(
     }
 }
 
+/// 壳层注入是窗口 UI 的唯一来源，debug 下 `dist.shell/shell.mjs` 缺失时必须在建窗前明确失败。
+fn shell_injection(app: &crate::AppHandle) -> tauri::Result<crate::desktop::shell::ShellInjection> {
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)).ok_or_else(|| {
+        tauri::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
+        ))
+    })
+}
+
 pub fn build_main_window(
     app: &crate::AppHandle,
 ) -> tauri::Result<crate::WebviewWindow> {
@@ -891,12 +901,11 @@ pub fn build_main_window(
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting))
             .initialization_script(include_str!("open_in_app.js.inc"));
-    if let Some(injection) = (!cfg!(debug_assertions)
+    if !cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
+        || app.config().build.dev_url.is_none()
     {
+        let injection = shell_injection(app)?;
         webview_builder = webview_builder.initialization_script(injection.source().to_owned());
     }
 
@@ -979,12 +988,11 @@ pub fn build_shell_window(
             .initialization_script(page_locale_script(&setting))
             .initialization_script(include_str!("open_in_app.js.inc")),
     )?;
-    if let Some(injection) = (!cfg!(debug_assertions)
+    if !cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
+        || app.config().build.dev_url.is_none()
     {
+        let injection = shell_injection(app)?;
         webview_builder = webview_builder.initialization_script(injection.source().to_owned());
     }
 
