@@ -1,4 +1,4 @@
-import { File } from 'node:buffer'
+import { Blob, File } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 
 const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/browser.js.inc', import.meta.url), 'utf8')
 
-function harness(feedbackError) {
+function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }) {
   const outputs = []
   const pending = []
   const notices = []
@@ -73,7 +73,14 @@ function harness(feedbackError) {
   }
   window.self = window
   window.top = window
-  const context = { window, document, DataTransfer, DataTransferItem, File, Element, ClipboardEvent, DragEvent: ClipboardEvent, console: { warn() {}, info() {}, error() {} }, atob, Uint8Array, navigator: { userAgent: 'test' } }
+  const createImageBitmap = async () => ({ width: image.width, height: image.height, close() {} })
+  document.createElement = () => ({
+    width: 0,
+    height: 0,
+    getContext: () => ({ fillRect() {}, drawImage() {} }),
+    toBlob: (resolve) => resolve(new Blob([new Uint8Array(image.blobSize)])),
+  })
+  const context = { window, document, DataTransfer, DataTransferItem, File, Element, ClipboardEvent, DragEvent: ClipboardEvent, console: { warn() {}, info() {}, error() {} }, atob, Uint8Array, navigator: { userAgent: 'test' }, createImageBitmap }
   runInNewContext(script, context)
   function paste(files, plain = '', html = '') {
     const source = new DataTransfer()
@@ -204,4 +211,16 @@ it('reports failed images while dispatching successful mixed-drop files', async 
   expect(await transfer.files[0].text()).toBe('good image bytes')
   expect(h.window.__DSH_HOST_PATHS__.pathFor(transfer.files[1])).toBe('/fixture/readme.txt')
   expect(transfer.items[2].webkitGetAsEntry().isDirectory).toBe(true)
+})
+
+it('compacts oversized clipboard images before the page receives them', async () => {
+  const h = harness(undefined, { width: 4000, height: 3000, blobSize: 500_000 })
+  h.paste([new File([new Uint8Array(2_000_000)], 'image.png', { type: 'image/png' })])
+  h.pending[0].resolve([])
+  await setImmediate()
+  await setImmediate()
+  const file = h.outputs[0].clipboardData.files[0]
+  expect(file.name).toBe('image.jpg')
+  expect(file.type).toBe('image/jpeg')
+  expect(file.size).toBe(500_000)
 })
