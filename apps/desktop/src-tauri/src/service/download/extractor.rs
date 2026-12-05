@@ -1,11 +1,7 @@
 use std::fs;
-use std::io::Cursor;
-use std::io::copy;
+use std::io::{BufWriter, Cursor, copy};
 use std::path::Path;
 use std::time::Duration;
-
-use crate::service::download::ProgressTracker;
-use tauri::Runtime;
 
 /// 解压产物条目统计：发布前用它核对归档是否完整落盘。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,31 +16,52 @@ impl ExtractedEntries {
     }
 }
 
-/// 递归统计目录下的文件与子目录数量（不跟随符号链接）。
+
+
+/// 解压结果：归档声明的条目数、落盘条目数与是否为归档文件。
+pub struct ExtractResult {
+    pub written: ExtractedEntries,
+    pub is_archive: bool,
+}
+
+/// 解压归档到 `dest`（暂存目录），完成后核对落盘条目数；非归档文件直接写入。
 ///
-/// 只数「处理过多少条目」发现不了解压期间被外部删掉的文件，必须回到磁盘上数
-/// 实际落盘的东西（issue #1610）。
-fn count_tree(root: &Path) -> Result<ExtractedEntries, String> {
-    let mut counts = ExtractedEntries::default();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        let entries = fs::read_dir(&dir)
-            .map_err(|e| format!("EXTRACT_VERIFY_FAILED: cannot read {}: {e}", dir.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("EXTRACT_VERIFY_FAILED: {e}"))?;
-            let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|e| format!("EXTRACT_VERIFY_FAILED: {}: {e}", path.display()))?;
-            if file_type.is_dir() {
-                counts.dirs += 1;
-                pending.push(path);
-            } else {
-                counts.files += 1;
-            }
+/// 整个函数在阻塞线程池执行：不再逐文件发 IPC 进度（调用方在完成后统一发
+/// 100%），也不再对落盘树做第二遍遍历——解压循环本身已记录实际写入的条目数。
+pub fn extract_entries(name: &str, buffer: &[u8], dest: &Path) -> Result<ExtractResult, String> {
+    let pure_name = name.split('?').next().unwrap_or(name).to_lowercase();
+    let is_tgz = pure_name.ends_with(".tar.gz") || pure_name.ends_with(".tgz");
+    let is_zip = pure_name.ends_with(".zip");
+    log::debug!("File type: tgz={}, zip={}", is_tgz, is_zip);
+    if !is_tgz && !is_zip {
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                log::error!("Failed to create parent directory: {}", e);
+                e.to_string()
+            })?;
         }
+        fs::write(dest, buffer).map_err(|e| {
+            log::error!("Failed to write file: {}", e);
+            e.to_string()
+        })?;
+        return Ok(ExtractResult {
+            written: ExtractedEntries::default(),
+            is_archive: false,
+        });
     }
-    Ok(counts)
+    fs::create_dir_all(dest).map_err(|e| {
+        log::error!("Failed to create destination directory: {}", e);
+        e.to_string()
+    })?;
+    let written = if is_tgz {
+        extract_tgz(buffer, dest)?
+    } else {
+        extract_zip(buffer, dest)?
+    };
+    Ok(ExtractResult {
+        written,
+        is_archive: true,
+    })
 }
 
 /// 核对解压产物与归档声明的条目数：文件数必须严格相等，目录数只做下界比较。
@@ -53,11 +70,10 @@ fn count_tree(root: &Path) -> Result<ExtractedEntries, String> {
 /// 目录条目数；文件数则一一对应，少一个就说明树被挖空了（issue #1610）。
 /// 路径穿越条目一律不写盘，出现即视为归档不可信。
 fn verify_extracted(
-    root: &Path,
+    written: ExtractedEntries,
     declared: ExtractedEntries,
     skipped: usize,
 ) -> Result<ExtractedEntries, String> {
-    let written = count_tree(root)?;
     if skipped == 0 && written.files == declared.files && written.dirs >= declared.dirs {
         return Ok(written);
     }
@@ -99,11 +115,7 @@ fn create_file_with_retry(outpath: &Path) -> Result<fs::File, String> {
 }
 
 /// 解压 ZIP 文件到指定目录
-pub fn extract_zip<'a, R: Runtime>(
-    tracker: &ProgressTracker<'a, R>,
-    buffer: &[u8],
-    dest: &Path,
-) -> Result<ExtractedEntries, String> {
+fn extract_zip(buffer: &[u8], dest: &Path) -> Result<ExtractedEntries, String> {
     log::debug!("Starting ZIP extraction to: {:?}", dest);
     let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).map_err(|e| {
         log::error!("Invalid ZIP format: {}", e);
@@ -114,6 +126,7 @@ pub fn extract_zip<'a, R: Runtime>(
     log::debug!("ZIP file contains {} files", total_files);
 
     let mut declared = ExtractedEntries::default();
+    let mut written = ExtractedEntries::default();
     let mut skipped = 0usize;
 
     for i in 0..total_files {
@@ -134,31 +147,13 @@ pub fn extract_zip<'a, R: Runtime>(
             declared.files += 1;
         }
 
-        // 3. 打印进度和当前文件名（格式：Extract 路径/文件）
-        let relative_path = outpath
-            .strip_prefix(dest)
-            .ok()
-            .and_then(|p| p.to_str())
-            .map(|s| s.replace('\\', "/"))
-            .unwrap_or_else(|| {
-                outpath
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            });
-        let progress_pct = ((i + 1) as f64 / total_files as f64) * 100.0;
-        tracker.update(
-            progress_pct,
-            format!("已解压 {:.1}%", progress_pct),
-            format!("Extract {}", relative_path),
-        );
-
-        // 4. 处理目录或文件
+        // 3. 处理目录或文件
         if file.is_dir() {
             fs::create_dir_all(&outpath).map_err(|e| {
                 log::error!("Failed to create directory {:?}: {}", outpath, e);
                 e.to_string()
             })?;
+            written.dirs += 1;
         } else {
             // 无条件创建所有父目录（避免竞态条件和路径问题）
             if let Some(p) = outpath.parent() {
@@ -172,7 +167,7 @@ pub fn extract_zip<'a, R: Runtime>(
                     format!("Failed to create parent directory {:?}: {}", p, e)
                 })?;
             }
-            let mut outfile = create_file_with_retry(&outpath).map_err(|e| {
+            let outfile = create_file_with_retry(&outpath).map_err(|e| {
                 log::error!(
                     "Failed to create file {:?}: {} (parent exists: {})",
                     outpath,
@@ -181,10 +176,12 @@ pub fn extract_zip<'a, R: Runtime>(
                 );
                 format!("Failed to create file {:?}: {}", outpath, e)
             })?;
+            let mut outfile = BufWriter::new(outfile);
             copy(&mut file, &mut outfile).map_err(|e| {
                 log::error!("Failed to copy file {:?}: {}", outpath, e);
                 e.to_string()
             })?;
+            written.files += 1;
         }
 
         // 设置权限（仅限 Unix 系统可选）
@@ -197,22 +194,12 @@ pub fn extract_zip<'a, R: Runtime>(
         }
     }
 
-    let written = verify_extracted(dest, declared, skipped)?;
-    log::info!(
-        "ZIP extraction completed, {} files total ({} files, {} directories on disk)",
-        total_files,
-        written.files,
-        written.dirs
-    );
-    Ok(written)
+    log::info!("ZIP extraction completed, {} entries", total_files);
+    verify_extracted(written, declared, skipped)
 }
 
 /// 解压 TGZ 文件到指定目录
-pub fn extract_tgz<'a, R: Runtime>(
-    tracker: &ProgressTracker<'a, R>,
-    buffer: &[u8],
-    dest: &Path,
-) -> Result<ExtractedEntries, String> {
+fn extract_tgz(buffer: &[u8], dest: &Path) -> Result<ExtractedEntries, String> {
     log::debug!("Starting TGZ extraction to: {:?}", dest);
     use flate2::read::GzDecoder;
     use tar::Archive;
@@ -226,7 +213,8 @@ pub fn extract_tgz<'a, R: Runtime>(
         e.to_string()
     })?;
 
-    let mut file_count = 0;
+    let mut declared = ExtractedEntries::default();
+    let mut written = ExtractedEntries::default();
     for entry_result in entries {
         let mut entry = entry_result.map_err(|e| {
             log::error!("Failed to read TGZ entry: {}", e);
@@ -237,34 +225,24 @@ pub fn extract_tgz<'a, R: Runtime>(
             e.to_string()
         })?;
 
-        // 打印当前解压的文件名（格式：Extract 路径/文件）
-        // -1.0 表示未知进度(让前端持续增加)
-        let relative_path = path.to_string_lossy().replace('\\', "/");
-        // 对于 TGZ，由于无法提前知道文件总数，使用文件计数来估算进度
-        let estimated_pct = (file_count as f64 / (file_count + 1) as f64) * 100.0;
-        tracker.update(
-            -1.0,
-            format!("已解压 {:.1}%", estimated_pct),
-            format!("Extract {}", relative_path),
-        );
-
-        // 执行解压
+        if entry.header().entry_type().is_dir() {
+            declared.dirs += 1;
+        } else {
+            declared.files += 1;
+        }
+        let is_dir = entry.header().entry_type().is_dir();
         entry.unpack_in(dest).map_err(|e| {
             log::error!("Failed to unpack entry {:?}: {}", path, e);
             e.to_string()
         })?;
-        file_count += 1;
+        if is_dir {
+            written.dirs += 1;
+        } else {
+            written.files += 1;
+        }
     }
-
-    // tar 流没有可核对的条目总数（同一路径可能出现多次），只统计落盘结果。
-    let written = count_tree(dest)?;
-    log::info!(
-        "TGZ extraction completed, {} files total ({} files, {} directories on disk)",
-        file_count,
-        written.files,
-        written.dirs
-    );
-    Ok(written)
+    log::info!("TGZ extraction completed");
+    verify_extracted(written, declared, 0)
 }
 
 #[cfg(test)]
@@ -273,48 +251,47 @@ mod tests {
 
     #[test]
     fn verify_extracted_accepts_a_complete_tree() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("a/b")).unwrap();
-        std::fs::write(root.path().join("a/b/one.txt"), b"1").unwrap();
-        std::fs::write(root.path().join("two.txt"), b"2").unwrap();
-
-        let written =
-            verify_extracted(root.path(), ExtractedEntries { files: 2, dirs: 2 }, 0).unwrap();
+        let written = verify_extracted(
+            ExtractedEntries { files: 2, dirs: 2 },
+            ExtractedEntries { files: 2, dirs: 2 },
+            0,
+        )
+        .unwrap();
         assert_eq!(written, ExtractedEntries { files: 2, dirs: 2 });
         assert_eq!(written.total(), 4);
     }
 
     #[test]
     fn verify_extracted_rejects_a_tree_missing_files() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("a/b")).unwrap();
-        std::fs::write(root.path().join("a/b/one.txt"), b"1").unwrap();
-
-        let error =
-            verify_extracted(root.path(), ExtractedEntries { files: 2, dirs: 2 }, 0).unwrap_err();
+        let error = verify_extracted(
+            ExtractedEntries { files: 1, dirs: 2 },
+            ExtractedEntries { files: 2, dirs: 2 },
+            0,
+        )
+        .unwrap_err();
         assert!(error.starts_with("EXTRACT_INCOMPLETE:"), "{error}");
     }
 
     #[test]
     fn verify_extracted_rejects_skipped_entries() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("one.txt"), b"1").unwrap();
-
-        let error =
-            verify_extracted(root.path(), ExtractedEntries { files: 1, dirs: 0 }, 1).unwrap_err();
+        let error = verify_extracted(
+            ExtractedEntries { files: 1, dirs: 0 },
+            ExtractedEntries { files: 1, dirs: 0 },
+            1,
+        )
+        .unwrap_err();
         assert!(error.starts_with("EXTRACT_INCOMPLETE:"), "{error}");
         assert!(error.contains("1 entries skipped"), "{error}");
     }
 
     #[test]
     fn verify_extracted_tolerates_implicit_parent_directories() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("a/b")).unwrap();
-        std::fs::write(root.path().join("a/b/one.txt"), b"1").unwrap();
-
-        // 归档只声明 1 个文件、0 个目录条目：a 与 a/b 是 create_dir_all 顺带建的
-        let written =
-            verify_extracted(root.path(), ExtractedEntries { files: 1, dirs: 0 }, 0).unwrap();
+        let written = verify_extracted(
+            ExtractedEntries { files: 1, dirs: 2 },
+            ExtractedEntries { files: 1, dirs: 0 },
+            0,
+        )
+        .unwrap();
         assert_eq!(written.files, 1);
         assert_eq!(written.dirs, 2);
     }

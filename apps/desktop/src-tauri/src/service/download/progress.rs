@@ -62,9 +62,11 @@ impl<'a, R: Runtime> ProgressTracker<'a, R> {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
 
-        // 节流处理：如果距离上次发送不足 50ms，则跳过
+        // 节流处理：如果距离上次发送不足 250ms，则跳过。
+        // 下载分片与解压条目都很密集，50ms 节流仍会让前端 IPC 每秒收到 20 次事件；
+        // 250ms（4 次/秒）足够人眼感知进度，且不会挤占主线程渲染。
         if let Some(last_time) = *last_emit
-            && now.duration_since(last_time) < Duration::from_millis(50)
+            && now.duration_since(last_time) < Duration::from_millis(250)
         {
             return;
         }

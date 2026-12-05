@@ -11,7 +11,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::service::download::ProgressTracker;
+use crate::service::download::utils::flatten_directory;
 use tauri::{Manager, Runtime};
+
+/// 下载完成时按缓冲区地址登记已算好的 SHA-256：哈希在分片到达时同步累进，
+/// 校验阶段不再对整包做第二遍 CPU 扫描。非下载路径传入的缓冲区查不到记录，
+/// `verify_sha256` 自动退回整包计算。
+static DOWNLOAD_DIGESTS: OnceLock<Mutex<HashMap<usize, String>>> = OnceLock::new();
 
 /// 下载文件到内存
 ///
@@ -104,6 +110,7 @@ async fn download_with_retry<'a, R: Runtime>(
     const MAX_DOWNLOAD_ATTEMPTS: usize = 5;
     // buffer 由外层持有：每次尝试在已有字节基础上续传/追加，成功后整体返回
     let mut buffer: Vec<u8> = Vec::new();
+    let mut hasher: Option<Sha256> = None;
     for attempt in 1..=MAX_DOWNLOAD_ATTEMPTS {
         if attempt > 1 {
             let delay = Duration::from_secs((1 << (attempt - 1)).min(8));
@@ -123,11 +130,20 @@ async fn download_with_retry<'a, R: Runtime>(
             attempt,
             MAX_DOWNLOAD_ATTEMPTS,
             &mut buffer,
+            &mut hasher,
         )
         .await
         {
             Ok(()) => {
                 log::info!("Download completed, {} bytes total", buffer.len());
+                if let Some(hasher) = hasher.take() {
+                    let digest = format!("{:x}", hasher.finalize());
+                    DOWNLOAD_DIGESTS
+                        .get_or_init(Default::default)
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .insert(buffer.as_ptr() as usize, digest);
+                }
                 return Ok(buffer);
             }
             Err(e) => {
@@ -170,6 +186,7 @@ async fn download_attempt<'a, R: Runtime>(
     attempt: usize,
     max_attempts: usize,
     buffer: &mut Vec<u8>,
+    hasher: &mut Option<Sha256>,
 ) -> Result<(), String> {
     let resume_from = buffer.len() as u64;
     log::debug!(
@@ -195,6 +212,7 @@ async fn download_attempt<'a, R: Runtime>(
     if res.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
         log::warn!("Server returned 416 for range request, restarting from zero");
         buffer.clear();
+        *hasher = None;
         return Err(format!("Download failed: HTTP {}", res.status()));
     }
     if !res.status().is_success() {
@@ -208,6 +226,13 @@ async fn download_attempt<'a, R: Runtime>(
     if !range_accepted && resume_from > 0 {
         log::warn!("Server ignored Range request, restarting download from zero");
         buffer.clear();
+        *hasher = None;
+    }
+    if hasher.is_none() {
+        // 首包或断点续传：对已有字节补算后，后续分片只需增量 update。
+        let mut state = Sha256::new();
+        state.update(buffer.as_slice());
+        *hasher = Some(state);
     }
 
     // 进度按"已收字节 + 本次分片"计算；总长 = 断点偏移 + 本次 Content-Length
@@ -224,6 +249,9 @@ async fn download_attempt<'a, R: Runtime>(
             e.to_string()
         })?;
         buffer.extend_from_slice(&chunk);
+        if let Some(state) = hasher.as_mut() {
+            state.update(&chunk);
+        }
         let received_total = buffer.len() as u64;
         // 未知总长（服务器未给 Content-Length/分块传输）时进度取 -1，
         // 避免 `received / 0 = +inf` 或 NaN 进度传给前端
@@ -286,7 +314,12 @@ pub fn verify_sha256(buffer: &[u8], expected: &str) -> Result<(), String> {
     if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("INTEGRITY_METADATA_INVALID: expected SHA-256 is invalid".to_string());
     }
-    let actual = format!("{:x}", Sha256::digest(buffer));
+    let streamed = DOWNLOAD_DIGESTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&(buffer.as_ptr() as usize));
+    let actual = streamed.unwrap_or_else(|| format!("{:x}", Sha256::digest(buffer)));
     if actual != expected {
         return Err(format!(
             "INTEGRITY_CHECK_FAILED: SHA-256 mismatch, expected {expected}, got {actual}"
@@ -529,7 +562,7 @@ pub async fn ensure_extract<'a, R: Runtime>(
     let backup = parent.join(format!(".{leaf}.backup"));
     remove_stale_staging(&parent, &leaf).await;
 
-    let result = stage_and_publish(tracker, &name, &buffer, &staging, &dest, &backup).await;
+    let result = stage_and_publish(tracker, &name, buffer, &staging, &dest, &backup).await;
     if result.is_err()
         && let Err(error) = remove_path_if_exists(&staging).await
     {
@@ -544,90 +577,65 @@ pub async fn ensure_extract<'a, R: Runtime>(
 async fn stage_and_publish<'a, R: Runtime>(
     tracker: &'a ProgressTracker<'a, R>,
     name: &str,
-    buffer: &[u8],
+    buffer: Vec<u8>,
     staging: &Path,
     dest: &Path,
     backup: &Path,
 ) -> Result<(), String> {
-    use super::extractor::{extract_tgz, extract_zip};
-    use super::utils::flatten_directory;
-
-    // 判断文件类型
-    let pure_name = name.split('?').next().unwrap_or(name).to_lowercase();
-    let is_tgz = pure_name.ends_with(".tar.gz") || pure_name.ends_with(".tgz");
-    let is_zip = pure_name.ends_with(".zip");
-    log::debug!("File type: tgz={}, zip={}", is_tgz, is_zip);
-
-    // 目标是文件，跳过，直接写入文件
-    if !is_tgz && !is_zip {
-        log::debug!("Non-compressed file, writing directly");
-        if let Some(parent) = staging.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                log::error!("Failed to create parent directory: {}", e);
-                e.to_string()
-            })?;
-        }
-        fs::write(staging, buffer).map_err(|e| {
-            log::error!("Failed to write file: {}", e);
+    // 解压是 CPU + 磁盘密集工作，放到阻塞线程池，避免冻结异步运行时上的
+    // 进度事件、健康检查与其它异步任务；目录切换仍在异步侧完成。
+    let staging_for_extract = staging.to_path_buf();
+    let name = name.to_string();
+    let extracted = tauri::async_runtime::spawn_blocking(move || {
+        let result = super::extractor::extract_entries(&name, &buffer, &staging_for_extract)?;
+        // 处理解压后的"套娃"文件夹
+        log::debug!("Flattening directory structure");
+        flatten_directory(&staging_for_extract).map_err(|e| {
+            log::error!("Failed to flatten directory: {}", e);
             e.to_string()
         })?;
+        // 权限修复与隔离属性移除 (仅限 Unix/macOS)
+        #[cfg(unix)]
+        {
+            use super::utils::fix_recursive_permissions;
+            // 递归赋予可执行权限 (755)
+            log::debug!("Fixing file permissions");
+            fix_recursive_permissions(&staging_for_extract).map_err(|e| {
+                log::error!("Failed to fix permissions: {}", e);
+                format!("Failed to fix permissions: {}", e)
+            })?;
+            // macOS 移除 quarantine 属性
+            #[cfg(target_os = "macos")]
+            {
+                use std::process::Command;
+                log::debug!("Removing macOS quarantine attribute");
+                if let Some(path_str) = staging_for_extract.to_str() {
+                    let _ = Command::new("xattr").args(["-cr", path_str]).output();
+                }
+            }
+        }
+        Ok::<_, String>(result)
+    })
+    .await
+    .map_err(|error| format!("EXTRACT_WORKER_FAILED: {error}"))??;
+    if extracted.is_archive {
+        tracker.update(
+            100.0,
+            "已解压 100.0%".to_string(),
+            format!("Extracted {} files", extracted.written.files),
+        );
+        log::debug!(
+            "Extracted {} entries ({} files, {} directories)",
+            extracted.written.total(),
+            extracted.written.files,
+            extracted.written.dirs
+        );
+    } else {
         tracker.update(
             100.0,
             format!("已写入: {}", "100%"),
             format!("File written: {}", staging.display()),
         );
-        commit_staged_install(staging, dest, backup).await?;
-        log::info!("File write completed: {}", dest.display());
-        return Ok(());
-    }
-
-    fs::create_dir_all(staging).map_err(|e| {
-        log::error!("Failed to create destination directory: {}", e);
-        e.to_string()
-    })?;
-
-    // 根据文件类型解压
-    let extracted = if is_tgz {
-        log::debug!("Using tgz extractor");
-        extract_tgz(tracker, buffer, staging)?
-    } else {
-        log::debug!("Using zip extractor");
-        extract_zip(tracker, buffer, staging)?
-    };
-    log::debug!(
-        "Extracted {} entries ({} files, {} directories)",
-        extracted.total(),
-        extracted.files,
-        extracted.dirs
-    );
-
-    // 处理解压后的"套娃"文件夹
-    log::debug!("Flattening directory structure");
-    flatten_directory(staging).map_err(|e| {
-        log::error!("Failed to flatten directory: {}", e);
-        e.to_string()
-    })?;
-
-    // 权限修复与隔离属性移除 (仅限 Unix/macOS)
-    #[cfg(unix)]
-    {
-        use super::utils::fix_recursive_permissions;
-        // 递归赋予可执行权限 (755)
-        log::debug!("Fixing file permissions");
-        fix_recursive_permissions(staging).map_err(|e| {
-            log::error!("Failed to fix permissions: {}", e);
-            format!("Failed to fix permissions: {}", e)
-        })?;
-
-        // macOS 移除 quarantine 属性
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::Command;
-            log::debug!("Removing macOS quarantine attribute");
-            if let Some(path_str) = staging.to_str() {
-                let _ = Command::new("xattr").args(["-cr", path_str]).output();
-            }
-        }
     }
 
     commit_staged_install(staging, dest, backup).await?;
@@ -662,6 +670,19 @@ mod tests {
         assert!(verify_sha256(b"abc", expected).is_ok());
         assert!(verify_sha256(b"changed", expected).is_err());
         assert!(verify_sha256(b"abc", "not-a-digest").is_err());
+    }
+
+    #[test]
+    fn verify_sha256_reuses_streamed_digest_then_falls_back_to_full_hash() {
+        let buffer = b"abc".to_vec();
+        DOWNLOAD_DIGESTS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(buffer.as_ptr() as usize, "wrong-streamed-digest".to_string());
+        assert!(verify_sha256(&buffer, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_err());
+        // 流式记录消费后必须移除：同一块缓冲区的第二次校验退回整包计算并通过。
+        assert!(verify_sha256(&buffer, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_ok());
     }
 
     /// 校验下载源仅放行 HTTPS 协议与白名单域名（含官方源、镜像代理与 Node/pnpm 镜像源）。
