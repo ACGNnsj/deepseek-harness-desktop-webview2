@@ -493,22 +493,20 @@ pub(crate) fn set_remote_shell(app: &AppHandle, label: &str, state: Option<Remot
 /// 宿主窗口没了，挂在它上面的 browser guest 也要一起收：登记还在而窗口已销毁时，
 /// 下次 acquire 拿到的 lease 会指向一个永远不显示、也无法关闭的孤儿 webview。
 pub(super) fn forget_browser_guests(app: &AppHandle, owner: &str) {
+    close_browser_guests(app, |entry| entry.owner == owner);
+}
+
+pub(super) fn forget_window_browser_guests(app: &AppHandle, window_label: &str) {
+    close_browser_guests(app, |entry| entry.window_label == window_label);
+}
+
+fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) -> bool) {
     let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
         return;
     };
-    let labels: Vec<String> = {
+    let labels = {
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        let leases: Vec<String> = guard
-            .leases
-            .iter()
-            .filter(|(_, entry)| entry.owner == owner)
-            .map(|(lease, _)| lease.clone())
-            .collect();
-        leases
-            .into_iter()
-            .filter_map(|lease| guard.leases.remove(&lease))
-            .map(|entry| entry.label)
-            .collect()
+        guard.take_matching(matches)
     };
     for label in labels {
         if let Some(guest) = app.get_webview(&label) {
@@ -830,6 +828,7 @@ struct BrowserGuestStatus {
 
 struct BrowserGuestEntry {
     owner: String,
+    window_label: String,
     label: String,
     history: Vec<String>,
     cursor: usize,
@@ -869,6 +868,22 @@ impl BrowserGuestEntry {
 #[derive(Default)]
 struct BrowserGuestState {
     leases: HashMap<String, BrowserGuestEntry>,
+}
+
+impl BrowserGuestState {
+    fn take_matching(&mut self, matches: impl Fn(&BrowserGuestEntry) -> bool) -> Vec<String> {
+        let leases: Vec<String> = self
+            .leases
+            .iter()
+            .filter(|(_, entry)| matches(entry))
+            .map(|(lease, _)| lease.clone())
+            .collect();
+        leases
+            .into_iter()
+            .filter_map(|lease| self.leases.remove(&lease))
+            .map(|entry| entry.label)
+            .collect()
+    }
 }
 
 fn browser_guest_update(app: &AppHandle, lease: &str, change: impl FnOnce(&mut BrowserGuestEntry)) {
@@ -941,6 +956,7 @@ pub async fn acquire_browser_guest(
             lease.clone(),
             BrowserGuestEntry {
                 owner: owner.clone(),
+                window_label: webview.window().label().to_owned(),
                 label: lease.clone(),
                 history: Vec::new(),
                 cursor: 0,
@@ -986,10 +1002,8 @@ pub async fn acquire_browser_guest(
             });
         })
         .on_download(on_download)
-        .on_permission_request(|_, kind| match kind {
-            tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
-            _ => tauri::webview::PermissionResponse::Default,
-        });
+        // guest 承载任意外部站点，权限一律交给 WebView2 自己的提示，不自动授权。
+        .on_permission_request(|_, _| tauri::webview::PermissionResponse::Default);
     if let Some(args) = crate::desktop::webview_args::from_env() {
         builder = builder.additional_browser_args(&args);
     }
@@ -1237,6 +1251,7 @@ pub async fn release_harness_webview(
     {
         document.lock().unwrap().closed = true;
     }
+    forget_browser_guests(&app, &label);
     Ok(())
 }
 
@@ -1680,11 +1695,12 @@ mod session_navigation_tests {
 
 #[cfg(test)]
 mod browser_guest_tests {
-    use super::{BrowserGuestEntry, BrowserGuestStatus};
+    use super::{BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus};
 
     fn entry() -> BrowserGuestEntry {
         BrowserGuestEntry {
-            owner: "main".into(),
+            owner: "harness-1".into(),
+            window_label: "main".into(),
             label: "browser-1".into(),
             history: Vec::new(),
             cursor: 0,
@@ -1752,6 +1768,30 @@ mod browser_guest_tests {
         );
         assert_eq!(guest.cursor, 2);
         assert!(!status(&guest).can_go_forward);
+    }
+
+    #[test]
+    fn reclaim_takes_guests_by_owner_or_window() {
+        let mut state = BrowserGuestState::default();
+        state.leases.insert("browser-1".into(), entry());
+        state.leases.insert(
+            "browser-2".into(),
+            BrowserGuestEntry {
+                owner: "harness-2".into(),
+                window_label: "other".into(),
+                label: "browser-2".into(),
+                ..entry()
+            },
+        );
+        assert_eq!(
+            state.take_matching(|entry| entry.owner == "harness-2"),
+            vec!["browser-2".to_owned()]
+        );
+        assert_eq!(
+            state.take_matching(|entry| entry.window_label == "main"),
+            vec!["browser-1".to_owned()]
+        );
+        assert!(state.leases.is_empty());
     }
 
     #[test]

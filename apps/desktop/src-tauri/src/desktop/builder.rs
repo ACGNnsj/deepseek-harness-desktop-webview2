@@ -1781,7 +1781,10 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Destroyed => {
-                crate::desktop::window::forget_browser_guests(window.app_handle(), window.label());
+                crate::desktop::window::forget_window_browser_guests(
+                    window.app_handle(),
+                    window.label(),
+                );
                 crate::desktop::window::forget_harness_documents(
                     window.app_handle(),
                     window.label(),
