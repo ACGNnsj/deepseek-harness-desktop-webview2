@@ -1139,7 +1139,7 @@ mod tests {
         permissions.set_mode(0o700);
         std::fs::set_permissions(&pnpm, permissions).unwrap();
 
-        let mut child = pnpm_probe_command(&pnpm, None, None)
+        let mut child = pnpm_probe_command(&pnpm, &[], None, None)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
