@@ -11,27 +11,56 @@
 
   const ipc = window.__TAURI_INTERNALS__
   const listeners = new Map()
-  let subscription
+  const stateListeners = new Map()
+  const subscriptions = new Map()
 
-  function subscribe() {
-    if (!subscription) {
-      const handler = ipc.transformCallback(({ payload }) => {
-        for (const listener of [...(listeners.get(payload.lease) ?? [])]) {
-          try { listener(payload.url) }
-          catch (error) { console.error('Desktop browser link handler failed', error) }
-        }
-      })
-      subscription = ipc.invoke('plugin:event|listen', {
-        event: 'dsh-browser-open-requested',
+  function subscription(event, install) {
+    if (!subscriptions.has(event)) {
+      const handler = ipc.transformCallback(install)
+      const pending = ipc.invoke('plugin:event|listen', {
+        event,
         target: { kind: 'Webview', label: ipc.metadata.currentWebview.label },
         handler,
       }).catch((error) => {
         ipc.unregisterCallback(handler)
-        subscription = undefined
+        subscriptions.delete(event)
         throw error
       })
+      subscriptions.set(event, pending)
     }
-    return subscription
+    return subscriptions.get(event)
+  }
+
+  function subscribe(map, lease, listener) {
+    let set = map.get(lease)
+    if (!set) {
+      set = new Set()
+      map.set(lease, set)
+    }
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+      if (!set.size) map.delete(lease)
+    }
+  }
+
+  function fanOut(map, payload, dispatch) {
+    for (const listener of [...(map.get(payload.lease) ?? [])]) {
+      try { dispatch(listener, payload) }
+      catch (error) { console.error('Desktop browser bridge handler failed', error) }
+    }
+  }
+
+  function listenOpen() {
+    return subscription('dsh-browser-open-requested', ({ payload }) => {
+      fanOut(listeners, payload, (listener, event) => { listener(event.url) })
+    })
+  }
+
+  function listenGuestState() {
+    return subscription('dsh-browser-guest-state', ({ payload }) => {
+      fanOut(stateListeners, payload, (listener, event) => { listener(event) })
+    })
   }
 
   window.dshDesktop = {
@@ -40,27 +69,138 @@
     deviceInfo: async () => navigator.userAgent,
     browser: {
       async acquire(workspace) {
-        await subscribe()
+        await listenOpen()
         return ipc.invoke('acquire_browser_guest', { workspace })
       },
       async release(lease) {
         await ipc.invoke('release_browser_guest', { lease })
         listeners.delete(lease)
+        stateListeners.delete(lease)
       },
       onOpenRequested(lease, listener) {
-        let callbacks = listeners.get(lease)
-        if (!callbacks) {
-          callbacks = new Set()
-          listeners.set(lease, callbacks)
-        }
-        callbacks.add(listener)
-        return () => {
-          callbacks.delete(listener)
-          if (!callbacks.size && listeners.get(lease) === callbacks)
-            listeners.delete(lease)
-        }
+        return subscribe(listeners, lease, listener)
       },
     },
+  }
+
+  // Electron 的 <webview> 标签在这里由原生子 WebView2 顶替：元素只报告自己的矩形，
+  // 导航与历史全部走 IPC，标签 API 原样转发，页面侧代码无需区分运行时。
+  const shellDocument = typeof location !== 'undefined'
+    && (location.protocol === 'tauri:' || location.hostname === 'tauri.localhost')
+  if (!shellDocument && typeof document !== 'undefined' && window.customElements && !window.customElements.get('dsh-webview')) {
+    class NativeBrowserGuest extends HTMLElement {
+      #lease = ''
+      #state = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
+      #observer
+      #trackWindow
+      #trackDocument
+      #frame
+      #unsubscribe
+
+      connectedCallback() {
+        this.#lease = this.getAttribute('name') || ''
+        if (this.#lease === '' || this.#observer !== undefined) return
+        void listenGuestState()
+        this.#unsubscribe = subscribe(stateListeners, this.#lease, (state) => { this.#apply(state) })
+        this.#observer = new ResizeObserver(() => { this.#pushBounds() })
+        this.#observer.observe(this)
+        this.#trackWindow = () => { this.#pushBounds() }
+        window.addEventListener('resize', this.#trackWindow)
+        document.addEventListener('scroll', this.#trackWindow, true)
+        this.#trackDocument = new MutationObserver(this.#trackWindow)
+        this.#trackDocument.observe(document.documentElement, {
+          attributes: true, attributeFilter: ['data-dockkit-pointer'],
+        })
+        this.#pushBounds()
+        this.dispatchEvent(new Event('dom-ready'))
+      }
+
+      disconnectedCallback() {
+        this.#observer?.disconnect()
+        this.#observer = undefined
+        if (this.#trackWindow) {
+          window.removeEventListener('resize', this.#trackWindow)
+          document.removeEventListener('scroll', this.#trackWindow, true)
+          this.#trackWindow = undefined
+        }
+        this.#trackDocument?.disconnect()
+        this.#trackDocument = undefined
+        if (this.#frame !== undefined) cancelAnimationFrame(this.#frame)
+        this.#frame = undefined
+        this.#unsubscribe?.()
+        this.#unsubscribe = undefined
+        if (this.#lease !== '') void ipc.invoke('update_browser_guest', {
+          lease: this.#lease, x: 0, y: 0, width: 0, height: 0, visible: false,
+        }).catch(() => {})
+      }
+
+      loadURL(url) {
+        if (this.#lease === '') return Promise.reject(new Error('guest is not attached'))
+        return ipc.invoke('navigate_browser_guest', { lease: this.#lease, url })
+      }
+
+      getURL() { return this.#state.url }
+      getTitle() { return this.#state.title }
+      canGoBack() { return this.#state.canGoBack }
+      canGoForward() { return this.#state.canGoForward }
+      isLoading() { return this.#state.loading }
+      clearHistory() { void this.#history('clear') }
+      goBack() { void this.#history('back') }
+      goForward() { void this.#history('forward') }
+      reload() { void this.#history('reload') }
+
+      #history(action) {
+        if (this.#lease === '') return Promise.resolve()
+        return ipc.invoke('browser_guest_history', { lease: this.#lease, action })
+          .catch((error) => { console.error('Desktop browser history failed', error) })
+      }
+
+      // 拖动停靠手柄时原生子 webview 会盖住指针，页面里那条 pointer-events 规则对它无效。
+      #pushBounds() {
+        if (this.#lease === '' || this.#frame !== undefined) return
+        this.#frame = requestAnimationFrame(() => {
+          this.#frame = undefined
+          if (this.#lease === '') return
+          const rect = this.getBoundingClientRect()
+          const dockDragging = document.documentElement.hasAttribute('data-dockkit-pointer')
+          const visible = !dockDragging && this.isConnected && rect.width > 0 && rect.height > 0
+          void ipc.invoke('update_browser_guest', {
+            lease: this.#lease, x: rect.left, y: rect.top, width: rect.width, height: rect.height, visible,
+          }).catch((error) => { console.error('Desktop browser bounds failed', error) })
+        })
+      }
+
+      #emit(name, detail) {
+        this.dispatchEvent(Object.assign(new Event(name), detail))
+      }
+
+      // ponytail: 不派发 did-fail-load。WebView2 自己会画网络错误页，取错误码要额外的
+      // COM 钩子；真需要错误卡片时再补 NavigationCompleted 订阅。
+      #apply(state) {
+        const previous = this.#state
+        this.#state = state
+        if (state.loading && !previous.loading) this.#emit('did-start-loading', {})
+        if (state.url !== previous.url) {
+          this.#emit('did-start-navigation', { url: state.url, isMainFrame: true })
+          this.#emit('did-navigate', { url: state.url, isMainFrame: true })
+          this.#emit('did-navigate-in-page', { url: state.url, isMainFrame: true })
+        }
+        if (state.title !== previous.title) this.#emit('page-title-updated', { title: state.title })
+        if (!state.loading && previous.loading) this.#emit('did-stop-loading', {})
+      }
+    }
+
+    try {
+      // 'webview' 不是合法自定义元素名；用 'dsh-webview' 注册，再改写 createElement
+      customElements.define('dsh-webview', NativeBrowserGuest)
+      const createElement = document.createElement.bind(document)
+      document.createElement = function (name, options) {
+        const tag = typeof name === 'string' && name.toLowerCase() === 'webview' ? 'dsh-webview' : name
+        return createElement(tag, options)
+      }
+    } catch (error) {
+      console.error('[dsh-browser] guest element failed to install', error)
+    }
   }
 
   if (typeof document === 'undefined') return

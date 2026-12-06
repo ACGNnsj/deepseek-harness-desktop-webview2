@@ -1008,7 +1008,6 @@ pub fn build_main_window(
             _ => tauri::webview::PermissionResponse::Default,
         })
         .build()?;
-    crate::desktop::window::connect_browser_events(webview_window.as_ref())?;
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
@@ -1085,7 +1084,6 @@ pub fn build_shell_window(
             _ => tauri::webview::PermissionResponse::Default,
         })
         .build()?;
-    crate::desktop::window::connect_browser_events(window.as_ref())?;
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
@@ -1447,6 +1445,9 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::desktop::window::release_harness_webview,
         crate::desktop::window::update_harness_webview,
         crate::desktop::window::acquire_browser_guest,
+        crate::desktop::window::navigate_browser_guest,
+        crate::desktop::window::browser_guest_history,
+        crate::desktop::window::update_browser_guest,
         crate::desktop::window::release_browser_guest,
         crate::bridge::install_dependencies,
         crate::bridge::check_dsh_update,
@@ -1589,6 +1590,9 @@ fn guest_command_allowed(command: &str) -> bool {
         command,
         "is_dev_build"
             | "acquire_browser_guest"
+            | "navigate_browser_guest"
+            | "browser_guest_history"
+            | "update_browser_guest"
             | "release_browser_guest"
             | "open_external_url"
             | "open_in_app"
@@ -1613,6 +1617,9 @@ fn guest_command_allowed(command: &str) -> bool {
 fn guest_command_scope_preserves_plugin_actions_and_blocks_shell_control() {
     assert!(guest_command_allowed("create_app_window"));
     assert!(guest_command_allowed("acquire_browser_guest"));
+    assert!(guest_command_allowed("navigate_browser_guest"));
+    assert!(guest_command_allowed("browser_guest_history"));
+    assert!(guest_command_allowed("update_browser_guest"));
     assert!(guest_command_allowed("release_browser_guest"));
     assert!(guest_command_allowed("open_in_app"));
     assert!(guest_command_allowed("read_clipboard_text"));
@@ -1774,6 +1781,10 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Destroyed => {
+                crate::desktop::window::forget_window_browser_guests(
+                    window.app_handle(),
+                    window.label(),
+                );
                 crate::desktop::window::forget_harness_documents(
                     window.app_handle(),
                     window.label(),
