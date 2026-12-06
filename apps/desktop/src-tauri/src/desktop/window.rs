@@ -1199,7 +1199,7 @@ fn application_capabilities_separate_shell_and_harness_commands() {
         assert!(allowed(command, "main", &Origin::Local), "{command}");
         assert!(!allowed(command, "harness-1", &guest), "{command}");
     }
-    for command in ["acquire_browser_guest", "release_browser_guest", "open_external_url", "get_force_xwayland", "set_force_xwayland", "read_clipboard_text", "write_clipboard_text"] {
+    for command in ["acquire_browser_guest", "release_browser_guest", "open_external_url", "get_force_xwayland", "set_force_xwayland", "read_clipboard_text", "read_clipboard_native_image_state", "read_clipboard_paste_payload", "write_clipboard_text"] {
         assert!(allowed(command, "harness-1", &guest), "{command}");
         assert!(!allowed(command, "harness-2", &guest), "{command}");
         assert!(!allowed(command, "harness-1", &wrong_origin), "{command}");

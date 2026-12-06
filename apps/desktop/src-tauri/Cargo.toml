@@ -48,7 +48,7 @@ tauri-plugin-http = { version = "2.6", default-features = false, features = [
   "system-proxy"
 ] }
 tauri-plugin-os = "2.3"
-image = { version = "0.25", default-features = false, features = [ "png" ] }
+image = { version = "0.25", default-features = false, features = [ "jpeg", "png" ] }
 arboard = { version = "3", features = [ "wayland-data-control" ] }
 base64 = "0.22"
 serde = { version = "1", features = [ "derive" ] }

@@ -240,6 +240,12 @@
 
   let pasteQueue = Promise.resolve()
   let firingSyntheticPaste = false
+  function dispatchPaste(target, transfer) {
+    const resumed = new ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true })
+    Object.defineProperty(resumed, "clipboardData", { value: transfer, configurable: true })
+    firingSyntheticPaste = true
+    try { target.dispatchEvent(resumed) } finally { firingSyntheticPaste = false }
+  }
   const IMAGE_PASTE_MAX_EDGE = 2560
   const IMAGE_PASTE_QUALITY = 0.88
   async function compactPastedImage(file) {
@@ -298,12 +304,7 @@
     let html = ''
     try { plain = source.getData('text/plain') } catch { plain = '' }
     try { html = source.getData('text/html') } catch { html = '' }
-    const resume = (transfer) => {
-      const resumed = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true })
-      Object.defineProperty(resumed, 'clipboardData', { value: transfer, configurable: true })
-      firingSyntheticPaste = true
-      try { target.dispatchEvent(resumed) } finally { firingSyntheticPaste = false }
-    }
+    const resume = (transfer) => dispatchPaste(target, transfer)
     event.preventDefault()
     event.stopPropagation()
     const types = Array.from(source.types || [])
@@ -371,5 +372,57 @@
   }
   // keep:effect paste takes over file payloads to resolve shell paths before the editor reads them
   document.addEventListener('paste', (event) => { void resolvePaste(event) }, true)
-
+  const NATIVE_IMAGE_PASTE_REFRESH_MS = 400
+  let nativeImageClipboard = false
+  let nativeImageClipboardCheckedAt = 0
+  function refreshNativeImageClipboard() {
+    const now = Date.now()
+    if (now - nativeImageClipboardCheckedAt < NATIVE_IMAGE_PASTE_REFRESH_MS) return
+    nativeImageClipboardCheckedAt = now
+    ipc.invoke("read_clipboard_native_image_state")
+      .then((state) => { nativeImageClipboard = state === true })
+      .catch(() => { nativeImageClipboard = false })
+  }
+  function decodeBase64Bytes(data) {
+    const binary = atob(data)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    return bytes
+  }
+  async function deliverNativeImagePaste() {
+    let payload = null
+    try { payload = await ipc.invoke("read_clipboard_paste_payload") }
+    catch (error) {
+      console.warn("[dsh-host-paths] native paste payload unavailable", error)
+      return
+    }
+    if (!payload) return
+    const transfer = new DataTransfer()
+    const image = payload.image
+    if (image && typeof image.data === "string" && image.data !== "") {
+      const file = new File(
+        [decodeBase64Bytes(image.data)],
+        image.name || "clipboard.jpg",
+        { type: image.mime || "image/jpeg" },
+      )
+      transfer.items.add(file)
+    }
+    const text = typeof payload.text === "string" ? payload.text : ""
+    if (text !== "") transfer.setData("text/plain", text)
+    if (transfer.files.length === 0 && text === "") return
+    const target = document.activeElement instanceof Element ? document.activeElement : document.body
+    dispatchPaste(target, transfer)
+  }
+  // keep:effect 剪贴板只有位图格式时由宿主解码，避免浏览器现场转码大图
+  document.addEventListener("keydown", (event) => {
+    if (!nativeImageClipboard) return
+    if (!event.ctrlKey || event.altKey || event.shiftKey) return
+    if (event.code !== "KeyV") return
+    event.preventDefault()
+    void deliverNativeImagePaste()
+  }, true)
+  document.addEventListener("keyup", refreshNativeImageClipboard, true)
+  document.addEventListener("pointerdown", refreshNativeImageClipboard, true)
+  document.addEventListener("visibilitychange", refreshNativeImageClipboard)
+  window.addEventListener("focus", refreshNativeImageClipboard)
 })()
