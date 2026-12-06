@@ -87,7 +87,7 @@
   // 导航与历史全部走 IPC，标签 API 原样转发，页面侧代码无需区分运行时。
   const shellDocument = typeof location !== 'undefined'
     && (location.protocol === 'tauri:' || location.hostname === 'tauri.localhost')
-  if (!shellDocument && typeof document !== 'undefined' && window.customElements && !window.customElements.get('webview')) {
+  if (!shellDocument && typeof document !== 'undefined' && window.customElements && !window.customElements.get('dsh-webview')) {
     class NativeBrowserGuest extends HTMLElement {
       #lease = ''
       #state = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
@@ -189,7 +189,18 @@
         if (!state.loading && previous.loading) this.#emit('did-stop-loading', {})
       }
     }
-    window.customElements.define('webview', NativeBrowserGuest)
+
+    try {
+      // 'webview' 不是合法自定义元素名；用 'dsh-webview' 注册，再改写 createElement
+      customElements.define('dsh-webview', NativeBrowserGuest)
+      const createElement = document.createElement.bind(document)
+      document.createElement = function (name, options) {
+        const tag = typeof name === 'string' && name.toLowerCase() === 'webview' ? 'dsh-webview' : name
+        return createElement(tag, options)
+      }
+    } catch (error) {
+      console.error('[dsh-browser] guest element failed to install', error)
+    }
   }
 
   if (typeof document === 'undefined') return
