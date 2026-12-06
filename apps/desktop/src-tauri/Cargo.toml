@@ -48,7 +48,7 @@ tauri-plugin-http = { version = "2.6", default-features = false, features = [
   "system-proxy"
 ] }
 tauri-plugin-os = "2.3"
-image = { version = "0.25", default-features = false, features = [ "png" ] }
+image = { version = "0.25", default-features = false, features = [ "bmp", "jpeg", "png" ] }
 arboard = { version = "3", features = [ "wayland-data-control" ] }
 base64 = "0.22"
 serde = { version = "1", features = [ "derive" ] }
@@ -166,6 +166,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Ioctl",
+  "Win32_System_Memory",
   "Win32_System_Pipes",
   "Win32_System_Registry",
   "Win32_System_SystemServices",

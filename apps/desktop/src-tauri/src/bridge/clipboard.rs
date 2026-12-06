@@ -101,3 +101,284 @@ pub async fn write_clipboard_text(text: String) -> Result<(), String> {
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
 }
+#[derive(serde::Serialize)]
+pub struct ClipboardPastePayload {
+    pub image: Option<ClipboardPasteImage>,
+    pub text: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct ClipboardPasteImage {
+    pub name: String,
+    pub mime: String,
+    pub data: String,
+}
+
+#[cfg(windows)]
+const CLIPBOARD_CF_DIB: u32 = 8;
+
+#[cfg(windows)]
+const CLIPBOARD_CF_DIBV5: u32 = 17;
+
+#[cfg(windows)]
+const CLIPBOARD_PNG_FORMAT_NAME: &str = "PNG";
+
+#[cfg(windows)]
+const PASTE_IMAGE_MAX_EDGE: u32 = 2560;
+
+#[cfg(windows)]
+const PASTE_IMAGE_JPEG_QUALITY: u8 = 85;
+
+/// 只有浏览器必须现场把位图转成 PNG 时才接管粘贴：
+/// 剪贴板已带 PNG 格式时浏览器直接读取原始字节，速度更快。
+#[cfg(windows)]
+fn native_image_state(has_dib: bool, has_png: bool) -> bool {
+    has_dib && !has_png
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
+    tokio::task::spawn_blocking(native_image_state_blocking)
+        .await
+        .map_err(|error| format!("CLIPBOARD_IMAGE_STATE_TASK: {error}"))
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn read_clipboard_paste_payload() -> Result<ClipboardPastePayload, String> {
+    tokio::task::spawn_blocking(read_clipboard_paste_payload_blocking)
+        .await
+        .map_err(|error| format!("CLIPBOARD_PASTE_TASK: {error}"))?
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub async fn read_clipboard_paste_payload() -> Result<ClipboardPastePayload, String> {
+    Ok(ClipboardPastePayload { image: None, text: None })
+}
+
+#[cfg(windows)]
+fn png_clipboard_format() -> u32 {
+    use windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW;
+    let name: Vec<u16> = CLIPBOARD_PNG_FORMAT_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+}
+
+#[cfg(windows)]
+fn clipboard_has_format(format: u32) -> bool {
+    use windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) != 0 }
+}
+
+#[cfg(windows)]
+fn native_image_state_blocking() -> bool {
+    let has_dib =
+        clipboard_has_format(CLIPBOARD_CF_DIB) || clipboard_has_format(CLIPBOARD_CF_DIBV5);
+    native_image_state(has_dib, clipboard_has_format(png_clipboard_format()))
+}
+
+#[cfg(windows)]
+fn read_clipboard_dib() -> Result<Option<Vec<u8>>, String> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err(format!("CLIPBOARD_PASTE_OPEN: {}", GetLastError()));
+        }
+        let result = (|| {
+            let mut handle = std::ptr::null_mut();
+            for format in [CLIPBOARD_CF_DIB, CLIPBOARD_CF_DIBV5] {
+                let candidate = GetClipboardData(format);
+                if !candidate.is_null() {
+                    handle = candidate;
+                    break;
+                }
+            }
+            if handle.is_null() {
+                return Ok(None);
+            }
+            let size = GlobalSize(handle);
+            if size == 0 {
+                return Ok(None);
+            }
+            let pointer = GlobalLock(handle);
+            if pointer.is_null() {
+                return Ok(None);
+            }
+            let bytes = std::slice::from_raw_parts(pointer.cast::<u8>(), size).to_vec();
+            GlobalUnlock(handle);
+            Ok(Some(bytes))
+        })();
+        CloseClipboard();
+        result
+    }
+}
+
+#[cfg(windows)]
+fn decode_paste_dib(dib: &[u8]) -> Result<image::RgbaImage, String> {
+    let decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(std::io::Cursor::new(dib))
+        .map_err(|error| format!("CLIPBOARD_PASTE_DIB: {error}"))?;
+    let pixels = image::DynamicImage::from_decoder(decoder)
+        .map_err(|error| format!("CLIPBOARD_PASTE_DIB: {error}"))?;
+    Ok(pixels.to_rgba8())
+}
+
+#[cfg(windows)]
+fn read_clipboard_paste_payload_blocking() -> Result<ClipboardPastePayload, String> {
+    let text = arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut clipboard| clipboard.get_text().ok());
+    let image = match read_clipboard_dib() {
+        Ok(Some(dib)) => Some(encode_paste_image(decode_paste_dib(&dib)?)?),
+        Ok(None) => None,
+        Err(error) => return Err(error),
+    };
+    Ok(ClipboardPastePayload { image, text })
+}
+
+#[cfg(windows)]
+fn flatten_over_white(pixels: &image::RgbaImage) -> image::RgbImage {
+    let mut out = image::RgbImage::new(pixels.width(), pixels.height());
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let alpha = u32::from(pixel.0[3]);
+        let blend = |channel: u8| ((u32::from(channel) * alpha + 255 * (255 - alpha)) / 255) as u8;
+        out.put_pixel(
+            x,
+            y,
+            image::Rgb([blend(pixel.0[0]), blend(pixel.0[1]), blend(pixel.0[2])]),
+        );
+    }
+    out
+}
+
+#[cfg(windows)]
+fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, String> {
+    use base64::Engine as _;
+    use image::imageops::FilterType;
+    let edge = pixels.width().max(pixels.height());
+    let scaled = if edge > PASTE_IMAGE_MAX_EDGE {
+        let scale = PASTE_IMAGE_MAX_EDGE as f64 / edge as f64;
+        let width = ((pixels.width() as f64 * scale).round() as u32).max(1);
+        let height = ((pixels.height() as f64 * scale).round() as u32).max(1);
+        image::DynamicImage::ImageRgba8(pixels).resize(width, height, FilterType::Triangle)
+    } else {
+        image::DynamicImage::ImageRgba8(pixels)
+    };
+    let mut bytes = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+        &mut bytes,
+        PASTE_IMAGE_JPEG_QUALITY,
+    );
+    encoder
+        .encode_image(&flatten_over_white(&scaled.to_rgba8()))
+        .map_err(|error| format!("CLIPBOARD_PASTE_ENCODE: {error}"))?;
+    Ok(ClipboardPasteImage {
+        name: "clipboard.jpg".to_string(),
+        mime: "image/jpeg".to_string(),
+        data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+#[cfg(all(windows, test))]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn native_image_state_only_takes_over_dib_without_png() {
+        assert!(native_image_state(true, false));
+        assert!(!native_image_state(true, true));
+        assert!(!native_image_state(false, false));
+        assert!(!native_image_state(false, true));
+    }
+
+    #[test]
+    fn encode_paste_image_downscales_to_the_max_edge() {
+        let pixels = image::RgbaImage::from_pixel(2600, 20, image::Rgba([10, 20, 30, 255]));
+        let payload = encode_paste_image(pixels).expect("encode");
+        assert_eq!(payload.name, "clipboard.jpg");
+        assert_eq!(payload.mime, "image/jpeg");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&payload.data)
+            .expect("base64");
+        assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
+        let decoded = image::load_from_memory(&bytes).expect("jpeg").to_rgb8();
+        assert_eq!(decoded.width(), 2560);
+        assert_eq!(decoded.height(), 20);
+        let pixel = decoded.get_pixel(0, 0).0;
+        assert!(
+            pixel[0].abs_diff(10) <= 3 && pixel[1].abs_diff(20) <= 3 && pixel[2].abs_diff(30) <= 3,
+            "pixel {pixel:?}"
+        );
+    }
+
+    #[test]
+    fn encode_paste_image_keeps_small_images() {
+        let pixels = image::RgbaImage::from_pixel(4, 2, image::Rgba([10, 20, 30, 255]));
+        let payload = encode_paste_image(pixels).expect("encode");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&payload.data)
+            .expect("base64");
+        let decoded = image::load_from_memory(&bytes).expect("jpeg").to_rgb8();
+        assert_eq!(decoded.dimensions(), (4, 2));
+        let pixel = decoded.get_pixel(0, 0).0;
+        assert!(
+            pixel[0].abs_diff(10) <= 3 && pixel[1].abs_diff(20) <= 3 && pixel[2].abs_diff(30) <= 3,
+            "pixel {pixel:?}"
+        );
+    }
+
+    fn dib(width: i32, height: i32, bpp: u16, pixels: &[u8]) -> Vec<u8> {
+        let mut header = Vec::new();
+        header.extend_from_slice(&40u32.to_le_bytes());
+        header.extend_from_slice(&width.to_le_bytes());
+        header.extend_from_slice(&height.to_le_bytes());
+        header.extend_from_slice(&1u16.to_le_bytes());
+        header.extend_from_slice(&bpp.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0i32.to_le_bytes());
+        header.extend_from_slice(&0i32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(pixels);
+        header
+    }
+
+    #[test]
+    fn decodes_32bit_dib_pixels() {
+        let pixels = [10u8, 20, 30, 0, 40, 50, 60, 255];
+        let decoded = decode_paste_dib(&dib(2, 1, 32, &pixels)).expect("dib");
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(0, 0).0[..3], [30, 20, 10]);
+        assert_eq!(decoded.get_pixel(1, 0).0[..3], [60, 50, 40]);
+    }
+
+    #[test]
+    fn decodes_24bit_dib_rows() {
+        let pixels = [10u8, 20, 30, 40, 50, 60, 0, 0];
+        let decoded = decode_paste_dib(&dib(2, 1, 24, &pixels)).expect("dib");
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(0, 0).0[..3], [30, 20, 10]);
+        assert_eq!(decoded.get_pixel(1, 0).0[..3], [60, 50, 40]);
+    }
+
+    #[test]
+    fn flatten_over_white_blends_transparent_pixels() {
+        let mut pixels = image::RgbaImage::new(1, 1);
+        pixels.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        let flat = flatten_over_white(&pixels);
+        assert_eq!(flat.get_pixel(0, 0).0, [255, 255, 255]);
+    }
+}
