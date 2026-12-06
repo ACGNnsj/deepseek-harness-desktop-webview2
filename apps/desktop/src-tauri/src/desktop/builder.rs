@@ -906,6 +906,25 @@ pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
     )
 }
 
+/// 系统「双击标题栏」偏好（缩放 / 最小化 / 无操作）。官方客户端靠原生标题栏接管，
+/// 这里把同一个动作注入给壳层，让它复刻到文档的拖拽区域上。
+#[cfg(target_os = "macos")]
+fn macos_double_click_script() -> String {
+    let action = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleActionOnDoubleClick"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_lowercase())
+        .unwrap_or_default();
+    let action = match action.as_str() {
+        "minimize" => "minimize",
+        "none" => "none",
+        _ => "maximize",
+    };
+    format!("window.__DSH_DOUBLE_CLICK_ACTION__ = \"{action}\";")
+}
+
 fn with_shell_chrome<'a>(
     app: &'a crate::AppHandle,
     builder: WebviewWindowBuilder<'a, tauri::Wry, crate::AppHandle>,
@@ -917,7 +936,8 @@ fn with_shell_chrome<'a>(
     let frame = shell_frame_for(native_transparent);
     // 窗口透明与否一律在建窗时定型，改动必须重启才生效（Linux 自 issue #1737 起同样如此：
     // 常透明窗在全视口壁纸层 + backdrop-filter 场景下会冻结渲染）。
-    let live_transparency = false;
+    // macOS 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开。
+    let live_transparency = cfg!(target_os = "macos");
     // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
     let live_blur = cfg!(target_os = "macos") || !material;
     // 风险机型不阻止用户开透明，但要在设置页把代价说清楚。
@@ -968,6 +988,7 @@ fn with_shell_chrome<'a>(
         .decorations(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
+        .initialization_script(macos_double_click_script())
         .traffic_light_position(tauri::LogicalPosition::new(
             TRAFFIC_LIGHT_INSET_X,
             f64::from(SHELL_NAV_HEIGHT) / 2.0 + TRAFFIC_LIGHT_VISUAL_OFFSET,

@@ -7,6 +7,12 @@ export const IS_MACOS = typeof navigator !== 'undefined' && navigator.userAgent.
 export const SHELL_NAVBAR_HEIGHT = 44
 
 /** 当前进程是否跑在原生窗口里（非浏览器预览）。 */
+/** 当前文档是否由 macOS 桌面壳层承载。 */
+export function isDarwinDesktop(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.platform === 'darwin'
+}
+
+/** 建窗时由 Rust 注入，声明该窗口使用圆角自绘边框。 */
 export function hasNativeWindow(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
@@ -35,6 +41,25 @@ export function applyFrameMode(maximized: boolean, fullscreen = false): void {
 }
 
 /**
+ * macOS 桌面壳层把窗口形态交给原生交通灯与 DSH 自己的 darwin 布局。
+ *
+ * 文档不再为壳层导航栏让出 44px，全屏标记交给 DSH 的顶条与浮层样式。
+ */
+export function applyDarwinDocument(fullscreen: boolean): void {
+  if (!isDarwinDesktop())
+    return
+  const root = document.documentElement
+  root.dataset.platform = 'darwin'
+  if (fullscreen)
+    root.dataset.fullscreen = 'true'
+  else
+    delete root.dataset.fullscreen
+  delete root.dataset.windowsTitlebar
+  root.style.removeProperty('--dsh-windows-titlebar-height')
+  root.style.removeProperty('--dsh-frame-chrome-top')
+}
+
+/**
  * 让 DSH 文档为壳层导航栏让出顶部空间。
  *
  * DSH 用 `data-windows-titlebar` 声明「顶部有一条自绘标题条」，并按其高度给主框架加
@@ -51,6 +76,14 @@ export function applyFrameMode(maximized: boolean, fullscreen = false): void {
  */
 export function applyHostedTitlebar(hosted: boolean, hidden: boolean): void {
   const root = document.documentElement
+  // macOS 的形态由 darwin 布局接管：`data-windows-titlebar` 会激活上游只在 Windows
+  // 生效的规则（主面板 16px 圆角、为 44px 导航栏让位、顶部拖拽带），macOS 上必须始终缺席。
+  if (isDarwinDesktop()) {
+    delete root.dataset.windowsTitlebar
+    root.style.removeProperty('--dsh-windows-titlebar-height')
+    root.style.removeProperty('--dsh-frame-chrome-top')
+    return
+  }
   if (!hosted || hidden) {
     delete root.dataset.windowsTitlebar
     root.style.removeProperty('--dsh-windows-titlebar-height')
