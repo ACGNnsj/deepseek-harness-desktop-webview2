@@ -19,6 +19,7 @@ export const setting = defineStore({
     harness_max_heap_mb: null as number | null,
     auto_start: true,
     auto_update: true,
+    update_mirror: '',
     cli_link_enabled: true,
     zoom_factor: 1,
     close_action: 'tray',

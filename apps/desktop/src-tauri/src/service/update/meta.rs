@@ -386,7 +386,24 @@ pub(super) async fn fetch_latest_release(
     if !super::version::supports_stable_updates(&app_handle.config().identifier) {
         return Ok(None);
     }
-    fetch_latest_release_from(&http_client(app_handle)?, REPO_URL, &current_version()).await
+    let client = http_client(app_handle)?;
+    let current = current_version();
+    match fetch_latest_release_from(&client, REPO_URL, &current).await {
+        Ok(result) => Ok(result),
+        Err(error) => {
+            // 官方直连整体失败才走用户配置的代理站：代理站同时提供版本与摘要，
+            // 属于用户显式信任的来源。
+            let mut last_error = error;
+            for base in super::mirror_bases(app_handle) {
+                let repo = format!("{base}{REPO_URL}");
+                match fetch_latest_release_from(&client, &repo, &current).await {
+                    Ok(result) => return Ok(result),
+                    Err(error) => last_error = error,
+                }
+            }
+            Err(last_error)
+        }
+    }
 }
 
 async fn fetch_latest_release_from(

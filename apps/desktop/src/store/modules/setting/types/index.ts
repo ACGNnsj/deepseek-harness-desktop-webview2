@@ -8,6 +8,7 @@ export interface AppSettingUpdate {
   harnessMaxHeapMb?: number
   autoStart?: boolean
   autoUpdate?: boolean
+  updateMirror?: string
   cliLinkEnabled?: boolean
   closeAction?: string
   backupRetentionCount?: number

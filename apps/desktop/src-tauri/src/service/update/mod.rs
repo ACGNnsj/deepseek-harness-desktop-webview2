@@ -50,6 +50,13 @@ pub(super) fn auto_update_enabled(app_handle: &crate::AppHandle) -> bool {
     crate::config::get_store_dat_setting(app_handle).auto_update
 }
 
+/// 软件更新使用的代理站前缀（用户配置的 GitHub 代理站，空 = 只走官方直连）。
+pub(super) fn mirror_bases(app_handle: &crate::AppHandle) -> Vec<String> {
+    crate::config::normalize_update_mirror(
+        &crate::config::get_store_dat_setting(app_handle).update_mirror,
+    )
+}
+
 /// 丢弃「待安装」标记（用户关闭自动更新时调用）。
 ///
 /// 只在退出时按当前设置判断还不够：用户关掉开关、退出前又打开，旧的已下载安装包

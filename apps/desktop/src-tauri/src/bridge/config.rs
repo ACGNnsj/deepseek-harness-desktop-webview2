@@ -71,6 +71,7 @@ pub async fn update_app_config(
     harness_max_heap_mb: Option<u32>,
     auto_start: Option<bool>,
     auto_update: Option<bool>,
+    update_mirror: Option<String>,
     cli_link_enabled: Option<bool>,
     close_action: Option<String>,
     backup_retention_count: Option<u32>,
@@ -80,6 +81,9 @@ pub async fn update_app_config(
         .as_deref()
         .map(config::proxy::normalize_proxy_url)
         .transpose()?;
+    let update_mirror = update_mirror
+        .as_deref()
+        .map(|value| config::normalize_update_mirror(value).join("\n"));
     if let Some(port) = port
         && port == 0
     {
@@ -118,6 +122,9 @@ pub async fn update_app_config(
         }
         if let Some(auto_update) = auto_update {
             setting.auto_update = auto_update;
+        }
+        if let Some(update_mirror) = update_mirror {
+            setting.update_mirror = update_mirror;
         }
         if let Some(enabled) = cli_link_enabled {
             setting.cli_link_enabled = enabled;

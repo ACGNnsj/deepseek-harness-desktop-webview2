@@ -6,6 +6,7 @@ import { toast } from '@/utils/toast'
 import { ConfigAutoUpdate } from './auto-update'
 import { ConfigCloseAction } from './close-action'
 import { ConfigLaunchOnLogin } from './launch-on-login'
+import { ConfigUpdateMirror } from './update-mirror'
 
 export function ApplicationPreferences() {
   const { t, i18n } = useTranslation()
@@ -21,6 +22,7 @@ export function ApplicationPreferences() {
   return (
     <div className="space-y-1.5">
       <ConfigAutoUpdate />
+      <ConfigUpdateMirror />
       <ConfigLaunchOnLogin />
       <ConfigCloseAction />
 

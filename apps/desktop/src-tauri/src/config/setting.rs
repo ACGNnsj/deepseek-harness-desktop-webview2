@@ -23,6 +23,9 @@ pub struct Setting {
     /// issue #1132）。
     #[serde(default = "default_auto_update")]
     pub auto_update: bool,
+    /// 软件更新使用的代理站前缀（逗号或换行分隔），空 = 只走官方直连。
+    #[serde(default)]
+    pub update_mirror: String,
     pub language: String,
     /// 用户是否手动选过界面语言。
     ///
@@ -157,6 +160,27 @@ pub fn normalize_close_action(value: &str) -> String {
     }
 }
 
+/// 归一化用户填写的更新代理站前缀：按逗号/换行切分，只保留 http(s) 地址，
+/// 去掉首尾空白与重复项，统一补上结尾斜杠（代理站按「前缀 + 原始 URL」转发）。
+pub fn normalize_update_mirror(value: &str) -> Vec<String> {
+    let mut bases: Vec<String> = Vec::new();
+    for part in value.split([',', '\n', '\r']) {
+        let trimmed = part.trim();
+        let rest = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"));
+        let Some(rest) = rest else { continue };
+        if rest.is_empty() || rest.contains(char::is_whitespace) {
+            continue;
+        }
+        let base = format!("{}/", trimmed.trim_end_matches('/'));
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    bases
+}
+
 /// 将外部或旧存储中的缩放值限制到桌面端支持的稳定步长。
 pub fn normalize_zoom_factor(value: f64) -> f64 {
     if !value.is_finite() {
@@ -182,6 +206,7 @@ fn normalize_setting(setting: &mut Setting) {
     setting.zoom_factor = normalize_zoom_factor(setting.zoom_factor);
     setting.harness_max_heap_mb = normalize_harness_max_heap_mb(setting.harness_max_heap_mb);
     setting.close_action = normalize_close_action(&setting.close_action);
+    setting.update_mirror = normalize_update_mirror(&setting.update_mirror).join("\n");
     setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
     setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
 }
@@ -206,6 +231,7 @@ impl Default for Setting {
     fn default() -> Self {
         Self {
             proxy_url: String::new(),
+            update_mirror: String::new(),
             appearance: super::Appearance::default(),
             installed: false,
             port: default_port(),
@@ -448,7 +474,8 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
 mod tests {
     use super::{
         default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
-        normalize_zoom_factor, preserve_persisted_fields, resolve_e2e_app_data_dir,
+        normalize_update_mirror, normalize_zoom_factor, preserve_persisted_fields,
+        resolve_e2e_app_data_dir,
         resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
@@ -539,6 +566,22 @@ mod tests {
     fn invalid_zoom_factor_resets_to_default() {
         assert_eq!(normalize_zoom_factor(f64::NAN), default_zoom_factor());
         assert_eq!(normalize_zoom_factor(f64::INFINITY), default_zoom_factor());
+    }
+
+    #[test]
+    fn update_mirror_normalizes_prefixes() {
+        assert_eq!(
+            normalize_update_mirror("https://gh-proxy.org/\nhttps://gh-proxy.net"),
+            vec![
+                "https://gh-proxy.org/".to_string(),
+                "https://gh-proxy.net/".to_string()
+            ]
+        );
+        assert_eq!(
+            normalize_update_mirror("https://a/,https://a/,ftp://b,not a url"),
+            vec!["https://a/".to_string()]
+        );
+        assert!(normalize_update_mirror("").is_empty());
     }
 
     #[test]

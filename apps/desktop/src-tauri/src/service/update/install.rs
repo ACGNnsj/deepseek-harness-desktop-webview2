@@ -1,5 +1,8 @@
 //! 安装包下载、完整性校验与交付系统处理器打开。
 //!
+//! 下载源顺序：用户配置的代理站 → 官方 GitHub 直连 → 内置代理镜像；第三方源同样
+//! 仅在已取得可信摘要时才可使用。
+//!
 //! 下载源策略：先取 `expanded_assets` 页面的 SHA-256 摘要作为完整性凭据，再选择
 //! 下载源——镜像兜底（GitHub 代理镜像）仅在已取得可信摘要时才可使用，否则宁可失败，
 //! 防止第三方镜像投毒未被察觉；官方 GitHub 直连在摘要缺失时仍可按旧行为下载，
@@ -278,16 +281,30 @@ fn download_client(app_handle: &AppHandle) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("UPDATE_CLIENT: {e}"))
 }
 
-/// 组装安装包下载源列表：官方 GitHub 直连 + （存在可信摘要时）代理镜像。
+/// 组装安装包下载源列表：用户代理站 → 官方 GitHub 直连 → （存在可信摘要时）内置镜像。
 ///
-/// 安全策略：第三方镜像没有独立信任根，仅在其内容可被 SHA-256 校验（摘要已取得）
+/// 安全策略：第三方代理站没有独立信任根，仅在其内容可被 SHA-256 校验（摘要已取得）
 /// 时才提供兜底；否则只允许官方直连，宁可在官方不可用时失败，也不冒投毒风险。
-fn download_sources(release: &LatestRelease) -> Vec<String> {
-    let mut urls = vec![release.url.clone()];
+fn download_sources(release: &LatestRelease, mirrors: &[String]) -> Vec<String> {
+    let mut urls = Vec::new();
     if release.digest.is_some() {
-        urls.extend(config::mirror_download_urls(&release.url));
+        for base in mirrors {
+            push_source(&mut urls, format!("{base}{}", release.url));
+        }
+    }
+    push_source(&mut urls, release.url.clone());
+    if release.digest.is_some() {
+        for url in config::mirror_download_urls(&release.url) {
+            push_source(&mut urls, url);
+        }
     }
     urls
+}
+
+fn push_source(urls: &mut Vec<String>, url: String) {
+    if !urls.iter().any(|existing| existing == &url) {
+        urls.push(url);
+    }
 }
 
 /// 为下载完成的安装包补充可执行权限（Linux AppImage 必需）。
@@ -420,7 +437,8 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
         .ok_or_else(|| "UPDATE_NONE".to_string())?;
     let path = installer_path(app_handle, &release.asset_name)?;
     let client = download_client(app_handle)?;
-    download_installer(&client, &release, &path, |progress| {
+    let mirrors = super::mirror_bases(app_handle);
+    download_installer(&client, &release, &mirrors, &path, |progress| {
         let _ = app_handle.emit("desktop-update-progress", progress);
     })
     .await?;
@@ -440,6 +458,7 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
 async fn download_installer(
     client: &reqwest::Client,
     release: &LatestRelease,
+    mirrors: &[String],
     path: &std::path::Path,
     emit: impl Fn(DesktopDownloadProgress),
 ) -> Result<(), String> {
@@ -523,10 +542,10 @@ async fn download_installer(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("UPDATE_FILE: {error}")),
     }
-    // 官方直连 → （可选）多个 GitHub 代理镜像兜底。安装包无 SHA-256 元数据，切换源时
+    // 用户代理站 → 官方直连 → （可选）内置代理镜像。安装包无 SHA-256 元数据，切换源时
     // 丢弃上一源的部分字节从头下载，避免混用两个源的字节流。
-    // 安全策略：镜像兜底要求已有可信摘要，否则不提供镜像（宁可失败）。
-    let urls = download_sources(release);
+    // 安全策略：第三方代理站要求已有可信摘要，否则不提供（宁可失败）。
+    let urls = download_sources(release, mirrors);
     if urls.len() == 1 {
         log::warn!(
             "No SHA-256 digest available for {}, mirror fallback disabled",
@@ -555,7 +574,7 @@ async fn download_installer(
                 percentage: 0.0,
                 downloaded: 0,
                 total: 0,
-                message: Some(format!("主下载源不可用，已切换镜像源重试（{host}）")),
+                message: Some(format!("主下载源不可用，已切换备用源重试（{host}）")),
             });
         }
         match download_from_source(client, url, &tmp, &emit).await {
@@ -1162,6 +1181,40 @@ mod tests {
     }
 
     #[test]
+    fn download_sources_prefer_user_mirror_then_official() {
+        let release = LatestRelease {
+            version: "99.0.0".into(),
+            tag: "v99.0.0".into(),
+            published_at: "2026-11-05T00:00:00Z".into(),
+            url: "https://github.com/ACGNnsj/deepseek-harness-desktop-webview2/releases/download/v99.0.0/installer.AppImage".into(),
+            asset_name: "installer.AppImage".into(),
+            digest: Some("sha256:abc".into()),
+        };
+        let urls = download_sources(&release, &["https://gh-proxy.org/".to_string()]);
+        assert_eq!(
+            urls[0],
+            "https://gh-proxy.org/https://github.com/ACGNnsj/deepseek-harness-desktop-webview2/releases/download/v99.0.0/installer.AppImage"
+        );
+        assert_eq!(urls[1], release.url);
+        assert!(urls.len() > 2, "内置镜像应排在官方直连之后");
+    }
+
+    #[test]
+    fn download_sources_drop_user_mirror_without_digest() {
+        let release = LatestRelease {
+            version: "99.0.0".into(),
+            tag: "v99.0.0".into(),
+            published_at: "2026-11-05T00:00:00Z".into(),
+            url: "https://github.com/ACGNnsj/deepseek-harness-desktop-webview2/releases/download/v99.0.0/installer.AppImage".into(),
+            asset_name: "installer.AppImage".into(),
+            digest: None,
+        };
+        let urls = download_sources(&release, &["https://gh-proxy.org/".to_string()]);
+        assert_eq!(urls.len(), 1);
+        assert_eq!(urls[0], release.url);
+    }
+
+    #[test]
     fn system_handoff_keeps_verified_bytes_when_cache_changes() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("installer.dmg");
@@ -1204,7 +1257,7 @@ mod tests {
             .timeout(Duration::from_secs(3))
             .build()
             .unwrap();
-        download_installer(&client, &release, &path, |_| {})
+        download_installer(&client, &release, &[], &path, |_| {})
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(3), server)
@@ -1216,7 +1269,7 @@ mod tests {
         assert!(cached_installer_is_ready(&path, Some(expected)));
         assert!(!cached_installer_is_ready(&path, Some(&"0".repeat(64))));
         release.url = "http://127.0.0.1:0".into();
-        download_installer(&client, &release, &path, |_| {})
+        download_installer(&client, &release, &[], &path, |_| {})
             .await
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"abc");
@@ -1259,7 +1312,7 @@ mod tests {
             });
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-            download_installer(&client, &release, &path, |_| {})
+            download_installer(&client, &release, &[], &path, |_| {})
                 .await
                 .unwrap();
             server.await.unwrap();
@@ -1303,7 +1356,7 @@ mod tests {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .unwrap();
-            download_installer(&client, &release, &path, |_| {
+            download_installer(&client, &release, &[], &path, |_| {
                 use std::io::Write;
                 println!("{READY}");
                 std::io::stdout().flush().unwrap();
@@ -1353,7 +1406,7 @@ mod tests {
                 let path = path.clone();
                 async move {
                     use std::future::Future;
-                    let future = download_installer(&client, &release, &path, |_| {});
+                    let future = download_installer(&client, &release, &[], &path, |_| {});
                     tokio::pin!(future);
                     let mut polled = Some(polled);
                     std::future::poll_fn(|cx| {
@@ -1411,7 +1464,7 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            let mut waiting = Box::pin(download_installer(&client, &release, &path, |_| {}));
+            let mut waiting = Box::pin(download_installer(&client, &release, &[], &path, |_| {}));
             std::future::poll_fn(|cx| {
                 assert!(waiting.as_mut().poll(cx).is_pending());
                 std::task::Poll::Ready(())
@@ -1438,7 +1491,7 @@ mod tests {
                     .await
                     .unwrap();
             });
-            download_installer(&client, &release, &path, |_| {})
+            download_installer(&client, &release, &[], &path, |_| {})
                 .await
                 .unwrap();
             server.await.unwrap();
@@ -1475,7 +1528,7 @@ mod tests {
                     started.clone(),
                 );
                 async move {
-                    download_installer(&client, &release, &path, |_| started.notify_one()).await
+                    download_installer(&client, &release, &[], &path, |_| started.notify_one()).await
                 }
             });
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -1492,7 +1545,7 @@ mod tests {
                 let path = path.clone();
                 async move {
                     use std::future::Future;
-                    let future = download_installer(&client, &release, &path, |_| {});
+                    let future = download_installer(&client, &release, &[], &path, |_| {});
                     tokio::pin!(future);
                     let mut polled = Some(polled);
                     std::future::poll_fn(|cx| {
@@ -1547,7 +1600,7 @@ mod tests {
                         .timeout(Duration::from_secs(5))
                         .build()
                         .unwrap();
-                    download_installer(&client, &release, &path, |_| started.notify_one()).await
+                    download_installer(&client, &release, &[], &path, |_| started.notify_one()).await
                 }
             });
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -1573,7 +1626,7 @@ mod tests {
             let release = local_release("http://127.0.0.1:1/unneeded".into());
             tokio::time::timeout(
                 Duration::from_secs(5),
-                download_installer(&client, &release, &path, |_| {}),
+                download_installer(&client, &release, &[], &path, |_| {}),
             )
             .await
             .unwrap()
@@ -1612,7 +1665,7 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            let result = download_installer(&client, &release, &path, |_| {}).await;
+            let result = download_installer(&client, &release, &[], &path, |_| {}).await;
             server.await.unwrap();
             assert!(result.unwrap_err().contains("INTEGRITY_CHECK_FAILED:"));
             assert!(!path.exists());
@@ -2027,7 +2080,7 @@ mod tests {
             digest: None,
         };
         // 无摘要 → 仅官方直连
-        let without = download_sources(&base);
+        let without = download_sources(&base, &[]);
         assert_eq!(without.len(), 1);
         assert_eq!(without[0], url);
         // 有摘要 → 官方 + 镜像
@@ -2035,7 +2088,7 @@ mod tests {
             digest: Some(format!("sha256:{}", "b".repeat(64))),
             ..base.clone()
         };
-        let sources = download_sources(&with_digest);
+        let sources = download_sources(&with_digest, &[]);
         assert_eq!(sources.len(), 1 + crate::config::DSH_MIRROR_PREFIXES.len());
         for (source, prefix) in sources[1..].iter().zip(crate::config::DSH_MIRROR_PREFIXES) {
             assert!(
