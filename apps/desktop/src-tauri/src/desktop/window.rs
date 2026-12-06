@@ -490,6 +490,33 @@ pub(crate) fn set_remote_shell(app: &AppHandle, label: &str, state: Option<Remot
     }
 }
 
+/// 宿主窗口没了，挂在它上面的 browser guest 也要一起收：登记还在而窗口已销毁时，
+/// 下次 acquire 拿到的 lease 会指向一个永远不显示、也无法关闭的孤儿 webview。
+pub(super) fn forget_browser_guests(app: &AppHandle, owner: &str) {
+    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
+        return;
+    };
+    let labels: Vec<String> = {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        let leases: Vec<String> = guard
+            .leases
+            .iter()
+            .filter(|(_, entry)| entry.owner == owner)
+            .map(|(lease, _)| lease.clone())
+            .collect();
+        leases
+            .into_iter()
+            .filter_map(|lease| guard.leases.remove(&lease))
+            .map(|entry| entry.label)
+            .collect()
+    };
+    for label in labels {
+        if let Some(guest) = app.get_webview(&label) {
+            let _ = guest.close();
+        }
+    }
+}
+
 pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
     set_remote_shell(app, owner, None);
     if let Some(bootstrap) = app.try_state::<HarnessBootstrapDocuments>() {
@@ -790,14 +817,96 @@ pub struct BrowserGuestReservation {
     pub partition: String,
 }
 
-#[derive(Default)]
-struct BrowserGuestState {
-    next_id: u64,
-    leases: HashMap<String, String>,
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserGuestStatus {
+    lease: String,
+    url: String,
+    title: String,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
 }
 
-pub(super) fn connect_browser_events(_webview: &Webview) -> tauri::Result<()> {
-    Ok(())
+struct BrowserGuestEntry {
+    owner: String,
+    label: String,
+    history: Vec<String>,
+    cursor: usize,
+    title: String,
+    loading: bool,
+}
+
+impl BrowserGuestEntry {
+    fn status(&self, lease: &str) -> BrowserGuestStatus {
+        BrowserGuestStatus {
+            lease: lease.to_owned(),
+            url: self.history.get(self.cursor).cloned().unwrap_or_default(),
+            title: self.title.clone(),
+            loading: self.loading,
+            can_go_back: self.cursor > 0,
+            can_go_forward: self.cursor + 1 < self.history.len(),
+        }
+    }
+
+    /// 后退/前进按自持栈重导航，不依赖 WebView2 自身的会话历史（tauri 没有 goBack API）。
+    fn commit(&mut self, url: String) {
+        if url.is_empty() || self.history.get(self.cursor) == Some(&url) {
+            return;
+        }
+        if self.cursor > 0 && self.history.get(self.cursor - 1) == Some(&url) {
+            self.cursor -= 1;
+        } else if self.history.get(self.cursor + 1) == Some(&url) {
+            self.cursor += 1;
+        } else {
+            self.history.truncate(self.cursor + 1);
+            self.history.push(url);
+            self.cursor = self.history.len() - 1;
+        }
+    }
+}
+
+#[derive(Default)]
+struct BrowserGuestState {
+    leases: HashMap<String, BrowserGuestEntry>,
+}
+
+fn browser_guest_update(app: &AppHandle, lease: &str, change: impl FnOnce(&mut BrowserGuestEntry)) {
+    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
+        return;
+    };
+    let (owner, status) = {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(entry) = guard.leases.get_mut(lease) else {
+            return;
+        };
+        change(entry);
+        (entry.owner.clone(), entry.status(lease))
+    };
+    let _ = app.emit_to(
+        tauri::EventTarget::webview(owner),
+        "dsh-browser-guest-state",
+        status,
+    );
+}
+
+fn browser_guest_label(app: &AppHandle, owner: &str, lease: &str) -> Result<String, String> {
+    let state = app
+        .try_state::<Mutex<BrowserGuestState>>()
+        .ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    let guard = state.lock().unwrap_or_else(|error| error.into_inner());
+    match guard.leases.get(lease) {
+        Some(entry) if entry.owner == owner => Ok(entry.label.clone()),
+        _ => Err("BROWSER_GUEST_NOT_FOUND".into()),
+    }
+}
+
+fn require_browser_guest_caller(webview: &Webview) -> Result<(), String> {
+    if webview.label() == webview.window().label() || webview.label().starts_with("harness-") {
+        Ok(())
+    } else {
+        Err("BROWSER_GUEST_FORBIDDEN".into())
+    }
 }
 
 #[tauri::command]
@@ -805,32 +914,239 @@ pub async fn acquire_browser_guest(
     webview: Webview,
     workspace: String,
 ) -> Result<BrowserGuestReservation, String> {
+    require_browser_guest_caller(&webview)?;
     let trimmed = workspace.trim();
     if trimmed.is_empty() {
         return Err("BROWSER_GUEST_INVALID_WORKSPACE: workspace must not be empty".into());
     }
     let key = super::session_key::authenticated_session_key(webview.label(), trimmed);
-    let app = webview.app_handle();
-    app.manage(Mutex::new(BrowserGuestState::default()));
-    let state = app.state::<Mutex<BrowserGuestState>>();
-    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    guard.next_id += 1;
-    let lease = format!("browser-lease-{}", guard.next_id);
+    // 契约里保留 Electron 的分区名（前端只转发）；WebView2 的隔离靠下面的 data_directory。
     let partition = format!("persist:dsh-browser-{key}");
-    guard
-        .leases
-        .insert(lease.clone(), webview.label().to_owned());
+    let app = webview.app_handle().clone();
+    app.manage(Mutex::new(BrowserGuestState::default()));
+    static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
+    let lease = format!("browser-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
+    let data_directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("browser")
+        .join(format!("dsh-browser-{key}"));
+    std::fs::create_dir_all(&data_directory).map_err(|error| error.to_string())?;
+    let owner = webview.label().to_owned();
+    {
+        let state = app.state::<Mutex<BrowserGuestState>>();
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        guard.leases.insert(
+            lease.clone(),
+            BrowserGuestEntry {
+                owner: owner.clone(),
+                label: lease.clone(),
+                history: Vec::new(),
+                cursor: 0,
+                title: String::new(),
+                loading: false,
+            },
+        );
+    }
+    let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
+    let load_app = app.clone();
+    let load_lease = lease.clone();
+    let title_app = app.clone();
+    let title_lease = lease.clone();
+    let window_app = app.clone();
+    let window_lease = lease.clone();
+    let window_owner = owner.clone();
+    let mut builder = tauri::WebviewBuilder::new(&lease, tauri::WebviewUrl::External(blank))
+        .data_directory(data_directory)
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .on_new_window(move |url, _| {
+            if matches!(url.scheme(), "http" | "https") {
+                let _ = window_app.emit_to(
+                    tauri::EventTarget::webview(window_owner.clone()),
+                    "dsh-browser-open-requested",
+                    serde_json::json!({ "lease": window_lease, "url": url.as_str() }),
+                );
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_page_load(move |view, payload| {
+            let loading = payload.event() == tauri::webview::PageLoadEvent::Started;
+            let url = view.url().map(|url| url.to_string()).unwrap_or_default();
+            browser_guest_update(&load_app, &load_lease, move |entry| {
+                entry.loading = loading;
+                if !loading {
+                    entry.commit(url);
+                }
+            });
+        })
+        .on_document_title_changed(move |_view, title| {
+            browser_guest_update(&title_app, &title_lease, move |entry| {
+                entry.title = title;
+            });
+        })
+        .on_download(on_download)
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
+            _ => tauri::webview::PermissionResponse::Default,
+        });
+    if let Some(args) = crate::desktop::webview_args::from_env() {
+        builder = builder.additional_browser_args(&args);
+    }
+    let guest = match webview.window().add_child(
+        builder,
+        tauri::LogicalPosition::new(-1., -1.),
+        tauri::LogicalSize::new(1., 1.),
+    ) {
+        Ok(guest) => guest,
+        Err(error) => {
+            if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
+                state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .leases
+                    .remove(&lease);
+            }
+            return Err(error.to_string());
+        }
+    };
+    if let Err(error) = guest.hide() {
+        let _ = guest.close();
+        if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
+            state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .leases
+                .remove(&lease);
+        }
+        return Err(error.to_string());
+    }
     Ok(BrowserGuestReservation { lease, partition })
 }
 
 #[tauri::command]
-pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
-    let app = webview.app_handle();
-    if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        if guard.leases.get(&lease).map(String::as_str) == Some(webview.label()) {
-            guard.leases.remove(&lease);
+pub async fn navigate_browser_guest(
+    webview: Webview,
+    lease: String,
+    url: String,
+) -> Result<(), String> {
+    let app = webview.app_handle().clone();
+    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    let parsed = Url::parse(&url).map_err(|error| format!("BROWSER_GUEST_INVALID_URL: {error}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("BROWSER_GUEST_INVALID_URL: only http(s) is allowed".into());
+    }
+    let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    guest.navigate(parsed).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn browser_guest_history(
+    webview: Webview,
+    lease: String,
+    action: String,
+) -> Result<(), String> {
+    let app = webview.app_handle().clone();
+    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    if action == "clear" {
+        browser_guest_update(&app, &lease, |entry| {
+            if let Some(current) = entry.history.get(entry.cursor).cloned() {
+                entry.history = vec![current];
+            }
+            entry.cursor = 0;
+        });
+        return Ok(());
+    }
+    let target = {
+        let state = app
+            .try_state::<Mutex<BrowserGuestState>>()
+            .ok_or("BROWSER_GUEST_NOT_FOUND")?;
+        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        let entry = guard.leases.get(&lease).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+        match action.as_str() {
+            "back" if entry.cursor > 0 => Some(entry.history[entry.cursor - 1].clone()),
+            "forward" if entry.cursor + 1 < entry.history.len() => {
+                Some(entry.history[entry.cursor + 1].clone())
+            }
+            "reload" => None,
+            _ => return Ok(()),
         }
+    };
+    let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    match target {
+        Some(url) => {
+            let parsed =
+                Url::parse(&url).map_err(|error| format!("BROWSER_GUEST_INVALID_URL: {error}"))?;
+            guest.navigate(parsed).map_err(|error| error.to_string())
+        }
+        None => guest.reload().map_err(|error| error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn update_browser_guest(
+    webview: Webview,
+    lease: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> Result<(), String> {
+    if ![x, y, width, height].iter().all(|value| value.is_finite()) || width < 0. || height < 0. {
+        return Err("BROWSER_GUEST_INVALID_BOUNDS".into());
+    }
+    let app = webview.app_handle().clone();
+    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    if !visible || width == 0. || height == 0. {
+        return guest.hide().map_err(|error| error.to_string());
+    }
+    // 页面给的是 CSS 像素：宿主的缩放会放大它，子 webview 的子元素又相对窗口而不是宿主视口。
+    let zoom = crate::config::get_store_dat_setting(&app)
+        .zoom_factor
+        .max(f64::EPSILON);
+    let (offset_x, offset_y) = match webview.position() {
+        Ok(position) => {
+            let scale = webview
+                .window()
+                .scale_factor()
+                .unwrap_or(1.)
+                .max(f64::EPSILON);
+            (f64::from(position.x) / scale, f64::from(position.y) / scale)
+        }
+        Err(_) => (0., 0.),
+    };
+    guest
+        .set_bounds(tauri::Rect {
+            position: tauri::LogicalPosition::new(x * zoom + offset_x, y * zoom + offset_y).into(),
+            size: tauri::LogicalSize::new((width * zoom).max(1.), (height * zoom).max(1.)).into(),
+        })
+        .map_err(|error| error.to_string())?;
+    guest.show().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
+    let app = webview.app_handle().clone();
+    let entry = app
+        .try_state::<Mutex<BrowserGuestState>>()
+        .and_then(|state| {
+            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+            let owned = guard
+                .leases
+                .get(&lease)
+                .is_some_and(|entry| entry.owner == webview.label());
+            if owned {
+                guard.leases.remove(&lease)
+            } else {
+                None
+            }
+        });
+    if let Some(entry) = entry
+        && let Some(guest) = app.get_webview(&entry.label)
+    {
+        let _ = guest.close();
     }
     Ok(())
 }
@@ -1199,7 +1515,7 @@ fn application_capabilities_separate_shell_and_harness_commands() {
         assert!(allowed(command, "main", &Origin::Local), "{command}");
         assert!(!allowed(command, "harness-1", &guest), "{command}");
     }
-    for command in ["acquire_browser_guest", "release_browser_guest", "open_external_url", "get_force_xwayland", "set_force_xwayland", "read_clipboard_text", "read_clipboard_native_image_state", "read_clipboard_paste_payload", "write_clipboard_text"] {
+    for command in ["acquire_browser_guest", "navigate_browser_guest", "browser_guest_history", "update_browser_guest", "release_browser_guest", "open_external_url", "get_force_xwayland", "set_force_xwayland", "read_clipboard_text", "read_clipboard_native_image_state", "read_clipboard_paste_payload", "write_clipboard_text"] {
         assert!(allowed(command, "harness-1", &guest), "{command}");
         assert!(!allowed(command, "harness-2", &guest), "{command}");
         assert!(!allowed(command, "harness-1", &wrong_origin), "{command}");
@@ -1361,6 +1677,96 @@ mod session_navigation_tests {
 
 /// 壳层导航栏「文件 → 退出」：与托盘「退出」同语义，走 `exit(0)` 完整退出
 /// （触发 `RunEvent::ExitRequested` 的主窗口几何保存与 `RunEvent::Exit` 的进程回收）。
+
+#[cfg(test)]
+mod browser_guest_tests {
+    use super::{BrowserGuestEntry, BrowserGuestStatus};
+
+    fn entry() -> BrowserGuestEntry {
+        BrowserGuestEntry {
+            owner: "main".into(),
+            label: "browser-1".into(),
+            history: Vec::new(),
+            cursor: 0,
+            title: String::new(),
+            loading: false,
+        }
+    }
+
+    fn status(entry: &BrowserGuestEntry) -> BrowserGuestStatus {
+        entry.status("browser-1")
+    }
+
+    #[test]
+    fn first_document_becomes_the_only_history_entry() {
+        let mut guest = entry();
+        guest.commit("https://a.example".into());
+        assert_eq!(guest.history, vec!["https://a.example"]);
+        assert_eq!(status(&guest).url, "https://a.example");
+        assert!(!status(&guest).can_go_back);
+        assert!(!status(&guest).can_go_forward);
+    }
+
+    #[test]
+    fn repeated_url_does_not_grow_history() {
+        let mut guest = entry();
+        guest.commit("https://a.example".into());
+        guest.commit("https://a.example".into());
+        assert_eq!(guest.history.len(), 1);
+        guest.commit(String::new());
+        assert_eq!(guest.history.len(), 1);
+    }
+
+    #[test]
+    fn navigating_back_then_forward_moves_the_cursor_without_duplicating() {
+        let mut guest = entry();
+        guest.commit("https://a.example".into());
+        guest.commit("https://b.example".into());
+        guest.commit("https://c.example".into());
+        assert_eq!(guest.cursor, 2);
+        assert!(status(&guest).can_go_back);
+        guest.commit("https://b.example".into());
+        assert_eq!(guest.cursor, 1);
+        assert_eq!(guest.history.len(), 3);
+        assert!(status(&guest).can_go_forward);
+        guest.commit("https://c.example".into());
+        assert_eq!(guest.cursor, 2);
+        assert_eq!(guest.history.len(), 3);
+    }
+
+    #[test]
+    fn navigating_from_the_middle_drops_the_forward_branch() {
+        let mut guest = entry();
+        for url in ["a", "b", "c"] {
+            guest.commit(format!("https://{url}.example"));
+        }
+        guest.commit("https://b.example".into());
+        guest.commit("https://d.example".into());
+        assert_eq!(
+            guest.history,
+            vec![
+                "https://a.example".to_string(),
+                "https://b.example".to_string(),
+                "https://d.example".to_string(),
+            ]
+        );
+        assert_eq!(guest.cursor, 2);
+        assert!(!status(&guest).can_go_forward);
+    }
+
+    #[test]
+    fn status_reports_loading_and_title_of_the_current_entry() {
+        let mut guest = entry();
+        guest.commit("https://a.example".into());
+        guest.loading = true;
+        guest.title = "A".into();
+        let status = status(&guest);
+        assert!(status.loading);
+        assert_eq!(status.title, "A");
+        assert_eq!(status.lease, "browser-1");
+    }
+}
+
 #[tauri::command]
 pub fn quit_app(app_handle: AppHandle) {
     app_handle.exit(0);

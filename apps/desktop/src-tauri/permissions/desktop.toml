@@ -131,6 +131,9 @@ identifier = "allow-harness-commands"
 description = "Commands available to the embedded Harness."
 commands.allow = [
   "acquire_browser_guest",
+  "navigate_browser_guest",
+  "browser_guest_history",
+  "update_browser_guest",
   "release_browser_guest",
   "is_dev_build",
   "open_external_url",
