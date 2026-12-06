@@ -225,48 +225,49 @@ it('compacts oversized clipboard images before the page receives them', async ()
   expect(file.type).toBe('image/jpeg')
   expect(file.size).toBe(500_000)
 })
-it("takes over ctrl+V when the clipboard holds a native bitmap and delivers the host-encoded image", async () => {
+
+it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the host-encoded image', async () => {
   const h = harness()
-  h.trigger("keyup")
+  h.trigger('keyup')
   expect(h.pending).toHaveLength(1)
-  expect(h.pending[0].command).toBe("read_clipboard_native_image_state")
+  expect(h.pending[0].command).toBe('read_clipboard_native_image_state')
   h.pending[0].resolve(true)
   await setImmediate()
   const keydown = {
     ctrlKey: true,
     altKey: false,
     shiftKey: false,
-    code: "KeyV",
+    code: 'KeyV',
     preventDefault() { this.prevented = true },
   }
-  h.trigger("keydown", keydown)
+  h.trigger('keydown', keydown)
   expect(keydown.prevented).toBe(true)
   expect(h.pending).toHaveLength(2)
-  expect(h.pending[1].command).toBe("read_clipboard_paste_payload")
+  expect(h.pending[1].command).toBe('read_clipboard_paste_payload')
   h.pending[1].resolve({
-    image: { name: "clipboard.jpg", mime: "image/jpeg", data: btoa("jpeg-bytes") },
-    text: "",
+    image: { name: 'clipboard.jpg', mime: 'image/jpeg', data: btoa('jpeg-bytes') },
+    text: '',
   })
   await setImmediate()
   expect(h.outputs).toHaveLength(1)
   const transfer = h.outputs[0].clipboardData
-  expect(transfer.files[0].name).toBe("clipboard.jpg")
-  expect(await transfer.files[0].text()).toBe("jpeg-bytes")
+  expect(transfer.files[0].name).toBe('clipboard.jpg')
+  expect(await transfer.files[0].text()).toBe('jpeg-bytes')
 })
 
-it("leaves ctrl+V to the browser when the clipboard has no native bitmap", async () => {
+it('leaves ctrl+V to the browser when the clipboard has no native bitmap', async () => {
   const h = harness()
-  h.trigger("keyup")
+  h.trigger('keyup')
   h.pending[0].resolve(false)
   await setImmediate()
   const keydown = {
     ctrlKey: true,
     altKey: false,
     shiftKey: false,
-    code: "KeyV",
+    code: 'KeyV',
     preventDefault() { this.prevented = true },
   }
-  h.trigger("keydown", keydown)
+  h.trigger('keydown', keydown)
   expect(keydown.prevented).toBeUndefined()
   expect(h.pending).toHaveLength(1)
 })

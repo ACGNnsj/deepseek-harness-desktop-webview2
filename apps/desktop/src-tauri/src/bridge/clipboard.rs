@@ -188,25 +188,78 @@ fn native_image_state_blocking() -> bool {
 }
 
 #[cfg(windows)]
-fn read_clipboard_paste_payload_blocking() -> Result<ClipboardPastePayload, String> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|error| format!("CLIPBOARD_PASTE_ACCESS: {error}"))?;
-    let text = match clipboard.get_text() {
-        Ok(text) => Some(text),
-        Err(arboard::Error::ContentNotAvailable) => None,
-        Err(error) => return Err(format!("CLIPBOARD_PASTE_TEXT: {error}")),
-    };
-    let image = match clipboard.get_image() {
-        Ok(data) => {
-            let pixels =
-                image::RgbaImage::from_raw(data.width as u32, data.height as u32, data.bytes.into_owned())
-                    .ok_or_else(|| "CLIPBOARD_PASTE_PIXELS: invalid buffer".to_string())?;
-            Some(encode_paste_image(pixels)?)
+fn read_clipboard_dib() -> Result<Option<Vec<u8>>, String> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err(format!("CLIPBOARD_PASTE_OPEN: {}", GetLastError()));
         }
-        Err(arboard::Error::ContentNotAvailable) => None,
-        Err(error) => return Err(format!("CLIPBOARD_PASTE_IMAGE: {error}")),
+        let result = (|| {
+            let mut handle = std::ptr::null_mut();
+            for format in [CLIPBOARD_CF_DIB, CLIPBOARD_CF_DIBV5] {
+                let candidate = GetClipboardData(format);
+                if !candidate.is_null() {
+                    handle = candidate;
+                    break;
+                }
+            }
+            if handle.is_null() {
+                return Ok(None);
+            }
+            let size = GlobalSize(handle);
+            if size == 0 {
+                return Ok(None);
+            }
+            let pointer = GlobalLock(handle);
+            if pointer.is_null() {
+                return Ok(None);
+            }
+            let bytes = std::slice::from_raw_parts(pointer.cast::<u8>(), size).to_vec();
+            GlobalUnlock(handle);
+            Ok(Some(bytes))
+        })();
+        CloseClipboard();
+        result
+    }
+}
+
+#[cfg(windows)]
+fn decode_paste_dib(dib: &[u8]) -> Result<image::RgbaImage, String> {
+    let decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(std::io::Cursor::new(dib))
+        .map_err(|error| format!("CLIPBOARD_PASTE_DIB: {error}"))?;
+    let pixels = image::DynamicImage::from_decoder(decoder)
+        .map_err(|error| format!("CLIPBOARD_PASTE_DIB: {error}"))?;
+    Ok(pixels.to_rgba8())
+}
+
+#[cfg(windows)]
+fn read_clipboard_paste_payload_blocking() -> Result<ClipboardPastePayload, String> {
+    let text = arboard::Clipboard::new()
+        .ok()
+        .and_then(|mut clipboard| clipboard.get_text().ok());
+    let image = match read_clipboard_dib() {
+        Ok(Some(dib)) => Some(encode_paste_image(decode_paste_dib(&dib)?)?),
+        Ok(None) => None,
+        Err(error) => return Err(error),
     };
     Ok(ClipboardPastePayload { image, text })
+}
+
+#[cfg(windows)]
+fn flatten_over_white(pixels: &image::RgbaImage) -> image::RgbImage {
+    let mut out = image::RgbImage::new(pixels.width(), pixels.height());
+    for (x, y, pixel) in pixels.enumerate_pixels() {
+        let alpha = u32::from(pixel.0[3]);
+        let blend = |channel: u8| ((u32::from(channel) * alpha + 255 * (255 - alpha)) / 255) as u8;
+        out.put_pixel(
+            x,
+            y,
+            image::Rgb([blend(pixel.0[0]), blend(pixel.0[1]), blend(pixel.0[2])]),
+        );
+    }
+    out
 }
 
 #[cfg(windows)]
@@ -228,7 +281,7 @@ fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, S
         PASTE_IMAGE_JPEG_QUALITY,
     );
     encoder
-        .encode_image(&scaled.to_rgb8())
+        .encode_image(&flatten_over_white(&scaled.to_rgba8()))
         .map_err(|error| format!("CLIPBOARD_PASTE_ENCODE: {error}"))?;
     Ok(ClipboardPasteImage {
         name: "clipboard.jpg".to_string(),
@@ -271,9 +324,8 @@ mod tests {
     }
 
     #[test]
-    fn encode_paste_image_keeps_small_images_and_drops_alpha() {
-        let mut pixels = image::RgbaImage::new(4, 2);
-        pixels.put_pixel(0, 0, image::Rgba([1, 2, 3, 0]));
+    fn encode_paste_image_keeps_small_images() {
+        let pixels = image::RgbaImage::from_pixel(4, 2, image::Rgba([10, 20, 30, 255]));
         let payload = encode_paste_image(pixels).expect("encode");
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&payload.data)
@@ -282,8 +334,51 @@ mod tests {
         assert_eq!(decoded.dimensions(), (4, 2));
         let pixel = decoded.get_pixel(0, 0).0;
         assert!(
-            pixel[0].abs_diff(1) <= 3 && pixel[1].abs_diff(2) <= 3 && pixel[2].abs_diff(3) <= 3,
+            pixel[0].abs_diff(10) <= 3 && pixel[1].abs_diff(20) <= 3 && pixel[2].abs_diff(30) <= 3,
             "pixel {pixel:?}"
         );
+    }
+
+    fn dib(width: i32, height: i32, bpp: u16, pixels: &[u8]) -> Vec<u8> {
+        let mut header = Vec::new();
+        header.extend_from_slice(&40u32.to_le_bytes());
+        header.extend_from_slice(&width.to_le_bytes());
+        header.extend_from_slice(&height.to_le_bytes());
+        header.extend_from_slice(&1u16.to_le_bytes());
+        header.extend_from_slice(&bpp.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0i32.to_le_bytes());
+        header.extend_from_slice(&0i32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(&0u32.to_le_bytes());
+        header.extend_from_slice(pixels);
+        header
+    }
+
+    #[test]
+    fn decodes_32bit_dib_pixels() {
+        let pixels = [10u8, 20, 30, 0, 40, 50, 60, 255];
+        let decoded = decode_paste_dib(&dib(2, 1, 32, &pixels)).expect("dib");
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(0, 0).0[..3], [30, 20, 10]);
+        assert_eq!(decoded.get_pixel(1, 0).0[..3], [60, 50, 40]);
+    }
+
+    #[test]
+    fn decodes_24bit_dib_rows() {
+        let pixels = [10u8, 20, 30, 40, 50, 60, 0, 0];
+        let decoded = decode_paste_dib(&dib(2, 1, 24, &pixels)).expect("dib");
+        assert_eq!(decoded.dimensions(), (2, 1));
+        assert_eq!(decoded.get_pixel(0, 0).0[..3], [30, 20, 10]);
+        assert_eq!(decoded.get_pixel(1, 0).0[..3], [60, 50, 40]);
+    }
+
+    #[test]
+    fn flatten_over_white_blends_transparent_pixels() {
+        let mut pixels = image::RgbaImage::new(1, 1);
+        pixels.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        let flat = flatten_over_white(&pixels);
+        assert_eq!(flat.get_pixel(0, 0).0, [255, 255, 255]);
     }
 }
