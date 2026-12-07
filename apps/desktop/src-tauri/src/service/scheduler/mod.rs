@@ -21,6 +21,7 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
 
     loop {
         for profile in crate::service::workflow::instances::profiles() {
+            let watch_profile = profile.clone();
             crate::service::workflow::instances::scope(profile, async {
                 let current_status = status::get_status();
                 let port = crate::service::workflow::instances::port(&app_handle);
@@ -42,7 +43,13 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
                 }
 
                 // 已安装插件文件监控：指纹变化（防抖后）推送 `dsh-plugins-updated`
-                crate::service::plugin::watch::check_and_emit(&app_handle);
+                let watch_handle = app_handle.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    crate::service::workflow::instances::scope_sync(watch_profile, || {
+                        crate::service::plugin::watch::check_and_emit(&watch_handle);
+                    });
+                })
+                .await;
             })
             .await;
         }
