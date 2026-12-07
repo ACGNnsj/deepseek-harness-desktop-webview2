@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import process from 'node:process'
 import { join } from 'pathe'
 import { afterAll, describe, expect, it } from 'vitest'
-import { mcp } from './mcp'
+import { mcp, needsShellLaunch } from './mcp'
 
 const dir = mkdtempSync(join(tmpdir(), 'dsh-mcp-check-'))
 writeFileSync(join(dir, 'vectorcraft-cli.exe'), '')
@@ -43,9 +43,14 @@ describe('mcp.check 的 stdio 启动探测', () => {
     expect(await mcp.check(row, { timeoutMs: 300 })).toEqual({ ok: true, detail: process.execPath })
   })
 
-  it('批处理命令经 shell 启动并回显 stderr', async () => {
-    if (process.platform !== 'win32')
-      return
+  it('批处理扩展名判定只在 Windows 生效', () => {
+    expect(needsShellLaunch('C:/a/shim.cmd', 'win32')).toBe(true)
+    expect(needsShellLaunch('C:/a/shim.bat', 'win32')).toBe(true)
+    expect(needsShellLaunch('C:/a/cli.exe', 'win32')).toBe(false)
+    expect(needsShellLaunch('C:/a/shim.cmd', 'linux')).toBe(false)
+  })
+
+  it.runIf(process.platform === 'win32')('批处理命令经 shell 启动并回显 stderr', async () => {
     const script = join(dir, 'shim-cli.cmd')
     writeFileSync(script, '@echo off\r\necho missing --control-token 1>&2\r\nexit /b 3\r\n')
     const result = await mcp.check(stdioRow(script, [], 'photocraft'), { pathEnv: '', timeoutMs: 4000 })

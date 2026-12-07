@@ -153,7 +153,7 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
     let stderr = ''
     let timer: Parameters<typeof clearTimeout>[0]
     let child: ReturnType<typeof spawn>
-    const needsShell = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command)
+    const needsShell = needsShellLaunch(command)
     try {
       child = spawn(needsShell ? shellCommandLine(command, row.args ?? []) : command, needsShell ? [] : row.args ?? [], {
         cwd: row.cwd,
@@ -200,6 +200,10 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
 }
 
 /** cmd.exe 无法直接 exec .cmd/.bat，需经 shell；参数按 cmd 规则加引号后再拼接。 */
+export function needsShellLaunch(command: string, platform: string = process.platform): boolean {
+  return platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command)
+}
+
 function shellCommandLine(command: string, args: string[]): string {
   const quote = (value: string): string => /^[\w.:\\/-]+$/u.test(value) ? value : `"${value.replace(/"/gu, '""')}"`
   return [quote(command), ...args.map(quote)].join(' ')
