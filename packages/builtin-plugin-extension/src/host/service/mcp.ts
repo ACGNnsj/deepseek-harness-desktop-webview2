@@ -23,6 +23,7 @@ import {
 
 const MCP_CHECK_TIMEOUT_MS = 5_000
 const MCP_STDIO_ALIVE_MS = 1_500
+const MCP_KILL_GRACE_MS = 500
 
 export const mcp = defineService({
   list(profileDirPath: string): McpListResult {
@@ -127,9 +128,10 @@ export const mcp = defineService({
       const command = row.command ?? ''
       if (command === '')
         return { ok: false, detail: 'row has no command' }
-      if (!resolveCommandOnPath(command, pathEnv, options.platform))
+      const resolved = resolveCommandOnPath(command, pathEnv, options.platform)
+      if (resolved === undefined)
         return { ok: false, detail: `${command} not found on PATH` }
-      return probeStdio(row, command, Math.min(options.timeoutMs ?? MCP_STDIO_ALIVE_MS, MCP_CHECK_TIMEOUT_MS))
+      return probeStdio(row, resolved, Math.min(options.timeoutMs ?? MCP_STDIO_ALIVE_MS, MCP_CHECK_TIMEOUT_MS))
     }
     if (row.url === undefined || !/^https?:\/\//.test(row.url))
       return { ok: false, detail: 'row has no http url' }
@@ -151,10 +153,12 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
     let stderr = ''
     let timer: Parameters<typeof clearTimeout>[0]
     let child: ReturnType<typeof spawn>
+    const needsShell = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command)
     try {
-      child = spawn(command, row.args ?? [], {
+      child = spawn(needsShell ? shellCommandLine(command, row.args ?? []) : command, needsShell ? [] : row.args ?? [], {
         cwd: row.cwd,
         env: { ...process.env, ...row.env },
+        shell: needsShell,
         stdio: ['pipe', 'ignore', 'pipe'],
         windowsHide: true,
       })
@@ -173,6 +177,11 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
       child.removeAllListeners()
       child.stderr?.removeAllListeners()
       child.kill()
+      if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) {
+        const killer = setTimeout(() => child.kill('SIGKILL'), MCP_KILL_GRACE_MS)
+        killer.unref()
+        child.once('exit', () => clearTimeout(killer))
+      }
       resolve(result)
     }
     timer = setTimeout(finish, timeoutMs, { ok: true, detail: command })
@@ -190,19 +199,26 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
   })
 }
 
-function resolveCommandOnPath(command: string, pathEnv: string, platform: string = process.platform): boolean {
+/** cmd.exe 无法直接 exec .cmd/.bat，需经 shell；参数按 cmd 规则加引号后再拼接。 */
+function shellCommandLine(command: string, args: string[]): string {
+  const quote = (value: string): string => /^[\w.:\\/-]+$/u.test(value) ? value : `"${value.replace(/"/gu, '""')}"`
+  return [quote(command), ...args.map(quote)].join(' ')
+}
+
+function resolveCommandOnPath(command: string, pathEnv: string, platform: string = process.platform): string | undefined {
   const exts = platform === 'win32' ? ['', '.com', '.exe', '.bat', '.cmd'] : ['']
   if (command.includes('/') || command.includes('\\'))
-    return exts.some(ext => existsSync(command + ext))
+    return exts.map(ext => command + ext).find(candidate => existsSync(candidate))
   const separator = platform === 'win32' ? ';' : ':'
   for (const rawDir of pathEnv.split(separator)) {
     const dir = rawDir.trim().replace(/^"|"$/g, '')
     if (dir === '')
       continue
     for (const ext of exts) {
-      if (existsSync(join(dir, command + ext)))
-        return true
+      const candidate = join(dir, command + ext)
+      if (existsSync(candidate))
+        return candidate
     }
   }
-  return false
+  return undefined
 }

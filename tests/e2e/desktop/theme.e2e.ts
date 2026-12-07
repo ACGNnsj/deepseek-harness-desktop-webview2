@@ -20,7 +20,7 @@ interface ThemeFrame {
   scheme: string
   source: string | undefined
   url: string
-  ready: string
+  ready: DocumentReadyState
 }
 
 function recordThemeFrames() {

@@ -42,4 +42,14 @@ describe('mcp.check 的 stdio 启动探测', () => {
     const row = stdioRow(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], 'vectorcraft')
     expect(await mcp.check(row, { timeoutMs: 300 })).toEqual({ ok: true, detail: process.execPath })
   })
+
+  it('批处理命令经 shell 启动并回显 stderr', async () => {
+    if (process.platform !== 'win32')
+      return
+    const script = join(dir, 'shim-cli.cmd')
+    writeFileSync(script, '@echo off\r\necho missing --control-token 1>&2\r\nexit /b 3\r\n')
+    const result = await mcp.check(stdioRow(script, [], 'photocraft'), { pathEnv: '', timeoutMs: 4000 })
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain('missing --control-token')
+  })
 })
