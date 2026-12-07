@@ -1,5 +1,6 @@
 import type { Document, YAMLMap } from 'yaml'
 import type { McpCheckOptions, McpCheckResult, McpInput, McpListResult, McpRow, McpRowView } from './mcp.types'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import process from 'node:process'
 import { defineService, DSH_HOME } from 'dsh-tauri'
@@ -21,6 +22,7 @@ import {
 } from './mcp.utils'
 
 const MCP_CHECK_TIMEOUT_MS = 5_000
+const MCP_STDIO_ALIVE_MS = 1_500
 
 export const mcp = defineService({
   list(profileDirPath: string): McpListResult {
@@ -125,9 +127,9 @@ export const mcp = defineService({
       const command = row.command ?? ''
       if (command === '')
         return { ok: false, detail: 'row has no command' }
-      return resolveCommandOnPath(command, pathEnv, options.platform)
-        ? { ok: true, detail: command }
-        : { ok: false, detail: `${command} not found on PATH` }
+      if (!resolveCommandOnPath(command, pathEnv, options.platform))
+        return { ok: false, detail: `${command} not found on PATH` }
+      return probeStdio(row, command, Math.min(options.timeoutMs ?? MCP_STDIO_ALIVE_MS, MCP_CHECK_TIMEOUT_MS))
     }
     if (row.url === undefined || !/^https?:\/\//.test(row.url))
       return { ok: false, detail: 'row has no http url' }
@@ -144,10 +146,54 @@ function freeId(doc: Document, preferred: string, serverName: string): string {
   return id
 }
 
+function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<McpCheckResult> {
+  return new Promise((resolve) => {
+    let stderr = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(command, row.args ?? [], {
+        cwd: row.cwd,
+        env: { ...process.env, ...row.env },
+        stdio: ['pipe', 'ignore', 'pipe'],
+        windowsHide: true,
+      })
+    }
+    catch (error) {
+      resolve({ ok: false, detail: `${row.serverName}: ${error instanceof Error ? error.message : String(error)}` })
+      return
+    }
+    let settled = false
+    const finish = (result: McpCheckResult): void => {
+      if (settled)
+        return
+      settled = true
+      if (timer !== undefined)
+        clearTimeout(timer)
+      child.removeAllListeners()
+      child.stderr?.removeAllListeners()
+      child.kill()
+      resolve(result)
+    }
+    timer = setTimeout(finish, timeoutMs, { ok: true, detail: command })
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < 4096)
+        stderr += chunk
+    })
+    child.on('error', (error: Error) => finish({ ok: false, detail: `${row.serverName}: ${error.message}` }))
+    child.on('exit', (code, signal) => {
+      const reason = stderr.split('\n').map(line => line.trim()).find(line => line !== '') ?? ''
+      const how = signal === null ? `exit ${String(code)}` : `signal ${signal}`
+      finish({ ok: false, detail: `${row.serverName} 启动后立即退出 (${how})${reason === '' ? '' : `: ${reason}`}` })
+    })
+  })
+}
+
 function resolveCommandOnPath(command: string, pathEnv: string, platform: string = process.platform): boolean {
-  if (command.includes('/') || command.includes('\\'))
-    return existsSync(command)
   const exts = platform === 'win32' ? ['', '.com', '.exe', '.bat', '.cmd'] : ['']
+  if (command.includes('/') || command.includes('\\'))
+    return exts.some(ext => existsSync(command + ext))
   const separator = platform === 'win32' ? ';' : ':'
   for (const rawDir of pathEnv.split(separator)) {
     const dir = rawDir.trim().replace(/^"|"$/g, '')
