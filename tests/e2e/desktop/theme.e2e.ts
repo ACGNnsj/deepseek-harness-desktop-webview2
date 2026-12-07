@@ -19,6 +19,8 @@ interface ThemeFrame {
   body: string
   scheme: string
   source: string | undefined
+  url: string
+  ready: string
 }
 
 function recordThemeFrames() {

@@ -149,7 +149,7 @@ function freeId(doc: Document, preferred: string, serverName: string): string {
 function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<McpCheckResult> {
   return new Promise((resolve) => {
     let stderr = ''
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let timer: Parameters<typeof clearTimeout>[0]
     let child: ReturnType<typeof spawn>
     try {
       child = spawn(command, row.args ?? [], {
