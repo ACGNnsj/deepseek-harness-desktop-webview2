@@ -815,6 +815,13 @@ pub struct BrowserGuestReservation {
     pub partition: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserGuestError {
+    code: i32,
+    description: String,
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BrowserGuestStatus {
@@ -824,6 +831,7 @@ struct BrowserGuestStatus {
     loading: bool,
     can_go_back: bool,
     can_go_forward: bool,
+    error: Option<BrowserGuestError>,
 }
 
 struct BrowserGuestEntry {
@@ -834,6 +842,7 @@ struct BrowserGuestEntry {
     cursor: usize,
     title: String,
     loading: bool,
+    error: Option<BrowserGuestError>,
 }
 
 impl BrowserGuestEntry {
@@ -845,6 +854,7 @@ impl BrowserGuestEntry {
             loading: self.loading,
             can_go_back: self.cursor > 0,
             can_go_forward: self.cursor + 1 < self.history.len(),
+            error: self.error.clone(),
         }
     }
 
@@ -863,6 +873,33 @@ impl BrowserGuestEntry {
             self.cursor = self.history.len() - 1;
         }
     }
+}
+
+fn browser_guest_error(status: i32) -> Option<BrowserGuestError> {
+    let (code, description) = match status {
+        1 => (-200, "ERR_CERT_COMMON_NAME_INVALID"),
+        2 => (-201, "ERR_CERT_DATE_INVALID"),
+        3 => (-203, "ERR_CERT_CONTAINS_ERRORS"),
+        4 => (-206, "ERR_CERT_REVOKED"),
+        5 => (-207, "ERR_CERT_INVALID"),
+        6 => (-109, "ERR_ADDRESS_UNREACHABLE"),
+        7 => (-7, "ERR_TIMED_OUT"),
+        8 => (-320, "ERR_INVALID_RESPONSE"),
+        9 => (-103, "ERR_CONNECTION_ABORTED"),
+        10 => (-101, "ERR_CONNECTION_RESET"),
+        11 => (-106, "ERR_INTERNET_DISCONNECTED"),
+        12 => (-102, "ERR_CONNECTION_REFUSED"),
+        13 => (-105, "ERR_NAME_NOT_RESOLVED"),
+        15 => (-310, "ERR_TOO_MANY_REDIRECTS"),
+        17 => (-338, "ERR_INVALID_AUTH_CREDENTIALS"),
+        18 => (-127, "ERR_PROXY_AUTH_REQUESTED"),
+        0 | 14 => return None,
+        _ => (-2, "ERR_FAILED"),
+    };
+    Some(BrowserGuestError {
+        code,
+        description: description.to_owned(),
+    })
 }
 
 #[derive(Default)]
@@ -924,6 +961,38 @@ fn require_browser_guest_caller(webview: &Webview) -> Result<(), String> {
     }
 }
 
+// WebView2 只在 NavigationCompleted 上暴露导航错误；wry 的 on_page_load 丢掉了它，
+// 所以这里自己挂 COM 事件，把失败原因转成前端认识的 Chromium 错误码。
+#[cfg(windows)]
+fn watch_browser_guest_navigation(app: AppHandle, guest: &tauri::Webview, lease: String) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS;
+    use webview2_com::NavigationCompletedEventHandler;
+    let _ = guest.with_webview(move |platform| {
+        let core = unsafe { platform.controller().CoreWebView2() };
+        let Ok(core) = core else {
+            return;
+        };
+        let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            if unsafe { args.WebErrorStatus(&mut status) }.is_err() {
+                return Ok(());
+            }
+            let code = status.0;
+            browser_guest_update(&app, &lease, move |entry| {
+                entry.error = browser_guest_error(code);
+            });
+            Ok(())
+        }));
+        let mut token = 0;
+        unsafe {
+            let _ = core.add_NavigationCompleted(&handler, &mut token);
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn acquire_browser_guest(
     webview: Webview,
@@ -962,6 +1031,7 @@ pub async fn acquire_browser_guest(
                 cursor: 0,
                 title: String::new(),
                 loading: false,
+                error: None,
             },
         );
     }
@@ -991,7 +1061,9 @@ pub async fn acquire_browser_guest(
             let url = view.url().map(|url| url.to_string()).unwrap_or_default();
             browser_guest_update(&load_app, &load_lease, move |entry| {
                 entry.loading = loading;
-                if !loading {
+                if loading {
+                    entry.error = None;
+                } else {
                     entry.commit(url);
                 }
             });
@@ -1035,6 +1107,8 @@ pub async fn acquire_browser_guest(
         }
         return Err(error.to_string());
     }
+    #[cfg(windows)]
+    watch_browser_guest_navigation(app.clone(), &guest, lease.clone());
     Ok(BrowserGuestReservation { lease, partition })
 }
 
@@ -1706,6 +1780,7 @@ mod browser_guest_tests {
             cursor: 0,
             title: String::new(),
             loading: false,
+            error: None,
         }
     }
 
@@ -1804,6 +1879,57 @@ mod browser_guest_tests {
         assert!(status.loading);
         assert_eq!(status.title, "A");
         assert_eq!(status.lease, "browser-1");
+    }
+
+    #[test]
+    fn web_error_status_maps_to_chromium_style_failures() {
+        assert_eq!(
+            super::browser_guest_error(13),
+            Some(super::BrowserGuestError {
+                code: -105,
+                description: "ERR_NAME_NOT_RESOLVED".into(),
+            })
+        );
+        assert_eq!(
+            super::browser_guest_error(12),
+            Some(super::BrowserGuestError {
+                code: -102,
+                description: "ERR_CONNECTION_REFUSED".into(),
+            })
+        );
+        assert_eq!(
+            super::browser_guest_error(2),
+            Some(super::BrowserGuestError {
+                code: -201,
+                description: "ERR_CERT_DATE_INVALID".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn completed_and_cancelled_navigation_are_not_failures() {
+        assert_eq!(super::browser_guest_error(0), None);
+        assert_eq!(super::browser_guest_error(14), None);
+    }
+
+    #[test]
+    fn unrecognised_web_error_status_falls_back_to_a_generic_failure() {
+        assert_eq!(
+            super::browser_guest_error(99),
+            Some(super::BrowserGuestError {
+                code: -2,
+                description: "ERR_FAILED".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn status_reports_the_current_load_failure() {
+        let mut guest = entry();
+        guest.error = super::browser_guest_error(7);
+        assert_eq!(status(&guest).error.map(|error| error.code), Some(-7));
+        guest.error = super::browser_guest_error(0);
+        assert_eq!(status(&guest).error, None);
     }
 }
 

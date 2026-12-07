@@ -90,7 +90,7 @@
   if (!shellDocument && typeof document !== 'undefined' && window.customElements && !window.customElements.get('dsh-webview')) {
     class NativeBrowserGuest extends HTMLElement {
       #lease = ''
-      #state = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
+      #state = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null }
       #observer
       #trackWindow
       #trackDocument
@@ -174,8 +174,6 @@
         this.dispatchEvent(Object.assign(new Event(name), detail))
       }
 
-      // ponytail: 不派发 did-fail-load。WebView2 自己会画网络错误页，取错误码要额外的
-      // COM 钩子；真需要错误卡片时再补 NavigationCompleted 订阅。
       #apply(state) {
         const previous = this.#state
         this.#state = state
@@ -186,6 +184,12 @@
           this.#emit('did-navigate-in-page', { url: state.url, isMainFrame: true })
         }
         if (state.title !== previous.title) this.#emit('page-title-updated', { title: state.title })
+        const failure = state.error
+        if (failure && failure.code !== previous.error?.code) {
+          this.#emit('did-fail-load', {
+            isMainFrame: true, errorCode: failure.code, errorDescription: failure.description,
+          })
+        }
         if (!state.loading && previous.loading) this.#emit('did-stop-loading', {})
       }
     }

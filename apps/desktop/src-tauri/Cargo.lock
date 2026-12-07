@@ -1023,6 +1023,7 @@ dependencies = [
  "tracing-log",
  "tracing-subscriber",
  "tray-icon",
+ "webview2-com",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
  "zbus",
