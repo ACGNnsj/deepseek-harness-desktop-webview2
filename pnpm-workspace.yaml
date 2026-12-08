@@ -135,9 +135,9 @@ overrides:
 
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': patches/@tauri-apps__plugin-http@2.10.0.patch
+  bumpp: patches/bumpp.patch
   # 0.3.9 实际依赖的 connection.authentication 与 WebServer auth 在 alpha.2 已可用；上游下限过严会让随包插件被禁用，设置页失去全局样式。
   dsh-taiwind@0.3.9: patches/dsh-taiwind@0.3.9.patch
-  bumpp: patches/bumpp.patch
   react-aria@3.53.1: patches/react-aria@3.53.1.patch
 
 allowBuilds:
