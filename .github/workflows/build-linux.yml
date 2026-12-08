@@ -99,7 +99,7 @@ jobs:
             output="$(bash scripts/fix-appimage-host-libs.sh "$appimage" 2>&1)" || { printf '%s\n' "$output" >&2; exit 1; }
             printf '%s\n' "$output"
             case "$output" in
-              *'bundled host/media entries dropped'*) stripped=$((stripped + 1)) ;;
+              *'removed from AppDir:'*) stripped=$((stripped + 1)) ;;
             esac
           done
           if [ "$stripped" -eq 0 ]; then
