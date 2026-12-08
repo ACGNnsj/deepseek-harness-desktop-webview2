@@ -365,6 +365,10 @@ import struct
 import sys
 
 root = Path(sys.argv[1])
+# Wry 发布链根本不产 runtime/ 目录；只有实验 Electron 链才产出。没有这个目录就跳过，
+# 但有目录却缺 marker 仍算截断（下面 len != 1 的分支照旧报错）。
+if not list((root / 'usr/lib').glob('*/runtime')):
+    sys.exit(0)
 markers = list((root / 'usr/lib').glob('*/runtime/linux-*/electron-rs.json'))
 if len(markers) != 1:
     sys.exit('fix-appimage-host-libs: verification failed, expected one bundled Linux Electron runtime')

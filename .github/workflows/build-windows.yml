@@ -92,9 +92,10 @@ jobs:
         run: |
           runtime="apps/desktop/src-tauri/target/${{ matrix.target }}/release/runtime/win32-arm64"
           marker="$runtime/electron-rs.json"
+          # 本仓发布线走 Wry，不产出 Electron 运行时；只有实验 Electron 链才需要校验这些文件。
           if [ ! -f "$marker" ]; then
-            echo "::error::$marker is missing; the arm64 installer would carry no usable runtime"
-            exit 1
+            echo "::notice::$marker is absent; this build uses the Wry runtime, skipping the Electron runtime check"
+            exit 0
           fi
           binary="$(node -e 'const fs = require("node:fs"); const marker = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(String(marker.binary ?? ""))' "$marker")"
           case "$binary" in
