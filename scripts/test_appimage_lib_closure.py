@@ -407,7 +407,9 @@ class DebHostAllowlistTest(unittest.TestCase):
 
     def test_deb_depends_never_whitelists_unpackaged_crypto_or_print_libs(self):
         added = set(deb_host_libs(DEB_DEPENDS)) - set(HOST_LIBS)
-        self.assertEqual(added, set(DEB_PACKAGE_LIBS['libgtk-3-0']) | set(DEB_PACKAGE_LIBS['libudev1']))
+        expected = (set(DEB_PACKAGE_LIBS['libgtk-3-0']) | set(DEB_PACKAGE_LIBS['libudev1'])
+                    | set(DEB_PACKAGE_LIBS['libwebkit2gtk-4.1-0'])) - set(HOST_LIBS)
+        self.assertEqual(added, expected)
         for name in ('libgcrypt.so.20', 'libprintbackend-cups.so', 'libgpg-error.so.0'):
             with self.subTest(name=name):
                 self.assertNotIn(name, added)
