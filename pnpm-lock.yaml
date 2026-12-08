@@ -498,6 +498,7 @@ overrides:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': c125d0928d3e1450bbcdc074293b9c634e4c3b3d1858288d225019e9a7ab5f04
   bumpp: ea42dd1273f65a02e22aa9c25e39361c8dac2320ed2fbff9c58d2bd3f46a40a3
+  dsh-taiwind@0.3.9: cdfcafea025bd0a85ecffe7f8d31f131108d3a117fd9c50b63731d50378ba429
   react-aria@3.53.1: b2b70182854039b570062814856ea1e0bc3baebd27c8379dbc747347f3e23176
 
 importers:
@@ -683,7 +684,7 @@ importers:
         version: 9.0.0
       dsh-taiwind:
         specifier: 'catalog:'
-        version: 0.3.9
+        version: 0.3.9(patch_hash=cdfcafea025bd0a85ecffe7f8d31f131108d3a117fd9c50b63731d50378ba429)
       eslint:
         specifier: catalog:lint
         version: 10.16.0(jiti@2.7.0)
@@ -1037,7 +1038,7 @@ importers:
     dependencies:
       dsh-taiwind:
         specifier: 'catalog:'
-        version: 0.3.9
+        version: 0.3.9(patch_hash=cdfcafea025bd0a85ecffe7f8d31f131108d3a117fd9c50b63731d50378ba429)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -14052,7 +14053,7 @@ snapshots:
       - crossws
       - ocache
 
-  dsh-taiwind@0.3.9:
+  dsh-taiwind@0.3.9(patch_hash=cdfcafea025bd0a85ecffe7f8d31f131108d3a117fd9c50b63731d50378ba429):
     dependencies:
       '@tailwindcss/oxide': 4.3.3
       postcss: 8.5.20
