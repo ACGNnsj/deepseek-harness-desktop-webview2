@@ -394,6 +394,12 @@ jobs:
             "${args[@]}"
           fi
 
+      # 批处理启动（.cmd/.bat 经 shell）只在 Windows 上可验证；ubuntu 的 unit 车道
+      # 会把这类用例显式跳过，这里补一条真跑断言的 Windows 门禁。
+      - name: Windows batch launch unit tests
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
+        run: node node_modules/vitest/vitest.mjs run --project unit packages/builtin-plugin-extension/src/host/service/mcp.check.test.ts
+
       # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
       # E2E 只起 wry 壳层、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
       # 每条车道加 [rust] / [e2e] 前缀流式打印，卡在哪一侧一眼能看出来。
