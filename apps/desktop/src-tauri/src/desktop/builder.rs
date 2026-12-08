@@ -1009,6 +1009,14 @@ pub fn build_main_window(
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
         })
+        .on_page_load({
+            let zoom_app = app.clone();
+            move |window, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    crate::desktop::zoom::replay_zoom_on_page_load(&zoom_app, &window);
+                }
+            }
+        })
         .build()?;
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
@@ -1084,6 +1092,14 @@ pub fn build_shell_window(
         .on_permission_request(|_, kind| match kind {
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
+        })
+        .on_page_load({
+            let zoom_app = app.clone();
+            move |window, payload| {
+                if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                    crate::desktop::zoom::replay_zoom_on_page_load(&zoom_app, &window);
+                }
+            }
         })
         .build()?;
     #[cfg(windows)]
