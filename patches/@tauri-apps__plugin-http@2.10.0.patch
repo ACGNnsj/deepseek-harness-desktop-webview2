@@ -1,0 +1,24 @@
+diff --git a/dist-js/index.cjs b/dist-js/index.cjs
+index 0f1f0c2..af4de6f 100644
+--- a/dist-js/index.cjs
++++ b/dist-js/index.cjs
+@@ -80,6 +80,10 @@ async function readRequestBody(request) {
+  * Keep response references out of the body stream's closure scope so WebKit can
+  * collect the response once it is no longer used.
+  */
++const ISO_8859_1_ONLY = /^[\u0000-\u00ff]*$/;
++function toResponseHeaders(rawHeaders) {
++    return new Headers(rawHeaders.filter(([name, value]) => ISO_8859_1_ONLY.test(name) && ISO_8859_1_ONLY.test(value)));
++}
+ function patchResponse(response, url, headers) {
+     // `Response.url` cannot be set via the constructor, so we define it manually.
+     Object.defineProperty(response, 'url', { value: url, writable: false });
+@@ -88,7 +92,7 @@ function patchResponse(response, url, headers) {
+     // browsers, where `set-cookie` is treated as a forbidden response
+     // header and is generally not readable from JavaScript.
+     Object.defineProperty(response, 'headers', {
+-        value: new Headers(headers),
++        value: toResponseHeaders(headers),
+         writable: false
+     });
+     // Use the receiver instead of retaining a response in a bound clone method.
