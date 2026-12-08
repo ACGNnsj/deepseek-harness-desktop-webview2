@@ -56,7 +56,7 @@ jobs:
             sleep 10
           done
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf unzip
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf unzip libsoup-3.0-dev libwebkit2gtk-4.1-dev
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
