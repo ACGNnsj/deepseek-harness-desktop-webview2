@@ -25,6 +25,8 @@ use super::source::{
 /// 随包内核的行 id：面板据此置顶并标记「本地」，[`set_active`] 据此切回随包内核。
 const BUNDLED_CORE_ID: &str = "app-bundled";
 
+const SLOT_PRUNE_KEEP: usize = 1;
+
 /// `dependencies` 目录（下载的核心槽位与普通安装的 `dsh` 激活目录的共同父级）。
 ///
 /// 位置由依赖根决定（默认 AppData，用户可搬到别的盘，见 `config::dependencies::deps_root`）：
@@ -944,6 +946,73 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
     Ok(())
 }
 
+fn slot_is_prunable(name: &str, active_tag: Option<&str>) -> bool {
+    if active_tag == Some(name) {
+        return false;
+    }
+    let Some(rest) = name.strip_prefix("dsh-") else {
+        return false;
+    };
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && name
+            .rsplit('-')
+            .next()
+            .is_some_and(|tail| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn slot_prune_targets(mut slots: Vec<(String, std::time::SystemTime)>, keep: usize) -> Vec<String> {
+    slots.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    slots.into_iter().skip(keep).map(|(name, _)| name).collect()
+}
+
+pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
+    let _transition_guard = workflow::acquire_core_transition().await?;
+    if workflow::has_owned_process() {
+        return Ok(());
+    }
+    let deps = dependencies_dir(app_handle);
+    let active_tag = config::get_dsh_pkg_tag(app_handle);
+    let mut slots: Vec<(String, std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    let entries = std::fs::read_dir(&deps).map_err(|e| format!("CORE_SLOT_PRUNE_READ_FAILED: {e}"))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !slot_is_prunable(&name, active_tag.as_deref()) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+            continue;
+        }
+        if !installed_slot(&path, app_handle) {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        slots.push((name, path, modified));
+    }
+    let targets = slot_prune_targets(slots.iter().map(|(n, _, t)| (n.clone(), *t)).collect(), SLOT_PRUNE_KEEP);
+    for name in targets {
+        let Some((_, dir, _)) = slots.iter().find(|(n, _, _)| n == &name) else {
+            continue;
+        };
+        let slot = safe_slot_path(&deps, &name)?;
+        if slot != *dir {
+            continue;
+        }
+        if !download::remove_dir_with_retry(&slot).await {
+            log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
+        } else {
+            log::info!("Removed stale dsh core slot {name} at {}", slot.display());
+        }
+    }
+    Ok(())
+}
+
 /// 构造某个已下载 tag 的核心行（下载完成/已存在时返回）。
 fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
     let active = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(tag)
@@ -1299,5 +1368,22 @@ mod tests {
             trusted_release_version(Some("dsh-0.2.0-rc.2-36556493178"), None),
             None
         );
+    }
+
+    #[test]
+    fn slot_prune_keeps_newest_and_protects_active() {
+        let t = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        assert!(slot_is_prunable("dsh-0.2.2-rc.3-4343", None));
+        assert!(!slot_is_prunable("dsh-0.2.2-rc.3-4343", Some("dsh-0.2.2-rc.3-4343")));
+        assert!(!slot_is_prunable("dsh", None));
+        assert!(!slot_is_prunable(".retired-dsh-0.2.2", None));
+        assert!(!slot_is_prunable("dsh-src-0.2.2-rc.2-4307", None));
+        assert!(!slot_is_prunable("pnpm-10.32.0", None));
+        let slots = vec![
+            ("dsh-a-1".to_string(), t(10)),
+            ("dsh-b-2".to_string(), t(30)),
+            ("dsh-c-3".to_string(), t(20)),
+        ];
+        assert_eq!(slot_prune_targets(slots, 1), vec!["dsh-c-3".to_string(), "dsh-a-1".to_string()]);
     }
 }

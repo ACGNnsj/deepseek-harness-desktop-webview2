@@ -70,6 +70,13 @@ pub fn setup(app_handle: crate::AppHandle) {
         log::warn!("legacy directory core retirement skipped: {e}");
     }
 
+    let prune_handle = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::service::core::prune_stale_slots(&prune_handle).await {
+            log::warn!("stale core slot prune skipped: {e}");
+        }
+    });
+
     crate::service::profile::ensure_desktop_profile(&app_handle);
 
     crate::service::workflow::instances::bind_window(
