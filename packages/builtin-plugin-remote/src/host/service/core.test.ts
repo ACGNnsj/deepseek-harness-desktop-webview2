@@ -343,7 +343,7 @@ describe('remote core contract', () => {
       availability: 'unreadable',
       path: entryPath,
       error: expect.stringContaining('REMOTE_DSH_PACKAGE_INVALID'),
-      slots: [],
+      slots: [{ kind: 'unreadable', slotKey: 'dsh', path: entryPath }],
     })
   })
 
@@ -366,7 +366,7 @@ describe('remote core contract', () => {
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
     await expect(core.resolve(machineId)).resolves.toMatchObject({
-      availability: 'present',
+      availability: 'unreadable',
       slots: [
         {
           kind: 'unreadable',
