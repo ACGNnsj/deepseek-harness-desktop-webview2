@@ -30,8 +30,11 @@ export const setting = defineStore({
   }),
   actions: {
     async update(update: AppSettingUpdate): Promise<void> {
-      await invoke('update_app_config', { ...update })
-      await setting.refresh()
+      const revision = ++refreshRevision
+      const value = await invoke<typeof setting.$state>('update_app_config', { ...update })
+      if (revision === refreshRevision) {
+        setting.$patch({ ...value, hydrated: true })
+      }
     },
     refresh(): Promise<void> {
       const revision = ++refreshRevision

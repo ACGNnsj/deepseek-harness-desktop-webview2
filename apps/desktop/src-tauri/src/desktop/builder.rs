@@ -1579,6 +1579,7 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::desktop::window::quit_app,
         crate::desktop::window::toggle_devtools,
         crate::bridge::log_frontend,
+        crate::bridge::log_frontend_batch,
         crate::bridge::get_force_xwayland,
         crate::bridge::set_force_xwayland,
         crate::bridge::remote::remote,
