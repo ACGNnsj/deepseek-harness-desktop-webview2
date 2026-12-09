@@ -19,6 +19,7 @@ pub(crate) use source::{
     ensure_app_core_supported,
 };
 pub(crate) use version::switch_format;
+pub(crate) use version::prune_stale_slots;
 pub use version::{download_version, list, remove_version, set_active};
 // 目录链接实现（Windows 符号链接 → 无特权时的 junction 回退）供插件模块复用：
 // pnpm 建链后回读失败时，桌面端自行落盘内置插件入口（见 plugin::internal::materialize）。
