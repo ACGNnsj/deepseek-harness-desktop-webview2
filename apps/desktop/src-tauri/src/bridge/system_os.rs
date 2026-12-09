@@ -169,6 +169,29 @@ pub fn log_frontend(level: String, target: String, message: String) {
     logger::log_frontend(lvl, &target, &message);
 }
 
+#[derive(serde::Deserialize)]
+pub struct FrontendLogEntry {
+    level: String,
+    target: String,
+    message: String,
+}
+
+/// 批量版本：前端已按 120ms 窗口合并，一次 IPC 落一批。
+#[tauri::command]
+pub fn log_frontend_batch(entries: Vec<FrontendLogEntry>) {
+    let entries: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            (
+                logger::FrontendLevel::from_str(&entry.level),
+                entry.target,
+                entry.message,
+            )
+        })
+        .collect();
+    logger::log_frontend_batch(&entries);
+}
+
 /// 按字节上限取 `s` 的尾部，并在裁剪起点回退到 UTF-8 字符边界。
 ///
 /// 日志必然包含中文/ANSI 等多字节字符，直接用

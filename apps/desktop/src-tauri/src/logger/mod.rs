@@ -316,11 +316,47 @@ impl FrontendLevel {
     }
 }
 
+fn frontend_time_format() -> &'static [time::format_description::FormatItem<'static>] {
+    static FORMAT: OnceLock<Vec<time::format_description::FormatItem<'static>>> = OnceLock::new();
+    FORMAT.get_or_init(|| {
+        time::format_description::parse_borrowed::<2>(
+            "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]Z",
+        )
+        .unwrap_or_default()
+    })
+}
+
 pub fn log_frontend(level: FrontendLevel, target: &str, message: &str) {
-    // 前端日志独立落盘到 `desktop.frontdesk.log`，与后端 `desktop.log`（含 `dsh` target）分离；
-    // 文件层已跳过 `frontend` target（见 init），此处经 `log` 代理仅为 `pnpm tauri dev` 终端可见
-    // 标识与 `dsh` 对称：`frontend` 作为 target 出现在 LEVEL 之后（`... INFO frontend: [tag] message`）
-    // 当 JS 劫持以 `target: "frontend"` 透传时，避免 `frontend: [frontend]` 重复，退化为 `frontend: message`
+    emit_frontend_stdout(level, target, message);
+    let line = frontend_line(level, target, message);
+    if let Some(w) = FRONTDESK_WRITER.get()
+        && let Ok(g) = w.lock()
+    {
+        let _ = g.append_bytes(line.as_bytes());
+    }
+}
+
+/// 前端一次 flush 的批量落盘：一次加锁、一次 write、一次轮转判定。
+///
+/// 前端 `console.*` 已按 120ms 窗口合并，逐条走 `log_frontend` 会把同一批
+/// 日志写成 N 次系统调用加 N 次 `metadata()`，批量入口把它们压成一次。
+pub fn log_frontend_batch(entries: &[(FrontendLevel, String, String)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut buf = String::new();
+    for (level, target, message) in entries {
+        emit_frontend_stdout(*level, target, message);
+        buf.push_str(&frontend_line(*level, target, message));
+    }
+    if let Some(w) = FRONTDESK_WRITER.get()
+        && let Ok(g) = w.lock()
+    {
+        let _ = g.append_bytes(buf.as_bytes());
+    }
+}
+
+fn emit_frontend_stdout(level: FrontendLevel, target: &str, message: &str) {
     let is_generic_frontend = target == "frontend";
     let prefixed = if is_generic_frontend {
         message.to_string()
@@ -335,7 +371,10 @@ pub fn log_frontend(level: FrontendLevel, target: &str, message: &str) {
         FrontendLevel::Warn => log::warn!(target: "frontend", "{}", prefixed),
         FrontendLevel::Error => log::error!(target: "frontend", "{}", prefixed),
     }
-    // 2) 独立文件 desktop.frontdesk.log（自格式化，避免再经 EnvFilter 过滤丢失）
+}
+
+/// 单条前端日志的文件行（自格式化，避免再经 EnvFilter 过滤丢失）。
+fn frontend_line(level: FrontendLevel, target: &str, message: &str) -> String {
     let level_str = match level {
         FrontendLevel::Trace => "TRACE",
         FrontendLevel::Debug => "DEBUG",
@@ -343,29 +382,16 @@ pub fn log_frontend(level: FrontendLevel, target: &str, message: &str) {
         FrontendLevel::Warn => "WARN",
         FrontendLevel::Error => "ERROR",
     };
-    let formatted = {
-        let now = time::OffsetDateTime::now_utc();
-        let fmt = time::format_description::parse_borrowed::<2>(
-            "[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]Z",
+    let ts = time::OffsetDateTime::now_utc()
+        .format(frontend_time_format())
+        .unwrap_or_else(|_| "1970-01-01 00:00:00.000Z".to_string());
+    if target == "frontend" {
+        format!("[{}] {:>5} frontend: {}\n", ts, level_str, message)
+    } else {
+        format!(
+            "[{}] {:>5} frontend: [{}] {}\n",
+            ts, level_str, target, message
         )
-        .unwrap();
-        let ts = now
-            .format(&fmt)
-            .unwrap_or_else(|_| "1970-01-01 00:00:00.000Z".to_string());
-        if is_generic_frontend {
-            format!("[{}] {:>5} frontend: {}\n", ts, level_str, message)
-        } else {
-            format!(
-                "[{}] {:>5} frontend: [{}] {}\n",
-                ts, level_str, target, message
-            )
-        }
-    };
-    let bytes = formatted.as_bytes();
-    if let Some(w) = FRONTDESK_WRITER.get()
-        && let Ok(g) = w.lock()
-    {
-        let _ = g.append_bytes(bytes);
     }
 }
 
@@ -506,6 +532,17 @@ mod tests {
     fn env_filter_defaults_no_panic() {
         let _ = build_env_filter();
     }
+    #[test]
+    fn frontend_line_formats_level_target_and_newline() {
+        let generic = frontend_line(FrontendLevel::Warn, "frontend", "hello");
+        assert!(generic.ends_with(" WARN frontend: hello\n"), "{generic}");
+        assert!(!generic.contains("[frontend]"), "{generic}");
+        assert!(generic.starts_with('[') && generic.contains("Z]"), "{generic}");
+
+        let tagged = frontend_line(FrontendLevel::Error, "Boot", "boom");
+        assert!(tagged.ends_with(" ERROR frontend: [Boot] boom\n"), "{tagged}");
+    }
+
     #[test]
     fn frontend_level_parse() {
         assert!(matches!(

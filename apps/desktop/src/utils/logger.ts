@@ -73,15 +73,44 @@ function serializeMessage(args: unknown[]): string {
     .join(' ')
 }
 
+interface PendingEntry { level: LogLevel, target: string, message: string }
+
+const pending: PendingEntry[] = []
+const FLUSH_DELAY_MS = 120
+const FLUSH_MAX_ENTRIES = 200
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+
+function flush(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  if (pending.length === 0)
+    return
+  const entries = pending.splice(0, pending.length)
+  try {
+    void invoke('log_frontend_batch', { entries }).catch(() => {})
+  }
+  catch {
+    // Tauri 未就绪时忽略
+  }
+}
+
 function forwardToRust(level: LogLevel, tag: string, args: unknown[]) {
   if (level === 'off')
     return
   try {
-    const message = serializeMessage(args)
-    void invoke('log_frontend', { level, target: tag, message }).catch(() => {})
+    pending.push({ level, target: tag, message: serializeMessage(args) })
   }
   catch {
-    // Tauri 未就绪时忽略
+    return
+  }
+  if (pending.length >= FLUSH_MAX_ENTRIES) {
+    flush()
+    return
+  }
+  if (flushTimer === null) {
+    flushTimer = setTimeout(flush, FLUSH_DELAY_MS)
   }
 }
 
@@ -90,6 +119,8 @@ function forwardToRust(level: LogLevel, tag: string, args: unknown[]) {
 // ---------------------------------------------------------------------------
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flush)
+  window.addEventListener('beforeunload', flush)
   window.addEventListener('error', (event) => {
     const msg = event.error instanceof Error ? event.error.stack ?? event.error.message : event.message
     void forwardToRust('error', 'Window', [msg, `${event.filename}:${event.lineno}:${event.colno}`])
