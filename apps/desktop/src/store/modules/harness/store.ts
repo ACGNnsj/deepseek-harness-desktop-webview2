@@ -845,10 +845,13 @@ export const harness = defineStore({
         // 清单随安装包发布、每次安装被强制覆盖，旧内容不可比对，
         // 由 Rust 侧记录内容指纹到 app-data（.store.dat），启动时比对是否有变更。
         mark('internal-plugins')
-        if (await invoke<boolean>('get_preinstall_pending')) {
+        const preinstallPending = await invoke<boolean>('get_preinstall_pending')
+        mark(`preinstall-pending:${preinstallPending}`)
+        if (preinstallPending) {
           this.status = 'preinstall'
           preinstall.isFirstTime = true
           await preinstall.load()
+          mark('preinstall-loaded')
           return
         }
 
