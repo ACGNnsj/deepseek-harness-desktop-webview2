@@ -112,7 +112,7 @@ trustPolicyExclude:
   - '@expo/router-server@57.0.14'
   - '@expo/ui@57.0.26'
   - babel-preset-expo@57.0.16
-  - dsh-taiwind@0.3.9
+  - dsh-taiwind@0.3.6
   - expo-dev-launcher@57.0.21
   - expo-dev-menu@57.0.20
   - expo-modules-autolinking@57.0.16
@@ -136,8 +136,6 @@ overrides:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': patches/@tauri-apps__plugin-http@2.10.0.patch
   bumpp: patches/bumpp.patch
-  # 0.3.9 实际依赖的 connection.authentication 与 WebServer auth 在 alpha.2 已可用；上游下限过严会让随包插件被禁用，设置页失去全局样式。
-  dsh-taiwind@0.3.9: patches/dsh-taiwind@0.3.9.patch
   react-aria@3.53.1: patches/react-aria@3.53.1.patch
 
 allowBuilds:
@@ -159,10 +157,10 @@ catalog:
   '@modelcontextprotocol/client': 2.4.0
   '@tauri-apps/plugin-os': ^2.4.0
   '@tauri-apps/plugin-store': ^2.5.1
-  dsh-h3: 0.2.3
-  dsh-taiwind: ^0.3.9
+  dsh-h3: 0.2.1
+  dsh-taiwind: 0.3.6
   fake-indexeddb: ^6.2.9
-  h3: 2.0.8
+  h3: 2.0.1
   react-native-lucide: npm:lucide-react-native@1.50.0
   tauri-runtime-electron: ^0.0.0
   valtio: ^2.3.2
