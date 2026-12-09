@@ -8,62 +8,6 @@ import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, diagnose, i
 
 const app = shellAppScope()
 
-async function probeDialogDismissal(page: Page) {
-  const install = () => page.evaluate(() => {
-    const walk = (root: Document | ShadowRoot): HTMLElement | null => {
-      const hit = root.querySelector('[data-testid="dsh-config-dialog-close"]') as HTMLElement | null
-      if (hit)
-        return hit
-      for (const host of Array.from(root.querySelectorAll('*'))) {
-        const shadow = (host as HTMLElement).shadowRoot
-        if (shadow) {
-          const nested = walk(shadow)
-          if (nested)
-            return nested
-        }
-      }
-      return null
-    }
-    const close = walk(document)
-    if (!close)
-      return 'missing'
-    const log = ((globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents = [])
-    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'])
-      close.addEventListener(type, event => log.push(`${type}:${event.eventPhase}`), true)
-    const chain: string[] = []
-    for (let node: Element | null = close; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null) {
-      const style = getComputedStyle(node)
-      if (style.pointerEvents !== 'auto' || style.zIndex !== 'auto')
-        chain.push(`${node.tagName}|${node.getAttribute('data-slot') ?? ''}|pe=${style.pointerEvents}|z=${style.zIndex}`)
-    }
-    return chain.join(' > ')
-  })
-  const chain = await install()
-  const before = await page.locator('[data-testid="dsh-config-dialog-close"]').boundingBox()
-  let clickError = ''
-  try {
-    await page.locator('[data-testid="dsh-config-dialog-close"]').click({ timeout: 5000 })
-  }
-  catch (error) {
-    clickError = String(error).slice(0, 200)
-  }
-  const events = await page.evaluate(() => ((globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents ?? []).join(','))
-  await page.waitForTimeout(1000)
-  const dialogAfter = await page.locator('[data-testid="dsh-config-dialog"]').count()
-  let mouseError = ''
-  if (dialogAfter > 0 && before) {
-    try {
-      await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2)
-    }
-    catch (error) {
-      mouseError = String(error).slice(0, 200)
-    }
-  }
-  const eventsAfterMouse = await page.evaluate(() => ((globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents ?? []).join(','))
-  await page.waitForTimeout(1000)
-  const dialogAfterMouse = await page.locator('[data-testid="dsh-config-dialog"]').count()
-  return { chain, before, clickError, events, dialogAfter, mouseError, eventsAfterMouse, dialogAfterMouse }
-}
 beforeAll(async () => {
   try {
     await completePreinstall(app.get().window.page, ASSEMBLY_TIMEOUT_MS)
@@ -149,9 +93,8 @@ describe('desktop boot and profile lifecycle', () => {
       await main.locator('[data-testid="dsh-navbar-item-application"]').click()
       await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '点击 Application 菜单项必须打开设置对话框' }).toBe(true)
       expect(main.url().startsWith(origin), '打开壳层菜单不得把主窗口导航走').toBe(true)
-      const closeProbe = await probeDialogDismissal(main)
-      console.warn(`[e2e-dialog] ${JSON.stringify(closeProbe)}`)
-      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: `关闭设置对话框必须执行实际关闭动作 ${JSON.stringify(closeProbe)}` }).toBe(false)
+      await main.locator('[data-testid="dsh-config-dialog-close"]').click()
+      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '关闭设置对话框必须执行实际关闭动作' }).toBe(false)
     }
     finally {
       await main.keyboard.press('Escape')
