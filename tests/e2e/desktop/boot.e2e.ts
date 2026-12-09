@@ -27,6 +27,21 @@ async function probeDialogDismissal(page: Page) {
       }
       return walk(document)
     }
+    const describe = (element: Element | null): string => {
+      if (!element)
+        return 'none'
+      const style = getComputedStyle(element)
+      const rect = element.getBoundingClientRect()
+      return [
+        element.tagName,
+        element.getAttribute('data-slot') ?? '',
+        element.getAttribute('data-testid') ?? '',
+        (element.className || '').toString().slice(0, 60),
+        `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)}x${Math.round(rect.height)}`,
+        style.pointerEvents,
+        style.zIndex,
+      ].join('|')
+    }
     const dialog = find('[data-testid="dsh-config-dialog"]')
     const close = find('[data-testid="dsh-config-dialog-close"]')
     const events = (globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents ?? []
@@ -36,7 +51,9 @@ async function probeDialogDismissal(page: Page) {
         ? {
             rect: close.getBoundingClientRect().toJSON(),
             inertAncestor: close.closest('[inert]') !== null,
-            top: document.elementFromPoint(close.getBoundingClientRect().x + 2, close.getBoundingClientRect().y + 2)?.tagName ?? null,
+            style: { pointerEvents: getComputedStyle(close).pointerEvents, zIndex: getComputedStyle(close).zIndex },
+            top: describe(document.elementFromPoint(close.getBoundingClientRect().x + 12, close.getBoundingClientRect().y + 12)),
+            stack: document.elementsFromPoint(close.getBoundingClientRect().x + 12, close.getBoundingClientRect().y + 12).slice(0, 6).map(describe),
           }
         : null,
       events,
