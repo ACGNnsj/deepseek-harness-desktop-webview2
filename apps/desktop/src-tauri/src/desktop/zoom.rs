@@ -21,7 +21,11 @@ pub fn apply_zoom_on_load(app: &AppHandle, window: &WebviewWindow) -> Result<(),
 /// 比例跨导航存活（Electron 靠 did-finish-load 钩子重放，这里是它的等价物）。
 /// 幂等：值没变时 set_zoom 不产生可见变化，所以每次加载都写回是安全的。
 pub fn replay_zoom_on_page_load(app: &AppHandle, window: &WebviewWindow) {
-    if let Err(error) = apply_zoom_on_load(app, window) {
-        log::warn!("[zoom] replay after navigation failed: {error}");
-    }
+    let app = app.clone();
+    let window = window.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = apply_zoom_on_load(&app, &window) {
+            log::warn!("[zoom] replay after navigation failed: {error}");
+        }
+    });
 }
