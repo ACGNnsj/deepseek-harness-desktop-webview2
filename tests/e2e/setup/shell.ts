@@ -398,11 +398,24 @@ export async function pageErrors(page: Page): Promise<string[]> {
 async function pageBootStage(page: Page): Promise<string> {
   return await page.evaluate(() => {
     const stage = document.documentElement.dataset.dshBoot ?? 'none'
-    const testids = Array.from(document.querySelectorAll('[data-testid]'))
-      .slice(0, 40)
-      .map(el => el.getAttribute('data-testid'))
-      .join(',')
-    return `stage=${stage} testids=[${testids}] tauri=${'__TAURI_INTERNALS__' in window}`
+    const roots: (Document | ShadowRoot)[] = [document]
+    const testids: string[] = []
+    let text = ''
+    for (let i = 0; i < roots.length && i < 8; i++) {
+      const root = roots[i]
+      root.querySelectorAll('[data-testid]').forEach((el) => {
+        if (testids.length < 40)
+          testids.push(el.getAttribute('data-testid') ?? '')
+      })
+      if (text.length < 400)
+        text += root.textContent ?? ''
+      root.querySelectorAll('*').forEach((el) => {
+        const shadow = (el as HTMLElement).shadowRoot
+        if (shadow)
+          roots.push(shadow)
+      })
+    }
+    return `stage=${stage} testids=[${testids.join(',')}] tauri=${'__TAURI_INTERNALS__' in window} text=${text.replace(/\s+/g, ' ').slice(0, 400)}`
   }).catch(() => 'unavailable')
 }
 
