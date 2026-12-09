@@ -493,7 +493,8 @@ async function skipPreinstallDirectly(page: Page): Promise<void> {
 
 /** 若出现预装引导则跳过，直到壳层承载起内部页面。 */
 export async function completePreinstall(page: Page, timeoutMs = ASSEMBLY_TIMEOUT_MS): Promise<void> {
-  const deadline = Date.now() + timeoutMs
+  const start = Date.now()
+  const deadline = start + timeoutMs
   const trace: string[] = []
   let dismissed = 0
   let lastAttempt = 0
@@ -514,9 +515,10 @@ export async function completePreinstall(page: Page, timeoutMs = ASSEMBLY_TIMEOU
         await new Promise(resolve => setTimeout(resolve, 500))
         continue
       }
-      // 引导页按钮按不下去时不再干等：直接落库「引导已完成」并重载，
-      // 第二次 boot 会跳过引导直连服务。装配用例要验的是壳层与主题，不是引导交互。
-      if (state.startsWith('blocked') || state.startsWith('missing')) {
+      // 按钮连续按不下去时不再干等到 900s：直接落库「引导已完成」并重载，
+      // 第二次 boot 会跳过引导直连服务。装配用例要验的是壳层与主题，不是引导交互；
+      // 60s 内仍给正常点击三次机会，避免把引导页真故障掩盖成通过。
+      if (Date.now() - start > 60_000 && (state.startsWith('blocked') || state.startsWith('missing'))) {
         await skipPreinstallDirectly(page)
         dismissed = 3
       }
