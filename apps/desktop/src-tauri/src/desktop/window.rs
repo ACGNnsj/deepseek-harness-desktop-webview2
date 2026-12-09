@@ -504,14 +504,30 @@ fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) ->
     let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
         return;
     };
-    let labels = {
+    let removed = {
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        guard.take_matching(matches)
+        let entries = guard.take_matching(matches);
+        let dirs: Vec<std::path::PathBuf> = entries
+            .iter()
+            .filter(|entry| {
+                !guard
+                    .leases
+                    .values()
+                    .any(|other| other.data_directory == entry.data_directory)
+            })
+            .map(|entry| entry.data_directory.clone())
+            .collect();
+        (entries, dirs)
     };
-    for label in labels {
-        if let Some(guest) = app.get_webview(&label) {
+    let mut dirs = removed.1;
+    dirs.dedup();
+    for entry in &removed.0 {
+        if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
         }
+    }
+    for dir in dirs {
+        let _ = tokio::task::spawn_blocking(move || remove_guest_data_directory(&dir));
     }
 }
 
@@ -843,6 +859,7 @@ struct BrowserGuestEntry {
     title: String,
     loading: bool,
     error: Option<BrowserGuestError>,
+    data_directory: std::path::PathBuf,
 }
 
 impl BrowserGuestEntry {
@@ -908,7 +925,7 @@ struct BrowserGuestState {
 }
 
 impl BrowserGuestState {
-    fn take_matching(&mut self, matches: impl Fn(&BrowserGuestEntry) -> bool) -> Vec<String> {
+    fn take_matching(&mut self, matches: impl Fn(&BrowserGuestEntry) -> bool) -> Vec<BrowserGuestEntry> {
         let leases: Vec<String> = self
             .leases
             .iter()
@@ -918,7 +935,6 @@ impl BrowserGuestState {
         leases
             .into_iter()
             .filter_map(|lease| self.leases.remove(&lease))
-            .map(|entry| entry.label)
             .collect()
     }
 }
@@ -1007,7 +1023,9 @@ pub async fn acquire_browser_guest(
     // 契约里保留 Electron 的分区名（前端只转发）；WebView2 的隔离靠下面的 data_directory。
     let partition = format!("persist:dsh-browser-{key}");
     let app = webview.app_handle().clone();
-    app.manage(Mutex::new(BrowserGuestState::default()));
+    if app.try_state::<Mutex<BrowserGuestState>>().is_none() {
+        app.manage(Mutex::new(BrowserGuestState::default()));
+    }
     static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
     let lease = format!("browser-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
     let data_directory = app
@@ -1016,7 +1034,11 @@ pub async fn acquire_browser_guest(
         .map_err(|error| error.to_string())?
         .join("browser")
         .join(format!("dsh-browser-{key}"));
-    std::fs::create_dir_all(&data_directory).map_err(|error| error.to_string())?;
+    let dir_for_create = data_directory.clone();
+    tokio::task::spawn_blocking(move || std::fs::create_dir_all(dir_for_create))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     let owner = webview.label().to_owned();
     {
         let state = app.state::<Mutex<BrowserGuestState>>();
@@ -1032,6 +1054,7 @@ pub async fn acquire_browser_guest(
                 title: String::new(),
                 loading: false,
                 error: None,
+                data_directory: data_directory.clone(),
             },
         );
     }
@@ -1214,27 +1237,43 @@ pub async fn update_browser_guest(
     guest.show().map_err(|error| error.to_string())
 }
 
+fn remove_guest_data_directory(dir: &std::path::Path) {
+    for _ in 0..20 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
     let app = webview.app_handle().clone();
-    let entry = app
-        .try_state::<Mutex<BrowserGuestState>>()
-        .and_then(|state| {
-            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-            let owned = guard
-                .leases
-                .get(&lease)
-                .is_some_and(|entry| entry.owner == webview.label());
-            if owned {
-                guard.leases.remove(&lease)
-            } else {
-                None
-            }
-        });
-    if let Some(entry) = entry
-        && let Some(guest) = app.get_webview(&entry.label)
-    {
-        let _ = guest.close();
+    let removed = app.try_state::<Mutex<BrowserGuestState>>().and_then(|state| {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        let owned = guard
+            .leases
+            .get(&lease)
+            .is_some_and(|entry| entry.owner == webview.label());
+        if !owned {
+            return None;
+        }
+        let entry = guard.leases.remove(&lease)?;
+        let shared = guard
+            .leases
+            .values()
+            .any(|other| other.data_directory == entry.data_directory);
+        Some((entry, shared))
+    });
+    if let Some((entry, shared)) = removed {
+        if let Some(guest) = app.get_webview(&entry.label) {
+            let _ = guest.close();
+        }
+        if !shared {
+            let dir = entry.data_directory;
+            let _ = tokio::task::spawn_blocking(move || remove_guest_data_directory(&dir)).await;
+        }
     }
     Ok(())
 }
@@ -1769,7 +1808,9 @@ mod session_navigation_tests {
 
 #[cfg(test)]
 mod browser_guest_tests {
-    use super::{BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus};
+    use super::{
+        BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus, remove_guest_data_directory,
+    };
 
     fn entry() -> BrowserGuestEntry {
         BrowserGuestEntry {
@@ -1781,11 +1822,22 @@ mod browser_guest_tests {
             title: String::new(),
             loading: false,
             error: None,
+            data_directory: std::path::PathBuf::from("guest-data"),
         }
     }
 
     fn status(entry: &BrowserGuestEntry) -> BrowserGuestStatus {
         entry.status("browser-1")
+    }
+
+    #[test]
+    fn remove_guest_data_directory_deletes_tree_and_tolerates_missing() {
+        let dir = std::env::temp_dir().join(format!("dsh-guest-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("EBWebView")).unwrap();
+        std::fs::write(dir.join("EBWebView").join("prefs"), b"x").unwrap();
+        remove_guest_data_directory(&dir);
+        assert!(!dir.exists());
+        remove_guest_data_directory(&dir);
     }
 
     #[test]
@@ -1858,14 +1910,12 @@ mod browser_guest_tests {
                 ..entry()
             },
         );
-        assert_eq!(
-            state.take_matching(|entry| entry.owner == "harness-2"),
-            vec!["browser-2".to_owned()]
-        );
-        assert_eq!(
-            state.take_matching(|entry| entry.window_label == "main"),
-            vec!["browser-1".to_owned()]
-        );
+        let taken = state.take_matching(|entry| entry.owner == "harness-2");
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].label, "browser-2");
+        let taken_main = state.take_matching(|entry| entry.window_label == "main");
+        assert_eq!(taken_main.len(), 1);
+        assert_eq!(taken_main[0].label, "browser-1");
         assert!(state.leases.is_empty());
     }
 
