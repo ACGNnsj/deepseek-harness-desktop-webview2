@@ -130,7 +130,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf squashfs-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf squashfs-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad libsoup-3.0-dev libwebkit2gtk-4.1-dev
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -149,11 +149,21 @@ jobs:
           python3 -B scripts/test_fix_appimage_host_libs.py
           python3 -B scripts/test_appimage_lib_closure.py
           python3 -B scripts/test_linux_host_abi_ceiling.py
-          mapfile -d '' appimages < <(find apps/desktop/src-tauri/target/release/bundle/appimage -name '*.AppImage' -print0)
+          mapfile -d '' appimages < <(find apps/desktop/src-tauri/target/release/bundle/appimage -name '*.AppImage' -print0 | sort -zu)
           [ "${#appimages[@]}" -gt 0 ] || { echo '::error::no AppImage was produced'; exit 1; }
+          stripped=0
           for appimage in "${appimages[@]}"; do
-            bash scripts/fix-appimage-host-libs.sh --require-removal "$appimage"
+            echo "fix-appimage-host-libs: processing $(basename "$appimage")"
+            output="$(bash scripts/fix-appimage-host-libs.sh "$appimage" 2>&1)" || { printf '%s\n' "$output" >&2; exit 1; }
+            printf '%s\n' "$output"
+            case "$output" in
+              *'removed from AppDir:'*) stripped=$((stripped + 1)) ;;
+            esac
           done
+          if [ "$stripped" -eq 0 ]; then
+            echo '::error::no AppImage carried bundled host-interface libraries: the over-bundling this guards against (#620, #1209) is no longer happening, or the bundler changed. Re-verify before dropping the fix.' >&2
+            exit 1
+          fi
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/release/bundle/appimage apps/desktop/src-tauri/target/release/bundle/deb

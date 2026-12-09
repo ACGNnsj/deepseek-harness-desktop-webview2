@@ -77,6 +77,13 @@ HOST_LIBS = (
     'libkrb5support.so.0',
     'libkeyutils.so.1',
     'libcups.so.2',
+    'libwebkit2gtk-4.1.so.0',
+    'libjavascriptcoregtk-4.1.so.0',
+    'libsoup-3.0.so.0',
+    'libsecret-1.so.0',
+    # 媒体栈交还宿主后，镜像里只剩 libgsttauriasset.so，它必须链接宿主 GStreamer。
+    'libgstreamer-1.0.so.0',
+    'libgstbase-1.0.so.0',
 )
 
 # deb 的宿主白名单只能来自它自己声明的 Depends：装了这些包，这些 soname 才一定在。
@@ -102,6 +109,14 @@ DEB_PACKAGE_LIBS = {
         'libXrandr.so.2',
     ),
     'libudev1': ('libudev.so.1',),
+    'libwebkit2gtk-4.1-0': (
+        'libwebkit2gtk-4.1.so.0',
+        'libjavascriptcoregtk-4.1.so.0',
+        'libsoup-3.0.so.0',
+        'libsecret-1.so.0',
+    ),
+    'libgstreamer1.0-0': ('libgstreamer-1.0.so.0',),
+    'libgstreamer-plugins-base1.0-0': ('libgstbase-1.0.so.0',),
 }
 
 # 镜像内绝不打包的宿主接口库（AppImage 专用）。这些库在宿主侧属于同一条加载链，
@@ -123,6 +138,10 @@ HOST_OWNED = (
     'libcups.so.2*',
     'libprintbackend-cups.so*',
     'libgcrypt.so*',
+    'libwebkit2gtk-4.1.so*',
+    'libjavascriptcoregtk-4.1.so*',
+    'libsoup-3.0.so*',
+    'libsecret-1.so*',
 )
 
 

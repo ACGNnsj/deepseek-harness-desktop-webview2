@@ -138,6 +138,10 @@ function ensureHostRoot(): void {
     return
   const host = document.createElement('div')
   host.setAttribute(HOST_ATTRIBUTE, '')
+  // 壳层在 Shadow root 内，react-aria 的 ariaHideOutside 从 document.body 遍历时
+  // 穿不过 Shadow 边界，会把整个宿主当成「浮层之外的树」标成 inert——连宿主自己的
+  // 菜单、对话框一起废掉。标成 top-layer 让它整棵跳过。
+  host.setAttribute('data-react-aria-top-layer', '')
   host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
   // 层级 999：高于 DSH 页面里除弹窗外的所有层（面板 40、遮罩 25、overlay 20 等），
   // 又低于 DSH 自己的弹窗根（1000），这样参数面板、快捷键等弹窗能正常盖住导航栏，

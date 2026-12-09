@@ -156,7 +156,7 @@ class AppImageTest(unittest.TestCase):
                 result = subprocess.run(['bash', str(SCRIPT), str(image)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(image.read_bytes(), before)
-                for missing in ('usr/lib/DeepSeek Harness/runtime', *(f'usr/lib/DeepSeek Harness/runtime/linux-{arch}/{name}' for name in ('libffmpeg.so', 'libvulkan.so.1', 'libvk_swiftshader.so', 'vk_swiftshader_icd.json')), 'AppRun.wrapped'):
+                for missing in (*(f'usr/lib/DeepSeek Harness/runtime/linux-{arch}/{name}' for name in ('libffmpeg.so', 'libvulkan.so.1', 'libvk_swiftshader.so', 'vk_swiftshader_icd.json')), 'AppRun.wrapped'):
                     path = root / missing
                     backup = root / 'saved'
                     path.rename(backup)
@@ -212,6 +212,13 @@ class AppImageTest(unittest.TestCase):
                 '/opt/custom/immodules.cache',
                 '用户显式指定的 GTK_IM_MODULE_FILE 不应被覆盖',
             )
+
+    def test_wry_build_without_electron_runtime(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'usr/bin').mkdir(parents=True)
+            result = self.validate(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':

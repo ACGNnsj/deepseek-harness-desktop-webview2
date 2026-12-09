@@ -34,6 +34,7 @@ it('defers the real shell entry until the document root exists', () => {
   document.dispatchEvent(new Event('DOMContentLoaded'))
   expect(root.dataset.theme).toBe('light')
   expect(document.body.querySelector('[data-dsh-shell-host]')).not.toBeNull()
+  expect(document.body.querySelector('[data-dsh-shell-host]')?.hasAttribute('data-react-aria-top-layer'), '宿主必须对 react-aria 的 ariaHideOutside 豁免，否则 Shadow 内浮层会被标成 inert').toBe(true)
   expect(document.querySelector('[data-dsh-shell-host]')?.shadowRoot?.getElementById('dsh-shell-root')).not.toBeNull()
   expect(boundary.createRoot).toHaveBeenCalledTimes(1)
   expect(boundary.render).toHaveBeenCalledTimes(1)

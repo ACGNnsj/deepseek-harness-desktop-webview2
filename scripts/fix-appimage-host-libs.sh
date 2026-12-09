@@ -92,6 +92,15 @@ readonly EXCLUDED_LINKAGE=(
   'libprintbackend-cups.so*'
   'libgcrypt.so*'
 )
+# WebKitGTK 与它自己的依赖链整体交还宿主：镜像内的 WebKit 必须与宿主的 glib、
+# GStreamer、Wayland、systemd 版本配套，混装会让渲染进程在宿主上直接崩；
+# libsecret 只被 WebKit 用来存取密码，跟着一起走。deb 侧由 Depends 保证它们在场。
+readonly EXCLUDED_WEBKIT=(
+  'libwebkit2gtk-4.1.so*'
+  'libjavascriptcoregtk-4.1.so*'
+  'libsoup-3.0.so*'
+  'libsecret-1.so*'
+)
 readonly EXCLUDED_ALL=(
   "${EXCLUDED_LIBS[@]}"
   "${EXCLUDED_GLIB[@]}"
@@ -99,6 +108,7 @@ readonly EXCLUDED_ALL=(
   "${EXCLUDED_NSS[@]}"
   "${EXCLUDED_CRYPTO[@]}"
   "${EXCLUDED_LINKAGE[@]}"
+  "${EXCLUDED_WEBKIT[@]}"
 )
 
 # 在镜像中扫描 squashfs 4.0 superblock：magic "hsqs"，版本字段 s_major/s_minor == 4/0，
@@ -365,6 +375,10 @@ import struct
 import sys
 
 root = Path(sys.argv[1])
+# Wry 发布链根本不产 runtime/ 目录；只有实验 Electron 链才产出。没有这个目录就跳过，
+# 但有目录却缺 marker 仍算截断（下面 len != 1 的分支照旧报错）。
+if not list((root / 'usr/lib').glob('*/runtime')):
+    sys.exit(0)
 markers = list((root / 'usr/lib').glob('*/runtime/linux-*/electron-rs.json'))
 if len(markers) != 1:
     sys.exit('fix-appimage-host-libs: verification failed, expected one bundled Linux Electron runtime')
