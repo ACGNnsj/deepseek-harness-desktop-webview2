@@ -8,6 +8,49 @@ import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, diagnose, i
 
 const app = shellAppScope()
 
+async function probeDialogDismissal(page: Page) {
+  const snapshot = () => page.evaluate(() => {
+    const find = (selector: string): Element | null => {
+      const walk = (root: Document | ShadowRoot): Element | null => {
+        const hit = root.querySelector(selector)
+        if (hit)
+          return hit
+        for (const host of Array.from(root.querySelectorAll('*'))) {
+          const shadow = (host as HTMLElement).shadowRoot
+          if (shadow) {
+            const nested = walk(shadow)
+            if (nested)
+              return nested
+          }
+        }
+        return null
+      }
+      return walk(document)
+    }
+    const dialog = find('[data-testid="dsh-config-dialog"]')
+    if (!dialog)
+      return { present: false }
+    const timing = (animation: Animation) => {
+      const effect = animation.effect as KeyframeEffect | null
+      const value = effect?.getTiming()
+      const name = (animation as Animation & { animationName?: string }).animationName ?? (animation as Animation & { transitionProperty?: string }).transitionProperty
+      return { kind: animation.constructor.name, name, state: animation.playState, at: animation.currentTime, duration: value?.duration, iterations: value?.iterations }
+    }
+    return {
+      present: true,
+      hosted: dialog.getRootNode() instanceof ShadowRoot,
+      exiting: dialog.getAttribute('data-exiting'),
+      opacity: getComputedStyle(dialog).opacity,
+      self: dialog.getAnimations().map(timing),
+      subtree: dialog.getAnimations({ subtree: true }).map(timing).slice(0, 12),
+    }
+  })
+  const first = await snapshot()
+  await page.waitForTimeout(2000)
+  const second = await snapshot()
+  return { first, second }
+}
+
 beforeAll(async () => {
   try {
     await completePreinstall(app.get().window.page, ASSEMBLY_TIMEOUT_MS)
@@ -94,7 +137,9 @@ describe('desktop boot and profile lifecycle', () => {
       await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '点击 Application 菜单项必须打开设置对话框' }).toBe(true)
       expect(main.url().startsWith(origin), '打开壳层菜单不得把主窗口导航走').toBe(true)
       await main.locator('[data-testid="dsh-config-dialog-close"]').click()
-      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '关闭设置对话框必须执行实际关闭动作' }).toBe(false)
+      const closeProbe = await probeDialogDismissal(main)
+      console.warn(`[e2e-dialog] ${JSON.stringify(closeProbe)}`)
+      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: `关闭设置对话框必须执行实际关闭动作 ${JSON.stringify(closeProbe)}` }).toBe(false)
     }
     finally {
       await main.keyboard.press('Escape')
