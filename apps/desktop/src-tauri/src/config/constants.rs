@@ -119,7 +119,7 @@ pub const STORE_PENDING_INSTALLER_KEY: &str = "desktop_pending_installer";
 ///
 /// 走 `github.com` 而非 `api.github.com`，不受未认证 API 限流约束；该地址可达即代表
 /// 下载与更新检查这条出网链路可用。
-pub const PROXY_TEST_URL: &str = "https://github.com/hairyf/deepseek-harness-desktop/releases.atom";
+pub const PROXY_TEST_URL: &str = "https://github.com/ACGNnsj/deepseek-harness-desktop-webview2/releases.atom";
 
 /// 代理连通性测试的整体请求截止时间（reqwest `.timeout()`：从开始建连到响应头读完）。
 ///
