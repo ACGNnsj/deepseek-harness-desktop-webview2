@@ -268,11 +268,15 @@
         try {
           const internals = window.__TAURI_INTERNALS__
           if (!internals || typeof internals.invoke !== 'function') throw new Error('invoke unavailable')
-          const encoded = await internals.invoke('read_dropped_file_bytes', { path: item.path })
-          if (typeof encoded !== 'string' || encoded === '') throw new Error('empty bytes')
-          const binary = atob(encoded)
-          const bytes = new Uint8Array(binary.length)
-          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+          const result = await internals.invoke('read_dropped_file_bytes', { path: item.path })
+          const bytes = result instanceof ArrayBuffer
+            ? new Uint8Array(result)
+            : result instanceof Uint8Array
+              ? result
+              : Array.isArray(result)
+                ? new Uint8Array(result)
+                : null
+          if (!bytes || bytes.byteLength === 0) throw new Error('empty bytes')
           transfer.items.add(new File([bytes], name, { type }))
         } catch (error) {
           console.warn(`[dsh-host-paths] image skipped: ${name} (${error})`)
