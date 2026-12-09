@@ -479,8 +479,8 @@
       const take = (name, isDir) => {
         const list = remaining.get(name)
         if (!list || list.length === 0) return null
-        let at = list.findIndex((entry) => (entry.is_dir === true) === isDir)
-        if (at === -1) at = 0
+        const at = list.findIndex((entry) => (entry.is_dir === true) === isDir)
+        if (at === -1) return null
         const found = list.splice(at, 1)[0]
         return found || null
       }
