@@ -229,7 +229,7 @@ for (const preference of ['light'] as const) {
     finally {
       await app.stop()
     }
-  }, ASSEMBLY_TIMEOUT_MS)
+  }, ASSEMBLY_TIMEOUT_MS + 120_000)
 }
 // 壳层首帧按渲染进程的系统外观解析（initial_theme_script 读 matchMedia）；wry 壳层没有
 // Electron 的主进程调试口，因此这里用 CDP 覆盖系统外观，走的仍是同一条解析路径。

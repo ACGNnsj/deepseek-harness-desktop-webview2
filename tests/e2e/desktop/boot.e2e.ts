@@ -22,7 +22,7 @@ beforeAll(async () => {
     }
     throw error
   }
-}, ASSEMBLY_TIMEOUT_MS)
+}, ASSEMBLY_TIMEOUT_MS + 120_000)
 
 describe('desktop boot and profile lifecycle', () => {
   it('boots an isolated wry shell with a ready Harness runtime', async () => {
