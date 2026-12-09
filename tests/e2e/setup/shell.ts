@@ -394,6 +394,18 @@ export async function pageErrors(page: Page): Promise<string[]> {
   return await page.evaluate(readPageErrors) as string[]
 }
 
+/** 壳层 boot() 的阶段标记（store 写入 dataset.dshBoot），装配卡死时用于定位停在哪一步。 */
+async function pageBootStage(page: Page): Promise<string> {
+  return await page.evaluate(() => {
+    const stage = document.documentElement.dataset.dshBoot ?? 'none'
+    const testids = Array.from(document.querySelectorAll('[data-testid]'))
+      .slice(0, 40)
+      .map(el => el.getAttribute('data-testid'))
+      .join(',')
+    return `stage=${stage} testids=[${testids}] tauri=${'__TAURI_INTERNALS__' in window}`
+  }).catch(() => 'unavailable')
+}
+
 async function pageText(page: Page): Promise<string> {
   return await page.evaluate(() => (document.body.textContent ?? '').slice(0, 1500)).catch(() => '')
 }
@@ -422,7 +434,7 @@ export async function completePreinstall(page: Page, timeoutMs = ASSEMBLY_TIMEOU
     }
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
-  throw new Error(`首次装配未完成：既没有出现预装引导，也没有拉起内嵌页面；当前页面：${await pageText(page)}`)
+  throw new Error(`首次装配未完成：既没有出现预装引导，也没有拉起内嵌页面；当前页面：${await pageText(page)}；${await pageBootStage(page)}`)
 }
 
 /** Registers the shared app for `beforeAll`/`afterAll`; not a React hook. */

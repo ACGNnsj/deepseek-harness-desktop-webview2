@@ -700,6 +700,12 @@ export const harness = defineStore({
         hostedService: isHostedServiceDocument(),
       })
       const token = ++bootToken
+      const mark = (stage: string) => {
+        console.warn(`[Harness] boot stage: ${stage}`)
+        if (typeof document !== 'undefined')
+          document.documentElement.dataset.dshBoot = stage
+      }
+      mark('begin')
       this.resetFrontendPreload()
       if (policyApprovalKey !== undefined) {
         toast.close(policyApprovalKey)
@@ -740,11 +746,13 @@ export const harness = defineStore({
         const runtimeInfo = await invoke<{ service_url: string }>('get_runtime_info')
         this.serviceUrl = runtimeInfo.service_url
         this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
+        mark('runtime-info')
 
         // 已安装过则跳过安装界面，避免每次启动都闪现"正在安装依赖..."
         // 设置由 setting store 持有（与 Rust 共享同一份 .store.dat）。必须先等水合
         // 完成再读，否则会把默认值当成真实安装状态：多跑一次安装，还漏掉更新检查。
         await setting.refresh()
+        mark('settings')
         // 取快照：后面的 `install_dependencies` 会把 installed 置位并广播，
         // 而本次 boot 的判断应当基于「启动开始时是否已安装」
         const config = { ...setting.$state }
@@ -753,6 +761,7 @@ export const harness = defineStore({
         // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
         // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
         const ready = await invoke<boolean>('runtime_ready')
+        mark(`runtime-ready:${ready}`)
         if (!ready || !config.installed) {
           if (!ready) {
             this.status = 'installing'
@@ -763,11 +772,13 @@ export const harness = defineStore({
 
         // 内置插件自愈是独立、显式且有界的启动阶段。后端 heartbeat 只延长无活动
         // deadline，绝对上限不会延长；旧启动 token 失效时立即停止采纳结果。
+        mark('install-deps')
         this.startupPhase = 'plugin-install'
         this.startupReason = i18next.t('status.loading_internal')
         pluginActivitySequence++
         pluginActivityReason = i18next.t('status.internal_waiting')
         const installProfile = (await invoke<Profile[]>('get_profiles')).find(item => item.active)?.id
+        mark('profiles')
         try {
           const result = await waitForActivityTask({
             task: invoke('ensure_internal_plugins'),
@@ -833,6 +844,7 @@ export const harness = defineStore({
         // 内容变更（社区新增推荐插件）时重新进入预设流程，装完/跳过后才拉起服务。
         // 清单随安装包发布、每次安装被强制覆盖，旧内容不可比对，
         // 由 Rust 侧记录内容指纹到 app-data（.store.dat），启动时比对是否有变更。
+        mark('internal-plugins')
         if (await invoke<boolean>('get_preinstall_pending')) {
           this.status = 'preinstall'
           preinstall.isFirstTime = true
@@ -840,6 +852,7 @@ export const harness = defineStore({
           return
         }
 
+        mark('launch')
         await this.launchAndWait(token)
 
         if (token !== bootToken)
