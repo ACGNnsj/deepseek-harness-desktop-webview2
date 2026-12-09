@@ -126,15 +126,15 @@ packages:
   - apps/*
 
 overrides:
-  # react-aria 精确锁定 react-stately 3.51.0；catalog 若解析出 3.52 会形成两份副本，
-  # enableShadowDOM() 设在一份、usePress 读另一份，Shadow DOM 内所有 onPress 全部失效。
-  react-stately: 3.51.0
   '@expo/config': 57.0.9
   '@expo/config-plugins': 57.0.9
   '@expo/fingerprint': 0.20.13
   expo-asset: 57.0.18
   expo-constants: 57.0.20
   expo-linking: 57.0.11
+  # react-aria 精确锁定 react-stately 3.51.0；catalog 若解析出 3.52 会形成两份副本，
+  # enableShadowDOM() 设在一份、usePress 读另一份，Shadow DOM 内所有 onPress 全部失效。
+  react-stately: 3.51.0
 
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': patches/@tauri-apps__plugin-http@2.10.0.patch
