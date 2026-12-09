@@ -531,33 +531,38 @@
       .then((state) => { nativeImageClipboard = state === true })
       .catch(() => { nativeImageClipboard = false })
   }
-  function decodeBase64Bytes(data) {
-    const binary = atob(data)
-    const bytes = new Uint8Array(binary.length)
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-    return bytes
-  }
   async function deliverNativeImagePaste() {
-    let payload = null
-    try { payload = await ipc.invoke("read_clipboard_paste_payload") }
-    catch (error) {
-      console.warn("[dsh-host-paths] native paste payload unavailable", error)
+    const [imageResult, textResult] = await Promise.allSettled([
+      ipc.invoke("read_clipboard_paste_image"),
+      ipc.invoke("read_clipboard_text"),
+    ])
+    if (textResult.status === "rejected") {
+      console.warn("[dsh-host-paths] native paste text unavailable", textResult.reason)
+    }
+    if (imageResult.status === "rejected") {
+      console.warn("[dsh-host-paths] native paste image unavailable", imageResult.reason)
       return
     }
-    if (!payload) return
-    const transfer = new DataTransfer()
-    const image = payload.image
-    if (image && typeof image.data === "string" && image.data !== "") {
-      const file = new File(
-        [decodeBase64Bytes(image.data)],
-        image.name || "clipboard.jpg",
-        { type: image.mime || "image/jpeg" },
-      )
-      transfer.items.add(file)
+    const imageBytes = imageResult.value
+    const bytes = imageBytes instanceof ArrayBuffer
+      ? new Uint8Array(imageBytes)
+      : imageBytes instanceof Uint8Array
+        ? imageBytes
+        : Array.isArray(imageBytes)
+          ? new Uint8Array(imageBytes)
+          : null
+    const text = typeof textResult.value === "string" ? textResult.value : ""
+    if (!bytes || bytes.byteLength === 0) {
+      if (text === "") return
+      const textOnly = new DataTransfer()
+      textOnly.setData("text/plain", text)
+      const textTarget = document.activeElement instanceof Element ? document.activeElement : document.body
+      dispatchPaste(textTarget, textOnly)
+      return
     }
-    const text = typeof payload.text === "string" ? payload.text : ""
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([bytes], "clipboard.jpg", { type: "image/jpeg" }))
     if (text !== "") transfer.setData("text/plain", text)
-    if (transfer.files.length === 0 && text === "") return
     const target = document.activeElement instanceof Element ? document.activeElement : document.body
     dispatchPaste(target, transfer)
   }

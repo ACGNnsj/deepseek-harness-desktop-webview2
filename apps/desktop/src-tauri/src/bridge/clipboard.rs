@@ -102,16 +102,10 @@ pub async fn write_clipboard_text(text: String) -> Result<(), String> {
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
 }
 #[derive(serde::Serialize)]
-pub struct ClipboardPastePayload {
-    pub image: Option<ClipboardPasteImage>,
-    pub text: Option<String>,
-}
-
-#[derive(serde::Serialize)]
 pub struct ClipboardPasteImage {
     pub name: String,
     pub mime: String,
-    pub data: String,
+    pub data: Vec<u8>,
 }
 
 #[cfg(windows)]
@@ -152,16 +146,16 @@ pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn read_clipboard_paste_payload() -> Result<ClipboardPastePayload, String> {
-    tokio::task::spawn_blocking(read_clipboard_paste_payload_blocking)
+pub async fn read_clipboard_paste_image() -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(read_clipboard_paste_image_blocking)
         .await
         .map_err(|error| format!("CLIPBOARD_PASTE_TASK: {error}"))?
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub async fn read_clipboard_paste_payload() -> Result<ClipboardPastePayload, String> {
-    Ok(ClipboardPastePayload { image: None, text: None })
+pub async fn read_clipboard_paste_image() -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(Vec::<u8>::new()))
 }
 
 #[cfg(windows)]
@@ -235,16 +229,14 @@ fn decode_paste_dib(dib: &[u8]) -> Result<image::RgbaImage, String> {
 }
 
 #[cfg(windows)]
-fn read_clipboard_paste_payload_blocking() -> Result<ClipboardPastePayload, String> {
-    let text = arboard::Clipboard::new()
-        .ok()
-        .and_then(|mut clipboard| clipboard.get_text().ok());
-    let image = match read_clipboard_dib() {
-        Ok(Some(dib)) => Some(encode_paste_image(decode_paste_dib(&dib)?)?),
-        Ok(None) => None,
-        Err(error) => return Err(error),
-    };
-    Ok(ClipboardPastePayload { image, text })
+fn read_clipboard_paste_image_blocking() -> Result<tauri::ipc::Response, String> {
+    match read_clipboard_dib()? {
+        Some(dib) => {
+            let image = encode_paste_image(decode_paste_dib(&dib)?)?;
+            Ok(tauri::ipc::Response::new(image.data))
+        }
+        None => Ok(tauri::ipc::Response::new(Vec::<u8>::new())),
+    }
 }
 
 #[cfg(windows)]
@@ -264,7 +256,6 @@ fn flatten_over_white(pixels: &image::RgbaImage) -> image::RgbImage {
 
 #[cfg(windows)]
 fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, String> {
-    use base64::Engine as _;
     use image::imageops::FilterType;
     let edge = pixels.width().max(pixels.height());
     let scaled = if edge > PASTE_IMAGE_MAX_EDGE {
@@ -286,15 +277,13 @@ fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, S
     Ok(ClipboardPasteImage {
         name: "clipboard.jpg".to_string(),
         mime: "image/jpeg".to_string(),
-        data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        data: bytes,
     })
 }
 
 #[cfg(all(windows, test))]
 mod tests {
     use super::*;
-    use base64::Engine as _;
-
     #[test]
     fn native_image_state_only_takes_over_dib_without_png() {
         assert!(native_image_state(true, false));
@@ -309,11 +298,9 @@ mod tests {
         let payload = encode_paste_image(pixels).expect("encode");
         assert_eq!(payload.name, "clipboard.jpg");
         assert_eq!(payload.mime, "image/jpeg");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&payload.data)
-            .expect("base64");
+        let bytes = &payload.data;
         assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
-        let decoded = image::load_from_memory(&bytes).expect("jpeg").to_rgb8();
+        let decoded = image::load_from_memory(bytes).expect("jpeg").to_rgb8();
         assert_eq!(decoded.width(), 2560);
         assert_eq!(decoded.height(), 20);
         let pixel = decoded.get_pixel(0, 0).0;
@@ -327,10 +314,8 @@ mod tests {
     fn encode_paste_image_keeps_small_images() {
         let pixels = image::RgbaImage::from_pixel(4, 2, image::Rgba([10, 20, 30, 255]));
         let payload = encode_paste_image(pixels).expect("encode");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&payload.data)
-            .expect("base64");
-        let decoded = image::load_from_memory(&bytes).expect("jpeg").to_rgb8();
+        let bytes = &payload.data;
+        let decoded = image::load_from_memory(bytes).expect("jpeg").to_rgb8();
         assert_eq!(decoded.dimensions(), (4, 2));
         let pixel = decoded.get_pixel(0, 0).0;
         assert!(
