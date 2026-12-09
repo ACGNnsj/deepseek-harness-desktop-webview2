@@ -398,6 +398,7 @@ export async function pageErrors(page: Page): Promise<string[]> {
 async function pageBootStage(page: Page): Promise<string> {
   return await page.evaluate(() => {
     const stage = document.documentElement.dataset.dshBoot ?? 'none'
+    const launch = document.documentElement.dataset.dshLaunch ?? 'none'
     const roots: (Document | ShadowRoot)[] = [document]
     const testids: string[] = []
     let text = ''
@@ -415,7 +416,7 @@ async function pageBootStage(page: Page): Promise<string> {
           roots.push(shadow)
       })
     }
-    return `stage=${stage} testids=[${testids.join(',')}] tauri=${'__TAURI_INTERNALS__' in window} text=${text.replace(/\s+/g, ' ').slice(0, 400)}`
+    return `stage=${stage} launch=${launch} testids=[${testids.join(',')}] tauri=${'__TAURI_INTERNALS__' in window} text=${text.replace(/\s+/g, ' ').slice(0, 400)}`
   }).catch(() => 'unavailable')
 }
 

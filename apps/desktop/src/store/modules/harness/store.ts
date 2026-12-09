@@ -632,10 +632,17 @@ export const harness = defineStore({
       this.webviewAliveKey = null
       this.startupPhase = 'process-boot'
       this.startupReason = i18next.t('status.loading_process')
+      const mark = (stage: string) => {
+        console.warn(`[Harness] launch stage: ${stage}`)
+        if (typeof document !== 'undefined')
+          document.documentElement.dataset.dshLaunch = stage
+      }
       try {
+        mark('launch-harness')
         await invoke('launch_harness')
         if (launchToken !== bootToken)
           return
+        mark('launched')
         this.serviceRunning = true
         this.startupPhase = 'process-boot'
         this.startupReason = i18next.t('status.loading_process')
@@ -646,6 +653,7 @@ export const harness = defineStore({
         this.serviceUrl = runtimeInfo.service_url
         this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
 
+        mark('poll-readiness')
         const result = await pollHarnessReadiness(
           STARTUP_ABSOLUTE_TIMEOUT,
           () => launchToken === bootToken,
@@ -675,10 +683,12 @@ export const harness = defineStore({
         // （auto_start）而提前返回，此刻端口若尚未落库，上面读到的 service_url 会是
         // 旧端口；健康检查通过意味着服务已在最终端口就绪，此时读取必然准确。
         // 避免 webview 挂载到一个无人监听的地址（表现为首次加载失败、刷新后恢复）。
+        mark('readiness-ok')
         const readinessToken = launchToken
         readinessCommitToken = readinessToken
         try {
           await this.completeReadiness(readinessToken, result)
+          mark('readiness-committed')
         }
         finally {
           if (readinessCommitToken === readinessToken)
@@ -686,6 +696,7 @@ export const harness = defineStore({
         }
       }
       catch (err) {
+        mark(`failed:${String(err).slice(0, 80)}`)
         // 失败时附上服务日志里的真实错误行，供错误界面展示而不是只显示超时文案
         const error = err instanceof Error ? err : new Error(String(err))
         throw await attachStartupDiagnostics(error, error.message.includes('HARNESS_NOT_OWNED') || error.message.includes('Harness exited early'))
