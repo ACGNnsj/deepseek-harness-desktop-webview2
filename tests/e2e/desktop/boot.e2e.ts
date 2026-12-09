@@ -9,10 +9,10 @@ import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, diagnose, i
 const app = shellAppScope()
 
 async function probeDialogDismissal(page: Page) {
-  const snapshot = () => page.evaluate(() => {
-    const find = (selector: string): Element | null => {
-      const walk = (root: Document | ShadowRoot): Element | null => {
-        const hit = root.querySelector(selector)
+  const state = () => page.evaluate(() => {
+    const find = (selector: string): HTMLElement | null => {
+      const walk = (root: Document | ShadowRoot): HTMLElement | null => {
+        const hit = root.querySelector(selector) as HTMLElement | null
         if (hit)
           return hit
         for (const host of Array.from(root.querySelectorAll('*'))) {
@@ -28,27 +28,72 @@ async function probeDialogDismissal(page: Page) {
       return walk(document)
     }
     const dialog = find('[data-testid="dsh-config-dialog"]')
-    if (!dialog)
-      return { present: false }
-    const timing = (animation: Animation) => {
-      const effect = animation.effect as KeyframeEffect | null
-      const value = effect?.getTiming()
-      const name = (animation as Animation & { animationName?: string }).animationName ?? (animation as Animation & { transitionProperty?: string }).transitionProperty
-      return { kind: animation.constructor.name, name, state: animation.playState, at: animation.currentTime, duration: value?.duration, iterations: value?.iterations }
-    }
+    const close = find('[data-testid="dsh-config-dialog-close"]')
+    const events = (globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents ?? []
     return {
-      present: true,
-      hosted: dialog.getRootNode() instanceof ShadowRoot,
-      exiting: dialog.getAttribute('data-exiting'),
-      opacity: getComputedStyle(dialog).opacity,
-      self: dialog.getAnimations().map(timing),
-      subtree: dialog.getAnimations({ subtree: true }).map(timing).slice(0, 12),
+      dialog: dialog ? { exiting: dialog.getAttribute('data-exiting'), opacity: getComputedStyle(dialog).opacity } : null,
+      close: close
+        ? {
+            rect: close.getBoundingClientRect().toJSON(),
+            inertAncestor: close.closest('[inert]') !== null,
+            top: document.elementFromPoint(close.getBoundingClientRect().x + 2, close.getBoundingClientRect().y + 2)?.tagName ?? null,
+          }
+        : null,
+      events,
     }
   })
-  const first = await snapshot()
-  await page.waitForTimeout(2000)
-  const second = await snapshot()
-  return { first, second }
+  await page.evaluate(() => {
+    const find = (selector: string): HTMLElement | null => {
+      const walk = (root: Document | ShadowRoot): HTMLElement | null => {
+        const hit = root.querySelector(selector) as HTMLElement | null
+        if (hit)
+          return hit
+        for (const host of Array.from(root.querySelectorAll('*'))) {
+          const shadow = (host as HTMLElement).shadowRoot
+          if (shadow) {
+            const nested = walk(shadow)
+            if (nested)
+              return nested
+          }
+        }
+        return null
+      }
+      return walk(document)
+    }
+    const close = find('[data-testid="dsh-config-dialog-close"]')
+    if (!close)
+      return
+    const log = ((globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents = [])
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'])
+      close.addEventListener(type, event => log.push(`${type}:${event.eventPhase}`), true)
+  })
+  const afterPointer = await state()
+  await page.waitForTimeout(1000)
+  const afterWait = await state()
+  const direct = await page.evaluate(() => {
+    const walk = (root: Document | ShadowRoot): HTMLElement | null => {
+      const hit = root.querySelector('[data-testid="dsh-config-dialog-close"]') as HTMLElement | null
+      if (hit)
+        return hit
+      for (const host of Array.from(root.querySelectorAll('*'))) {
+        const shadow = (host as HTMLElement).shadowRoot
+        if (shadow) {
+          const nested = walk(shadow)
+          if (nested)
+            return nested
+        }
+      }
+      return null
+    }
+    walk(document)?.click()
+    return ((globalThis as { __dshCloseEvents?: string[] }).__dshCloseEvents ?? []).join(',')
+  })
+  await page.waitForTimeout(1000)
+  const afterDirect = await state()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(1000)
+  const afterEscape = await state()
+  return { afterPointer, afterWait, direct, afterDirect, afterEscape }
 }
 
 beforeAll(async () => {
