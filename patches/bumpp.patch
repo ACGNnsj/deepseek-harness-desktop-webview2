@@ -1,8 +1,8 @@
-diff --git a/dist/config-uYUPRhMz.mjs b/dist/config-uYUPRhMz.mjs
+diff --git a/dist/config-CadB_BQ2.mjs b/dist/config-CadB_BQ2.mjs
 index 8faa3939..abd3a653 100644
---- a/dist/config-uYUPRhMz.mjs
-+++ b/dist/config-uYUPRhMz.mjs
-@@ -6304,6 +6304,10 @@ async function updateFile(relPath, operation) {
+--- a/dist/config-CadB_BQ2.mjs
++++ b/dist/config-CadB_BQ2.mjs
+@@ -6363,6 +6363,10 @@ async function updateFile(relPath, operation) {
  		case "jsr.jsonc":
  		case "deno.json":
  		case "deno.jsonc": return updateManifestFile(relPath, operation);
@@ -13,7 +13,7 @@ index 8faa3939..abd3a653 100644
  		default: return updateTextFile(relPath, operation);
  	}
  }
-@@ -6320,7 +6324,9 @@ async function updateManifestFile(relPath, operation) {
+@@ -6379,7 +6383,9 @@ async function updateManifestFile(relPath, operation) {
  	const { newVersion } = operation.state;
  	let modified = false;
  	const file = await readJsoncFile(relPath, cwd);
@@ -24,7 +24,7 @@ index 8faa3939..abd3a653 100644
  	if (file.data.version == null) return modified;
  	if (file.data.version !== newVersion) {
  		file.modified.push([["version"], newVersion]);
-@@ -6335,6 +6341,94 @@ async function updateManifestFile(relPath, operation) {
+@@ -6394,6 +6400,94 @@ async function updateManifestFile(relPath, operation) {
  	return modified;
  }
  /**
