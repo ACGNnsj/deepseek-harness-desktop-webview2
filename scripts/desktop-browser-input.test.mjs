@@ -24,8 +24,8 @@ function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }
       this.file = file
     }
 
-    getAsFile() { return this.file }
-    webkitGetAsEntry() { return null }
+    getAsFile() { return this.file && this.file.__entry ? null : this.file }
+    webkitGetAsEntry() { return this.file && this.file.__entry ? this.file.__entry : null }
   }
   class DataTransfer {
     constructor() {
@@ -147,7 +147,9 @@ it('preserves image File bytes and directory/non-image paths without synthetic p
   expect(h.registrations.get('paste')).toBe(1)
   const image = new File(['image bytes'], 'photo.png', { type: 'image/png', lastModified: 456 })
   const text = new File(['document bytes'], 'readme.txt', { type: 'text/plain' })
-  const { event } = h.paste([image, text, new File([], 'folder')], 'plain', '<i>html</i>')
+  const folder = new File([], 'folder')
+  folder.__entry = { isDirectory: true, name: 'folder' }
+  const { event } = h.paste([image, text, folder], 'plain', '<i>html</i>')
   expect(event.prevented).toBe(true)
   expect(h.pending).toHaveLength(1)
   h.pending[0].resolve([
@@ -202,7 +204,7 @@ it('reports failed images while dispatching successful mixed-drop files', async 
   ])
   h.pending[0].reject(new Error('DROP_BYTES_READ'))
   await setImmediate()
-  h.pending[1].resolve(btoa('good image bytes'))
+  h.pending[1].resolve(new TextEncoder().encode('good image bytes'))
   await drop
   expect(h.notices).toHaveLength(1)
   expect(h.notices[0].message).toContain('broken.png')
@@ -242,12 +244,11 @@ it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the 
   }
   h.trigger('keydown', keydown)
   expect(keydown.prevented).toBe(true)
-  expect(h.pending).toHaveLength(2)
-  expect(h.pending[1].command).toBe('read_clipboard_paste_payload')
-  h.pending[1].resolve({
-    image: { name: 'clipboard.jpg', mime: 'image/jpeg', data: btoa('jpeg-bytes') },
-    text: '',
-  })
+  expect(h.pending).toHaveLength(3)
+  expect(h.pending[1].command).toBe('read_clipboard_paste_image')
+  expect(h.pending[2].command).toBe('read_clipboard_text')
+  h.pending[1].resolve(new TextEncoder().encode('jpeg-bytes'))
+  h.pending[2].resolve('')
   await setImmediate()
   expect(h.outputs).toHaveLength(1)
   const transfer = h.outputs[0].clipboardData
