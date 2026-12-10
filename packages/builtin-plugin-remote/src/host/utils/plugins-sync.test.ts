@@ -19,7 +19,7 @@ const OURS: PluginSyncMarker = { hash: HASH, version: '0.6.7' }
 const NAMES = ['plugin-alpha']
 const WIRED = wiringStateOf(HASH, NAMES)
 
-const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v tar >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0
+const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v tar >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0 && process.platform !== 'win32'
 const SYMLINK_AVAILABLE = (() => {
   const probe = mkdtempSync(join(tmpdir(), 'dsh-symlink-probe-'))
   try {

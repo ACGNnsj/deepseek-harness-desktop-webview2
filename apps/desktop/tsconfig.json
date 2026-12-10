@@ -8,10 +8,9 @@
       "DOM.Iterable"
     ],
     "useDefineForClassFields": true,
-    "baseUrl": ".",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "paths": { "@/*": ["src/*"] },
+    "paths": { "@/*": ["./src/*"] },
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "strict": true,

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { remotePidfile } from '../config/constants'
 import { assertListenerProfile, parseListenerSnapshot, profileOfArgv, readListenerProfile, readListenerState, remoteInstanceStopCommand } from './instance'
 
-const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v curl >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0
+const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v curl >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0 && process.platform !== 'win32'
 const LISTENER_PORT = 41987
 
 function sessionOfResult(result: RemoteExecResult): RemoteSession {
