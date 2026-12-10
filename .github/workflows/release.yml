@@ -187,15 +187,24 @@ jobs:
     if: >-
       always() && needs.prepare.result == 'success' &&
       ((github.event_name != 'workflow_dispatch' &&
-        needs.build-macos.result == 'success' &&
-        needs.build-windows.result == 'success' &&
-        needs.build-linux.result == 'success') ||
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
+        (needs.build-windows.result == 'success' || needs.build-windows.result == 'failure' || needs.build-windows.result == 'cancelled') &&
+        (needs.build-linux.result == 'success' || needs.build-linux.result == 'failure' || needs.build-linux.result == 'cancelled') &&
+        (needs.build-macos.result == 'success' || needs.build-windows.result == 'success' || needs.build-linux.result == 'success')) ||
        (github.event_name == 'workflow_dispatch' &&
         (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest
     steps:
+      - name: Warn about missing platforms
+        if: >-
+          needs.build-macos.result != 'success' ||
+          needs.build-windows.result != 'success' ||
+          needs.build-linux.result != 'success'
+        run: |
+          echo "::warning::Some platform builds did not succeed (macos=${{ needs.build-macos.result }}, windows=${{ needs.build-windows.result }}, linux=${{ needs.build-linux.result }}); publishing only the assets that were built. Users on the missing platforms will not get this release."
+
       - name: Download build outputs
         uses: actions/download-artifact@v7
         with:
