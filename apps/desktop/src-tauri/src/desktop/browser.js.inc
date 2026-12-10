@@ -456,8 +456,9 @@
     event.preventDefault()
     event.stopPropagation()
     const types = Array.from(source.types || [])
+    const allImages = snaps.length > 0 && snaps.every((snap) => !snap.isDir && snap.file !== null && typeof snap.file.type === 'string' && snap.file.type.startsWith('image/'))
     let pendingPaths = Promise.resolve([])
-    if (types.includes('Files')) {
+    if (!allImages && types.includes('Files')) {
       try { pendingPaths = ipc.invoke('read_clipboard_file_paths') }
       catch (error) { pendingPaths = Promise.reject(error) }
     }

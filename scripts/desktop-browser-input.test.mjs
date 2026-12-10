@@ -111,15 +111,31 @@ function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }
 
 it('dispatches Files pastes in arrival order when path IPC completes in reverse order', async () => {
   const h = harness()
-  h.paste([new File(['first'], 'first.png', { type: 'image/png' })])
-  h.paste([new File(['second'], 'second.png', { type: 'image/png' })])
+  h.paste([new File(['first'], 'first.txt', { type: 'text/plain' })])
+  h.paste([new File(['second'], 'second.txt', { type: 'text/plain' })])
   expect(h.pending).toHaveLength(2)
   h.pending[1].resolve([])
   await setImmediate()
   expect(h.outputs).toHaveLength(0)
   h.pending[0].resolve([])
   await setImmediate()
-  expect(h.outputs.map(event => event.clipboardData.files[0].name)).toEqual(['first.png', 'second.png'])
+  expect(h.outputs.map(event => event.clipboardData.files[0].name)).toEqual(['first.txt', 'second.txt'])
+})
+
+it('skips clipboard path lookup when every pasted file is an image', async () => {
+  const h = harness()
+  const shot = new File(['png bytes'], 'image.png', { type: 'image/png' })
+  const { event } = h.paste([shot], 'caption')
+  expect(event.prevented).toBe(true)
+  expect(h.pending).toHaveLength(0)
+  await setImmediate()
+  await setImmediate()
+  expect(h.outputs).toHaveLength(1)
+  const transfer = h.outputs[0].clipboardData
+  expect(transfer.files[0]).toBe(shot)
+  expect(await transfer.files[0].text()).toBe('png bytes')
+  expect(h.window.__DSH_HOST_PATHS__.pathFor(transfer.files[0])).toBeFalsy()
+  expect(transfer.getData('text/plain')).toBe('caption')
 })
 
 it('recovers rejected path IPC using captured File and text before dispatching later pastes', async () => {
@@ -219,7 +235,7 @@ it('reports failed images while dispatching successful mixed-drop files', async 
 it('compacts oversized clipboard images before the page receives them', async () => {
   const h = harness(undefined, { width: 4000, height: 3000, blobSize: 500_000 })
   h.paste([new File([new Uint8Array(2_000_000)], 'image.png', { type: 'image/png' })])
-  h.pending[0].resolve([])
+  expect(h.pending).toHaveLength(0)
   await setImmediate()
   await setImmediate()
   const file = h.outputs[0].clipboardData.files[0]
