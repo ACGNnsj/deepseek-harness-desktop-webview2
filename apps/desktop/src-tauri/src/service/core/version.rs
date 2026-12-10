@@ -25,7 +25,7 @@ use super::source::{
 /// 随包内核的行 id：面板据此置顶并标记「本地」，[`set_active`] 据此切回随包内核。
 const BUNDLED_CORE_ID: &str = "app-bundled";
 
-const SLOT_PRUNE_KEEP: usize = 1;
+const SLOT_PRUNE_KEEP: usize = 2;
 
 /// `dependencies` 目录（下载的核心槽位与普通安装的 `dsh` 激活目录的共同父级）。
 ///
@@ -1004,6 +1004,9 @@ pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
         if slot != *dir {
             continue;
         }
+        if config::get_dsh_pkg_tag(app_handle).as_deref() == Some(name.as_str()) {
+            continue;
+        }
         if !download::remove_dir_with_retry(&slot).await {
             log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
         } else {
@@ -1385,5 +1388,12 @@ mod tests {
             ("dsh-c-3".to_string(), t(20)),
         ];
         assert_eq!(slot_prune_targets(slots, 1), vec!["dsh-c-3".to_string(), "dsh-a-1".to_string()]);
+        let slots = vec![
+            ("dsh-a-1".to_string(), t(10)),
+            ("dsh-b-2".to_string(), t(30)),
+            ("dsh-c-3".to_string(), t(20)),
+        ];
+        assert_eq!(slot_prune_targets(slots, 2), vec!["dsh-a-1".to_string()]);
+        assert_eq!(SLOT_PRUNE_KEEP, 2);
     }
 }
