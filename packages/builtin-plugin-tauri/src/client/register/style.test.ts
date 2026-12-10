@@ -80,7 +80,7 @@ it('reports theme and painted layers, coalesces relevant changes, and cancels re
       return after
     const style = computed(element)
     if (element.matches('._mask_dialog'))
-      return Object.assign(style, { backdropFilter: 'blur(8px)' })
+      return new Proxy(style, { get: (p, k) => k === 'backdropFilter' ? 'blur(8px)' : Reflect.get(p, k, p) })
     return style
   })
   const frame = document.querySelector<HTMLDivElement>('.app_frame')!

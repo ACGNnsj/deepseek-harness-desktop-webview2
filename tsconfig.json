@@ -8,24 +8,23 @@
       "DOM.Iterable"
     ],
     "useDefineForClassFields": true,
-    "baseUrl": ".",
     "module": "ESNext",
     "moduleResolution": "bundler",
     "paths": {
       "@/*": [
-        "apps/desktop/src/*"
+        "./apps/desktop/src/*"
       ],
       "dsh-tauri": [
-        "packages/builtin-plugin-tauri/src/index.ts"
+        "./packages/builtin-plugin-tauri/src/index.ts"
       ],
       "dsh-tauri/client": [
-        "packages/builtin-plugin-tauri/src/client/index.ts"
+        "./packages/builtin-plugin-tauri/src/client/index.ts"
       ],
       "dsh-tauri-ui": [
-        "packages/builtin-plugin-ui/src/index.ts"
+        "./packages/builtin-plugin-ui/src/index.ts"
       ],
       "dsh-tauri-ui/client": [
-        "packages/builtin-plugin-ui/src/client/index.ts"
+        "./packages/builtin-plugin-ui/src/client/index.ts"
       ]
     },
     "resolveJsonModule": true,

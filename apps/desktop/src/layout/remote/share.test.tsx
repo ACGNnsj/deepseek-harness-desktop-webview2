@@ -295,7 +295,7 @@ describe('remoteShare 远程分享弹层', () => {
   it('dSH Mobile 卡显示用途，整块点击在系统浏览器打开 releases', async () => {
     render(<RemoteShare />)
     await openShare()
-    const mobile = screen.getByRole('button', { name: 'remote.share.mobile remote.share.mobile_hint' })
+    const mobile = screen.getByRole('button', { name: 'remote.share.mobileremote.share.mobile_hint' })
     expect(mobile.querySelector('svg')).not.toBeNull()
     expect(screen.queryByText('remote.share.mobile_pending')).toBeNull()
     expect(screen.queryByText('remote.share.mobile_released')).toBeNull()

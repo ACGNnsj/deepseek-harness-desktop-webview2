@@ -39,7 +39,7 @@ function Launcher() {
 async function openManager() {
   render(<StrictMode><QueryClientProvider client={client}><OverlaysProvider><Launcher /></OverlaysProvider></QueryClientProvider></StrictMode>)
   fireEvent.click(screen.getByText('Open tasks'))
-  await screen.findByRole('button', { name: 'desktop task_manager.kind.desktop' })
+  await screen.findByRole('button', { name: 'desktoptask_manager.kind.desktop' })
 }
 
 function toggleChildren() {
@@ -122,7 +122,7 @@ describe('task manager', () => {
     toggleChildren()
     const end = screen.getByRole<HTMLButtonElement>('button', { name: 'task_manager.end' })
     expect(end.disabled).toBe(true)
-    for (const name of ['desktop task_manager.kind.desktop', 'harness task_manager.kind.harness']) {
+    for (const name of ['desktoptask_manager.kind.desktop', 'harnesstask_manager.kind.harness']) {
       fireEvent.click(screen.getByRole('button', { name }))
       expect(end.disabled).toBe(true)
     }
@@ -132,7 +132,7 @@ describe('task manager', () => {
   it('cancels without terminating and submits the confirmed process identity', async () => {
     await openManager()
     toggleChildren()
-    fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
+    fireEvent.click(screen.getByRole('button', { name: 'workertask_manager.kind.child' }))
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.end' }))
     const confirmation = await screen.findByRole('alertdialog')
     fireEvent.click(within(confirmation).getByRole('button', { name: 'buttons.cancel' }))
@@ -143,13 +143,13 @@ describe('task manager', () => {
     const second = await screen.findByRole('alertdialog')
     fireEvent.click(within(second).getByRole('button', { name: 'task_manager.end' }))
     await waitFor(() => expect(ended).toEqual([{ pid: 30, startTime: 102 }]))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'worker task_manager.kind.child' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'workertask_manager.kind.child' })).toBeNull())
   })
 
   it('clears an actionable selection when its PID is reused', async () => {
     await openManager()
     toggleChildren()
-    fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
+    fireEvent.click(screen.getByRole('button', { name: 'workertask_manager.kind.child' }))
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'task_manager.end' }).disabled).toBe(false)
     rows[2].start_time = 200
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.refresh' }))
@@ -160,7 +160,7 @@ describe('task manager', () => {
   it('shows refresh failures and disables termination on stale data', async () => {
     await openManager()
     toggleChildren()
-    fireEvent.click(screen.getByRole('button', { name: 'worker task_manager.kind.child' }))
+    fireEvent.click(screen.getByRole('button', { name: 'workertask_manager.kind.child' }))
     failRead = true
     fireEvent.click(screen.getByRole('button', { name: 'task_manager.refresh' }))
     expect((await screen.findByRole('alert')).textContent).toBe('task_manager.load_failed')
