@@ -21,15 +21,15 @@ on:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
         required: false
       APPLE_CERTIFICATE:
-        required: true
+        required: false
       APPLE_CERTIFICATE_PASSWORD:
-        required: true
+        required: false
       APPLE_ID:
-        required: true
+        required: false
       APPLE_PASSWORD:
-        required: true
+        required: false
       APPLE_TEAM_ID:
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -99,6 +99,7 @@ jobs:
         run: node scripts/stamp-version.mjs "$STAMP_VERSION"
 
       - name: Validate signing secrets
+        id: signing
         if: steps.check.outputs.should_run == 'true'
         shell: bash
         env:
@@ -113,8 +114,10 @@ jobs:
             [ -z "${!name}" ] && missing+=("$name")
           done
           if [ "${#missing[@]}" -ne 0 ]; then
-            echo "::error::Missing macOS signing secrets: ${missing[*]}"
-            exit 1
+            echo "::warning::Missing macOS signing secrets: ${missing[*]}; building unsigned (no signing/notarization). Configure APPLE_* secrets to enable signed releases."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Route hdiutil through the flake buffer
@@ -139,6 +142,10 @@ jobs:
         # 公证走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain -1009
         # "offline" 会让整次打包失败；重试即可规避，非网络类失败立刻放弃。
         run: |
+          if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+            export APPLE_SIGNING_IDENTITY="-"
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
           for attempt in 1 2 3; do
             log="tauri-build-$attempt.log"
             if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
@@ -153,7 +160,7 @@ jobs:
           exit 1
 
       - name: Verify signature and notarization
-        if: steps.check.outputs.should_run == 'true'
+        if: steps.check.outputs.should_run == 'true' && steps.signing.outputs.signed == 'true'
         shell: bash
         run: |
           app_path="$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -type d -name '*.app' -print -quit)"
