@@ -1132,6 +1132,7 @@ pub async fn acquire_browser_guest(
     }
     #[cfg(windows)]
     watch_browser_guest_navigation(app.clone(), &guest, lease.clone());
+    crate::desktop::deep_link::drain_pending_oauth(&app, webview.label());
     Ok(BrowserGuestReservation { lease, partition })
 }
 

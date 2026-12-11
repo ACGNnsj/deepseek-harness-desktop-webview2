@@ -207,7 +207,7 @@ export async function diagnose(app: ShellApp): Promise<string> {
   ].join('\n')
 }
 
-export async function startShellApp(options: { downloadCacheDir?: string, prepareHome?: (home: string) => Promise<void>, browserArgs?: string[] } = {}): Promise<ShellApp> {
+export async function startShellApp(options: { downloadCacheDir?: string, prepareHome?: (home: string) => Promise<void>, browserArgs?: string[], args?: string[] } = {}): Promise<ShellApp> {
   if (process.platform !== 'win32')
     throw new Error('wry 壳层只在 Windows(WebView2) 暴露 CDP 端点；Linux/macOS 的 WebKitGTK/WKWebView 没有 CDP，桌面 L3 车道只在 windows-latest 运行')
   const candidates = process.env.DSH_E2E_BINARY ? [process.env.DSH_E2E_BINARY] : BINARIES
@@ -258,7 +258,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
 
     await options.prepareHome?.(home)
     const port = await freePort()
-    child = spawn(binary!, [], {
+    child = spawn(binary!, options.args ?? [], {
       cwd: ROOT,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
