@@ -324,6 +324,7 @@ pub(crate) fn is_internal_plugin_startup_failure(error: &str) -> bool {
                 "PLUGIN_POLICY_BLOCKED:",
                 "INTERNAL_PLUGIN_INSTALL_TIMEOUT:",
                 "INTERNAL_PLUGIN_INSTALL_CANCELLED:",
+                "INTERNAL_PLUGIN_REDIRECTION_TRUST_ENFORCED:",
             ]
             .iter()
             .any(|prefix| error.starts_with(prefix))
@@ -1090,6 +1091,7 @@ mod tests {
             "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_TIMEOUT: plugin install exceeded 600 seconds",
             "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
             "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
+            "INTERNAL_PLUGIN_REDIRECTION_TRUST_ENFORCED: 内置插件入口不可读（os error 448）",
         ] {
             assert!(is_internal_plugin_startup_failure(blocked));
         }
