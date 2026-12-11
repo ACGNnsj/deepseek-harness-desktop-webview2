@@ -40,7 +40,6 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const appearanceCss = useAppearance()
   const openConfigDialog = useOverlay(ConfigDialog)
 
   // 2. 本地用户选择状态
@@ -48,6 +47,7 @@ export function Shell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [remoteView, setRemoteView] = useState({ url: '', tint: null as string | null })
   const pendingSettingsTabRef = useRef<string | null>(null)
+  const appearanceCss = useAppearance()
 
   // 3. 远程视图数据 Query
   const activeTunnelUrl = remoteView.url

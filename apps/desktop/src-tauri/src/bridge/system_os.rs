@@ -207,7 +207,6 @@ fn tail_bytes(s: &str, max_bytes: usize) -> &str {
     &s[i..]
 }
 
-/// 从文件尾部读至多 `max_bytes`，起点落在 UTF-8 续字节上时跳过。
 fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
 
@@ -233,7 +232,6 @@ fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<Stri
     Ok(String::from_utf8_lossy(&buf[start..]).into_owned())
 }
 
-/// 读取 dsh 服务日志
 #[tauri::command]
 pub async fn read_service_logs(
     window: crate::Window,
@@ -251,7 +249,6 @@ pub async fn read_service_logs(
         .map_err(|e| e.to_string())?
 }
 
-/// 清空 dsh 服务日志
 #[tauri::command]
 pub async fn clear_service_logs(
     window: crate::Window,
