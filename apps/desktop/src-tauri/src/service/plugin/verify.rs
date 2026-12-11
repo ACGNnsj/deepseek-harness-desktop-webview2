@@ -198,6 +198,16 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 /// - store 未知（全新档案/未装过依赖）→ 捆绑版优先，否则用户版；
 /// - 全不匹配时仍退回捆绑版尽力一试（失败由调用方记录错误标记）。
 ///
+fn bundled_pnpm_args(node: &Path, bundled: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = super::install::system_ca_args(node)
+        .iter()
+        .copied()
+        .map(OsString::from)
+        .collect();
+    args.push(bundled.as_os_str().to_os_string());
+    args
+}
+
 /// Windows 上 `.cmd`/`.bat` 无法被 CreateProcess 直接执行（需 cmd.exe 解析），
 /// 用户 pnpm 只接受 `.exe`。
 pub(crate) async fn pnpm_direct(
@@ -220,7 +230,7 @@ pub(crate) async fn pnpm_direct(
     let Some(recorded) = profile_store_dir(app_handle) else {
         if bundled_ready {
             let node = crate::service::workflow::node_executable(app_handle)?;
-            return Ok(Some((node, vec![bundled.into_os_string()])));
+            return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
         }
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
@@ -233,7 +243,7 @@ pub(crate) async fn pnpm_direct(
             == StoreCompat::Matches
     {
         let node = crate::service::workflow::node_executable(app_handle)?;
-        return Ok(Some((node, vec![bundled.into_os_string()])));
+        return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
     }
 
     if let Some(user) = user_pnpm {
@@ -263,7 +273,7 @@ pub(crate) async fn pnpm_direct(
     // 都不匹配：退回捆绑版尽力一试（pnpm 会因 store 不兼容失败，由调用方记录）
     if bundled_ready {
         let node = crate::service::workflow::node_executable(app_handle)?;
-        return Ok(Some((node, vec![bundled.into_os_string()])));
+        return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
     }
     Ok(None)
 }
