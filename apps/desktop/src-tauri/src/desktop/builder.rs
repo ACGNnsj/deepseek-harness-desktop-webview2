@@ -1700,6 +1700,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             let app_handle = app.handle().clone();
             crate::desktop::autostart::init(&app_handle)?;
             crate::config::detect_first_install(&app_handle);
+            crate::service::update::prune_cached_installers(&app_handle);
             build_main_window(&app_handle)?;
             let language = crate::config::get_store_dat_setting(&app_handle).language;
             crate::config::i18n::set_language(crate::config::i18n::lang_from_setting(&language));
