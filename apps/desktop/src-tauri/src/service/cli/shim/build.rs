@@ -12,8 +12,8 @@ use super::templates::SH_USER_DSH_PRECEDENCE;
 #[cfg(not(windows))]
 use super::templates::SH_USER_NODE_PRECEDENCE;
 use super::templates::{
-    CMD_NODE_RESOLVE, CMD_USER_DSH_PRECEDENCE, CMD_USER_NODE_PRECEDENCE, PS1_NODE_RESOLVE,
-    PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE,
+    CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
+    cmd_user_node_precedence, ps1_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -33,6 +33,10 @@ pub struct ShimPaths {
     /// 构建函数只负责把它拼到各自 node 的 argv 上（issue #1731），不再经 NODE_OPTIONS
     /// 下传——环境变量会被 pnpm 派生的 lifecycle 子进程继承，那边的 node 可能不认识它。
     pub system_ca: bool,
+    /// 本机版本兼容的原生 Node（优先于随包 Electron，issue #1739）；无则 None。
+    pub user_node: Option<PathBuf>,
+    /// node argv 是否挂隐藏控制台预载（Electron 是 GUI 镜像，issue #1739）。
+    pub hide_console: bool,
 }
 
 impl ShimPaths {
@@ -52,6 +56,30 @@ impl ShimPaths {
     /// `$node` / `"$NODE"` 之后；运行时不认识该开关时为空串（不认识会让 node 拒绝启动）。
     fn system_ca_flag(&self) -> &'static str {
         if self.system_ca { " --use-system-ca" } else { "" }
+    }
+
+    fn user_node_cmd(&self) -> Option<String> {
+        self.user_node.as_deref().map(portable_path_cmd)
+    }
+
+    fn user_node_ps1(&self) -> Option<String> {
+        self.user_node.as_deref().map(escape_path_ps1)
+    }
+
+    fn console_preload_cmd(&self) -> &'static str {
+        if self.hide_console {
+            r#" --require "%~dp0console-hide.cjs""#
+        } else {
+            ""
+        }
+    }
+
+    fn console_preload_ps1(&self) -> &'static str {
+        if self.hide_console {
+            " --require (Join-Path $PSScriptRoot 'console-hide.cjs')"
+        } else {
+            ""
+        }
     }
 }
 
@@ -87,6 +115,9 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
+rem Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it
+rem back to read the archived core, so this must precede user-dsh forwarding.
+set "ELECTRON_NO_ASAR="
 {user_dsh}
 set "DSH_BIN={dsh_bin}"
 set "DSH_HOME={dsh_home}"
@@ -94,7 +125,7 @@ set "DSH_TELEMETRY_DISABLED=1"
 {node_resolve}
 :launch
 if not exist "{dsh_file}" goto :no_cli
-"%NODE%"{native_bridge}{system_ca} --input-type=module "{carrier}" "%DSH_BIN%" %*
+"%NODE%"{native_bridge}{console_preload}{system_ca} --input-type=module "{carrier}" "%DSH_BIN%" %*
 exit /b %ERRORLEVEL%
 
 :no_cli
@@ -119,7 +150,8 @@ exit /b 1
         dsh_home = portable_path_cmd(dsh_home),
         carrier = crate::service::profile::carrier_node_args(false)[1].to_string_lossy(),
         user_dsh = CMD_USER_DSH_PRECEDENCE,
-        node_resolve = CMD_NODE_RESOLVE,
+        node_resolve = cmd_node_resolve(None),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -144,6 +176,8 @@ try {{
 if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $gitDir 'git.exe'))) {{
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
+# Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it back.
+$env:ELECTRON_NO_ASAR = $null
 {user_dsh}
 $dshHome = '{dsh_home}'
 $env:DSH_TELEMETRY_DISABLED = '1'
@@ -153,7 +187,7 @@ if (-not (Test-Path -LiteralPath '{dsh_file}')) {{
     exit 1
 }}
 $env:DSH_HOME = $dshHome
-& $node{native_bridge}{system_ca} --input-type=module '{carrier}' $dshBin @args
+& $node{native_bridge}{console_preload}{system_ca} --input-type=module '{carrier}' $dshBin @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -171,7 +205,8 @@ exit $LASTEXITCODE
             .to_string_lossy()
             .replace('\'', "''"),
         user_dsh = PS1_USER_DSH_PRECEDENCE,
-        node_resolve = PS1_NODE_RESOLVE,
+        node_resolve = ps1_node_resolve(None),
+        console_preload = paths.console_preload_ps1(),
         dsh_home = escape_path_ps1(dsh_home),
     )
 }
@@ -246,6 +281,9 @@ setlocal
 set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
 set "PNPM_BIN={pnpm_bin}"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 rem Runtime override: this file is read through the console code page, so a baked
 rem path containing non-ASCII (e.g. user name) is corrupted on parse. The desktop
 rem app passes the real path in DSH_PNPM_BIN, which arrives as UTF-16 and is safe.
@@ -335,7 +373,7 @@ exit /b 1
 {node_resolve}
 :launch
 if not exist "%PNPM_BIN%" goto :no_pnpm
-"%NODE%"{system_ca} "%PNPM_BIN%" %*
+"%NODE%"{console_preload}{system_ca} "%PNPM_BIN%" %*
 exit /b %ERRORLEVEL%
 
 :no_pnpm
@@ -351,7 +389,8 @@ exit /b 1
         git_dir = portable_path_cmd(&paths.git_dir()),
         pnpm_bin = portable_path_cmd(&paths.pnpm_bin),
         system_ca = paths.system_ca_flag(),
-        node_resolve = CMD_NODE_RESOLVE,
+        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -441,7 +480,7 @@ if (-not (Test-Path -LiteralPath $pnpmBin)) {{
     Write-Error '[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{system_ca} $pnpmBin @args
+& $node{console_preload}{system_ca} $pnpmBin @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -449,7 +488,8 @@ exit $LASTEXITCODE
         git_dir = escape_path_ps1(&paths.git_dir()),
         pnpm_bin = escape_path_ps1(&paths.pnpm_bin),
         system_ca = paths.system_ca_flag(),
-        node_resolve = PS1_NODE_RESOLVE,
+        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        console_preload = paths.console_preload_ps1(),
     )
 }
 
@@ -560,7 +600,10 @@ set "PATH=%NODE_DIR%;%PATH%"
 :launch
 rem The bundled Electron needs Node mode; without it, Electron starts its GUI.
 set "ELECTRON_RUN_AS_NODE=1"
-"%NODE%" --expose-internals %*
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
+"%NODE%"{console_preload} --expose-internals %*
 exit /b %ERRORLEVEL%
 
 :no_node
@@ -569,7 +612,8 @@ exit /b 1
 "#,
         node_bin = portable_path_cmd(&paths.node_bin),
         node_dir = portable_path_cmd(&paths.node_dir()),
-        user_node = CMD_USER_NODE_PRECEDENCE,
+        user_node = cmd_user_node_precedence(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -619,6 +663,9 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 {node_resolve}
 rem CMD_NODE_RESOLVE jumps here for every node it accepts, so the cli lookup
 rem below must sit at :launch rather than after a separate label.
@@ -664,7 +711,7 @@ exit /b %ERRORLEVEL%
 
 :npm_run
 if not exist "%NPM_CLI%" goto :no_npm
-"%NODE%"{system_ca} "%NPM_CLI%" %*
+"%NODE%"{console_preload}{system_ca} "%NPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
 :npm_reentry_limit
@@ -685,7 +732,8 @@ exit /b 1
         shim_name = shim_name,
         cli_file = cli_file,
         system_ca = paths.system_ca_flag(),
-        node_resolve = CMD_NODE_RESOLVE,
+        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -770,7 +818,7 @@ if (-not $cli) {{
     Write-Error '[{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{system_ca} $cli @args
+& $node{console_preload}{system_ca} $cli @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -779,7 +827,8 @@ exit $LASTEXITCODE
         shim_name = shim_name,
         cli_file = cli_file,
         system_ca = paths.system_ca_flag(),
-        node_resolve = PS1_NODE_RESOLVE,
+        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        console_preload = paths.console_preload_ps1(),
     )
 }
 
@@ -795,6 +844,92 @@ pub fn build_npm_ps1_shim(paths: &ShimPaths) -> String {
     build_npm_cli_ps1_shim(paths, "npm", "npm-cli.js")
 }
 
+/// Windows：Electron 运行时的隐藏控制台预载脚本内容。
+///
+/// 随包 Electron 是 GUI 子系统镜像、进程没有控制台；pnpm 的 shell: true 与 .cmd
+/// 垫片会让 Windows 为每个 console 子进程新建一个可见控制台（issue #1739）。预载
+/// 在 Electron 进程里 AllocConsole + SW_HIDE，后代逐级继承这一条隐藏控制台；本机
+/// Node 自带控制台，直接空转。koffi 解析失败时同样空转——预载绝不能拖垮 CLI。
+#[cfg(windows)]
+pub fn build_console_preload(paths: &ShimPaths) -> String {
+    let baked = serde_json::to_string(&console_preload_candidates(paths))
+        .unwrap_or_else(|_| "[]".to_string());
+    let mut script = String::from("// DeepSeek Harness Desktop - hidden console preload (generated)\n// Do not edit: regenerated by the desktop app on install/startup.\n'use strict'\n");
+    script.push_str("const candidates = ");
+    script.push_str(&baked);
+    script.push('\n');
+    script.push_str(CONSOLE_PRELOAD_BODY);
+    script
+}
+
+#[cfg(windows)]
+const CONSOLE_PRELOAD_BODY: &str = r#"
+function loadKoffi() {
+  const { createRequire } = require('node:module')
+  for (const candidate of candidates) {
+    try {
+      const koffi = createRequire(candidate)('koffi')
+      if (koffi) return koffi
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+function hideConsole() {
+  if (process.platform !== 'win32') return
+  if (process.versions.electron === undefined) return
+  const koffi = loadKoffi()
+  if (!koffi) return
+  try {
+    const kernel32 = koffi.load('kernel32.dll')
+    const getConsoleWindow = kernel32.func('GetConsoleWindow', 'void*', [])
+    if (getConsoleWindow()) return
+    const allocConsole = kernel32.func('AllocConsole', 'bool', [])
+    if (!allocConsole()) return
+    const window = getConsoleWindow()
+    if (!window) return
+    const user32 = koffi.load('user32.dll')
+    const showWindow = user32.func('ShowWindow', 'bool', ['void*', 'int'])
+    showWindow(window, 0)
+  } catch {
+    return
+  }
+}
+
+hideConsole()
+"#;
+
+/// 预载脚本可用的 koffi 解析入口：载荷里的 FFI 包 + dsh 入口本身。
+#[cfg(windows)]
+fn console_preload_candidates(paths: &ShimPaths) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if let Some(root) = core_root(&paths.dsh_bin) {
+        for relative in [
+            "node_modules/@deepseek-ai/dsh-win32-process/lib/index.js",
+            "node_modules/koffi/index.js",
+        ] {
+            candidates.push(root.join(relative).to_string_lossy().into_owned());
+        }
+    }
+    candidates.push(paths.dsh_bin.to_string_lossy().into_owned());
+    candidates
+}
+
+/// 核心根：asar 归档本身，或目录核心里 `node_modules` 的父目录。
+#[cfg(windows)]
+fn core_root(dsh_bin: &Path) -> Option<PathBuf> {
+    if let Some(archive) = crate::config::asar_ancestor(dsh_bin) {
+        return Some(archive.to_path_buf());
+    }
+    dsh_bin
+        .ancestors()
+        .find(|candidate| candidate.file_name().is_some_and(|name| name == "node_modules"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_util::{
@@ -803,6 +938,61 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn sample_local_node() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\Program Files\nodejs\node.exe")
+        } else {
+            PathBuf::from("/usr/local/bin/node")
+        }
+    }
+
+    #[test]
+    fn pnpm_shim_prefers_a_compatible_local_node_over_the_bundled_electron() {
+        let mut paths = sample_shim_paths();
+        let local = sample_local_node();
+        paths.user_node = Some(local.clone());
+        let content = build_pnpm_cmd_shim(&paths);
+        let baked = format!("set \"NODE={}\"", portable_path_cmd(&local));
+        let local_at = content.find(&baked).expect("local node must be baked");
+        let electron_at = content.find("set \"NODE=%NODE_BIN%\"").expect("electron fallback");
+        assert!(local_at < electron_at, "{content}");
+        assert!(content.contains(&baked), "{content}");
+        assert!(content.contains("if exist \"%NODE%\" goto :launch"), "{content}");
+    }
+
+    #[test]
+    fn dsh_shim_keeps_the_bundled_electron_runtime() {
+        let mut paths = sample_shim_paths();
+        let local = sample_local_node();
+        paths.user_node = Some(local.clone());
+        let content = build_cmd_shim(&paths, &sample_dsh_home());
+        assert!(!content.contains(&portable_path_cmd(&local)), "{content}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shims_hide_the_electron_console() {
+        let dir = temp_dir("console-preload");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        super::super::write::write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        let preload =
+            std::fs::read_to_string(bin_dir.join(super::super::CONSOLE_PRELOAD_NAME)).unwrap();
+        assert!(preload.starts_with("// DeepSeek Harness Desktop - hidden console preload"), "{preload}");
+        assert!(preload.contains("process.versions.electron === undefined"), "{preload}");
+        assert!(preload.contains("AllocConsole"), "{preload}");
+        assert!(preload.contains("ShowWindow"), "{preload}");
+        assert!(preload.contains("koffi"), "{preload}");
+
+        for name in [
+            super::super::NODE_SHIM_CMD_NAME,
+            super::super::PNPM_SHIM_CMD_NAME,
+        ] {
+            let content = std::fs::read_to_string(bin_dir.join(name)).unwrap();
+            assert!(content.contains(r#"--require "%~dp0console-hide.cjs""#), "{name}: {content}");
+        }
+    }
     #[test]
     fn dsh_shims_omit_native_bridge_for_directory_core() {
         let paths = sample_shim_paths();
@@ -839,6 +1029,32 @@ mod tests {
         ] {
             assert!(content.contains(launch), "{content}");
         }
+    }
+
+    /// 工具进程按普通 Node 语义处理文件：命令垫片给整棵工具树关掉 asar 垫片
+    /// （issue #1739），否则含 .asar 的路径下建目录只剩 ENOTDIR。
+    #[test]
+    fn tool_shims_disable_the_electron_asar_shim() {
+        let paths = sample_shim_paths();
+        for content in [
+            build_node_cmd_shim(&paths),
+            build_pnpm_cmd_shim(&paths),
+            build_npm_cmd_shim(&paths),
+            build_npx_cmd_shim(&paths),
+        ] {
+            assert!(content.contains(r#"set "ELECTRON_NO_ASAR=1""#), "{content}");
+        }
+    }
+
+    /// 工具树带着 ELECTRON_NO_ASAR（issue #1739），CLI 自己要读归档核心，
+    /// 启动前必须把这个开关清掉，否则归档里的路径全部 ENOTDIR。
+    #[test]
+    fn dsh_shims_restore_asar_support_for_the_cli() {
+        let paths = sample_shim_paths();
+        let cmd = build_cmd_shim(&paths, &sample_dsh_home());
+        assert!(cmd.contains(r#"set "ELECTRON_NO_ASAR=""#), "{cmd}");
+        let ps1 = build_ps1_shim(&paths, &sample_dsh_home());
+        assert!(ps1.contains("$env:ELECTRON_NO_ASAR = $null"), "{ps1}");
     }
 
     #[cfg(windows)]
