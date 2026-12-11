@@ -824,6 +824,46 @@ fn shell_window_transparent_for(transparency: bool, forced_opaque: bool) -> bool
     !forced_opaque && transparency
 }
 
+fn windows_supports_backdrop_material() -> bool {
+    use std::sync::OnceLock;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .is_some_and(|build| build >= 22621)
+    })
+}
+
+fn shell_window_material_for(transparent: bool, blur: bool, material_supported: bool) -> bool {
+    transparent && blur && material_supported
+}
+
+fn shell_window_material(appearance: &crate::config::Appearance) -> bool {
+    #[cfg(windows)]
+    {
+        shell_window_material_for(
+            appearance.transparency,
+            appearance.blur,
+            windows_supports_backdrop_material(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = appearance;
+        false
+    }
+}
+
+fn shell_window_native_transparent(appearance: &crate::config::Appearance) -> bool {
+    shell_window_transparent(appearance) && !shell_window_material(appearance)
+}
+
 fn shell_frame_for(transparent: bool) -> bool {
     transparent && (cfg!(target_os = "linux") || cfg!(windows))
 }
@@ -872,37 +912,47 @@ fn with_shell_chrome<'a>(
 ) -> tauri::Result<WebviewWindowBuilder<'a, tauri::Wry, crate::AppHandle>> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let transparent = shell_window_transparent(&appearance);
-    let frame = shell_frame_for(transparent);
-    // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
-    // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
+    let material = shell_window_material(&appearance);
+    let native_transparent = shell_window_native_transparent(&appearance);
+    let frame = shell_frame_for(native_transparent);
+    // 窗口透明与否一律在建窗时定型，改动必须重启才生效（Linux 自 issue #1737 起同样如此：
+    // 常透明窗在全视口壁纸层 + backdrop-filter 场景下会冻结渲染）。
     let live_transparency = false;
+    // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
+    let live_blur = cfg!(target_os = "macos") || !material;
+    // 风险机型不阻止用户开透明，但要在设置页把代价说清楚。
+    let transparency_risk = super::window_effects::native_transparency_at_risk();
+    #[cfg(target_os = "macos")]
+    let theme = crate::config::get_dsh_theme(app);
+    // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
+    // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
+    // 建窗参数是唯一能把透明底色带到 Electron 的通道。macOS 的材质在 webContents 之下，
+    // 底色必须透明，否则那层不透明底色会把材质盖住；不透明窗则先铺主题底色，避免首帧闪白。
+    #[cfg(target_os = "macos")]
+    let clear = if transparent {
+        Some(tauri::webview::Color(0, 0, 0, 0))
+    } else {
+        crate::config::window_background(theme, None)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
-        .transparent(transparent)
+        .transparent(native_transparent)
         .initialization_script(native_notifications_script(app))
         .initialization_script(format!(
             "window.__DSH_TRANSPARENT__ = {transparent}; window.__DSH_FRAME__ = {frame}; \
-             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_STORE_FILE__ = {};",
+             window.__DSH_MATERIAL_WINDOW__ = {material}; window.__DSH_STARTUP_BLUR__ = {}; \
+             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_LIVE_BLUR__ = {live_blur}; \
+             window.__DSH_TRANSPARENCY_RISK__ = {transparency_risk}; \
+             window.__DSH_STORE_FILE__ = {};",
+            serde_json::json!(appearance.blur),
+
             serde_json::json!(crate::config::store_dat_file_name())
         ))
         .inner_size(1280.0, 840.0)
         .min_inner_size(860.0, 620.0)
         .resizable(true);
 
-    #[cfg(any(windows, target_os = "macos"))]
-    let builder = if appearance.native_blur_enabled() {
-        builder.effects(
-            tauri::window::EffectsBuilder::new()
-                .effects([
-                    tauri::window::Effect::Acrylic,
-                    tauri::window::Effect::Mica,
-                    tauri::window::Effect::UnderWindowBackground,
-                ])
-                .state(tauri::window::EffectState::FollowsWindowActiveState)
-                .build(),
-        )
-    } else {
-        builder
-    };
 
     #[cfg(windows)]
     let builder = builder.icon(app.default_window_icon().unwrap().clone())?;
@@ -922,7 +972,7 @@ fn with_shell_chrome<'a>(
             TRAFFIC_LIGHT_INSET_X,
             f64::from(SHELL_NAV_HEIGHT) / 2.0 + TRAFFIC_LIGHT_VISUAL_OFFSET,
         ))
-        .theme(match crate::config::get_dsh_theme(app) {
+        .theme(match theme {
             crate::config::DshTheme::System => None,
             crate::config::DshTheme::Light => Some(tauri::Theme::Light),
             crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
@@ -1027,6 +1077,8 @@ pub fn build_main_window(
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
+    #[cfg(any(windows, target_os = "macos"))]
+    apply_shell_window_material(app, &webview_window);
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
     }
@@ -1055,6 +1107,64 @@ fn apply_window_background(
     };
     if let Err(error) = window.as_ref().set_background_color(Some(color)) {
         log::debug!("[theme] window background color not applied: {error}");
+    }
+}
+
+/// 透明窗拿不到 DWM 外框；改用不透明窗加系统材质后，圆角、边框和阴影由系统绘制。
+#[cfg(windows)]
+fn apply_shell_window_material(
+    app: &crate::AppHandle,
+    window: &crate::WebviewWindow,
+) {
+    if !shell_window_material(&crate::config::get_store_dat_setting(app).appearance) {
+        return;
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([
+            tauri::window::Effect::Acrylic,
+            tauri::window::Effect::Mica,
+            tauri::window::Effect::UnderWindowBackground,
+        ])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) = window.set_effects(effects) {
+        log::warn!("[material] native backdrop material not applied: {error}");
+    }
+}
+
+/// macOS 磨砂：建窗参数带不进材质（Tauri 的 `.effects()` 只走 `raw_window_handle`，
+/// 跨进程对 Electron 无效），建窗后经运行时扩展把 `sidebar` + `active` 交给 Electron，
+/// 由原生桥插 `NSVisualEffectView`，与官方客户端同一材质。
+///
+/// 只有真正开了透明 + 模糊才插：材质会把窗口改成非不透明 + behind-window 合成，
+/// 用户没要磨砂时白付这份合成代价（issue #1711）。
+#[cfg(target_os = "macos")]
+fn apply_shell_window_material(
+    app: &crate::AppHandle,
+    window: &crate::WebviewWindow,
+) {
+    // 材质跟随窗口外观：外观若停在系统亮色，暗色侧栏叠在亮色磨砂上会洗成一片灰。
+    // 官方客户端让 nativeTheme 跟 DSH 主题同源，这里在建窗后显式对齐一次。
+    let appearance = match crate::config::get_dsh_theme(app) {
+        crate::config::DshTheme::System => None,
+        crate::config::DshTheme::Light => Some(tauri::Theme::Light),
+        crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
+    };
+    if let Err(error) = window.set_theme(appearance) {
+        log::warn!("[material] window appearance not applied: {error}");
+    }
+    let material_enabled = crate::config::get_store_dat_setting(app)
+        .appearance
+        .native_blur_enabled();
+    if !material_enabled {
+        return;
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([tauri::window::Effect::Sidebar])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) = window.set_effects(effects) {
+        log::warn!("[material] sidebar vibrancy not applied: {error}");
     }
 }
 
@@ -1111,6 +1221,8 @@ pub fn build_shell_window(
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
+    #[cfg(any(windows, target_os = "macos"))]
+    apply_shell_window_material(app, &window);
 
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
@@ -1701,6 +1813,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             crate::desktop::autostart::init(&app_handle)?;
             crate::config::detect_first_install(&app_handle);
             crate::service::update::prune_cached_installers(&app_handle);
+            crate::desktop::window_effects::disable_native_transparency_once(&app_handle);
             build_main_window(&app_handle)?;
             let language = crate::config::get_store_dat_setting(&app_handle).language;
             crate::config::i18n::set_language(crate::config::i18n::lang_from_setting(&language));

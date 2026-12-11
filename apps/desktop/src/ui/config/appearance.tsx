@@ -23,6 +23,10 @@ export function ConfigAppearance() {
   // 自绘窗沿与透明度能否实时切换是两件事：Windows 透明窗也要自绘窗沿，
   // 但它的透明与否仍由建窗决定，改动必须重启。
   const liveTransparency = (window as Window & { __DSH_LIVE_TRANSPARENCY__?: boolean }).__DSH_LIVE_TRANSPARENCY__ === true
+  const liveBlur = (window as Window & { __DSH_LIVE_BLUR__?: boolean }).__DSH_LIVE_BLUR__ === true
+  const startupBlur = (window as Window & { __DSH_STARTUP_BLUR__?: boolean }).__DSH_STARTUP_BLUR__ === true
+  // 风险机型（Intel Mac + macOS 26 起）不拦透明开关，但要把整机卡死的代价提示出来。
+  const transparencyRisk = (window as Window & { __DSH_TRANSPARENCY_RISK__?: boolean }).__DSH_TRANSPARENCY_RISK__ === true
   const restartPending = (liveTransparency ? true : appearance.transparency) !== transparent
   const { mutate: save, isPending } = useMutation({
     mutationFn: (update: AppSettingUpdate) => store.setting.update(update),
@@ -126,6 +130,14 @@ export function ConfigAppearance() {
             </Switch.Content>
           </Switch>
         </div>
+        <If cond={transparencyRisk}>
+          <Alert status="warning" className="gap-2">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description data-testid="dsh-appearance-transparency-risk">{t('appearance.transparency_risk')}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        </If>
       </div>
 
       <div className="border-t border-line/30" />
