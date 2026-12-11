@@ -814,14 +814,14 @@ fn apply_windows_window_icon(window: &crate::WebviewWindow) {
 
 fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
     #[cfg(target_os = "linux")]
-    {
-        let _ = appearance;
-        !crate::shell_window_opaque()
-    }
+    let forced_opaque = crate::shell_window_opaque();
     #[cfg(not(target_os = "linux"))]
-    {
-        appearance.transparency
-    }
+    let forced_opaque = false;
+    shell_window_transparent_for(appearance.transparency, forced_opaque)
+}
+
+fn shell_window_transparent_for(transparency: bool, forced_opaque: bool) -> bool {
+    !forced_opaque && transparency
 }
 
 fn shell_frame_for(transparent: bool) -> bool {
@@ -875,7 +875,7 @@ fn with_shell_chrome<'a>(
     let frame = shell_frame_for(transparent);
     // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
     // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
-    let live_transparency = cfg!(target_os = "linux");
+    let live_transparency = false;
     let builder = builder
         .transparent(transparent)
         .initialization_script(native_notifications_script(app))
@@ -1249,7 +1249,7 @@ mod shell_nav_tests {
 
 #[cfg(test)]
 mod shell_frame_tests {
-    use super::shell_frame_for;
+    use super::{shell_frame_for, shell_window_transparent_for};
 
     #[test]
     fn transparent_shells_draw_their_own_frame_where_the_os_stops_rounding() {
@@ -1259,6 +1259,14 @@ mod shell_frame_tests {
             cfg!(target_os = "linux") || cfg!(windows),
             "Windows 透明窗拿不到 DWM 圆角，Linux 没有装饰边框，两边都要壳层自绘"
         );
+    }
+
+    #[test]
+    fn transparent_window_follows_the_setting_instead_of_the_platform() {
+        assert!(!shell_window_transparent_for(false, false));
+        assert!(shell_window_transparent_for(true, false));
+        assert!(!shell_window_transparent_for(true, true));
+        assert!(!shell_window_transparent_for(false, true));
     }
 }
 
