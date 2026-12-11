@@ -25,7 +25,11 @@ pub fn on_new_window(app_handle: crate::AppHandle, url: Url) {
 pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination } => {
-            let downloads = webview.path().download_dir().ok();
+            let downloads = webview
+                .path()
+                .download_dir()
+                .ok()
+                .or_else(|| webview.path().home_dir().ok().map(|home| home.join("Downloads")));
             match config::unique_download_path(destination, downloads.as_deref()) {
                 Ok(path) => {
                     *destination = path;
