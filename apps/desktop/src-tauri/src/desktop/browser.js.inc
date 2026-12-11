@@ -13,6 +13,8 @@
   const listeners = new Map()
   const stateListeners = new Map()
   const subscriptions = new Map()
+  const pendingOpen = []
+  const seenOpen = new Set()
 
   function subscription(event, install) {
     if (!subscriptions.has(event)) {
@@ -53,7 +55,24 @@
 
   function listenOpen() {
     return subscription('dsh-browser-open-requested', ({ payload }) => {
-      fanOut(listeners, payload, (listener, event) => { listener(event.url) })
+      if (payload.lease) {
+        fanOut(listeners, payload, (listener, event) => { listener(event.url) })
+        return
+      }
+      if (payload.seq !== undefined && payload.seq !== null) {
+        if (seenOpen.has(payload.seq)) return
+        seenOpen.add(payload.seq)
+      }
+      if (!listeners.size) {
+        pendingOpen.push(payload.url)
+        return
+      }
+      for (const set of listeners.values()) {
+        for (const listener of [...set]) {
+          try { listener(payload.url) }
+          catch (error) { console.error('Desktop browser bridge handler failed', error) }
+        }
+      }
     })
   }
 
@@ -78,7 +97,12 @@
         stateListeners.delete(lease)
       },
       onOpenRequested(lease, listener) {
-        return subscribe(listeners, lease, listener)
+        const unsubscribe = subscribe(listeners, lease, listener)
+        for (const url of pendingOpen.splice(0)) {
+          try { listener(url) }
+          catch (error) { console.error('Desktop browser bridge handler failed', error) }
+        }
+        return unsubscribe
       },
     },
   }

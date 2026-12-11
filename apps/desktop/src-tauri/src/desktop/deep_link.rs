@@ -1,15 +1,67 @@
 //! 正式版使用官方 `dsh://open`；夜间版单独注册 `dsh-nightly`，不覆盖正式版协议。
 
 use crate::AppHandle;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
+use tauri::Emitter;
 use tauri_plugin_deep_link::DeepLinkExt;
 
-pub fn is_open_request(url: &str) -> bool {
-    let scheme = if crate::config::APP_IDENTIFIER == "dsh-tauri-nightly" {
+fn current_scheme() -> &'static str {
+    if crate::config::APP_IDENTIFIER == "dsh-tauri-nightly" {
         "dsh-nightly"
     } else {
         "dsh"
-    };
+    }
+}
+
+pub fn is_open_request(url: &str) -> bool {
+    let scheme = current_scheme();
     url == format!("{scheme}://open") || url == format!("{scheme}://open/")
+}
+
+pub fn is_oauth_callback(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(&format!("{}://", current_scheme())) else {
+        return false;
+    };
+    rest == "oauth/callback"
+        || rest.starts_with("oauth/callback?")
+        || rest.starts_with("oauth/callback/")
+}
+
+fn pending_oauth() -> &'static Mutex<Vec<(u64, String)>> {
+    static PENDING: OnceLock<Mutex<Vec<(u64, String)>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn emit_oauth(app: &AppHandle, webview_label: &str, entries: &[(u64, String)]) {
+    for (seq, url) in entries {
+        let _ = app.emit_to(
+            tauri::EventTarget::webview(webview_label.to_owned()),
+            "dsh-browser-open-requested",
+            serde_json::json!({ "lease": "", "url": url, "seq": seq }),
+        );
+    }
+}
+
+fn queue_oauth(app: &AppHandle, url: &str) {
+    static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
+    let entry = (NEXT_SEQ.fetch_add(1, Ordering::Relaxed), url.to_owned());
+    pending_oauth()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(entry.clone());
+    emit_oauth(app, crate::desktop::builder::MAIN_WINDOW_LABEL, &[entry]);
+}
+
+pub fn drain_pending_oauth(app: &AppHandle, webview_label: &str) {
+    let entries = std::mem::take(
+        &mut *pending_oauth()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    );
+    emit_oauth(app, webview_label, &entries);
 }
 
 /// 协议注册失败只告警，不阻断启动。
@@ -22,16 +74,28 @@ pub fn init(app: &AppHandle) {
     let handle = app.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
-            if is_open_request(url.as_str()) {
+            let url = url.as_str();
+            if is_open_request(url) {
+                crate::utils::show_main_window(&handle);
+            } else if is_oauth_callback(url) {
+                queue_oauth(&handle, url);
                 crate::utils::show_main_window(&handle);
             }
         }
     });
+
+    if let Ok(Some(urls)) = app.deep_link().get_current() {
+        for url in &urls {
+            if is_oauth_callback(url.as_str()) {
+                queue_oauth(app, url.as_str());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_open_request;
+    use super::{is_oauth_callback, is_open_request};
 
     #[test]
     fn recognizes_only_the_current_build_open_requests() {
@@ -51,5 +115,25 @@ mod tests {
             "https://platform.deepseek.com/dsh/authorized?login_source=desktop"
         ));
         assert!(!is_open_request(""));
+    }
+
+    #[test]
+    fn recognizes_only_oauth_callbacks_of_the_current_build() {
+        let nightly = crate::config::APP_IDENTIFIER == "dsh-tauri-nightly";
+        assert_eq!(is_oauth_callback("dsh://oauth/callback"), !nightly);
+        assert_eq!(
+            is_oauth_callback("dsh://oauth/callback?code=abc&state=xyz"),
+            !nightly
+        );
+        assert_eq!(
+            is_oauth_callback("dsh-nightly://oauth/callback?code=abc"),
+            nightly
+        );
+        assert!(!is_oauth_callback("dsh://auth/callback?code=abc"));
+        assert!(!is_oauth_callback("dsh://oauth/other"));
+        assert!(!is_oauth_callback(
+            "https://example.com/oauth/callback"
+        ));
+        assert!(!is_oauth_callback(""));
     }
 }

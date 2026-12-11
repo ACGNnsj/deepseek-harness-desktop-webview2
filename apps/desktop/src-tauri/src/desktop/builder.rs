@@ -85,7 +85,6 @@ pub fn setup(app_handle: crate::AppHandle) {
     );
     crate::service::scheduler::start(&app_handle);
 
-    #[cfg(not(debug_assertions))]
     crate::desktop::deep_link::init(&app_handle);
 
     let app_for_start = app_handle.clone();
@@ -1924,7 +1923,6 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         builder
     };
 
-    #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());
 
     builder
