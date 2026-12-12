@@ -824,6 +824,7 @@ fn shell_window_transparent_for(transparency: bool, forced_opaque: bool) -> bool
     !forced_opaque && transparency
 }
 
+#[cfg(windows)]
 fn windows_supports_backdrop_material() -> bool {
     use std::sync::OnceLock;
     use winreg::enums::HKEY_LOCAL_MACHINE;
