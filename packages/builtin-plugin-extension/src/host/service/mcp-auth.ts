@@ -35,5 +35,3 @@ export const mcpAuth = defineService({
     return mcpAuthRuntime.backend?.lookup(attemptId)
   },
 })
-
-

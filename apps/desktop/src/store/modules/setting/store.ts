@@ -10,11 +10,6 @@ let refreshRevision = 0
 let latestRefresh = Promise.resolve()
 let zoomQueue = Promise.resolve()
 
-function applySetting(value: typeof setting.$state): void {
-  ++refreshRevision
-  setting.$patch({ ...value, hydrated: true })
-}
-
 export const setting = defineStore({
   state: () => ({
     proxy_url: '',
@@ -38,7 +33,7 @@ export const setting = defineStore({
       const revision = ++refreshRevision
       const value = await invoke<typeof setting.$state>('update_app_config', { ...update })
       if (revision === refreshRevision) {
-        applySetting(value)
+        setting.$patch({ ...value, hydrated: true })
       }
     },
     refresh(): Promise<void> {
@@ -66,8 +61,15 @@ export const setting = defineStore({
 
 const unlisten = listen('setting_updated', (event) => {
   const payload = event.payload as typeof setting.$state | undefined
-  if (payload && typeof payload === 'object') applySetting(payload)
-  else setting.refresh().catch((error) => { console.error('[Setting] failed to refresh native settings:', error) })
+  if (payload && typeof payload === 'object') {
+    ++refreshRevision
+    setting.$patch({ ...payload, hydrated: true })
+  }
+  else {
+    setting.refresh().catch((error) => {
+      console.error('[Setting] failed to refresh native settings:', error)
+    })
+  }
 })
 
 import.meta.hot?.dispose(() => {
