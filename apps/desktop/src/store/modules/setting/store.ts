@@ -59,10 +59,18 @@ export const setting = defineStore({
   },
 })
 
-// keep:effect 原生设置是唯一持久化入口；事件仅触发重读，不能把旧快照写回。
-const unlisten = listen('setting_updated', () => setting.refresh().catch((error) => {
-  console.error('[Setting] failed to refresh native settings:', error)
-}))
+const unlisten = listen('setting_updated', (event) => {
+  const payload = event.payload as typeof setting.$state | undefined
+  if (payload && typeof payload === 'object') {
+    ++refreshRevision
+    setting.$patch({ ...payload, hydrated: true })
+  }
+  else {
+    setting.refresh().catch((error) => {
+      console.error('[Setting] failed to refresh native settings:', error)
+    })
+  }
+})
 
 import.meta.hot?.dispose(() => {
   unlisten.then(stop => stop()).catch(() => {})

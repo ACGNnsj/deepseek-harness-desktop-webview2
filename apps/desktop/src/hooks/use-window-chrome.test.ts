@@ -32,11 +32,14 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   delete document.documentElement.dataset.windowsTitlebar
+  delete document.documentElement.dataset.platform
+  delete document.documentElement.dataset.fullscreen
   document.documentElement.style.cssText = ''
 })
 
 describe('rounded frame chrome mode', () => {
-  it('keeps hosted navbar clearance when the main macOS window enters fullscreen', async () => {
+  it('keeps darwin document markers and no hosted clearance when the main macOS window enters fullscreen', async () => {
+    document.documentElement.dataset.platform = 'darwin'
     vi.stubGlobal('__TAURI_INTERNALS__', {})
     vi.stubGlobal('__DSH_HOSTED__', true)
     let resize: (() => void) | undefined
@@ -47,15 +50,18 @@ describe('rounded frame chrome mode', () => {
     mocks.isFullscreen.mockResolvedValue(false)
     renderHook(useFrameChrome)
     await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalled())
-    expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('44px')
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false)
+    expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('')
+    expect(document.documentElement.dataset.fullscreen).toBeUndefined()
     mocks.isFullscreen.mockResolvedValue(true)
     await act(async () => resize!())
-    await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalledTimes(2))
-    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(true)
-    expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('44px')
+    await waitFor(() => expect(document.documentElement.dataset.fullscreen).toBe('true'))
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false)
+    expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('')
   })
 
-  it('drops hosted navbar clearance when the reading-only full sidebar window enters fullscreen', async () => {
+  it('keeps darwin fullscreen marker when the reading-only full sidebar window enters fullscreen', async () => {
+    document.documentElement.dataset.platform = 'darwin'
     vi.stubGlobal('__TAURI_INTERNALS__', {})
     vi.stubGlobal('__DSH_HOSTED__', true)
     vi.stubGlobal('__DSH_NAVIGATION__', { presentation: 'full-sidebar' })
@@ -67,10 +73,11 @@ describe('rounded frame chrome mode', () => {
     mocks.isFullscreen.mockResolvedValue(false)
     renderHook(useFrameChrome)
     await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalled())
-    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(true)
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false)
     mocks.isFullscreen.mockResolvedValue(true)
     await act(async () => resize!())
-    await waitFor(() => expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false))
+    await waitFor(() => expect(document.documentElement.dataset.fullscreen).toBe('true'))
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false)
   })
 
   it('stays off without the native frame flag', () => {

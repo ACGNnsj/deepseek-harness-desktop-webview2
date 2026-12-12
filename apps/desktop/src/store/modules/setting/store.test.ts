@@ -62,6 +62,8 @@ describe('settings synchronization across windows', () => {
     await nativeUpdate(mocks.saved)
     await nativeUpdate({ ...mocks.saved, appearance: { palette: 'amber', terminal: true, opacity: 80 } })
     expect(setting.appearance).toEqual({ palette: 'amber', terminal: true, opacity: 80 })
+    const reads = mocks.invoke.mock.calls.filter(([command]) => command === 'get_app_config')
+    expect(reads).toHaveLength(0)
   })
 
   it('keeps another window’s appearance when a local zoom change is saved', async () => {
@@ -93,12 +95,16 @@ describe('settings synchronization across windows', () => {
     expect(mocks.setItem).not.toHaveBeenCalled()
   })
 
-  it('reads current native settings when an older event arrives late', async () => {
+  it('consumes the event payload directly when an older event arrives late', async () => {
     const olderSnapshot = structuredClone(mocks.saved)
     await nativeUpdate({ ...mocks.saved, backup_include_credentials: false })
-    await Promise.all([...mocks.listeners].map(callback => callback({ payload: olderSnapshot })))
     expect(setting.backup_include_credentials).toBe(false)
-    expect(mocks.saved.backup_include_credentials).toBe(false)
+    await Promise.all([...mocks.listeners].map(callback => callback({ payload: olderSnapshot })))
+    expect(setting.backup_include_credentials).toBe(true)
+    const reads = mocks.invoke.mock.calls.filter(([command]) => command === 'get_app_config')
+    expect(reads).toHaveLength(0)
+    await nativeUpdate({ ...mocks.saved, backup_include_credentials: false })
+    expect(setting.backup_include_credentials).toBe(false)
     expect(mocks.setItem).not.toHaveBeenCalled()
   })
 

@@ -91,7 +91,7 @@ export default defineConfig({
           return
         warn(warning)
       },
-      output: { inlineDynamicImports: true },
+      output: { codeSplitting: false },
     },
     lib: {
       entry: fileURLToPath(new URL('./src/shell.tsx', import.meta.url)),

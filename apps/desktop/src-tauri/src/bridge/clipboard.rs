@@ -123,6 +123,9 @@ const PASTE_IMAGE_MAX_EDGE: u32 = 2560;
 #[cfg(windows)]
 const PASTE_IMAGE_JPEG_QUALITY: u8 = 85;
 
+#[cfg(windows)]
+const PASTE_IMAGE_MAX_PIXELS: u64 = 3840 * 2160 * 2;
+
 /// 只有浏览器必须现场把位图转成 PNG 时才接管粘贴：
 /// 剪贴板已带 PNG 格式时浏览器直接读取原始字节，速度更快。
 #[cfg(windows)]
@@ -220,7 +223,22 @@ fn read_clipboard_dib() -> Result<Option<Vec<u8>>, String> {
 }
 
 #[cfg(windows)]
+fn dib_size(dib: &[u8]) -> Option<(u32, u32)> {
+    if dib.len() < 16 { return None }
+    let width = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]);
+    let height = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]);
+    if width <= 0 || height == 0 { return None }
+    Some((width as u32, height.unsigned_abs()))
+}
+
+#[cfg(windows)]
 fn decode_paste_dib(dib: &[u8]) -> Result<image::RgbaImage, String> {
+    if let Some((width, height)) = dib_size(dib) {
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels > PASTE_IMAGE_MAX_PIXELS {
+            return Err(format!("CLIPBOARD_PASTE_DIB_TOO_LARGE: {width}x{height} exceeds {PASTE_IMAGE_MAX_PIXELS} pixels"))
+        }
+    }
     let decoder = image::codecs::bmp::BmpDecoder::new_without_file_header(std::io::Cursor::new(dib))
         .map_err(|error| format!("CLIPBOARD_PASTE_DIB: {error}"))?;
     let pixels = image::DynamicImage::from_decoder(decoder)
@@ -357,6 +375,21 @@ mod tests {
         assert_eq!(decoded.dimensions(), (2, 1));
         assert_eq!(decoded.get_pixel(0, 0).0[..3], [30, 20, 10]);
         assert_eq!(decoded.get_pixel(1, 0).0[..3], [60, 50, 40]);
+    }
+
+    #[test]
+    fn dib_size_reads_header_dimensions() {
+        assert_eq!(dib_size(&dib(3840, 2160, 32, &[])), Some((3840, 2160)));
+        assert_eq!(dib_size(&dib(800, -600, 32, &[])), Some((800, 600)));
+        assert_eq!(dib_size(&[0u8; 8]), None);
+    }
+
+    #[test]
+    fn rejects_oversized_dib_before_decoding() {
+        let error = decode_paste_dib(&dib(7680, 4320, 32, &[])).expect_err("oversized dib must be rejected");
+        assert!(error.contains("CLIPBOARD_PASTE_DIB_TOO_LARGE"), "error: {error}");
+        let normal = decode_paste_dib(&dib(3840, 2160, 32, &[])).expect_err("empty pixels still fail decode");
+        assert!(!normal.contains("CLIPBOARD_PASTE_DIB_TOO_LARGE"), "error: {normal}");
     }
 
     #[test]

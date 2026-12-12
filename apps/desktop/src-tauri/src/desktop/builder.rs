@@ -61,6 +61,8 @@ pub fn setup(app_handle: crate::AppHandle) {
 
     crate::service::workflow::sweep_orphan_harness(&app_handle);
 
+    crate::desktop::window::sweep_orphan_browser_guests(&app_handle);
+
     let dsh_home = crate::config::get_dsh_data_path(&app_handle);
     if let Err(e) = crate::service::migrate::heal_stale_pnpm_metadata(&dsh_home) {
         log::warn!("pnpm modules metadata self-heal skipped: {e}");

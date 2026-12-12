@@ -968,51 +968,93 @@ fn slot_prune_targets(mut slots: Vec<(String, std::time::SystemTime)>, keep: usi
     slots.into_iter().skip(keep).map(|(name, _)| name).collect()
 }
 
+fn clear_dangling_pkg_tag(app_handle: &AppHandle) {
+    let Some(tag) = config::get_dsh_pkg_tag(app_handle) else {
+        return;
+    };
+    if existing_slot_dir(app_handle, &tag).is_some() {
+        return;
+    }
+    config::update_store_dat_setting(app_handle, |setting| {
+        if setting.dsh_pkg_tag.as_deref() == Some(tag.as_str()) {
+            setting.dsh_pkg_tag = None;
+            setting.dsh_pkg_commit = None;
+        }
+    });
+    log::info!("CORE_SLOT_PRUNE_DANGLING_TAG: cleared dangling dsh_pkg_tag {tag}");
+}
+
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
     let _transition_guard = workflow::acquire_core_transition().await?;
     if workflow::has_owned_process() {
+        log::info!("CORE_SLOT_PRUNE_SKIP: owned core process is running, will retry on next launch");
         return Ok(());
     }
+    clear_dangling_pkg_tag(app_handle);
     let deps = dependencies_dir(app_handle);
     let active_tag = config::get_dsh_pkg_tag(app_handle);
     let mut slots: Vec<(String, std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+    let mut skip_name = 0usize;
+    let mut skip_not_dir = 0usize;
+    let mut skip_symlink = 0usize;
+    let mut skip_not_installed = 0usize;
     let entries = std::fs::read_dir(&deps).map_err(|e| format!("CORE_SLOT_PRUNE_READ_FAILED: {e}"))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !slot_is_prunable(&name, active_tag.as_deref()) {
+            skip_name += 1;
             continue;
         }
         let path = entry.path();
         if !path.is_dir() {
+            skip_not_dir += 1;
             continue;
         }
         if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+            skip_symlink += 1;
             continue;
         }
         if !installed_slot(&path, app_handle) {
+            skip_not_installed += 1;
             continue;
         }
         let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         slots.push((name, path, modified));
     }
     let targets = slot_prune_targets(slots.iter().map(|(n, _, t)| (n.clone(), *t)).collect(), SLOT_PRUNE_KEEP);
+    log::info!("CORE_SLOT_PRUNE_PLAN: candidates={} targets={} keep={} skip_name={} skip_not_dir={} skip_symlink={} skip_not_installed={}", slots.len(), targets.len(), SLOT_PRUNE_KEEP, skip_name, skip_not_dir, skip_symlink, skip_not_installed);
+    let mut removed = 0usize;
+    let mut failed = 0usize;
     for name in targets {
         let Some((_, dir, _)) = slots.iter().find(|(n, _, _)| n == &name) else {
             continue;
         };
-        let slot = safe_slot_path(&deps, &name)?;
+        let slot = match safe_slot_path(&deps, &name) {
+            Ok(slot) => slot,
+            Err(error) => {
+                failed += 1;
+                log::warn!("CORE_SLOT_PRUNE_FAILED: unsafe slot path for {name}: {error}");
+                continue;
+            }
+        };
         if slot != *dir {
+            failed += 1;
+            log::warn!("CORE_SLOT_PRUNE_FAILED: slot path mismatch for {name}");
             continue;
         }
         if config::get_dsh_pkg_tag(app_handle).as_deref() == Some(name.as_str()) {
+            log::info!("CORE_SLOT_PRUNE_SKIP: {name} became active during prune");
             continue;
         }
         if !download::remove_dir_with_retry(&slot).await {
+            failed += 1;
             log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
         } else {
+            removed += 1;
             log::info!("Removed stale dsh core slot {name} at {}", slot.display());
         }
     }
+    log::info!("CORE_SLOT_PRUNE_DONE: removed={} failed={}", removed, failed);
     Ok(())
 }
 
