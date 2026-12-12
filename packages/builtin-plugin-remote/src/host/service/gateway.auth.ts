@@ -131,14 +131,26 @@ async function renderGatewayAuthHtml(): Promise<string> {
     await bundle.close()
   }
   const { FishLogo, Input, Button } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`) as Record<'FishLogo' | 'Input' | 'Button', ComponentType<Record<string, unknown>>>
-  const themeSource = readFileSync(join(dirname(require.resolve('@deepseek-ai/dsh-client-ui-theme')), 'client.js'), 'utf8')
+  const themeDir = dirname(require.resolve('@deepseek-ai/dsh-client-ui-theme'))
+  const themeSource = readFileSync(join(themeDir, 'client.js'), 'utf8')
   const theme = ['base', 'design_platform', 'focus'].map((name) => {
     const literal = readCSSLiteral(themeSource, name)
-    if (literal === undefined)
-      throw new Error(`Gateway auth theme is missing ${name} CSS`)
-    return literal
+    if (literal !== undefined)
+      return literal
+    const file = `${name.replace(/_/g, '-')}.css`
+    try {
+      return readFileSync(join(themeDir, '..', 'src', 'styles', file), 'utf8')
+    }
+    catch {
+      try {
+        return readFileSync(require.resolve(`@deepseek-ai/dsh-client-ui-theme/src/styles/${file}`), 'utf8')
+      }
+      catch {
+        throw new Error(`Gateway auth theme is missing ${name} CSS`)
+      }
+    }
   }).join('')
-  const dark = [...theme.matchAll(/body\[data-ds-dark-theme\]\{[^}]+\}/g)].map(match => match[0].replace('body[data-ds-dark-theme]', 'body')).join('')
+  const dark = [...theme.matchAll(/body\[data-ds-dark-theme\]\s*\{[^}]+\}/g)].map(match => match[0].replace('body[data-ds-dark-theme]', 'body')).join('')
   if (dark === '')
     throw new Error('Gateway auth theme is missing dark tokens')
   const css = `${theme}@media(prefers-color-scheme:dark){${dark}}${styles.join('')}
