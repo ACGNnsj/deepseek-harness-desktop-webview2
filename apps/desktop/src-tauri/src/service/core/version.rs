@@ -1667,6 +1667,7 @@ mod tests {
         let default = deps.join("dsh");
         let core_version = test_core_version();
         let tag = format!("dsh-{core_version}-123");
+        let tag = tag.as_str();
         write_directory_core(&default);
         config::update_store_dat_setting(app, |setting| {
             setting.active_core = Some("app".to_string());
@@ -1803,8 +1804,8 @@ mod tests {
                 .any(|row| row.id == format!("app-retired-.retired-{tag}") && row.orphaned)
         );
         assert!(ensure_app_core_supported(
-            &deps.join(&tag),
-            Some(tag.as_str()),
+            &deps.join(tag),
+            Some(tag),
             Some(core_version.as_str())
         )
         .is_ok());
