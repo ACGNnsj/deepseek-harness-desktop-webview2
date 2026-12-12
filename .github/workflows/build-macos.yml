@@ -150,7 +150,7 @@ jobs:
         run: |
           if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
             export APPLE_SIGNING_IDENTITY="-"
-            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
           fi
           for attempt in 1 2 3; do
             log="tauri-build-$attempt.log"
