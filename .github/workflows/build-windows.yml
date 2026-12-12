@@ -39,6 +39,8 @@ jobs:
             target: aarch64-pc-windows-msvc
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
     timeout-minutes: 60
     steps:
       - name: Checkout repository
