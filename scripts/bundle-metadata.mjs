@@ -252,8 +252,52 @@ async function githubJson(url) {
   return response.json()
 }
 
+let coreBaselineVersion
+function coreBaseline() {
+  if (coreBaselineVersion === undefined) {
+    const minimum = readManifest().engines?.dsh?.minimum
+    const match = typeof minimum === 'string'
+      ? /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(minimum)
+      : null
+    if (match === null)
+      throw bundleError(`manifest engines.dsh.minimum is not a valid version: ${minimum}`)
+    coreBaselineVersion = {
+      raw: minimum,
+      major: Number(match[1]),
+      minor: Number(match[2]),
+      patch: Number(match[3]),
+      prerelease: match[4],
+    }
+  }
+  return coreBaselineVersion
+}
+
+/** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包；取值同随包清单基线。 */
+let promotedPreviewVersions
+function promotedVersions() {
+  if (promotedPreviewVersions === undefined)
+    promotedPreviewVersions = new Set([coreBaseline().raw])
+  return promotedPreviewVersions
+}
+
 function isSupportedDshVersion(version) {
-  return typeof version === 'string' && /^0\.2\.2(?:-rc\.[1-9]\d*)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)
+  if (typeof version !== 'string')
+    return false
+  const baseline = coreBaseline()
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
+  if (match === null
+    || Number(match[1]) !== baseline.major
+    || Number(match[2]) !== baseline.minor
+    || Number(match[3]) !== baseline.patch)
+    return false
+  const prerelease = match[4]
+  if (prerelease === undefined || promotedVersions().has(version))
+    return true
+  const rc = /^rc\.(0|[1-9]\d*)$/i.exec(prerelease)
+  if (rc === null || baseline.prerelease === undefined)
+    return false
+  const baselineRc = /^rc\.(0|[1-9]\d*)$/i.exec(baseline.prerelease)
+  return baselineRc === null || Number(rc[1]) >= Number(baselineRc[1])
 }
 
 export async function resolveLatestStableDshTag(fetchJson = githubJson) {

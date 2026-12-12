@@ -290,38 +290,44 @@ pub(crate) fn installed_core_version<R: tauri::Runtime>(app_handle: &AppHandle<R
 mod tests {
     use super::*;
 
+    fn test_core_version() -> String {
+        config::manifest::minimum_dsh_version_bundled()
+            .expect("manifest declares engines.dsh.minimum")
+    }
+
+    fn test_core_patches() -> (String, String) {
+        let parsed = semver::Version::parse(&test_core_version()).expect("baseline is semver");
+        (
+            format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch),
+            format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch + 1),
+        )
+    }
+
     #[test]
-    fn supported_core_range_covers_02_and_newer_from_022_rc1() {
+    fn supported_core_series_starts_at_the_manifest_baseline() {
+        let minimum = test_core_version();
+        let (stable, next) = test_core_patches();
         for version in [
-            "0.2.2-rc.1",
-            "0.2.2-rc.2",
-            "0.2.2",
-            "0.2.2+build.1",
-            "0.2.3-alpha.2",
-            "0.2.3-rc.1",
-            "0.2.3",
-            "0.2.4",
-            "0.3.0",
-            "0.3.0-alpha.1",
-            "0.3.0-rc.1",
+            minimum.clone(),
+            stable.clone(),
+            format!("{stable}+build.1"),
+            next.clone(),
+            format!("{next}+build.1"),
         ] {
-            assert!(core_supports_bundled_plugins(version, None), "{version}");
+            assert!(core_supports_bundled_plugins(&version, None), "{version}");
         }
+        let parsed = semver::Version::parse(&minimum).unwrap();
         for version in [
-            "",
-            "unknown",
-            "0.2.1",
-            "0.2.2-beta.1",
-            "0.2.2-rc.0",
-            "1.0.0",
+            String::new(),
+            "unknown".to_string(),
+            format!("{}.{}.0", parsed.major, parsed.minor.saturating_sub(1)),
+            format!("{}.{}.0", parsed.major + 1, parsed.minor),
+            "1.0.0".to_string(),
         ] {
-            assert!(!core_supports_bundled_plugins(version, None), "{version}");
+            assert!(!core_supports_bundled_plugins(&version, None), "{version}");
         }
-        assert!(!core_supports_bundled_plugins(
-            "0.2.2-rc.1",
-            Some("0.2.2-rc.2")
-        ));
-        assert!(core_supports_bundled_plugins("0.2.3", Some("0.2.2-rc.1")));
+        assert!(!core_supports_bundled_plugins(&minimum, Some(&next)));
+        assert!(core_supports_bundled_plugins(&stable, Some(&minimum)));
     }
 
     #[test]
@@ -329,7 +335,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join(config::DSH_MANIFEST_RELATIVE),
-            r#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+            format!(
+                r#"{{"name":"@deepseek-ai/dsh","version":"{}"}}"#,
+                test_core_version()
+            ),
         )
         .unwrap();
         let package = root.path().join("node_modules/@deepseek-ai/dsh");
@@ -354,19 +363,22 @@ mod tests {
     fn app_core_version_prefers_disk_over_the_recorded_tag() {
         let root = tempfile::tempdir().unwrap();
         let manifest = root.path().join(config::DSH_MANIFEST_RELATIVE);
+        let minimum = test_core_version();
+        let (_, next) = test_core_patches();
+        let tag = format!("dsh-{next}-123");
         std::fs::write(
             &manifest,
-            r#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{minimum}"}}"#),
         )
         .unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
-            Some("0.2.2-rc.1")
+            app_core_version(root.path(), Some(&tag)).as_deref(),
+            Some(minimum.as_str())
         );
         std::fs::remove_file(manifest).unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
-            Some("0.2.2-rc.2")
+            app_core_version(root.path(), Some(&tag)).as_deref(),
+            Some(next.as_str())
         );
     }
 }

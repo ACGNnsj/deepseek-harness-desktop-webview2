@@ -51,6 +51,11 @@ it('selects a 0.2.2 release with every supported asar asset instead of newer inc
   expect(tag).toBe('dsh-0.2.2-rc.3-104')
 })
 
+it('accepts the promoted packaged release', async () => {
+  const tag = `dsh-${CORE_BASELINE}-41838008646`
+  await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
+})
+
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
   const incomplete = release('dsh-0.2.2-rc.2-102')
   incomplete.assets = incomplete.assets.filter(asset => asset.name !== missing)
@@ -71,7 +76,7 @@ it.each([
     .toBe('dsh-0.2.2-rc.1-101')
 })
 
-it.each(['dsh-0.2.2-100', 'dsh-0.2.2-rc.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.2.2-100', `dsh-${CORE_BASELINE}-100`])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
