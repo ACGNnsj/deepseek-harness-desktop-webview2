@@ -358,16 +358,62 @@ pub async fn read_run_logs(
 }
 
 fn read_tail(path: &std::path::Path, max_lines: usize, filter_frontend: bool) -> String {
-    if !path.exists() {
+    use std::io::{BufRead, BufReader, Seek, SeekFrom};
+    if max_lines == 0 {
         return String::new();
     }
-    let content = std::fs::read_to_string(path).unwrap_or_default();
-    let lines: Vec<&str> = content
-        .lines()
-        .filter(|line| !filter_frontend || !is_frontend_log_line(line))
-        .collect();
-    let start = lines.len().saturating_sub(max_lines);
-    lines[start..].join("\n")
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(_) => return String::new(),
+    };
+    let tail_window = (max_lines.saturating_mul(2)).max(64) as u64;
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let want = len.min(tail_window.saturating_mul(64).max(64 * 1024));
+    let mut start = len.saturating_sub(want);
+    let mut picked: Vec<String> = Vec::new();
+    loop {
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return String::new();
+        }
+        picked.clear();
+        let cloned = match file.try_clone() {
+            Ok(cloned) => cloned,
+            Err(_) => return String::new(),
+        };
+        let mut reader = BufReader::new(cloned);
+        if start > 0 {
+            let mut sink = String::new();
+            if reader.read_line(&mut sink).is_err() {
+                return String::new();
+            }
+        }
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    if filter_frontend && is_frontend_log_line(&line) {
+                        continue;
+                    }
+                    picked.push(line.clone());
+                }
+                Err(_) => return String::new(),
+            }
+        }
+        if picked.len() >= max_lines || start == 0 {
+            break;
+        }
+        start = start.saturating_sub(want.div_ceil(2).max(4096));
+    }
+    let keep_from = picked.len().saturating_sub(max_lines);
+    picked[keep_from..].join("\n")
 }
 
 fn is_frontend_log_line(line: &str) -> bool {
@@ -431,6 +477,16 @@ mod tests {
         assert_eq!(super::read_tail(&root, 100, true), "");
         std::fs::write(&path, [0xff]).unwrap();
         assert_eq!(super::read_tail(&path, 100, false), "");
+        let mut big = String::new();
+        for i in 0..5000 {
+            big.push_str(&format!("INFO dsh: line-{i}\n"));
+            if i % 10 == 0 {
+                big.push_str("INFO frontend: noise\n");
+            }
+        }
+        std::fs::write(&path, &big).unwrap();
+        assert_eq!(super::read_tail(&path, 3, false), "INFO dsh: line-4997\nINFO dsh: line-4998\nINFO dsh: line-4999");
+        assert_eq!(super::read_tail(&path, 2, true), "INFO dsh: line-4998\nINFO dsh: line-4999");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
