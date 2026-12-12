@@ -1,6 +1,6 @@
 [submodule "crates/tauri-plugin-notifications"]
 	path = crates/tauri-plugin-notifications
-	url = https://github.com/hairyf/tauri-plugin-notifications
+	url = https://github.com/ACGNnsj/tauri-plugin-notifications
 [submodule "crates/tauri-runtime-electron"]
 	path = crates/tauri-runtime-electron
 	url = https://github.com/hairyf/tauri-runtime-electron
