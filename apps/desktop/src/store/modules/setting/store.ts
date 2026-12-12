@@ -10,6 +10,11 @@ let refreshRevision = 0
 let latestRefresh = Promise.resolve()
 let zoomQueue = Promise.resolve()
 
+function applySetting(value: typeof setting.$state): void {
+  ++refreshRevision
+  setting.$patch({ ...value, hydrated: true })
+}
+
 export const setting = defineStore({
   state: () => ({
     proxy_url: '',
@@ -33,7 +38,7 @@ export const setting = defineStore({
       const revision = ++refreshRevision
       const value = await invoke<typeof setting.$state>('update_app_config', { ...update })
       if (revision === refreshRevision) {
-        setting.$patch({ ...value, hydrated: true })
+        applySetting(value)
       }
     },
     refresh(): Promise<void> {
@@ -59,10 +64,11 @@ export const setting = defineStore({
   },
 })
 
-// keep:effect 原生设置是唯一持久化入口；事件仅触发重读，不能把旧快照写回。
-const unlisten = listen('setting_updated', () => setting.refresh().catch((error) => {
-  console.error('[Setting] failed to refresh native settings:', error)
-}))
+const unlisten = listen('setting_updated', (event) => {
+  const payload = event.payload as typeof setting.$state | undefined
+  if (payload && typeof payload === 'object') applySetting(payload)
+  else setting.refresh().catch((error) => { console.error('[Setting] failed to refresh native settings:', error) })
+})
 
 import.meta.hot?.dispose(() => {
   unlisten.then(stop => stop()).catch(() => {})
