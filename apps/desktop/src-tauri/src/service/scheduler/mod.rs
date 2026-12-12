@@ -42,7 +42,6 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
                     status::emit_status(&app_handle);
                 }
 
-                // 已安装插件文件监控：指纹变化（防抖后）推送 `dsh-plugins-updated`
                 let watch_handle = app_handle.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
                     crate::service::workflow::instances::scope_sync(watch_profile, || {
@@ -53,7 +52,11 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
             })
             .await;
         }
-        crate::config::check_and_emit_theme(&app_handle);
+        let theme_handle = app_handle.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            crate::config::check_and_emit_theme(&theme_handle);
+        })
+        .await;
         interval.tick().await;
     }
 }

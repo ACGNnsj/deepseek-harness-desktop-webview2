@@ -23,7 +23,6 @@ import { ProfileMigrateDialog } from '@/ui/dialog/profile-migrate'
 import { normalizeProfileId } from '@/utils/profile-id'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
-import { RemoteProfileSection } from './components/remote-profile'
 
 type ProfileView = 'list' | { profile: string }
 
@@ -136,7 +135,6 @@ export function ConfigProfile() {
   /** 选择值里的远端前缀只用于界面区分，查询时还原成机器自身的 id */
   const selectedMachineId = targetId.startsWith(REMOTE_TARGET_PREFIX) ? targetId.slice(REMOTE_TARGET_PREFIX.length) : undefined
   const isLocalTarget = selectedMachineId === undefined
-  const selectedMachine = remoteMachines?.find(machine => machine.id === selectedMachineId)
 
   // 选中的远端机器消失（被移除或远端功能关闭）时回到本机作用域，避免停在空视图上。
   useWatch([remoteMachines, targetId], () => {
@@ -600,9 +598,6 @@ export function ConfigProfile() {
           </div>
         </Panel.Loadable>
       </If>
-
-      {/* 远端作用域：只读展示所选机器上的档案 */}
-      {!isLocalTarget && selectedMachine && <RemoteProfileSection machine={selectedMachine} />}
 
       {/* 克隆档案：命名对话框（创建型，accent；可编辑建议名称） */}
       <AlertDialog

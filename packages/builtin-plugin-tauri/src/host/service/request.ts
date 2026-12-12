@@ -1,11 +1,18 @@
 import type { Middleware } from 'h3'
 import type { IncomingMessage } from 'node:http'
 import type { TLSSocket } from 'node:tls'
-import type { ConnectionGate } from '../types'
 import { getServerContext } from 'dsh-h3/utils'
 
 const LOCALHOST_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+interface LegacyConnectionGate {
+  requestRejection?: (request: IncomingMessage) => number | undefined
+}
+
+function rejectionPayload(rejection: number): { error: string } {
+  return { error: rejection === 401 ? 'unauthorized' : rejection === 503 ? 'unavailable' : 'forbidden' }
+}
 
 export const guard: Middleware = async (event, next) => {
   const ctx = getServerContext(event)
@@ -16,11 +23,11 @@ export const guard: Middleware = async (event, next) => {
     return { error: 'forbidden' }
   }
 
-  const connection = ctx.connection as ConnectionGate | undefined
+  const connection = (ctx as unknown as { connection?: LegacyConnectionGate }).connection
   const rejection = connection?.requestRejection?.(req)
   if (rejection !== undefined) {
     event.res.status = rejection
-    return { error: rejection === 401 ? 'unauthorized' : 'forbidden' }
+    return rejectionPayload(rejection)
   }
 
   if (MUTATION_METHODS.has(event.req.method)) {

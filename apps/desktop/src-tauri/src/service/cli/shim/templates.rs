@@ -23,39 +23,71 @@
 // 唯一的例外是 node 启动器（`node` / `node.cmd`）：它在 DSH_NODE 缺失时先转发
 // 用户自己的 node，避免把系统 node 抢成随包 Electron，见本文件的
 // `CMD_USER_NODE_PRECEDENCE` / `SH_USER_NODE_PRECEDENCE`（issue #1486）。
+//
+// 系统信任库开关（`--use-system-ca`，issue #1530）**不写进 NODE_OPTIONS**：那是进程级
+// 环境变量，会原样传给 pnpm 派生的 lifecycle 子进程，而那些子进程按 PATH 解析到的是
+// 用户自己的 node，早于 22.15 的 node 不认识这个开关，postinstall 直接以退出码 9 失败
+// （issue #1731）。开关改由各 shim 在自己的 node argv 上追加（占位符 `{system_ca}`，
+// 由构建函数按运行时版本门槛填值），只作用于本进程。
 // ---------------------------------------------------------------------------
 
-pub(super) const CMD_NODE_RESOLVE: &str = r#"
-rem The only runtime is the bundled Electron in Node mode. DSH_NODE (injected by
-rem the app into its own child processes) wins so the shim and the app agree;
-rem otherwise fall back to the baked path. ELECTRON_RUN_AS_NODE is mandatory:
-rem without it Electron starts its GUI instead of running the script.
-set "ELECTRON_RUN_AS_NODE=1"
+/// Windows cmd 侧 node 解析：本机兼容 Node 优先，其次 DSH_NODE，最后烘焙 Electron。
+///
+/// 本机 Node 走原生控制台；随包 Electron 是 GUI 镜像、进程没有控制台，它派生的
+/// .cmd 垫片与 pnpm 的 shell: true 子进程会被 Windows 各建一个可见控制台
+/// （issue #1739）。命中本机 Node 时不再置 ELECTRON_RUN_AS_NODE。
+pub(super) fn cmd_node_resolve(user_node: Option<&str>) -> String {
+    let mut block = String::from("set \"ELECTRON_RUN_AS_NODE=1\"\n");
+    if let Some(node) = user_node {
+        block.push_str(
+            "rem A compatible Node runtime on this machine keeps the tool tree\nrem on the caller's console; the bundled Electron is a GUI image without\nrem one (issue #1739).\n",
+        );
+        block.push_str(&format!(
+            "set \"NODE={node}\"\nif exist \"%NODE%\" goto :launch\nset \"NODE=\"\n"
+        ));
+    }
+    block.push_str(CMD_NODE_RESOLVE_REST);
+    block
+}
+
+const CMD_NODE_RESOLVE_REST: &str = r#"
+rem The bundled Electron in Node mode is the fallback; DSH_NODE (injected by the
+rem app into its own child processes) wins over it so the shim and the app agree.
 if not defined DSH_NODE goto :skip_dsh_node
 set "NODE=%DSH_NODE%"
-rem Windows canonical paths may carry a \\\\?\\ verbatim prefix that cmd.exe
+rem Windows canonical paths may carry a \\?\ verbatim prefix that cmd.exe
 rem cannot launch directly; strip it before checking/using the path.
 if "%NODE:~0,4%"=="\\?\" set "NODE=%NODE:~4%"
 if exist "%NODE%" goto :launch
+set "NODE="
 :skip_dsh_node
 if not exist "%NODE_BIN%" goto :no_node
 set "NODE=%NODE_BIN%"
 set "PATH=%NODE_DIR%;%PATH%"
-rem Trust the OS CA store, like the desktop's Rust side does: Node trusts only
-rem its bundled CA list by default, so a TLS-intercepting proxy breaks the core
-rem while the desktop works (issue #1530). Appended to the user's own value.
-set "NODE_OPTIONS=%NODE_OPTIONS% --use-system-ca"
 "#;
 
-pub(super) const PS1_NODE_RESOLVE: &str = r#"
-# The only runtime is the bundled Electron in Node mode — see the CMD shim for
-# why DSH_NODE wins and why ELECTRON_RUN_AS_NODE is mandatory.
-$node = $null
-if ($env:DSH_NODE) {
+/// Windows PowerShell 侧 node 解析（规则与 [`cmd_node_resolve`] 一致）。
+pub(super) fn ps1_node_resolve(user_node: Option<&str>) -> String {
+    let mut block = String::from("$node = $null\n");
+    if let Some(node) = user_node {
+        block.push_str("# A compatible Node runtime on this machine keeps the tool tree\n# on the caller's console (issue #1739).\n");
+        block.push_str(&format!(
+            "if (Test-Path -LiteralPath '{node}') {{ $node = '{node}' }}\n"
+        ));
+    }
+    block.push_str(PS1_NODE_RESOLVE_REST);
+    block.push_str("$env:ELECTRON_RUN_AS_NODE = '1'\n");
+    block
+}
+
+const PS1_NODE_RESOLVE_REST: &str = r#"
+# The bundled Electron in Node mode is the fallback; DSH_NODE (injected by the
+# app into its own child processes) wins over it so the shim and the app agree.
+if (-not $node -and $env:DSH_NODE) {
     $node = $env:DSH_NODE
-    # Windows canonical paths may carry a \\\\?\\ verbatim prefix; strip it so
+    # Windows canonical paths may carry a \\?\ verbatim prefix; strip it so
     # PowerShell/cmd can launch the path directly.
-    if ($node.StartsWith('\\\\?\\')) { $node = $node.Substring(4) }
+    if ($node.StartsWith('\\?\')) { $node = $node.Substring(4) }
     if (-not (Test-Path -LiteralPath $node)) { $node = $null }
 }
 if (-not $node) {
@@ -67,29 +99,6 @@ if (-not $node) {
 if (-not $node) {
     Write-Error 'Runtime not found. Please run DeepSeekRuntime Desktop to install it first.'
     exit 1
-}
-$env:ELECTRON_RUN_AS_NODE = '1'
-# Trust the OS CA store, like the desktop's Rust side does: Node trusts only
-# its bundled CA list by default, so a TLS-intercepting proxy breaks the core
-# while the desktop works (issue #1530). Appended to the user's own value.
-# `$env:` writes are process-wide in PowerShell, so the caller's value is
-# remembered here and restored in the finally block of the script: a flag left
-# behind would reach a later node run that may reject it (an unknown option
-# makes Node exit).
-$dshNodeOptionsBefore = $env:NODE_OPTIONS
-$dshNodeOptionsWasSet = Test-Path Env:NODE_OPTIONS
-$dshNodeOptionsChanged = $true
-$env:NODE_OPTIONS = "$env:NODE_OPTIONS --use-system-ca"
-"#;
-
-/// PowerShell shim 的收尾片段：把 NODE_OPTIONS 还原成调用者原来的值。
-///
-/// PowerShell 没有 cmd 的 `setlocal`：`$env:` 写入是进程级的，脚本返回后仍在调用者的
-/// 会话里。留着 `--use-system-ca` 会让用户随后跑的 node（版本早于 22.15 时不认这个
-/// 选项）直接退出。
-pub(super) const PS1_NODE_OPTIONS_RESTORE: &str = r#"
-if ($dshNodeOptionsChanged) {
-    if ($dshNodeOptionsWasSet) { $env:NODE_OPTIONS = $dshNodeOptionsBefore } else { Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue }
 }
 "#;
 
@@ -111,32 +120,27 @@ if [ -z "$NODE" ]; then
   exit 1
 fi
 export ELECTRON_RUN_AS_NODE=1
-# Trust the OS CA store, like the desktop's Rust side does: Node trusts only
-# its bundled CA list by default, so a TLS-interlecting proxy breaks the core
-# while the desktop works (issue #1530). Appended to the user's own value.
-export NODE_OPTIONS="${NODE_OPTIONS:-} --use-system-ca"
 "#;
 
 // ---------------------------------------------------------------------------
-// node 启动器专用片段：用户自己的 node 优先（issue #1486）
+// node 启动器专用片段：本机兼容 Node > DSH_NODE > PATH 上的 node > 烘焙 Electron
 //
-// `node` 这个名字在用户 PATH 上一旦落到本应用，其它应用/终端拉起的 node 就被
-// 换成了随包 Electron（macOS 上还会多出 Dock 的 exec 图标）。因此 node 启动器
-// 在 DSH_NODE 不可用时先转发 PATH 上用户自己的 node（跳过本 shim 目录），只有
-// 用户机器确实没有 node 时才回退到烘焙的 Electron——「隔离」即由此实现：应用
-// 自己的子进程永远带 DSH_NODE，行为不变；终端里没有 DSH_NODE，于是仍是系统 node。
-//
-// 转发用户 node 时不追加 `--expose-internals`、也不置 `ELECTRON_RUN_AS_NODE`：
-// 两者都是随包 Electron 的启动参数，不该泄漏给用户自己的运行时。dsh/pnpm/npm/npx
-// shim 不引入这段：它们运行核心与包管理器，必须与随包运行时保持一致。
+// issue #1486：`node` 这个名字落到本应用后，终端与其它应用的 node 不该被顶替，
+// 所以 DSH_NODE 之外还按 PATH 搜一遍用户自己的 node。issue #1739：本机兼容 Node
+// 是原生控制台运行时，优先用它；Electron 是 GUI 镜像、进程没有控制台，命中
+// 本机 Node 时不追加 `--expose-internals`、也不置 ELECTRON_RUN_AS_NODE。
 // ---------------------------------------------------------------------------
 
-pub(super) const CMD_USER_NODE_PRECEDENCE: &str = r#"
-rem DSH_NODE (injected by the app into its own child processes) wins, so the
-rem launcher and the app keep using the same runtime. Without it, hand the call
-rem to the user-installed node on PATH instead of taking over the `node` command
-rem of a terminal or another app; the baked Electron is the last resort.
-set "NODE="
+pub(super) fn cmd_user_node_precedence(user_node: Option<&str>) -> String {
+    let mut block = String::from("set \"NODE=\"\n");
+    if let Some(node) = user_node {
+        block.push_str(&format!("rem A compatible Node runtime on this machine keeps the\nrem tool tree on the caller's console (issue #1739).\nset \"NODE={node}\"\nif not exist \"%NODE%\" set \"NODE=\"\nif not defined NODE goto :after_baked_node\n\"%NODE%\" %*\nexit /b %ERRORLEVEL%\n:after_baked_node\n"));
+    }
+    block.push_str(CMD_USER_NODE_PRECEDENCE_REST);
+    block
+}
+
+const CMD_USER_NODE_PRECEDENCE_REST: &str = r#"
 if defined DSH_NODE set "NODE=%DSH_NODE%"
 if not defined NODE goto :search_user_node
 rem Windows canonical paths may carry a \\?\ verbatim prefix that cmd.exe

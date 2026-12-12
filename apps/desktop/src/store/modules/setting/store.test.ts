@@ -14,12 +14,6 @@ vi.mock('@tauri-apps/api/event', () => ({
     return () => mocks.listeners.delete(callback)
   }),
 }))
-vi.mock('@/config/storage', () => ({
-  storage: {
-    getItem: async () => JSON.stringify(mocks.saved),
-    setItem: mocks.setItem,
-  },
-}))
 
 let setting: (typeof import('./store'))['setting']
 
@@ -30,9 +24,6 @@ beforeEach(async () => {
     zoom_factor: 1,
     backup_include_credentials: true,
   }
-  mocks.setItem.mockImplementation(async (_key: string, value: string) => {
-    mocks.saved = JSON.parse(value)
-  })
   mocks.invoke.mockImplementation(async (command, update) => {
     if (command === 'update_app_config') {
       if (update.appearance !== undefined)

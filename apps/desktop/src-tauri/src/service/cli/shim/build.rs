@@ -12,8 +12,8 @@ use super::templates::SH_USER_DSH_PRECEDENCE;
 #[cfg(not(windows))]
 use super::templates::SH_USER_NODE_PRECEDENCE;
 use super::templates::{
-    CMD_NODE_RESOLVE, CMD_USER_DSH_PRECEDENCE, CMD_USER_NODE_PRECEDENCE, PS1_NODE_OPTIONS_RESTORE,
-    PS1_NODE_RESOLVE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE,
+    CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
+    cmd_user_node_precedence, ps1_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -29,6 +29,14 @@ pub struct ShimPaths {
     pub pnpm_bin: PathBuf,
     /// 捆绑 MinGit 的 `cmd` 目录（系统 Git 缺 HTTPS helper 时注入 PATH）
     pub bundled_git_dir: Option<PathBuf>,
+    /// 运行时是否认识 `--use-system-ca`（issue #1530）：由生成侧按 node 版本门槛定好，
+    /// 构建函数只负责把它拼到各自 node 的 argv 上（issue #1731），不再经 NODE_OPTIONS
+    /// 下传——环境变量会被 pnpm 派生的 lifecycle 子进程继承，那边的 node 可能不认识它。
+    pub system_ca: bool,
+    /// 本机版本兼容的原生 Node（优先于随包 Electron，issue #1739）；无则 None。
+    pub user_node: Option<PathBuf>,
+    /// node argv 是否挂隐藏控制台预载（Electron 是 GUI 镜像，issue #1739）。
+    pub hide_console: bool,
 }
 
 impl ShimPaths {
@@ -42,6 +50,36 @@ impl ShimPaths {
 
     fn git_dir(&self) -> PathBuf {
         self.bundled_git_dir.clone().unwrap_or_default()
+    }
+
+    /// 系统信任库开关在 shim 里的内联形态：带前导空格，便于直接接在 `"%NODE%"` /
+    /// `$node` / `"$NODE"` 之后；运行时不认识该开关时为空串（不认识会让 node 拒绝启动）。
+    fn system_ca_flag(&self) -> &'static str {
+        if self.system_ca { " --use-system-ca" } else { "" }
+    }
+
+    fn user_node_cmd(&self) -> Option<String> {
+        self.user_node.as_deref().map(portable_path_cmd)
+    }
+
+    fn user_node_ps1(&self) -> Option<String> {
+        self.user_node.as_deref().map(escape_path_ps1)
+    }
+
+    fn console_preload_cmd(&self) -> &'static str {
+        if self.hide_console {
+            r#" --require "%~dp0console-hide.cjs""#
+        } else {
+            ""
+        }
+    }
+
+    fn console_preload_ps1(&self) -> &'static str {
+        if self.hide_console {
+            " --require (Join-Path $PSScriptRoot 'console-hide.cjs')"
+        } else {
+            ""
+        }
     }
 }
 
@@ -77,6 +115,9 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
+rem Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it
+rem back to read the archived core, so this must precede user-dsh forwarding.
+set "ELECTRON_NO_ASAR="
 {user_dsh}
 set "DSH_BIN={dsh_bin}"
 set "DSH_HOME={dsh_home}"
@@ -84,7 +125,7 @@ set "DSH_TELEMETRY_DISABLED=1"
 {node_resolve}
 :launch
 if not exist "{dsh_file}" goto :no_cli
-"%NODE%"{native_bridge} --input-type=module "{carrier}" "%DSH_BIN%" %*
+"%NODE%"{native_bridge}{console_preload}{system_ca} --input-type=module "{carrier}" "%DSH_BIN%" %*
 exit /b %ERRORLEVEL%
 
 :no_cli
@@ -105,10 +146,12 @@ exit /b 1
         } else {
             ""
         },
+        system_ca = paths.system_ca_flag(),
         dsh_home = portable_path_cmd(dsh_home),
         carrier = crate::service::profile::carrier_node_args(false)[1].to_string_lossy(),
         user_dsh = CMD_USER_DSH_PRECEDENCE,
-        node_resolve = CMD_NODE_RESOLVE,
+        node_resolve = cmd_node_resolve(None),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -133,21 +176,19 @@ try {{
 if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $gitDir 'git.exe'))) {{
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
+# Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it back.
+$env:ELECTRON_NO_ASAR = $null
 {user_dsh}
 $dshHome = '{dsh_home}'
 $env:DSH_TELEMETRY_DISABLED = '1'
-try {{
 {node_resolve}
 if (-not (Test-Path -LiteralPath '{dsh_file}')) {{
     Write-Error '[dsh] Harness CLI not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
 $env:DSH_HOME = $dshHome
-& $node{native_bridge} --input-type=module '{carrier}' $dshBin @args
+& $node{native_bridge}{console_preload}{system_ca} --input-type=module '{carrier}' $dshBin @args
 exit $LASTEXITCODE
-}} finally {{
-{node_options_restore}
-}}
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
         node_dir = escape_path_ps1(&paths.node_dir()),
@@ -159,12 +200,13 @@ exit $LASTEXITCODE
         } else {
             ""
         },
+        system_ca = paths.system_ca_flag(),
         carrier = crate::service::profile::carrier_node_args(false)[1]
             .to_string_lossy()
             .replace('\'', "''"),
         user_dsh = PS1_USER_DSH_PRECEDENCE,
-        node_resolve = PS1_NODE_RESOLVE,
-        node_options_restore = PS1_NODE_OPTIONS_RESTORE,
+        node_resolve = ps1_node_resolve(None),
+        console_preload = paths.console_preload_ps1(),
         dsh_home = escape_path_ps1(dsh_home),
     )
 }
@@ -189,7 +231,7 @@ if [ ! -f '{dsh_file}' ]; then
   echo "[dsh] Harness CLI not found. Please run DeepSeek Harness Desktop to install it first." >&2
   exit 1
 fi
-exec "$NODE"{native_bridge} --input-type=module '{carrier}' "$DSH_BIN" "$@"
+exec "$NODE"{native_bridge}{system_ca} --input-type=module '{carrier}' "$DSH_BIN" "$@"
 "#,
         node_bin = escape_path_sh(&paths.node_bin),
         node_dir = escape_path_sh(&paths.node_dir()),
@@ -200,6 +242,7 @@ exec "$NODE"{native_bridge} --input-type=module '{carrier}' "$DSH_BIN" "$@"
         } else {
             ""
         },
+        system_ca = paths.system_ca_flag(),
         carrier = crate::service::profile::carrier_node_args(false)[1]
             .to_string_lossy()
             .replace('\'', "'\"'\"'"),
@@ -238,6 +281,9 @@ setlocal
 set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
 set "PNPM_BIN={pnpm_bin}"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 rem Runtime override: this file is read through the console code page, so a baked
 rem path containing non-ASCII (e.g. user name) is corrupted on parse. The desktop
 rem app passes the real path in DSH_PNPM_BIN, which arrives as UTF-16 and is safe.
@@ -327,7 +373,7 @@ exit /b 1
 {node_resolve}
 :launch
 if not exist "%PNPM_BIN%" goto :no_pnpm
-"%NODE%" "%PNPM_BIN%" %*
+"%NODE%"{console_preload}{system_ca} "%PNPM_BIN%" %*
 exit /b %ERRORLEVEL%
 
 :no_pnpm
@@ -342,7 +388,9 @@ exit /b 1
         node_dir = portable_path_cmd(&paths.node_dir()),
         git_dir = portable_path_cmd(&paths.git_dir()),
         pnpm_bin = portable_path_cmd(&paths.pnpm_bin),
-        node_resolve = CMD_NODE_RESOLVE,
+        system_ca = paths.system_ca_flag(),
+        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -428,23 +476,20 @@ if (-not $useBundled -and -not ($hasBundled -and $env:DSH_PNPM_SHIM_GUARD -eq '1
 
 {node_resolve}
 
-try {{
 if (-not (Test-Path -LiteralPath $pnpmBin)) {{
     Write-Error '[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node $pnpmBin @args
+& $node{console_preload}{system_ca} $pnpmBin @args
 exit $LASTEXITCODE
-}} finally {{
-{node_options_restore}
-}}
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
         node_dir = escape_path_ps1(&paths.node_dir()),
         git_dir = escape_path_ps1(&paths.git_dir()),
         pnpm_bin = escape_path_ps1(&paths.pnpm_bin),
-        node_resolve = PS1_NODE_RESOLVE,
-        node_options_restore = PS1_NODE_OPTIONS_RESTORE,
+        system_ca = paths.system_ca_flag(),
+        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        console_preload = paths.console_preload_ps1(),
     )
 }
 
@@ -514,11 +559,12 @@ if [ ! -f "$PNPM_BIN" ]; then
   echo "[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first." >&2
   exit 1
 fi
-exec "$NODE" "$PNPM_BIN" "$@"
+exec "$NODE"{system_ca} "$PNPM_BIN" "$@"
 "#,
         node_bin = escape_path_sh(&paths.node_bin),
         node_dir = escape_path_sh(&paths.node_dir()),
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
+        system_ca = paths.system_ca_flag(),
         node_resolve = SH_NODE_RESOLVE,
     )
 }
@@ -554,7 +600,10 @@ set "PATH=%NODE_DIR%;%PATH%"
 :launch
 rem The bundled Electron needs Node mode; without it, Electron starts its GUI.
 set "ELECTRON_RUN_AS_NODE=1"
-"%NODE%" --expose-internals %*
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
+"%NODE%"{console_preload} --expose-internals %*
 exit /b %ERRORLEVEL%
 
 :no_node
@@ -563,7 +612,8 @@ exit /b 1
 "#,
         node_bin = portable_path_cmd(&paths.node_bin),
         node_dir = portable_path_cmd(&paths.node_dir()),
-        user_node = CMD_USER_NODE_PRECEDENCE,
+        user_node = cmd_user_node_precedence(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -613,11 +663,9 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
-rem Remember the caller's NODE_OPTIONS: forwarding to the user's own npm must
-rem hand it back exactly as it was, not a rewritten copy of it.
-set "DSH_NODE_OPTIONS_WAS_SET=1"
-if not defined NODE_OPTIONS set "DSH_NODE_OPTIONS_WAS_SET="
-set "DSH_NODE_OPTIONS_BEFORE=%NODE_OPTIONS%"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 {node_resolve}
 rem CMD_NODE_RESOLVE jumps here for every node it accepts, so the cli lookup
 rem below must sit at :launch rather than after a separate label.
@@ -656,12 +704,6 @@ if not defined DSH_NPM_SHIM_CHAIN goto :npm_forward_user
 for %%c in ("%DSH_NPM_SHIM_CHAIN:;=" "%") do if /i "%%~c"=="%USER_NPM%" goto :npm_reentry_limit
 :npm_forward_user
 set "DSH_NPM_SHIM_CHAIN=%DSH_NPM_SHIM_CHAIN%;%USER_NPM%"
-rem Forwarding to the user's own npm: their node may be older than the flag we
-rem added, and an unknown option makes Node exit. Hand back the caller's own
-rem value unchanged: rewriting it would also hit paths that merely contain the
-rem flag as part of a file name.
-if not defined DSH_NODE_OPTIONS_WAS_SET set "NODE_OPTIONS="
-if defined DSH_NODE_OPTIONS_WAS_SET set "NODE_OPTIONS=%DSH_NODE_OPTIONS_BEFORE%"
 rem Forward by invoking the target directly, never through `call`: the extra
 rem interpretation layer re-expands %* and mangles already-escaped arguments.
 "%USER_NPM%" %*
@@ -669,7 +711,7 @@ exit /b %ERRORLEVEL%
 
 :npm_run
 if not exist "%NPM_CLI%" goto :no_npm
-"%NODE%" "%NPM_CLI%" %*
+"%NODE%"{console_preload}{system_ca} "%NPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
 :npm_reentry_limit
@@ -689,7 +731,9 @@ exit /b 1
         git_dir = portable_path_cmd(&paths.git_dir()),
         shim_name = shim_name,
         cli_file = cli_file,
-        node_resolve = CMD_NODE_RESOLVE,
+        system_ca = paths.system_ca_flag(),
+        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        console_preload = paths.console_preload_cmd(),
     ))
 }
 
@@ -724,7 +768,6 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
 {node_resolve}
-try {{
 # The cli entry ships with npm, so it is looked up next to the node that will run
 # it: a version manager's node directory may hold no npm at all, and a relative
 # wrapper cannot reach one.
@@ -765,11 +808,6 @@ if (-not $cli) {{
         }}
         try {{
             $env:DSH_NPM_SHIM_CHAIN = $chainBefore + ';' + $userCommand.Source
-            # Forwarding to the user's own npm: their node may be older than the
-            # flag we added, and an unknown option makes Node exit. Hand back
-            # the caller's own value unchanged: rewriting it would also hit
-            # paths that merely contain the flag as part of a file name.
-            if ($dshNodeOptionsWasSet) {{ $env:NODE_OPTIONS = $dshNodeOptionsBefore }} else {{ Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue }}
             & $userCommand.Source @args
             $forwardExitCode = $LASTEXITCODE
         }} finally {{
@@ -780,19 +818,17 @@ if (-not $cli) {{
     Write-Error '[{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node $cli @args
+& $node{console_preload}{system_ca} $cli @args
 exit $LASTEXITCODE
-}} finally {{
-{node_options_restore}
-}}
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
         node_dir = escape_path_ps1(&paths.node_dir()),
         git_dir = escape_path_ps1(&paths.git_dir()),
         shim_name = shim_name,
         cli_file = cli_file,
-        node_resolve = PS1_NODE_RESOLVE,
-        node_options_restore = PS1_NODE_OPTIONS_RESTORE,
+        system_ca = paths.system_ca_flag(),
+        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        console_preload = paths.console_preload_ps1(),
     )
 }
 
@@ -808,6 +844,92 @@ pub fn build_npm_ps1_shim(paths: &ShimPaths) -> String {
     build_npm_cli_ps1_shim(paths, "npm", "npm-cli.js")
 }
 
+/// Windows：Electron 运行时的隐藏控制台预载脚本内容。
+///
+/// 随包 Electron 是 GUI 子系统镜像、进程没有控制台；pnpm 的 shell: true 与 .cmd
+/// 垫片会让 Windows 为每个 console 子进程新建一个可见控制台（issue #1739）。预载
+/// 在 Electron 进程里 AllocConsole + SW_HIDE，后代逐级继承这一条隐藏控制台；本机
+/// Node 自带控制台，直接空转。koffi 解析失败时同样空转——预载绝不能拖垮 CLI。
+#[cfg(windows)]
+pub fn build_console_preload(paths: &ShimPaths) -> String {
+    let baked = serde_json::to_string(&console_preload_candidates(paths))
+        .unwrap_or_else(|_| "[]".to_string());
+    let mut script = String::from("// DeepSeek Harness Desktop - hidden console preload (generated)\n// Do not edit: regenerated by the desktop app on install/startup.\n'use strict'\n");
+    script.push_str("const candidates = ");
+    script.push_str(&baked);
+    script.push('\n');
+    script.push_str(CONSOLE_PRELOAD_BODY);
+    script
+}
+
+#[cfg(windows)]
+const CONSOLE_PRELOAD_BODY: &str = r#"
+function loadKoffi() {
+  const { createRequire } = require('node:module')
+  for (const candidate of candidates) {
+    try {
+      const koffi = createRequire(candidate)('koffi')
+      if (koffi) return koffi
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+function hideConsole() {
+  if (process.platform !== 'win32') return
+  if (process.versions.electron === undefined) return
+  const koffi = loadKoffi()
+  if (!koffi) return
+  try {
+    const kernel32 = koffi.load('kernel32.dll')
+    const getConsoleWindow = kernel32.func('GetConsoleWindow', 'void*', [])
+    if (getConsoleWindow()) return
+    const allocConsole = kernel32.func('AllocConsole', 'bool', [])
+    if (!allocConsole()) return
+    const window = getConsoleWindow()
+    if (!window) return
+    const user32 = koffi.load('user32.dll')
+    const showWindow = user32.func('ShowWindow', 'bool', ['void*', 'int'])
+    showWindow(window, 0)
+  } catch {
+    return
+  }
+}
+
+hideConsole()
+"#;
+
+/// 预载脚本可用的 koffi 解析入口：载荷里的 FFI 包 + dsh 入口本身。
+#[cfg(windows)]
+fn console_preload_candidates(paths: &ShimPaths) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if let Some(root) = core_root(&paths.dsh_bin) {
+        for relative in [
+            "node_modules/@deepseek-ai/dsh-win32-process/lib/index.js",
+            "node_modules/koffi/index.js",
+        ] {
+            candidates.push(root.join(relative).to_string_lossy().into_owned());
+        }
+    }
+    candidates.push(paths.dsh_bin.to_string_lossy().into_owned());
+    candidates
+}
+
+/// 核心根：asar 归档本身，或目录核心里 `node_modules` 的父目录。
+#[cfg(windows)]
+fn core_root(dsh_bin: &Path) -> Option<PathBuf> {
+    if let Some(archive) = crate::config::asar_ancestor(dsh_bin) {
+        return Some(archive.to_path_buf());
+    }
+    dsh_bin
+        .ancestors()
+        .find(|candidate| candidate.file_name().is_some_and(|name| name == "node_modules"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_util::{
@@ -816,6 +938,61 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn sample_local_node() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\Program Files\nodejs\node.exe")
+        } else {
+            PathBuf::from("/usr/local/bin/node")
+        }
+    }
+
+    #[test]
+    fn pnpm_shim_prefers_a_compatible_local_node_over_the_bundled_electron() {
+        let mut paths = sample_shim_paths();
+        let local = sample_local_node();
+        paths.user_node = Some(local.clone());
+        let content = build_pnpm_cmd_shim(&paths);
+        let baked = format!("set \"NODE={}\"", portable_path_cmd(&local));
+        let local_at = content.find(&baked).expect("local node must be baked");
+        let electron_at = content.find("set \"NODE=%NODE_BIN%\"").expect("electron fallback");
+        assert!(local_at < electron_at, "{content}");
+        assert!(content.contains(&baked), "{content}");
+        assert!(content.contains("if exist \"%NODE%\" goto :launch"), "{content}");
+    }
+
+    #[test]
+    fn dsh_shim_keeps_the_bundled_electron_runtime() {
+        let mut paths = sample_shim_paths();
+        let local = sample_local_node();
+        paths.user_node = Some(local.clone());
+        let content = build_cmd_shim(&paths, &sample_dsh_home());
+        assert!(!content.contains(&portable_path_cmd(&local)), "{content}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shims_hide_the_electron_console() {
+        let dir = temp_dir("console-preload");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        super::super::write::write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        let preload =
+            std::fs::read_to_string(bin_dir.join(super::super::CONSOLE_PRELOAD_NAME)).unwrap();
+        assert!(preload.starts_with("// DeepSeek Harness Desktop - hidden console preload"), "{preload}");
+        assert!(preload.contains("process.versions.electron === undefined"), "{preload}");
+        assert!(preload.contains("AllocConsole"), "{preload}");
+        assert!(preload.contains("ShowWindow"), "{preload}");
+        assert!(preload.contains("koffi"), "{preload}");
+
+        for name in [
+            super::super::NODE_SHIM_CMD_NAME,
+            super::super::PNPM_SHIM_CMD_NAME,
+        ] {
+            let content = std::fs::read_to_string(bin_dir.join(name)).unwrap();
+            assert!(content.contains(r#"--require "%~dp0console-hide.cjs""#), "{name}: {content}");
+        }
+    }
     #[test]
     fn dsh_shims_omit_native_bridge_for_directory_core() {
         let paths = sample_shim_paths();
@@ -852,6 +1029,32 @@ mod tests {
         ] {
             assert!(content.contains(launch), "{content}");
         }
+    }
+
+    /// 工具进程按普通 Node 语义处理文件：命令垫片给整棵工具树关掉 asar 垫片
+    /// （issue #1739），否则含 .asar 的路径下建目录只剩 ENOTDIR。
+    #[test]
+    fn tool_shims_disable_the_electron_asar_shim() {
+        let paths = sample_shim_paths();
+        for content in [
+            build_node_cmd_shim(&paths),
+            build_pnpm_cmd_shim(&paths),
+            build_npm_cmd_shim(&paths),
+            build_npx_cmd_shim(&paths),
+        ] {
+            assert!(content.contains(r#"set "ELECTRON_NO_ASAR=1""#), "{content}");
+        }
+    }
+
+    /// 工具树带着 ELECTRON_NO_ASAR（issue #1739），CLI 自己要读归档核心，
+    /// 启动前必须把这个开关清掉，否则归档里的路径全部 ENOTDIR。
+    #[test]
+    fn dsh_shims_restore_asar_support_for_the_cli() {
+        let paths = sample_shim_paths();
+        let cmd = build_cmd_shim(&paths, &sample_dsh_home());
+        assert!(cmd.contains(r#"set "ELECTRON_NO_ASAR=""#), "{cmd}");
+        let ps1 = build_ps1_shim(&paths, &sample_dsh_home());
+        assert!(ps1.contains("$env:ELECTRON_NO_ASAR = $null"), "{ps1}");
     }
 
     #[cfg(windows)]
@@ -2093,103 +2296,147 @@ mod tests {
         }
     }
 
-    /// shim 也要让核心信任系统 CA store：桌面端 Rust 侧读的是系统信任库，
-    /// Node 默认只信自带 CA 列表，走 TLS 中间人的代理时核心会校验失败
-    /// （issue #1530）。开关追加在用户自己的 NODE_OPTIONS 之后，不能覆盖它。
+    /// issue #1731：系统信任库开关必须落在各 shim 自己 node 的 argv 上，而不是
+    /// 写进 NODE_OPTIONS。后者是进程级环境变量，会原样传给 pnpm 派生的 lifecycle
+    /// 子进程；那些子进程按 PATH 解析到用户自己的 node，早于 22.15 的 node 不认识
+    /// 这个开关，`postinstall` 直接以退出码 9 失败（issue #1530 的代理对齐因此反向
+    /// 打断了所有带 lifecycle 脚本的安装）。argv 只作用于本进程。
     #[test]
-    fn shim_appends_the_system_ca_switch_to_node_options() {
-        let cmd = build_cmd_shim(&sample_shim_paths(), &sample_dsh_home());
-        assert!(cmd.contains(r#"set "NODE_OPTIONS=%NODE_OPTIONS% --use-system-ca""#));
-        let ps1 = build_ps1_shim(&sample_shim_paths(), &sample_dsh_home());
-        assert!(ps1.contains(r#"$env:NODE_OPTIONS = "$env:NODE_OPTIONS --use-system-ca""#));
-        #[cfg(not(windows))]
-        {
-            let sh = build_sh_shim(&sample_shim_paths(), &sample_dsh_home());
-            assert!(sh.contains(r#"export NODE_OPTIONS="${NODE_OPTIONS:-} --use-system-ca""#));
+    fn shims_pass_the_system_ca_switch_on_the_node_argv() {
+        let mut paths = sample_shim_paths();
+        paths.system_ca = true;
+        for (content, launch) in [
+            (
+                build_cmd_shim(&paths, &sample_dsh_home()),
+                r#""%NODE%" --use-system-ca --input-type=module"#,
+            ),
+            (
+                build_pnpm_cmd_shim(&paths),
+                r#""%NODE%" --use-system-ca "%PNPM_BIN%" %*"#,
+            ),
+            (
+                build_npm_cli_cmd_shim(&paths, "npm", "npm-cli.js"),
+                r#""%NODE%" --use-system-ca "%NPM_CLI%" %*"#,
+            ),
+            (
+                build_ps1_shim(&paths, &sample_dsh_home()),
+                "& $node --use-system-ca --input-type=module",
+            ),
+            (
+                build_pnpm_ps1_shim(&paths),
+                "& $node --use-system-ca $pnpmBin @args",
+            ),
+            #[cfg(windows)]
+            (
+                build_npm_cli_ps1_shim(&paths, "npm", "npm-cli.js"),
+                "& $node --use-system-ca $cli @args",
+            ),
+            #[cfg(not(windows))]
+            (
+                build_sh_shim(&paths, &sample_dsh_home()),
+                r#"exec "$NODE" --use-system-ca --input-type=module"#,
+            ),
+            #[cfg(not(windows))]
+            (
+                build_pnpm_sh_shim(&paths),
+                r#"exec "$NODE" --use-system-ca "$PNPM_BIN" "$@""#,
+            ),
+        ] {
+            assert!(content.contains(launch), "{content}");
         }
     }
 
-    /// node 启动器会转发用户自己的 node（可能不认识该开关，未知开关会让 Node
-    /// 直接以 "bad option" 退出），因此不得带上系统信任库开关。
+    /// 运行时不认识这个开关时一个都不许带：未知开关会让 node 以 "bad option"
+    /// 直接退出（版本门槛与核心进程共用 [`config::proxy::node_supports_system_ca`]）。
     #[test]
-    fn node_launcher_shim_keeps_node_options_untouched() {
-        let cmd = build_node_cmd_shim(&sample_shim_paths());
-        assert!(!cmd.contains("--use-system-ca"));
-        #[cfg(not(windows))]
-        {
-            let sh = build_node_sh_shim(&sample_shim_paths());
-            assert!(!sh.contains("--use-system-ca"));
+    fn shims_omit_the_system_ca_switch_when_the_runtime_refuses_it() {
+        let paths = sample_shim_paths();
+        assert!(!paths.system_ca);
+        for content in [
+            build_cmd_shim(&paths, &sample_dsh_home()),
+            build_ps1_shim(&paths, &sample_dsh_home()),
+            build_pnpm_cmd_shim(&paths),
+            build_pnpm_ps1_shim(&paths),
+            build_npm_cli_cmd_shim(&paths, "npm", "npm-cli.js"),
+            #[cfg(not(windows))]
+            build_sh_shim(&paths, &sample_dsh_home()),
+            #[cfg(not(windows))]
+            build_pnpm_sh_shim(&paths),
+        ] {
+            assert!(!content.contains("--use-system-ca"), "{content}");
         }
     }
 
-    /// PowerShell 没有 cmd 的 `setlocal`：`$env:` 写入是进程级的，脚本返回后仍在
-    /// 调用者的会话里。留着开关会让用户随后跑的 node（早于 22.15 时不认这个选项）
-    /// 直接退出，因此 PS1 shim 必须记住原值并在返回前还原。
+    /// 任何 shim 都不许读写 NODE_OPTIONS：它是进程级的，改了会跟着 pnpm 派生的
+    /// lifecycle 子进程走（issue #1731）。转发用户 npm/pnpm 的分支因此不再需要
+    /// 「记住并还原调用者的原值」那套逻辑。
     #[test]
-    fn powershell_shims_restore_node_options_before_returning() {
+    fn shims_never_touch_node_options() {
+        let mut paths = sample_shim_paths();
+        paths.system_ca = true;
         for content in [
-            build_ps1_shim(&sample_shim_paths(), &sample_dsh_home()),
-            build_pnpm_ps1_shim(&sample_shim_paths()),
+            build_cmd_shim(&paths, &sample_dsh_home()),
+            build_ps1_shim(&paths, &sample_dsh_home()),
+            build_pnpm_cmd_shim(&paths),
+            build_pnpm_ps1_shim(&paths),
+            build_npm_cli_cmd_shim(&paths, "npm", "npm-cli.js"),
+            build_npm_cli_cmd_shim(&paths, "npx", "npx-cli.js"),
+            #[cfg(windows)]
+            build_npm_cli_ps1_shim(&paths, "npm", "npm-cli.js"),
+            #[cfg(windows)]
+            build_npm_cli_ps1_shim(&paths, "npx", "npx-cli.js"),
+            #[cfg(not(windows))]
+            build_sh_shim(&paths, &sample_dsh_home()),
+            #[cfg(not(windows))]
+            build_pnpm_sh_shim(&paths),
         ] {
-            assert!(
-                content.contains("$dshNodeOptionsBefore = $env:NODE_OPTIONS"),
-                "{content}"
-            );
-            assert!(content.contains("} finally {"), "{content}");
-            assert!(
-                content.contains("Remove-Item Env:NODE_OPTIONS"),
-                "{content}"
-            );
-        }
-        #[cfg(windows)]
-        for content in [
-            build_npm_cli_ps1_shim(&sample_shim_paths(), "npm", "npm-cli.js"),
-            build_npm_cli_ps1_shim(&sample_shim_paths(), "npx", "npx-cli.js"),
-        ] {
-            assert!(
-                content.contains("$dshNodeOptionsBefore = $env:NODE_OPTIONS"),
-                "{content}"
-            );
-            assert!(content.contains("} finally {"), "{content}");
+            assert!(!content.contains("NODE_OPTIONS"), "{content}");
         }
     }
 
-    /// npm/npx shim 找不到可用的 npm cli 时会转发用户自己的 npm：那是用户的运行时，
-    /// 可能早于 22.15 而不认这个开关（未知开关会让 Node 直接退出），转发前必须把
-    /// 调用者原来的 NODE_OPTIONS 原样还回去——改写它会误伤路径里恰好含该开关的文件名。
+    /// 真实执行生成的 `pnpm.cmd`：捆绑 pnpm 的 node argv 带系统信任库开关，
+    /// 而交给 pnpm 的环境里没有 NODE_OPTIONS —— lifecycle 子进程因此拿不到这个
+    /// 开关（issue #1731）。
+    #[cfg(windows)]
     #[test]
-    fn npm_shims_hand_the_caller_node_options_back_unchanged() {        for content in [
-            build_npm_cli_cmd_shim(&sample_shim_paths(), "npm", "npm-cli.js"),
-            build_npm_cli_cmd_shim(&sample_shim_paths(), "npx", "npx-cli.js"),
-        ] {
-            assert!(
-                content.contains(r#"set "DSH_NODE_OPTIONS_BEFORE=%NODE_OPTIONS%""#),
-                "{content}"
-            );
-            let forward = content.find(":npm_forward_user").expect("forward branch");
-            let restore = content[forward..]
-                .find("DSH_NODE_OPTIONS_BEFORE")
-                .expect("the caller's value is restored");
-            let invoke = content[forward..].find("\"%USER_NPM%\" %*").expect("invoke");
-            assert!(restore < invoke, "{content}");
-            // 不得改写调用者的取值：路径里可能出现同名片段。
-            assert!(!content.contains(": --use-system-ca="), "{content}");
-        }
-        #[cfg(windows)]
-        for content in [
-            build_npm_cli_ps1_shim(&sample_shim_paths(), "npm", "npm-cli.js"),
-            build_npm_cli_ps1_shim(&sample_shim_paths(), "npx", "npx-cli.js"),
-        ] {
-            let forward = content.find("$userCommand").expect("forward branch");
-            let restore = content[forward..]
-                .find("$dshNodeOptionsBefore")
-                .expect("the caller's value is restored");
-            let invoke = content[forward..]
-                .find("& $userCommand.Source @args")
-                .expect("invoke");
-            assert!(restore < invoke, "{content}");
-            assert!(!content.contains("-replace"), "{content}");
-        }
+    fn pnpm_cmd_shim_keeps_the_system_ca_switch_off_the_environment() {
+        let dir = dunce::canonicalize(temp_dir("pnpm-system-ca")).unwrap();
+        let mut paths = shim_paths_for(&dir.join("app"));
+        paths.node_bin = dir.join("node-stub.cmd");
+        std::fs::write(
+            &paths.node_bin,
+            "@echo off\r\necho NODE_ARGV=%*\r\necho NODE_OPTIONS=[%NODE_OPTIONS%]\r\n",
+        )
+        .unwrap();
+        paths.pnpm_bin = dir.join("pnpm-stub.cjs");
+        std::fs::write(&paths.pnpm_bin, "").unwrap();
+        paths.system_ca = true;
+        let shim = dir.join("pnpm.cmd");
+        std::fs::write(&shim, build_pnpm_cmd_shim(&paths)).unwrap();
+        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let system32 = PathBuf::from(&system_root).join("System32");
+        let output = std::process::Command::new(system32.join("cmd.exe"))
+            .args(["/d", "/c"])
+            .arg(&shim)
+            .arg("install")
+            .env("PATH", std::env::join_paths([&dir, &system32]).unwrap())
+            .env("SystemRoot", &system_root)
+            .env_remove("NODE_OPTIONS")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        assert!(
+            stdout.contains(&format!(
+                "NODE_ARGV=--use-system-ca \"{}\" install",
+                paths.pnpm_bin.display()
+            )),
+            "unexpected stdout: {stdout:?}"
+        );
+        assert!(
+            stdout.contains("NODE_OPTIONS=[]"),
+            "the switch must not leak through NODE_OPTIONS: {stdout:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 真实执行生成的 npm cmd shim：转发到用户自己的 npm 时，调用者原来的

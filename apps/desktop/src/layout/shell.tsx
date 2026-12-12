@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { useAppearance } from '@/hooks/use-appearance'
+import { useDarwinWindow } from '@/hooks/use-darwin-window'
 import { DSH_VIEW_COMMANDS, shortcutHint, useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useListen } from '@/hooks/use-listen'
@@ -39,7 +40,6 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const appearanceCss = useAppearance()
   const openConfigDialog = useOverlay(ConfigDialog)
 
   // 2. 本地用户选择状态
@@ -47,6 +47,7 @@ export function Shell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [remoteView, setRemoteView] = useState({ url: '', tint: null as string | null })
   const pendingSettingsTabRef = useRef<string | null>(null)
+  const appearanceCss = useAppearance()
 
   // 3. 远程视图数据 Query
   const activeTunnelUrl = remoteView.url
@@ -178,6 +179,7 @@ export function Shell() {
 
   // 4. 派生数据提取
   const fullSidebar = isFullSidebarWindow()
+  useDarwinWindow()
   // IPC 失败此前完全静默（`void emitTo(...)` 丢弃了拒绝），界面上只剩「点了没反应」。
   // 统一走这里，失败时把事件名与原因打到控制台/日志，便于定位权限或目标错误。
   function broadcast(event: string, payload?: unknown) {

@@ -12,6 +12,7 @@ pub mod shell;
 pub mod startup;
 pub mod webview_args;
 pub mod window;
+pub mod window_effects;
 pub mod zoom;
 
 pub use builder::{builder, handler, setup, tray};
