@@ -143,14 +143,8 @@ export function localUpstream(): string | undefined {
   return port === undefined ? undefined : `http://127.0.0.1:${port}`
 }
 
-/** 上游 authority 绑定凭据的铸造：宿主实例尚未绑定（或已随插件卸载清空）时放弃本次铸造，不阻断转发。 */
-export async function mintAuthenticatedUrl(authority: string): Promise<string | undefined> {
-  try {
-    return await getCurrentHostInstance().connection?.authenticatedUrl(`http://${authority}/`)
-  }
-  catch {
-    return undefined
-  }
+export async function mintAuthenticatedUrl(_authority: string): Promise<string | undefined> {
+  return undefined
 }
 
 function isServicePort(port: unknown): port is number {

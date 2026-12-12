@@ -28,6 +28,7 @@ export function ConfigAppearance() {
   // 风险机型（Intel Mac + macOS 26 起）不拦透明开关，但要把整机卡死的代价提示出来。
   const transparencyRisk = (window as Window & { __DSH_TRANSPARENCY_RISK__?: boolean }).__DSH_TRANSPARENCY_RISK__ === true
   const restartPending = (liveTransparency ? true : appearance.transparency) !== transparent
+    || (!liveTransparency && !liveBlur && transparent && appearance.blur !== startupBlur)
   const { mutate: save, isPending } = useMutation({
     mutationFn: (update: AppSettingUpdate) => store.setting.update(update),
     onError: () => toast(t('appearance.save_failed'), { variant: 'danger' }),

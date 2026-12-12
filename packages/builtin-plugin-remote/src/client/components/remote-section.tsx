@@ -3,14 +3,14 @@ import type { RemoteKey } from '../locales/index'
 import { Notice, SegmentedControl, Switch, Text } from 'dsh-tauri-ui/client'
 import { cn, useListen, useMount, useStore } from 'dsh-tauri/client'
 import { useState } from 'react'
-import { REMOTE_TAB_ACCESS, REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC, REMOTE_TABS_ID, SETTINGS_OPEN_EVENT, SETTINGS_SECTION_ID } from '../constants/index'
+import { REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC, REMOTE_TABS_ID, SETTINGS_OPEN_EVENT, SETTINGS_SECTION_ID } from '../constants/index'
 import * as service from '../service/machines'
 import { store } from '../store/index'
 import { errorTextOf } from '../utils/error'
 import { MachinesSection } from './machines-section'
 import { SyncPanel } from './sync-panel'
 
-type RemoteTab = typeof REMOTE_TAB_MACHINES | typeof REMOTE_TAB_SYNC | typeof REMOTE_TAB_ACCESS
+type RemoteTab = typeof REMOTE_TAB_MACHINES | typeof REMOTE_TAB_SYNC
 
 interface RemoteSectionProps {
   t: (key: RemoteKey) => string
@@ -19,15 +19,14 @@ interface RemoteSectionProps {
 const TAB_KEYS: Record<RemoteTab, RemoteKey> = {
   [REMOTE_TAB_MACHINES]: 'tabs.machines',
   [REMOTE_TAB_SYNC]: 'tabs.sync',
-  [REMOTE_TAB_ACCESS]: 'tabs.access',
 }
 
 const TABS: readonly RemoteTab[] = [REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC]
 
 export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
   const state = useStore(store.machines)
-  const [tab, setTab] = useState<RemoteTab>(REMOTE_TAB_ACCESS)
-  const [visited, setVisited] = useState<ReadonlySet<RemoteTab>>(() => new Set<RemoteTab>([REMOTE_TAB_ACCESS]))
+  const [tab, setTab] = useState<RemoteTab>(REMOTE_TAB_MACHINES)
+  const [visited, setVisited] = useState<ReadonlySet<RemoteTab>>(() => new Set<RemoteTab>([REMOTE_TAB_MACHINES]))
 
   function openTab(next: RemoteTab): void {
     setTab(next)
@@ -42,7 +41,7 @@ export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
   useListen<{ section?: string, tab?: string }>(SETTINGS_OPEN_EVENT, ({ payload }) => {
     if (payload.section !== SETTINGS_SECTION_ID)
       return
-    if (payload.tab === REMOTE_TAB_MACHINES || payload.tab === REMOTE_TAB_SYNC || payload.tab === REMOTE_TAB_ACCESS)
+    if (payload.tab === REMOTE_TAB_MACHINES || payload.tab === REMOTE_TAB_SYNC)
       openTab(payload.tab)
   })
 

@@ -8,14 +8,12 @@ import { server } from '../server'
 import { createMcpAuthBackend } from './mcp-auth.backend'
 import { onceAsync } from './mcp-auth.utils'
 
-type CredentialKey = Parameters<HostContext['credentials']['readRecord']>[0]
-
 async function loadBackend(): Promise<McpAuthBackend> {
-  const host = getServerContext<HostContext>(server)
+  const host = getServerContext<HostContext & { credentials: McpAuthCredentialStore }>(server)
   const sdk = await host.loader.import('@modelcontextprotocol/client')
   return mcpAuthRuntime.backend = createMcpAuthBackend(
     host.loader.unwrapExports(sdk) as McpOAuthSdk,
-    credentialStore(host.credentials),
+    host.credentials,
   )
 }
 
@@ -38,9 +36,4 @@ export const mcpAuth = defineService({
   },
 })
 
-function credentialStore(credentials: HostContext['credentials']): McpAuthCredentialStore {
-  return {
-    readRecord: key => credentials.readRecord(key as CredentialKey),
-    modifyRecord: (key, mutate) => credentials.modifyRecord(key as CredentialKey, async current => mutate(current)),
-  }
-}
+

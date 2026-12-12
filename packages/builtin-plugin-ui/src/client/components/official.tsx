@@ -27,7 +27,6 @@ export {
   Menu,
   Modal,
   Pill,
-  rankByName,
   ReadBlock,
   relativeTime,
   RiskConfirmation,
