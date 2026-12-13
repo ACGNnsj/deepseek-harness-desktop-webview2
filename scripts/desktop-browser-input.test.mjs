@@ -160,7 +160,8 @@ it('recovers rejected path IPC using captured File and text before dispatching l
 it('preserves image File bytes and directory/non-image paths without synthetic paste recursion or duplicate injection', async () => {
   const h = harness()
   h.reinject()
-  expect(h.registrations.get('paste')).toBe(1)
+  // #79 pathFor 捕获登记与既有 paste 处理各一条，重注射仍应恒 2 条不叠加。
+  expect(h.registrations.get('paste')).toBe(2)
   const image = new File(['image bytes'], 'photo.png', { type: 'image/png', lastModified: 456 })
   const text = new File(['document bytes'], 'readme.txt', { type: 'text/plain' })
   const folder = new File([], 'folder')

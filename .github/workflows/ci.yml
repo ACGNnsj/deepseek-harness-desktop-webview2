@@ -366,14 +366,26 @@ jobs:
         if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
 
+      - name: Build debug binary (Linux/macOS smoke)
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os != 'Windows'
+        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
+
       # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
       # target/debug 下的同名产物，Windows 上被占用的 exe 还会让链接直接失败。
+      # Linux/macOS 冒烟车道同样先隔离二进制，避免与 cargo test 的链接冲突。
       - name: Stage E2E binary
         if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/dsh-e2e"
           cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
+
+      - name: Stage smoke binary (Linux/macOS)
+        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
 
       - name: Runtime IPC readiness regression
         if: env.DSH_DESKTOP_SCOPE == 'true'
@@ -425,8 +437,12 @@ jobs:
           }
 
           e2e_lane() {
-            export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop.exe"
-            node node_modules/vitest/vitest.mjs run --project desktop
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop.exe"
+              node node_modules/vitest/vitest.mjs run --project desktop
+            else
+              node .github/scripts/desktop-smoke-check.mjs "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
+            fi
           }
 
           start_lane() {
@@ -437,7 +453,7 @@ jobs:
           }
 
           if [[ "$DSH_RUST_SCOPE" == 'true' ]]; then start_lane rust rust_lane; fi
-          if [[ "$DSH_DESKTOP_SCOPE" == 'true' && "$RUNNER_OS" == "Windows" ]]; then start_lane e2e e2e_lane; fi
+          if [[ "$DSH_DESKTOP_SCOPE" == 'true' ]]; then start_lane e2e e2e_lane; fi
           if [[ ${#pids[@]} -eq 0 ]]; then
             echo "no lane selected"
             exit 0
