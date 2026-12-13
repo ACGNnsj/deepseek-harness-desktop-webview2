@@ -14,7 +14,6 @@ import { queryKeys } from '@/config/query-keys'
 import { useRemoteShellMachine } from '@/hooks/use-remote-shell'
 import { ConfigAppearance } from '@/ui/config/appearance'
 import { RemoteCoreSection } from '@/ui/config/components/remote-core'
-import { RemoteUnsupported } from '@/ui/config/components/remote-unsupported'
 import { ConfigCore } from '@/ui/config/core'
 import { ConfigDataDir } from '@/ui/config/data-dir'
 import { ConfigDebug } from '@/ui/config/debug'
@@ -51,7 +50,6 @@ export function ConfigDialog(props: ConfigDialogProps) {
 
   const [activeTab, setActiveTab] = useState<ConfigTab>(props.tab ?? 'application')
   const remoteMachineId = useRemoteShellMachine()
-  const remoteBlocked = remoteMachineId !== null && remoteMachineId !== undefined
 
   // 服务重启/退出前由 store 触发，命令式收起本对话框（卸载时自动注销）
   useListener(hooks['config.dialog.hidden'].on, disclosure.cancel)
@@ -104,10 +102,10 @@ export function ConfigDialog(props: ConfigDialogProps) {
                     <ConfigAppearance />
                   </Case>
                   <Case cond="profiles">
-                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.profiles')} />} else={<ConfigProfile />} />
+                    <ConfigProfile />
                   </Case>
                   <Case cond="plugins">
-                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.plugins')} />} else={<ConfigPlugin />} />
+                    <ConfigPlugin />
                   </Case>
                   <Case cond="harness">
                     <If
@@ -122,7 +120,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
                     />
                   </Case>
                   <Case cond="dataDir">
-                    <If cond={remoteBlocked} then={<RemoteUnsupported title={t('config.dataDir')} />} else={<ConfigDataDir />} />
+                    <ConfigDataDir />
                   </Case>
                 </Switch>
               </div>

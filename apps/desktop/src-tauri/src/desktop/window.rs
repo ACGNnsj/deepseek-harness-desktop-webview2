@@ -1057,6 +1057,7 @@ pub async fn acquire_browser_guest(
     let mut builder = tauri::WebviewBuilder::new(&lease, tauri::WebviewUrl::External(blank))
         .data_directory(data_directory.clone())
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .on_navigation(move |url| browser_guest_navigation_allowed(url))
         .on_new_window(move |url, _| {
             if matches!(url.scheme(), "http" | "https") {
                 let _ = window_app.emit_to(
@@ -1124,6 +1125,10 @@ pub async fn acquire_browser_guest(
     Ok(BrowserGuestReservation { lease, partition })
 }
 
+fn browser_guest_navigation_allowed(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none()
+}
+
 #[tauri::command]
 pub async fn navigate_browser_guest(
     webview: Webview,
@@ -1133,8 +1138,8 @@ pub async fn navigate_browser_guest(
     let app = webview.app_handle().clone();
     let label = browser_guest_label(&app, webview.label(), &lease)?;
     let parsed = Url::parse(&url).map_err(|error| format!("BROWSER_GUEST_INVALID_URL: {error}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("BROWSER_GUEST_INVALID_URL: only http(s) is allowed".into());
+    if !browser_guest_navigation_allowed(&parsed) {
+        return Err("BROWSER_GUEST_INVALID_URL: only http(s) without credentials is allowed".into());
     }
     let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
     guest.navigate(parsed).map_err(|error| error.to_string())

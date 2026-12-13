@@ -89,16 +89,15 @@ describe('配置面板的核心页', () => {
     expect(screen.queryByTestId('config-core-remote')).toBeNull()
   })
 
-  it('still reports the unsupported notice for the tabs that manage local state', async () => {
+  it('still shows the local-state tabs in a remote shell', async () => {
     mocks.remoteMachineId = 'build'
     await openConfig('plugins')
 
-    expect(await screen.findByTestId('remote-unsupported')).toBeTruthy()
-    expect(screen.getByTestId('dsh-config-panel-title').textContent).toBe('Plugins')
-    expect(screen.queryByTestId('config-plugin')).toBeNull()
+    expect(await screen.findByTestId('config-plugin')).toBeTruthy()
+    expect(screen.queryByTestId('remote-unsupported')).toBeNull()
 
     fireEvent.click(screen.getByTestId('dsh-config-nav-dataDir'))
-    await waitFor(() => expect(screen.getByTestId('dsh-config-panel-title').textContent).toBe('Data Directory'))
-    expect(screen.queryByTestId('config-data-dir')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('config-data-dir')).toBeTruthy())
+    expect(screen.queryByTestId('remote-unsupported')).toBeNull()
   })
 })

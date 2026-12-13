@@ -64,7 +64,10 @@
         seenOpen.add(payload.seq)
       }
       if (!listeners.size) {
-        pendingOpen.push(payload.url)
+        ipc.invoke('open_external_url', { url: payload.url }).catch((error) => {
+          console.error('Desktop browser external open failed', error)
+          pendingOpen.push(payload.url)
+        })
         return
       }
       for (const set of listeners.values()) {
@@ -273,6 +276,19 @@
     }
   }
 
+  function registerNativeFilePaths(transfer) {
+    try {
+      for (const item of transfer.items) {
+        if (item.kind !== 'file') continue
+        const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null
+        if (!file || dropPathByFile.has(file)) continue
+        const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
+        const fullPath = entry && typeof entry.fullPath === 'string' ? entry.fullPath : ''
+        if (fullPath) dropPathByFile.set(file, fullPath)
+      }
+    } catch {}
+  }
+
   window.__dshShellDropAnnounce = async (items) => {
     if (!Array.isArray(items) || items.length === 0) return
     console.warn(`[dsh-host-paths] shell drop: ${items.length}`)
@@ -322,9 +338,18 @@
 
   window.__DSH_HOST_PATHS__ = {
     pathFor(file) {
-      return dropPathByFile.get(file) ?? ''
+      const known = dropPathByFile.get(file)
+      if (known) return known
+      const nativePath = file && typeof file.path === 'string' ? file.path : ''
+      return nativePath || ''
     },
   }
+  document.addEventListener('drop', (event) => {
+    if (event.dataTransfer) registerNativeFilePaths(event.dataTransfer)
+  }, true)
+  document.addEventListener('paste', (event) => {
+    if (event.clipboardData) registerNativeFilePaths(event.clipboardData)
+  }, true)
   const ROW_KEY_ATTR = 'data-row-key'
   const POINTER_DRAG_PX = 6
   let rowFlight = null
