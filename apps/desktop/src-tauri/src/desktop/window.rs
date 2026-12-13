@@ -508,30 +508,14 @@ fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) ->
     let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
         return;
     };
-    let removed = {
+    let entries = {
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        let entries = guard.take_matching(matches);
-        let dirs: Vec<std::path::PathBuf> = entries
-            .iter()
-            .filter(|entry| {
-                !guard
-                    .leases
-                    .values()
-                    .any(|other| other.data_directory == entry.data_directory)
-            })
-            .map(|entry| entry.data_directory.clone())
-            .collect();
-        (entries, dirs)
+        guard.take_matching(matches)
     };
-    let mut dirs = removed.1;
-    dirs.dedup();
-    for entry in &removed.0 {
+    for entry in &entries {
         if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
         }
-    }
-    for dir in dirs {
-        let _ = tokio::task::spawn_blocking(move || remove_guest_data_directory(&dir));
     }
 }
 
@@ -1120,12 +1104,6 @@ pub async fn acquire_browser_guest(
                     .leases
                     .remove(&lease);
             }
-            if browser_guest_dir_idle(&app, &data_directory) {
-                let failed_dir = data_directory.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    remove_guest_data_directory(&failed_dir);
-                });
-            }
             return Err(error.to_string());
         }
     };
@@ -1137,12 +1115,6 @@ pub async fn acquire_browser_guest(
                 .unwrap_or_else(|error| error.into_inner())
                 .leases
                 .remove(&lease);
-        }
-        if browser_guest_dir_idle(&app, &data_directory) {
-            let failed_dir = data_directory.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                remove_guest_data_directory(&failed_dir);
-            });
         }
         return Err(error.to_string());
     }
@@ -1254,55 +1226,6 @@ pub async fn update_browser_guest(
     guest.show().map_err(|error| error.to_string())
 }
 
-fn remove_guest_data_directory(dir: &std::path::Path) -> bool {
-    let mut last_error: Option<std::io::Error> = None;
-    for _ in 0..20 {
-        match std::fs::remove_dir_all(dir) {
-            Ok(()) => return true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
-            Err(error) => {
-                last_error = Some(error);
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        }
-    }
-    log::warn!("[browser-guest] failed to remove data directory {}: {}", dir.display(), last_error.map(|error| error.to_string()).unwrap_or_else(|| "unknown error".to_string()));
-    false
-}
-
-fn browser_guest_dir_idle(app: &AppHandle, dir: &std::path::Path) -> bool {
-    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
-        return true;
-    };
-    let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    !guard.leases.values().any(|entry| entry.data_directory == dir)
-}
-
-fn orphan_guest_dirs(browser_root: &std::path::Path, live_dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
-    let Ok(entries) = std::fs::read_dir(browser_root) else {
-        return Vec::new();
-    };
-    entries.flatten().map(|entry| entry.path()).filter(|dir| dir.is_dir() && !live_dirs.iter().any(|live| live == dir)).collect()
-}
-
-pub(super) fn sweep_orphan_browser_guests(app: &AppHandle) {
-    let Ok(app_data_dir) = app.path().app_data_dir() else {
-        return;
-    };
-    let browser_root = app_data_dir.join("browser");
-    let live_dirs: Vec<std::path::PathBuf> = app.try_state::<Mutex<BrowserGuestState>>().map(|state| {
-        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        guard.leases.values().map(|entry| entry.data_directory.clone()).collect()
-    }).unwrap_or_default();
-    for dir in orphan_guest_dirs(&browser_root, &live_dirs) {
-        let _ = tokio::task::spawn_blocking(move || {
-            if remove_guest_data_directory(&dir) {
-                log::info!("[browser-guest] swept orphan data directory {}", dir.display());
-            }
-        });
-    }
-}
-
 #[tauri::command]
 pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
     let app = webview.app_handle().clone();
@@ -1322,13 +1245,9 @@ pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<()
             .any(|other| other.data_directory == entry.data_directory);
         Some((entry, shared))
     });
-    if let Some((entry, shared)) = removed {
+    if let Some((entry, _shared)) = removed {
         if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
-        }
-        if !shared {
-            let dir = entry.data_directory;
-            let _ = tokio::task::spawn_blocking(move || remove_guest_data_directory(&dir)).await;
         }
     }
     Ok(())
@@ -1864,10 +1783,7 @@ mod session_navigation_tests {
 
 #[cfg(test)]
 mod browser_guest_tests {
-    use super::{
-        BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus, orphan_guest_dirs,
-        remove_guest_data_directory,
-    };
+    use super::{BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus};
 
     fn entry() -> BrowserGuestEntry {
         BrowserGuestEntry {
@@ -1885,29 +1801,6 @@ mod browser_guest_tests {
 
     fn status(entry: &BrowserGuestEntry) -> BrowserGuestStatus {
         entry.status("browser-1")
-    }
-
-    #[test]
-    fn remove_guest_data_directory_deletes_tree_and_tolerates_missing() {
-        let dir = std::env::temp_dir().join(format!("dsh-guest-cleanup-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("EBWebView")).unwrap();
-        std::fs::write(dir.join("EBWebView").join("prefs"), b"x").unwrap();
-        assert!(remove_guest_data_directory(&dir));
-        assert!(!dir.exists());
-        assert!(remove_guest_data_directory(&dir));
-    }
-
-    #[test]
-    fn orphan_guest_dirs_skips_live_leased_directories() {
-        let root = std::env::temp_dir().join(format!("dsh-guest-orphans-{}", std::process::id()));
-        let live = root.join("dsh-browser-live");
-        let orphan = root.join("dsh-browser-orphan");
-        std::fs::create_dir_all(&live).unwrap();
-        std::fs::create_dir_all(&orphan).unwrap();
-        std::fs::write(root.join("note.txt"), b"x").unwrap();
-        assert_eq!(orphan_guest_dirs(&root, &[live]), vec![orphan]);
-        assert!(orphan_guest_dirs(&root.join("missing"), &[]).is_empty());
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
