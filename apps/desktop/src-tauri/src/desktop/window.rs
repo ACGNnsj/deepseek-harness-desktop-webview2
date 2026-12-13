@@ -5,6 +5,7 @@ use std::{
 };
 use tauri::Manager;
 use tauri::{Emitter, Runtime, Url, webview::DownloadEvent};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::config;
@@ -20,8 +21,13 @@ pub fn on_new_window(app_handle: crate::AppHandle, url: Url) {
     }
 }
 
-/// 接管下载：保存到系统下载目录，重名时自动加 " (n)" 后缀，
-/// 完成后向前端 emit `harness-download-finished`。
+/// 接管下载：Requested 时先弹另存对话框（#112），取消或无对话框环境回落
+/// 系统下载目录自动落盘（重名加 " (n)"）(#1338 历史)，完成后 emit
+/// `harness-download-finished`。blocking_save_file 须非主线程，故在线程里等结果
+/// 再回填 destination（on_download 返回 true 仅表示本次已接管，文件在对话框
+/// 返回后才由原路径写出，与原先写 destination 的时序一致）。
+/// Tauri 2 的 DownloadEvent 只有 Requested/Finished，无进度与取消接口。
+/// ponytail: 每下载起一线程等对话框，用户取消回落自动落盘；进度/取消待 Tauri 新增变体后再补。
 pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination } => {
@@ -30,17 +36,30 @@ pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) ->
                 .download_dir()
                 .ok()
                 .or_else(|| webview.path().home_dir().ok().map(|home| home.join("Downloads")));
-            match config::unique_download_path(destination, downloads.as_deref()) {
-                Ok(path) => {
-                    *destination = path;
-                    log::info!("[download] requested {} -> {}", url, destination.display());
-                    true
-                }
-                Err(error) => {
-                    log::warn!("[download] rejected {}: {error}", url);
-                    false
-                }
-            }
+            let file_name = destination
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("download")
+                .to_owned();
+            let handle = webview.app_handle().clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let picked = handle
+                    .dialog()
+                    .file()
+                    .set_file_name(file_name)
+                    .blocking_save_file()
+                    .and_then(|p| p.into_path().ok());
+                let _ = tx.send(picked);
+            });
+            let picked = rx.recv().ok().flatten();
+            let chosen = picked.unwrap_or_else(|| {
+                config::unique_download_path(destination, downloads.as_deref())
+                    .unwrap_or_else(|_| destination.clone())
+            });
+            *destination = chosen;
+            log::info!("[download] requested {} -> {}", url, destination.display());
+            true
         }
         DownloadEvent::Finished { url, path, success } => {
             let path_str = path.as_ref().map(|p| p.to_string_lossy().to_string());

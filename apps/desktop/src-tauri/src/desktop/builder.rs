@@ -1825,6 +1825,23 @@ fn menu_action_window_label<'a>(
     main
 }
 
+fn register_global_show_shortcut(app: &crate::AppHandle) {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    #[cfg(target_os = "macos")]
+    let accelerator = "Command+Alt+Shift+D";
+    #[cfg(not(target_os = "macos"))]
+    let accelerator = "Control+Alt+Shift+D";
+    let result = app.global_shortcut().on_shortcut(accelerator, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            crate::utils::show_main_window(app);
+        }
+    });
+    match result {
+        Ok(()) => log::info!("[shortcut] global show registered: {accelerator}"),
+        Err(error) => log::warn!("[shortcut] global show unavailable ({accelerator}): {error}"),
+    }
+}
+
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::new()
         ;
@@ -1842,6 +1859,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             #[cfg(target_os = "macos")]
             install_macos_menu(&app_handle)?;
             tray(&app_handle)?;
+            register_global_show_shortcut(&app_handle);
             setup(app_handle.clone());
             Ok(())
         })
@@ -2048,7 +2066,9 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_os::init());
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
 
     #[cfg(target_os = "macos")]
     let in_app_bundle = std::env::current_exe()
