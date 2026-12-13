@@ -83,6 +83,8 @@ semver = "1"
 dunce = "1.0.5"
 sysinfo = { version = "0.39.6", default-features = false, features = [ "system" ] }
 tempfile = "3"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-global-shortcut = "2.4.1"
 
 [dev-dependencies]
 auto-launch = "0.5"
