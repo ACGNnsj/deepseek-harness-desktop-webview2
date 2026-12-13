@@ -125,10 +125,11 @@ jobs:
             [ -z "${!name}" ] && missing+=("$name")
           done
           if [ "${#missing[@]}" -ne 0 ]; then
-            echo "::error::Missing macOS signing secrets: ${missing[*]}"
-            exit 1
+            echo "::warning::Missing macOS signing secrets: ${missing[*]}; building unsigned (no signing/notarization). Configure APPLE_* secrets to enable signed releases."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Route hdiutil through the flake buffer
         if: steps.check.outputs.should_run == 'true'

@@ -187,11 +187,11 @@ jobs:
     if: >-
       always() && needs.prepare.result == 'success' &&
       ((github.event_name != 'workflow_dispatch' &&
-        needs.build-macos.result == 'success' &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         needs.build-windows.result == 'success' &&
         needs.build-linux.result == 'success') ||
        (github.event_name == 'workflow_dispatch' &&
-        (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest

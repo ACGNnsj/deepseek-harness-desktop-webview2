@@ -19,15 +19,15 @@ on:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
         required: false
       APPLE_CERTIFICATE:
-        required: true
+        required: false
       APPLE_CERTIFICATE_PASSWORD:
-        required: true
+        required: false
       APPLE_ID:
-        required: true
+        required: false
       APPLE_PASSWORD:
-        required: true
+        required: false
       APPLE_TEAM_ID:
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -121,10 +121,11 @@ jobs:
             [ -z "${!name}" ] && missing+=("$name")
           done
           if [ "${#missing[@]}" -ne 0 ]; then
-            echo "::error::Missing macOS signing secrets: ${missing[*]}"
-            exit 1
+            echo "::warning::Missing macOS signing secrets: ${missing[*]}; building unsigned (no signing/notarization). Configure APPLE_* secrets to enable signed releases."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Route hdiutil through the flake buffer
         if: steps.check.outputs.should_run == 'true'
@@ -149,7 +150,7 @@ jobs:
         run: |
           if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
             export APPLE_SIGNING_IDENTITY="-"
-            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
           fi
           for attempt in 1 2 3; do
             log="tauri-build-$attempt.log"
