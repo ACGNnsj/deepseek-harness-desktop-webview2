@@ -985,7 +985,6 @@ fn clear_dangling_pkg_tag(app_handle: &AppHandle) {
 }
 
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
-    let _transition_guard = workflow::acquire_core_transition().await?;
     if workflow::has_owned_process() {
         log::info!("CORE_SLOT_PRUNE_SKIP: owned core process is running, will retry on next launch");
         return Ok(());
@@ -1388,6 +1387,17 @@ mod tests {
         assert!(safe_slot_path(&root, "dsh-evil").is_err());
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn prune_stale_slots_must_not_take_core_transition_lock() {
+        let source = include_str!("version.rs");
+        let start = source.find("pub async fn prune_stale_slots").unwrap();
+        let rest = &source[start..];
+        let end = rest.find("\nfn ").unwrap();
+        let body = &rest[..end];
+        assert!( !body.contains("acquire_core_transition"), "prune 不进 transition 临界区：慢删除不占锁，启动/切换不等 15 秒" );
+        assert!(body.contains("has_owned_process"), "prune 仍保留有进程时整轮跳过" );
     }
 
     #[test]
