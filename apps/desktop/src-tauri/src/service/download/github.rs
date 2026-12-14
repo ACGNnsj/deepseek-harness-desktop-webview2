@@ -432,7 +432,7 @@ pub(crate) async fn fetch_dsh_pkg_asset<R: tauri::Runtime>(
 ) -> Result<LatestDshPkg, String> {
     if !supported_release_tag(tag) {
         return Err(format!(
-            "CORE_APP_UNSUPPORTED: release {tag} is outside the supported 0.2 core series (minimum 0.2.2-rc.1)"
+            "CORE_APP_UNSUPPORTED: release {tag} is outside the supported core range (minimum 0.2.2-rc.1)"
         ));
     }
     let client = github_client(app_handle)?;
