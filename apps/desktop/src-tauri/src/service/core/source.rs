@@ -78,16 +78,17 @@ pub struct HarnessCore {
 /// 基线告警只发一次：`active_source` 在启动、核心列表与插件操作中反复调用。
 static UNSUPPORTED_LOCAL_WARNED: OnceLock<()> = OnceLock::new();
 
-/// 随包插件支持的核心系列：0.2.x，下限 0.2.2-rc.1。
+/// 随包插件支持的核心系列：0.2.x 起，下限 0.2.2-rc.1。
 ///
-/// 只认系列（major.minor）与下限，不钉 patch：原先的 `patch == 2` 会在 0.2.3
-/// 发布后把最新正式版整段挡在核心列表之外（issue #1611）。
+/// 只认系列下限（0.x 且 minor ≥ 2）与版本下限，不钉 minor/patch：原先的 `patch == 2` 会在 0.2.3
+/// 发布后把最新正式版整段挡在核心列表之外（issue #1611）；minor 硬钉 2 又会在
+/// 0.3 发布后把整个系列挡在列表之外（#116）。
 pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str>) -> bool {
     let Ok(actual) = semver::Version::parse(version) else {
         return false;
     };
     actual.major == 0
-        && actual.minor == 2
+        && actual.minor >= 2
         && semver::Version::parse("0.2.2-rc.1").is_ok_and(|minimum| actual >= minimum)
         && baseline
             .and_then(|baseline| semver::Version::parse(baseline).ok())
@@ -114,7 +115,7 @@ pub(crate) fn ensure_app_core_supported(
     let version = app_core_version(core_dir, tag);
     if !core_supports_bundled_plugins(version.as_deref().unwrap_or_default(), baseline) {
         return Err(format!(
-            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported 0.2 core series (minimum {}); {}",
+            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported core range (minimum {}); {}",
             version.as_deref().unwrap_or_default(),
             baseline.unwrap_or_default(),
             repair_hint(core_dir, version.as_deref(), baseline),
@@ -142,7 +143,7 @@ fn warn_unsupported_local_core(version: &str, baseline: Option<&str>) {
         return;
     }
     log::warn!(
-        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.2 core series (minimum {}); using the bundled core instead (issue #596)",
+        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported core range (minimum {}); using the bundled core instead (issue #596)",
         version,
         baseline.unwrap_or("<unset>"),
     );
@@ -267,7 +268,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supported_core_series_covers_every_02_patch_from_022_rc1() {
+    fn supported_core_range_covers_02_and_newer_from_022_rc1() {
         for version in [
             "0.2.2-rc.1",
             "0.2.2-rc.2",
@@ -277,6 +278,9 @@ mod tests {
             "0.2.3-rc.1",
             "0.2.3",
             "0.2.4",
+            "0.3.0",
+            "0.3.0-alpha.1",
+            "0.3.0-rc.1",
         ] {
             assert!(core_supports_bundled_plugins(version, None), "{version}");
         }
@@ -286,7 +290,6 @@ mod tests {
             "0.2.1",
             "0.2.2-beta.1",
             "0.2.2-rc.0",
-            "0.3.0",
             "1.0.0",
         ] {
             assert!(!core_supports_bundled_plugins(version, None), "{version}");

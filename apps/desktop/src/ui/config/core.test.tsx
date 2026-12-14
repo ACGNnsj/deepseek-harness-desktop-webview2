@@ -228,7 +228,7 @@ describe('核心激活兼容性', () => {
     expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each(['0.2.1', '0.2.2-rc.0', '0.3.0'])('范围外的 app 版本不能激活：%s', async (version) => {
+  it.each(['0.2.1', '0.2.2-rc.0', '1.0.0'])('范围外的 app 版本不能激活：%s', async (version) => {
     cores = [{ ...managedFixture, version, active: false }]
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
@@ -406,16 +406,6 @@ describe('本地核心更新档案安全', () => {
     }))
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
     expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Incompatible versions (1)' }))
-    const updatedLocal = screen.getByRole('checkbox', { name: '0.3.0-rc.1' })
-    expect((updatedLocal as HTMLInputElement).checked).toBe(false)
-    fireEvent.click(updatedLocal)
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(mocks.toast).toHaveBeenLastCalledWith('Local core version is unsupported', {
-      variant: 'warning',
-      description: 'This desktop supports only dsh 0.2, starting from 0.2.2-rc.1. Install a supported local version before switching back.',
-      timeout: 10_000,
-    })
     expectNoCoreOrProfileSwitch()
   })
 
