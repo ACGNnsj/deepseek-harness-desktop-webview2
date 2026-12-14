@@ -6,7 +6,7 @@
 	url = https://github.com/hairyf/tauri-runtime-electron
 [submodule "crates/electron-rs"]
 	path = crates/electron-rs
-	url = https://github.com/hairyf/electron-rs
+	url = https://github.com/ACGNnsj/electron-rs
 [submodule "source/deepseek-harness"]
 	path = source/deepseek-harness
 	url = https://github.com/deepseek-ai/deepseek-harness
