@@ -1,50 +1,16 @@
-/* eslint-disable react-refresh/only-export-components -- 注入入口，不参与 HMR 组件替换 */
-import type { ReactNode } from 'react'
-import { OverlaysProvider } from '@overlastic/react'
-import { useMount } from '@reause/core'
-import { QueryClientProvider } from '@tanstack/react-query'
-import { createElement, useState } from 'react'
-import { UNSAFE_PortalProvider } from 'react-aria'
-import { createRoot } from 'react-dom/client'
-import { enableShadowDOM } from 'react-stately/private/flags/flags'
-import { ToastProvider } from '@/components/toast-provider'
-import { queryClient } from '@/config/client'
-import { getInitialTheme } from '@/hooks/use-theme-adaptive'
-import { App } from '@/layout'
-import '@/utils/logger'
-import './styles/main.css'
-
-interface ShellEnv {
-  /** 注入脚本提供的样式；缺省时用构建期注入到本模块的 `SHELL_CSS`（dev / 页面内加载）。 */
-  __DSH_SHELL_CSS__?: string
-  /** 与 `__DSH_SHELL_CSS__` 配套的 `@property` 规则；缺省时用构建期的 `SHELL_PROPERTY_CSS`。 */
-  __DSH_SHELL_PROPERTY_CSS__?: string
-  __DSH_SHELL_THEME__?: string
-  __DSH_SHELL_LOADED__?: boolean
-}
-
-/**
- * 壳层样式，构建期由 `dsh-shell-shadow-css` 插件原地替换成 CSS 文本字面量。
- *
- * 这样壳层只有一份 `shell.mjs` 即可自包含：插件在 `generateBundle` 里把产出 CSS 的
- * `:root` 改写为 `:host` 后，替换掉这里的占位符并删除 css asset，注入脚本不必再传样式。
- * 未经过插件（如 ts 单测 / dev）时该常量保持原值，由调用方再回退到注入变量。
- */
-const SHELL_CSS = '__DSH_SHELL_CSS_PLACEHOLDER__'
-
-/**
- * Tailwind 的注册变量规则（`@property`），构建期从 `SHELL_CSS` 中拆出。
- *
- * Chromium 不认 Shadow root 内的 `@property` 声明：注册值读不到，`var(--tw-border-style)`
- * 为空串，边框工具类整片消失（issue #1695）。这部分只能注入 light DOM。
- */
-const SHELL_PROPERTY_CSS = '__DSH_SHELL_PROPERTY_CSS_PLACEHOLDER__'
-
-const HOST_ATTRIBUTE = 'data-dsh-shell-host'
-const PROPERTY_STYLE_ATTRIBUTE = 'data-dsh-shell-property-style'
-const NEUTRALIZER_ATTRIBUTE = 'data-dsh-shell-drag-neutralizer'
-const MOUNT_ID = 'dsh-shell-root'
-const PORTAL_ID = 'dsh-shell-portal'
+// 自绘窗沿只能落在 light DOM：壳层样式表在 Shadow root 内，`html` / `body` / `#root`
+// 这类外层文档选择器在里面永远匹配不到。透明窗（Windows 未走材质、Linux）没有
+// DWM 圆角与边框，只能由页面自身裁出圆角并在边缘补一条 1px 线。
+// #1762：壳层默认低于官方弹窗（1000）；DS Bot 全局蒙版在场时，退到其浮层（50）与弹窗（60）之间。
+const FRAME_CSS = `
+:root { --dsh-frame-radius: 10px; --dsh-frame-border: rgba(255,255,255,.14); }
+html[data-theme="light"] { --dsh-frame-border: rgba(0,0,0,.55); }
+body > [data-dsh-shell-host] { z-index: 999; }
+html[data-windows-titlebar] body:has(> [data-bt-dialog-mask]:not([data-local])) > [data-dsh-shell-host] { z-index: 59; }
+html[data-dsh-frame="border"] #root { border-radius: var(--dsh-frame-radius); clip-path: inset(0 round var(--dsh-frame-radius)); box-shadow: inset 0 0 0 1px var(--dsh-frame-border), inset 0 0 18px rgba(0,0,0,.32); }
+html[data-dsh-frame="border"] [data-dsh-shell-host] { border-radius: var(--dsh-frame-radius); overflow: hidden; }
+html[data-dsh-frame="flat"] [data-dsh-shell-host] { border-radius: 0; overflow: visible; }
+`
 
 // 壳层整棵树渲染在 Shadow DOM 里，必须先打开 react-aria 的 Shadow DOM 支持。
 // 该开关默认关闭，关闭时 `usePress` 判定「事件目标是否在按下元素内」用的是普通
@@ -160,10 +126,7 @@ function ensureHostRoot(): void {
   // 菜单、对话框一起废掉。标成 top-layer 让它整棵跳过。
   host.setAttribute('data-react-aria-top-layer', '')
   host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
-  // 层级 999：高于 DSH 页面里除弹窗外的所有层（面板 40、遮罩 25、overlay 20 等），
-  // 又低于 DSH 自己的弹窗根（1000），这样参数面板、快捷键等弹窗能正常盖住导航栏，
-  // 不再需要用镜像层去「假装被遮住」。宿主本身铺满视口但整体穿透，交互区域各自声明 auto。
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:999'
+  host.style.cssText = 'position:fixed;inset:0;pointer-events:none'
   const shadow = host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
   style.textContent = css
