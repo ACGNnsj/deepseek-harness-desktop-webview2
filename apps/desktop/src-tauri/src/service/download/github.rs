@@ -1126,7 +1126,8 @@ mod tests {
             latest_supported_non_preview_tag(&releases),
             Some("dsh-0.3.0-rc.1-48976353676")
         );
-        assert_eq!(latest_supported_non_preview_tag(&releases[..2]), None);
+        assert_eq!(latest_supported_non_preview_tag(&releases[..1]), None);
+        assert_eq!(latest_supported_non_preview_tag(&releases[..2]), Some("dsh-0.3.0-rc.1-48976353676"));
         assert_eq!(latest_supported_non_preview_tag(&releases[..6]), Some("dsh-0.2.2-rc.1-41838008646"));
         assert_eq!(latest_supported_non_preview_tag(&releases[..7]), Some("dsh-0.3.0-rc.1-48976353676"));
         assert_eq!(latest_supported_non_preview_tag(&[]), None);
