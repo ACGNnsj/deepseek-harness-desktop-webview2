@@ -336,14 +336,14 @@
 
   bridgeEntries()
 
-  window.__DSH_HOST_PATHS__ = {
-    pathFor(file) {
-      const known = dropPathByFile.get(file)
-      if (known) return known
-      const nativePath = file && typeof file.path === 'string' ? file.path : ''
-      return nativePath || ''
-    },
+  function hostPathFor(file) {
+    const known = file ? dropPathByFile.get(file) : undefined
+    if (known) return known
+    const nativePath = file && typeof file.path === 'string' ? file.path : ''
+    return nativePath || ''
   }
+  window.__DSH_HOST_PATHS__ = { pathFor: hostPathFor }
+  window.webUtils = { getPathForFile: hostPathFor }
   document.addEventListener('drop', (event) => {
     if (event.dataTransfer) registerNativeFilePaths(event.dataTransfer)
   }, true)

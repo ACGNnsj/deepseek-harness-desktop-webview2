@@ -289,3 +289,20 @@ it('leaves ctrl+V to the browser when the clipboard has no native bitmap', async
   expect(keydown.prevented).toBeUndefined()
   expect(h.pending).toHaveLength(1)
 })
+
+it('exposes webUtils.getPathForFile with the same semantics as pathFor', async () => {
+  const h = harness()
+  const native = new File(['x'], 'native.txt', { type: 'text/plain' })
+  Object.defineProperty(native, 'path', { value: '/fixture/native.txt' })
+  expect(h.window.webUtils.getPathForFile(native)).toBe('/fixture/native.txt')
+  expect(h.window.webUtils.getPathForFile(null)).toBe('')
+  expect(h.window.webUtils.getPathForFile(undefined)).toBe('')
+  const plain = new File(['y'], 'plain.txt', { type: 'text/plain' })
+  expect(h.window.webUtils.getPathForFile(plain)).toBe('')
+  h.paste([new File(['z'], 'readme.txt', { type: 'text/plain' })])
+  h.pending[0].resolve([{ path: '/fixture/readme.txt', name: 'readme.txt', is_dir: false }])
+  await setImmediate()
+  const file = h.outputs[0].clipboardData.files[0]
+  expect(h.window.webUtils.getPathForFile(file)).toBe('/fixture/readme.txt')
+  expect(h.window.webUtils.getPathForFile(file)).toBe(h.window.__DSH_HOST_PATHS__.pathFor(file))
+})
