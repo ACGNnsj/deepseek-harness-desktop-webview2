@@ -23,10 +23,15 @@ pub struct PreinstallCancelPayload {}
 
 /// 强制结束当前插件安装进程树。返回是否找到并成功结束了活动进程。
 pub(crate) async fn terminate_active_install() -> bool {
+    let signalled = super::process::cancel_waiting_installs();
     let active = super::process::active_plugin_processes();
     if active.is_empty() {
-        log::debug!("plugin install cancel: no active install process");
-        return false;
+        if signalled {
+            log::debug!("plugin install cancel: signalled install operation waiting before spawn");
+        } else {
+            log::debug!("plugin install cancel: no active install process");
+        }
+        return signalled;
     }
     tauri::async_runtime::spawn_blocking(move || terminate_pid_trees(active))
         .await
@@ -336,6 +341,24 @@ mod tests {
         drop(guard);
     }
 
+    async fn cancel_signals_operation_waiting_before_process_registration() {
+        let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
+        let owner = super::super::process::new_process_owner();
+        let (_guard, mut cancel) = super::super::process::register_install_cancel(owner);
+
+        assert!(terminate_active_install().await);
+        tokio::time::timeout(std::time::Duration::from_secs(1), cancel.changed())
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert!(*cancel.borrow());
+        assert_eq!(super::super::process::active_plugin_pid(owner), None);
+    }
+
+    /// issue #1604 回归：`taskkill /T` 找不到目标（退出码 128）且进程确实已退出，
+    /// 必须算「清理已确认」。判成失败会让 `PNPM_PROBE_TREE_CLEANUP_FAILED` 永久
+    /// fail-closed，之后每次插件安装与启动都被挡死。
     #[cfg(windows)]
     #[test]
     fn taskkill_not_found_for_an_exited_target_confirms_cleanup() {
