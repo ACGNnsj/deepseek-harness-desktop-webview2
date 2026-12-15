@@ -1,93 +1,22 @@
-use serde_json::json;
-
-pub const SHELL_HOST_ATTRIBUTE: &str = "data-dsh-shell-host";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Theme {
-    Light,
-    Dark,
-    System,
-}
-
-impl Theme {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Light => "light",
-            Self::Dark => "dark",
-            Self::System => "system",
-        }
-    }
-}
-
-pub struct ShellInjection {
-    source: String,
-}
-
-/// `translucent`：用户把不透明度调到 100 以下时，boot 底色不能水合到 body 上——否则页面在插件接管前
-/// 会先铺一层不透明画布再变透明。这里只跳过底色读写，主题保护逻辑照常运行。
-///
-/// `system` 不能在建窗时折成亮色：那时还没有窗口外观，折出来的值会让壳层按亮色画首帧
-/// （issue #1696）。偏好原样交给渲染进程，在首帧前按媒体查询解析成具体的亮/暗。
-fn initial_theme_script(theme: Theme, translucent: bool) -> String {
-    format!(
-        r#"const initialPreference = {theme};
-const systemDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
-const initialTheme = initialPreference === 'light' || initialPreference === 'dark'
-  ? initialPreference
-  : (systemDark() ? 'dark' : 'light');
-const applyTheme = () => {{
+fn startup_splash_script() -> &'static str {
+    r#"
+if ((location.hash || '').includes('remoteDeviceId')) {
+const splashStyle = document.createElement('style');
+splashStyle.id = 'dsh-startup-splash-style';
+splashStyle.textContent = '#dsh-startup-splash{position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#fff;color:#1f2328;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:auto}#dsh-startup-splash .splash-wordmark{font-size:16px;line-height:24px;font-weight:600;letter-spacing:.08em}#dsh-startup-splash .splash-spinner{width:20px;height:20px;border-radius:999px;border:2px solid #e5e7eb;border-top-color:#1f2328;animation:dsh-startup-spin .8s linear infinite}@keyframes dsh-startup-spin{to{transform:rotate(360deg)}}html[data-theme="dark"] #dsh-startup-splash{background:#151517;color:#f2f3f5}html[data-theme="dark"] #dsh-startup-splash .splash-spinner{border-color:#3f3f46;border-top-color:#f5f5f5}';
+const splash = document.createElement('div');
+splash.id = 'dsh-startup-splash';
+splash.innerHTML = '<span class="splash-wordmark">HARNESS</span><span class="splash-spinner"></span>';
+const mountSplash = () => {
+  if (window !== window.top) return;
   const root = document.documentElement;
-  if (root) root.dataset.theme = initialTheme;
-}};
-if (document.documentElement) applyTheme();
-else document.addEventListener('DOMContentLoaded', applyTheme, {{ once: true }});
-let bootPreference;
-let bootBackground;
-let previousBackground;
-let previousPriority;
-function releaseThemeHydration() {{
-  themeHydration.disconnect();
-  const body = document.body;
-  if (body && bootBackground !== undefined && body.style.backgroundColor === bootBackground) {{
-    if (previousBackground) body.style.setProperty('background-color', previousBackground, previousPriority);
-    else body.style.removeProperty('background-color');
-  }}
-}}
-document.addEventListener('DOMContentLoaded', () => {{
-  if (!document.documentElement?.dataset.dsThemeSource) releaseThemeHydration();
-}}, {{ once: true }});
-const themeHydration = new MutationObserver(() => {{
-  const root = document.documentElement;
-  const body = document.body;
-  if (!root || !body) return;
-  if (bootBackground === undefined && !{translucent}) {{
-    const background = getComputedStyle(body).getPropertyValue('--dsh-boot-bg').trim();
-    if (!background) return;
-    bootBackground = background;
-    previousBackground = body.style.getPropertyValue('background-color');
-    previousPriority = body.style.getPropertyPriority('background-color');
-    if (bootBackground) body.style.backgroundColor = bootBackground;
-    bootBackground = body.style.backgroundColor;
-  }}
-  const source = root.dataset.dsThemeSource;
-  bootPreference ??= source;
-  if (bootPreference !== 'light' && bootPreference !== 'dark') {{
-    if (bootPreference) releaseThemeHydration();
-    return;
-  }}
-  if (!root.style.colorScheme) return;
-  if (source !== 'system') {{
-    releaseThemeHydration();
-    return;
-  }}
-  if (root.style.colorScheme !== bootPreference) root.style.colorScheme = bootPreference;
-  if (root.dataset.theme !== bootPreference) root.dataset.theme = bootPreference;
-  if (body.hasAttribute('data-ds-dark-theme') !== (bootPreference === 'dark')) body.toggleAttribute('data-ds-dark-theme', bootPreference === 'dark');
-}});
-themeHydration.observe(document, {{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-ds-theme-source', 'data-ds-dark-theme'] }});"#,
-        theme = json!(theme.as_str()),
-        translucent = json!(translucent),
-    )
+  if (!root || document.getElementById('dsh-startup-splash')) return;
+  root.append(splashStyle, splash);
+};
+if (document.documentElement) mountSplash();
+else document.addEventListener('DOMContentLoaded', mountSplash, { once: true });
+}
+"#
 }
 
 impl ShellInjection {
