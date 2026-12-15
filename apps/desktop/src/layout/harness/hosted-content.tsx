@@ -1,8 +1,11 @@
 import { useWatch } from '@reause/core'
+import { useEffect } from 'react'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { useHostedDocumentReady } from '@/hooks/use-hosted-document-ready'
 import { store } from '@/store'
+import { HOSTED_DOCUMENT_READY_TIMEOUT } from '@/store/modules/harness/constants'
+import { isHostedServiceDocument } from '@/utils/window-presentation'
 import { Loadable } from '../startup/loadable'
 
 export function HostedContent() {
@@ -11,6 +14,16 @@ export function HostedContent() {
     void store.harness.handleWebviewBootFailure(detail)
   })
   const ready = documentReady && harness.serviceHealthy && !harness.restartPending
+  const hostedServiceDocument = isHostedServiceDocument()
+
+  useEffect(() => {
+    if (!hostedServiceDocument || documentReady || !harness.serviceHealthy || harness.restartPending)
+      return
+    const timer = setTimeout(() => {
+      void store.harness.handleHostedDocumentTimeout()
+    }, HOSTED_DOCUMENT_READY_TIMEOUT)
+    return () => clearTimeout(timer)
+  }, [hostedServiceDocument, documentReady, harness.serviceHealthy, harness.restartPending])
 
   useWatch([ready, harness.webviewKey], () => {
     if (!ready)

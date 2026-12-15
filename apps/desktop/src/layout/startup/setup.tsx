@@ -10,6 +10,7 @@ import { store } from '@/store'
 import { containsPatchEntryUnresolved } from '@/store/modules/harness'
 import { writeClipboardText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
+import { isHostedServiceDocument } from '@/utils/window-presentation'
 import { Loadable } from './loadable'
 
 // 各阶段对应不同图标，保持与 logo 一致的黑白中性色调
@@ -95,6 +96,10 @@ export function Setup() {
             <button
               className={button({ tone: 'primary', size: 'sm' })}
               onClick={() => {
+                if (isHostedServiceDocument() && store.harness.serviceRunning) {
+                  store.harness.reloadWebview()
+                  return
+                }
                 void store.harness.boot()
               }}
             >
