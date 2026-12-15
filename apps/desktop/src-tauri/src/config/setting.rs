@@ -1,3 +1,696 @@
+use super::constants::*;
+use crate::AppHandle;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
+use tauri::{Emitter, Manager, Runtime};
+use tauri_plugin_store::StoreExt;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct Setting {
+    #[serde(default)]
+    pub proxy_url: String,
+    #[serde(default)]
+    pub appearance: super::Appearance,
+    pub installed: bool,
+    pub port: u16,
+    /// 服务监听地址：留空 = 默认 127.0.0.1；只接受具体 IPv4/IPv6 字面量，
+    /// 通配地址在写入前被拒绝（见 [`parse_service_host`]）。
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub harness_max_heap_mb: Option<u32>,
+    pub auto_start: bool,
+    /// 是否自动更新桌面应用：开启时启动后轮询检查、发现新版本即静默下载，并在
+    /// 退出时自动打开安装器。关闭后只剩「帮助 → 检查更新」这类用户显式发起的
+    /// 更新链路，不再静默下载或强制安装（第三方打包与自行管理版本的用户需要，
+    /// issue #1132）。
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
+    pub language: String,
+    /// 用户是否手动选过界面语言。
+    ///
+    /// `language` 恒有值（默认简体中文），单看它无法区分「用户选的」与「默认的」；
+    /// 不区分就会把默认值当成显式选择下发给核心，让英文系统的用户被强制成中文。
+    #[serde(default)]
+    pub language_explicit: bool,
+    #[serde(default)]
+    pub dsh_pkg_commit: Option<String>,
+    /// 已安装 Harness 发行版对应的 GitHub release tag（与 dsh_pkg_commit 配套，
+    /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
+    #[serde(default)]
+    pub dsh_pkg_tag: Option<String>,
+    /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
+    #[serde(default = "default_cli_link_enabled")]
+    pub cli_link_enabled: bool,
+    /// 工具链接管模式：`auto` / `dsh_only_bundled` / `always_bundled`。
+    #[serde(default = "default_toolchain_mode")]
+    pub toolchain_mode: String,
+    /// 环境页 Node/npm/pnpm 各自的接管开关；检测到用户兼容工具时自动关闭且不落盘。
+    #[serde(default)]
+    pub tool_takeover: ToolTakeoverSetting,
+    /// 按任务/插件作用域保存的显式工具链覆盖（`default` 或档案/插件标识）。
+    #[serde(default)]
+    pub toolchain_overrides: BTreeMap<String, ToolchainOverrideSetting>,
+    /// 用户先前选定且仍可用的工具链路径（覆盖失效后的回退候选）。
+    #[serde(default)]
+    pub toolchain_selected: ToolchainOverrideSetting,
+    /// 预装插件引导是否已完成（确认安装或跳过都算完成，之后不再弹出）
+    #[serde(default)]
+    pub preinstall_done: bool,
+    /// 上次引导结束时的清单 `plugins` 节内容指纹。资源清单每次安装都会被
+    /// 强制覆盖、旧文件不复存在，只能把「上次看到的内容」记在这里，每次启动再比对：
+    /// 内容有变更 → 重新进入预设引导。`None` = 老用户升级（无基线）→ 弹一次建立基线。
+    #[serde(default)]
+    pub preset_hash: Option<String>,
+    /// 当前档案 id（`$DSH_HOME/profiles/<id>`），默认即桌面端内置的 `desktop`。
+    #[serde(default = "default_active_profile")]
+    pub active_profile: String,
+    /// 活动核心的显式选择：`Some("local")` = 用户 CLI 安装的本地核心，
+    /// `Some("app")` = 桌面端预打包核心；`None` = 自动（本地核心存在时优先）。
+    #[serde(default)]
+    pub active_core: Option<String>,
+    /// 用户手动设置的服务端口（设置页「端口」输入，见 bridge::config）。
+    /// 自动避让递增（配置端口被占 → 逐级顶高，见 workflow::launch）后，启动时
+    /// 该端口空闲则回落回用户选择的值；`None` = 从未手动设置，回落目标为默认
+    /// 端口（3080/3081）。避免端口只增不减、一路从 3080 漂到 3084+（issue #91）。
+    #[serde(default)]
+    pub manual_port: Option<u16>,
+    /// 桌面主 WebView 的缩放比例。旧配置缺失时回落到 100%，读取与写入时均会
+    /// 归一化到受支持的 50%–200% 范围和 10% 步长。
+    #[serde(default = "default_zoom_factor")]
+    pub zoom_factor: f64,
+    /// 点击主窗口关闭按钮时的行为：`tray` = 隐藏到托盘继续驻留，`quit` = 直接退出应用。
+    /// 附加窗口（新建窗口 / 远端弹窗）不驻留托盘，关闭即销毁，不受该设置影响。
+    /// 只接受 `tray` / `quit` 两个字面量，读取与写入时均归一化，未知值回落 `tray`；
+    /// 字段刻意用 `String` 而非 enum——任一字段反序列化失败会让整个 `Setting` 回落
+    /// 默认，严格 enum 的一个意外值会连带清空端口/语言/档案等全部设置。
+    #[serde(default = "default_close_action")]
+    pub close_action: String,
+    /// 保留备份份数（手动备份触发裁剪）。
+    #[serde(default = "default_backup_retention_count")]
+    pub backup_retention_count: u32,
+    /// 备份是否包含凭据文件（`.credentials.yaml`）。
+    #[serde(default)]
+    pub backup_include_credentials: bool,
+    #[serde(default)]
+    pub force_xwayland: bool,
+    /// 本地插件热重载：把已挂载的本地路径插件源码目录交给核心 HMR 监听，
+    /// 源码改动即时生效（无需重启服务）。没有本地插件时不产生任何补丁层。
+    #[serde(default = "default_local_plugin_hmr")]
+    pub local_plugin_hmr: bool,
+    /// 核心引擎的发行格式：开启时下载并以 asar 归档运行，关闭时改用解压后的目录核心。
+    /// 只决定下载哪种资产；磁盘上实际是哪一种以文件为准（见 config::dependencies::binary_path_at）。
+    #[serde(default = "default_core_asar")]
+    pub core_asar: bool,
+    /// 依赖（核心运行时）安装根：`None` = `<AppData>/dependencies`（issue #1285）。
+    /// 记录绝对路径即可把约 1GB 的 dsh/pnpm/git 运行时搬出系统盘；入口与槽位布局不变。
+    #[serde(default)]
+    pub dependencies_root: Option<String>,
+    /// 插件安装页「数据源」保存的 npm registry 地址（issue #1665）。
+    ///
+    /// 目前只做持久化，壳驱动的安装/升级/卸载与探测仍沿用 pnpm 自身配置；
+    /// 后续接入消费侧时再读这份值。空值表示未填写。
+    #[serde(default)]
+    pub plugin_registry: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ToolTakeoverSetting {
+    pub node: bool,
+    pub npm: bool,
+    pub pnpm: bool,
+}
+
+impl Default for ToolTakeoverSetting {
+    fn default() -> Self {
+        Self {
+            node: true,
+            npm: true,
+            pnpm: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolchainOverrideSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pnpm: Option<String>,
+}
+
+impl Setting {
+    /// 归一化后的监听地址；`None` = 默认回环。
+    pub fn service_host(&self) -> Option<std::net::IpAddr> {
+        parse_service_host(&self.host).ok().flatten()
+    }
+}
+
+pub const ZOOM_FACTOR_MIN: f64 = 0.5;
+pub const ZOOM_FACTOR_MAX: f64 = 2.0;
+pub const ZOOM_FACTOR_STEP: f64 = 0.1;
+pub const HARNESS_HEAP_MIN_MB: u32 = 1024;
+pub const HARNESS_HEAP_MAX_MB: u32 = 32768;
+pub const CLOSE_ACTION_TRAY: &str = "tray";
+pub const CLOSE_ACTION_QUIT: &str = "quit";
+
+pub fn normalize_harness_max_heap_mb(value: Option<u32>) -> Option<u32> {
+    value.filter(|mb| (HARNESS_HEAP_MIN_MB..=HARNESS_HEAP_MAX_MB).contains(mb))
+}
+
+fn default_active_profile() -> String {
+    crate::service::profile::DEFAULT_PROFILE.to_string()
+}
+
+/// 命令行集成默认开启（开发者工具场景，安装完成即可用）
+fn default_cli_link_enabled() -> bool {
+    true
+}
+
+pub const TOOLCHAIN_MODE_AUTO: &str = "auto";
+pub const TOOLCHAIN_MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
+pub const TOOLCHAIN_MODE_ALWAYS_BUNDLED: &str = "always_bundled";
+
+fn default_toolchain_mode() -> String {
+    TOOLCHAIN_MODE_AUTO.to_string()
+}
+
+pub fn normalize_toolchain_mode(value: &str) -> String {
+    match value {
+        TOOLCHAIN_MODE_AUTO | TOOLCHAIN_MODE_DSH_ONLY_BUNDLED | TOOLCHAIN_MODE_ALWAYS_BUNDLED => {
+            value.to_string()
+        }
+        _ => default_toolchain_mode(),
+    }
+}
+
+/// 自动更新默认开启：与沿袭下来的「静默下载 + 退出时自动安装」行为一致，
+/// 老 store 缺字段时不会被静默关掉。
+fn default_auto_update() -> bool {
+    true
+}
+
+/// 界面默认缩放为 100%。
+pub fn default_zoom_factor() -> f64 {
+    1.0
+}
+
+/// 默认关闭行为：隐藏到托盘继续驻留（D-09）。
+pub fn default_close_action() -> String {
+    CLOSE_ACTION_TRAY.to_string()
+}
+
+/// 默认保留备份份数：10 份。
+pub fn default_backup_retention_count() -> u32 {
+    10
+}
+
+/// 本地插件热重载默认开启：只有确实装了本地路径插件时才会产生监听目录，
+/// 未使用该能力的用户完全不受影响。
+pub fn default_local_plugin_hmr() -> bool {
+    true
+}
+
+/// 核心引擎默认以 asar 归档分发：归档体积更小、解压更快，也是既有的安装形态。
+pub fn default_core_asar() -> bool {
+    true
+}
+
+/// 把外部或旧存储中的关闭行为收敛到白名单，未知值一律回落到默认行为。
+///
+/// 只做精确匹配：不做 `trim()`、不做大小写折叠——store 可被手工编辑、旧版本或其它
+/// 平台写入，宽松匹配会让 `"quit "` / `"TRAY"` 这类值以非预期形态进入下游判断。
+pub fn normalize_close_action(value: &str) -> String {
+    match value {
+        CLOSE_ACTION_TRAY | CLOSE_ACTION_QUIT => value.to_string(),
+        _ => default_close_action(),
+    }
+}
+
+/// 将外部或旧存储中的缩放值限制到桌面端支持的稳定步长。
+pub fn normalize_zoom_factor(value: f64) -> f64 {
+    if !value.is_finite() {
+        return default_zoom_factor();
+    }
+    let clamped = value.clamp(ZOOM_FACTOR_MIN, ZOOM_FACTOR_MAX);
+    let steps_per_unit = 1.0 / ZOOM_FACTOR_STEP;
+    (clamped * steps_per_unit).round() / steps_per_unit
+}
+
+/// 归一化保留份数到有效范围 [1, 50]，未知/越界回落默认 10。
+pub fn normalize_backup_retention(retention_count: u32) -> u32 {
+    if retention_count == 0 || retention_count > 50 {
+        default_backup_retention_count()
+    } else {
+        retention_count
+    }
+}
+
+fn normalize_setting(setting: &mut Setting) {
+    setting.proxy_url = super::proxy::normalize_proxy_url(&setting.proxy_url).unwrap_or_default();
+    setting.host = parse_service_host(&setting.host)
+        .map(service_host_value)
+        .unwrap_or_default();
+    setting.appearance.normalize();
+    setting.zoom_factor = normalize_zoom_factor(setting.zoom_factor);
+    setting.harness_max_heap_mb = normalize_harness_max_heap_mb(setting.harness_max_heap_mb);
+    setting.close_action = normalize_close_action(&setting.close_action);
+    setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
+    setting.toolchain_mode = normalize_toolchain_mode(&setting.toolchain_mode);
+    setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
+    setting.plugin_registry = setting
+        .plugin_registry
+        .take()
+        .and_then(|value| normalize_plugin_registry(&value));
+}
+
+/// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
+pub fn normalize_plugin_registry(value: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(value.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    if !url.path().ends_with('/') {
+        url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
+    }
+    Some(url.to_string())
+}
+
+/// 依赖根归一化：空白视为未设置（注册表/store 可被手工编辑成空串）。
+fn normalize_dependencies_root(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// 默认服务端口：debug 构建与生产隔离，避免开发时与已运行的桌面端争用 3080。
+pub fn default_port() -> u16 {
+    if cfg!(debug_assertions) {
+        DSH_DEV_PORT
+    } else {
+        DSH_PORT
+    }
+}
+
+impl Default for Setting {
+    fn default() -> Self {
+        Self {
+            proxy_url: String::new(),
+            appearance: super::Appearance::default(),
+            installed: false,
+            port: default_port(),
+            host: String::new(),
+            harness_max_heap_mb: None,
+            auto_start: true,
+            auto_update: default_auto_update(),
+            language: super::i18n::DEFAULT_LANGUAGE.to_string(),
+            language_explicit: false,
+            dsh_pkg_commit: None,
+            dsh_pkg_tag: None,
+            cli_link_enabled: default_cli_link_enabled(),
+            toolchain_mode: default_toolchain_mode(),
+            tool_takeover: ToolTakeoverSetting::default(),
+            toolchain_overrides: BTreeMap::new(),
+            toolchain_selected: ToolchainOverrideSetting::default(),
+            preinstall_done: false,
+            preset_hash: None,
+            active_profile: default_active_profile(),
+            active_core: None,
+            manual_port: None,
+            zoom_factor: default_zoom_factor(),
+            close_action: default_close_action(),
+            backup_retention_count: default_backup_retention_count(),
+            backup_include_credentials: false,
+            force_xwayland: false,
+            local_plugin_hmr: default_local_plugin_hmr(),
+            core_asar: default_core_asar(),
+            dependencies_root: None,
+            plugin_registry: None,
+        }
+    }
+}
+
+pub fn is_e2e_run() -> bool {
+    std::env::var_os(E2E_PORT_ENV_VAR).is_some_and(|v| !v.is_empty())
+}
+
+pub(crate) fn e2e_app_data_dir() -> Result<Option<std::path::PathBuf>, String> {
+    resolve_e2e_app_data_dir(is_e2e_run(), std::env::var_os("DSH_E2E_HOME").as_deref())
+}
+
+fn resolve_e2e_app_data_dir(
+    e2e: bool,
+    home: Option<&std::ffi::OsStr>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    if !e2e {
+        return Ok(None);
+    }
+    let home = home
+        .map(std::path::Path::new)
+        .filter(|home| home.is_absolute())
+        .ok_or_else(|| {
+            "STARTUP_E2E_HOME_INVALID: DSH_E2E_HOME must be a non-empty absolute path".to_string()
+        })?;
+    Ok(Some(home.join("app-data")))
+}
+
+/// 当前进程应使用的 Store 持久化文件名（生产 / 开发 / E2E 三方隔离的唯一真值）。
+///
+/// store（端口、installed、active_core、窗口几何等）属于「应用数据」而非共用核心：
+/// 生产默认 3080、开发默认 3081，共用一份 store 会让两边端口一路漂移并相互污染状态；
+/// E2E 若复用开发文件，用例写入的窗口几何会覆盖用户正在使用的开发版配置。
+pub fn store_dat_file_name() -> &'static str {
+    resolve_store_dat_file(is_e2e_run(), cfg!(debug_assertions))
+}
+
+/// `store_dat_file_name` 的纯函数内核：把「是否 E2E」「是否 debug」映射到文件名。
+fn resolve_store_dat_file(e2e: bool, debug: bool) -> &'static str {
+    if e2e {
+        STORE_DAT_TEST_FILE
+    } else if debug {
+        STORE_DAT_DEV_FILE
+    } else {
+        STORE_DAT_FILE
+    }
+}
+
+fn setting_write_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// 首装检测结果（进程内缓存）：`true` = 本次启动时 store 持久化文件尚不存在，
+/// 即桌面端首次安装/首次启动（无论是否装过 dsh CLI——后者正是需要隔离的
+/// 场景：CLI 侧的大量插件/补丁不应涌入桌面端档案）。
+static FIRST_INSTALL: OnceLock<bool> = OnceLock::new();
+
+/// 首装检测：store 持久化文件不存在 → 桌面端首次安装。
+///
+/// 必须在窗口创建与任何 store 写入之前调用一次（builder setup 最先）：窗口
+/// 几何恢复/退出保存都会写 store 并创建文件，判定晚于它们会把首装误判为升级。
+/// 判定结果进程内缓存，之后任何时点读取都拿到本次启动的同一结论。
+pub fn detect_first_install<R: Runtime>(app_handle: &AppHandle<R>) -> bool {
+    detect_first_install_at(app_handle.path().app_data_dir().ok().as_deref())
+}
+
+pub(crate) fn detect_first_install_at(app_data: Option<&std::path::Path>) -> bool {
+    *FIRST_INSTALL
+        .get_or_init(|| app_data.is_some_and(|dir| !dir.join(store_dat_file_name()).exists()))
+}
+
+pub(crate) fn unwrap_json_value(
+    value: &serde_json::Value,
+) -> std::borrow::Cow<'_, serde_json::Value> {
+    value
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .map(std::borrow::Cow::Owned)
+        .unwrap_or(std::borrow::Cow::Borrowed(value))
+}
+
+pub(crate) fn setting_from_value(value: Option<&serde_json::Value>) -> Setting {
+    let mut setting = value
+        .and_then(|value| {
+            let unwrapped = unwrap_json_value(value);
+            Setting::deserialize(unwrapped.as_ref()).ok()
+        })
+        .unwrap_or_default();
+    normalize_setting(&mut setting);
+    setting
+}
+
+pub(crate) fn read_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
+    let store = app_handle
+        .store(store_dat_file_name())
+        .expect("Failed to load store");
+    let raw = store.get(STORE_SETTING_KEY);
+    setting_from_value(raw.as_ref())
+}
+
+fn write_store_dat_setting<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    setting: &Setting,
+) -> Result<serde_json::Value, String> {
+    let store = app_handle
+        .store(store_dat_file_name())
+        .map_err(|error| format!("SETTING_STORE_UNAVAILABLE: {error}"))?;
+    let value =
+        serde_json::to_value(setting).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    store.set(STORE_SETTING_KEY, value.clone());
+    // 保存失败必须让调用方看得见：迁移这类流程要靠这个错误回滚，panic 会把回滚路径一起带走。
+    store
+        .save()
+        .map_err(|error| format!("SETTING_SAVE_FAILED: {error}"))?;
+    Ok(value)
+}
+
+fn emit_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+    app_handle
+        .emit("setting_updated", value)
+        .expect("Failed to emit event");
+}
+
+fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Setting {
+    replacement.active_profile.clone_from(&current.active_profile);
+    replacement.active_core.clone_from(&current.active_core);
+    replacement.proxy_url.clone_from(&current.proxy_url);
+    replacement.appearance.clone_from(&current.appearance);
+    replacement.zoom_factor = normalize_zoom_factor(current.zoom_factor);
+    replacement.harness_max_heap_mb = normalize_harness_max_heap_mb(current.harness_max_heap_mb);
+    replacement.close_action = normalize_close_action(&current.close_action);
+    replacement.auto_update = current.auto_update;
+    replacement.language_explicit = current.language_explicit;
+    replacement.force_xwayland = current.force_xwayland;
+    replacement.local_plugin_hmr = current.local_plugin_hmr;
+    replacement.core_asar = current.core_asar;
+    replacement.toolchain_mode.clone_from(&current.toolchain_mode);
+    replacement.tool_takeover = current.tool_takeover.clone();
+    replacement.toolchain_overrides = current.toolchain_overrides.clone();
+    replacement.toolchain_selected = current.toolchain_selected.clone();
+    replacement.dependencies_root.clone_from(&current.dependencies_root);
+    replacement.plugin_registry.clone_from(&current.plugin_registry);
+    replacement
+}
+
+/// 兼容旧调用方的整对象写入，但始终保留锁内读到的最新缩放、关窗动作与本地
+/// 插件热重载等持久字段，避免长流程用陈旧 `Setting` 覆盖精确更新路径刚写入的值（丢更新）。
+pub fn set_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>, mut setting: Setting) {
+    let value = {
+        let _guard = setting_write_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let current = read_store_dat_setting(app_handle);
+        setting = preserve_persisted_fields(setting, &current);
+        normalize_setting(&mut setting);
+        write_store_dat_setting(app_handle, &setting).unwrap_or_else(|error| panic!("{error}"))
+    };
+    emit_setting(app_handle, &value);
+}
+
+/// 在一个短临界区内读取、修改并写回设置，避免多个精确字段更新彼此丢失。
+pub fn update_store_dat_setting<R: Runtime, F>(app_handle: &AppHandle<R>, update: F) -> Setting
+where
+    F: FnOnce(&mut Setting),
+{
+    try_update_store_dat_setting(app_handle, update).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// [`update_store_dat_setting`] 的可失败版本：需要回滚的流程用它，避免 panic 越过回滚。
+pub fn try_update_store_dat_setting<R: Runtime, F>(
+    app_handle: &AppHandle<R>,
+    update: F,
+) -> Result<Setting, String>
+where
+    F: FnOnce(&mut Setting),
+{
+    let (setting, value) = try_stage_store_dat_setting(app_handle, update)?;
+    emit_setting(app_handle, &value);
+    Ok(setting)
+}
+
+/// 写入设置但不发送 `setting_updated` 事件：供「先应用资源，成功后再广播」的事务流程使用。
+pub fn try_stage_store_dat_setting<R: Runtime, F>(
+    app_handle: &AppHandle<R>,
+    update: F,
+) -> Result<(Setting, serde_json::Value), String>
+where
+    F: FnOnce(&mut Setting),
+{
+    let (setting, value) = {
+        let _guard = setting_write_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut setting = read_store_dat_setting(app_handle);
+        update(&mut setting);
+        normalize_setting(&mut setting);
+        let value = write_store_dat_setting(app_handle, &setting)?;
+        (setting, value)
+    };
+    Ok((setting, value))
+}
+
+/// 广播已经落盘的设置值（配合 [`try_stage_store_dat_setting`]）。
+pub fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+    emit_setting(app_handle, value);
+}
+
+fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Value, attempted: &serde_json::Value) {
+    if old == attempted {
+        return;
+    }
+    if let (Some(current_obj), Some(old_obj), Some(attempted_obj)) = (
+        current.as_object_mut(),
+        old.as_object(),
+        attempted.as_object(),
+    ) {
+        let mut keys: Vec<String> = old_obj.keys().cloned().collect();
+        keys.extend(attempted_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (old_obj.get(&key), attempted_obj.get(&key)) {
+                (Some(old_value), Some(attempted_value)) if old_value != attempted_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        restore_changed_value(current_value, old_value, attempted_value);
+                    } else {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (Some(old_value), None) => {
+                    if !current_obj.contains_key(&key) {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (None, Some(attempted_value)) => {
+                    if current_obj.get(&key) == Some(attempted_value) {
+                        current_obj.remove(&key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = old.clone();
+    }
+}
+
+fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value, target: &serde_json::Value) {
+    if base == target {
+        return;
+    }
+    if let (Some(current_obj), Some(base_obj), Some(target_obj)) = (
+        current.as_object_mut(),
+        base.as_object(),
+        target.as_object(),
+    ) {
+        let mut keys: Vec<String> = base_obj.keys().cloned().collect();
+        keys.extend(target_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (base_obj.get(&key), target_obj.get(&key)) {
+                (Some(base_value), Some(target_value)) if base_value != target_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        apply_changed_value(current_value, base_value, target_value);
+                    } else {
+                        current_obj.insert(key, target_value.clone());
+                    }
+                }
+                (None, Some(target_value)) => {
+                    current_obj.insert(key, target_value.clone());
+                }
+                (Some(_), None) => {
+                    current_obj.remove(&key);
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = target.clone();
+    }
+}
+
+/// 只把 old -> attempted 之间变化的字段应用到当前设置，保留并发入口已保存的
+/// 其他字段；用于事务暂存阶段，避免用旧快照整份覆盖设置。
+pub fn stage_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<(Setting, serde_json::Value), String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        apply_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(next) = serde_json::from_value::<Setting>(current_value) {
+            *current = next;
+        }
+    })
+}
+
+/// 只回滚本事务尝试修改的字段：读取当前设置，把 old -> attempted 之间变化的
+/// 字段恢复为 old，其他字段（包括并发入口刚保存的设置）原样保留。
+pub fn rollback_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<Setting, String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        restore_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(restored) = serde_json::from_value::<Setting>(current_value) {
+            *current = restored;
+        }
+    })
+    .map(|(setting, _)| setting)
+}
+
+pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
+    let _guard = setting_write_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    read_store_dat_setting(app_handle)
+}
+
+/// 已安装 Harness 发行版对应的 GitHub release commit hash
+pub fn get_dsh_pkg_commit(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle).dsh_pkg_commit
+}
+
+/// 已安装 Harness 发行版对应的 GitHub release tag
+pub fn get_dsh_pkg_tag(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle).dsh_pkg_tag
+}
+
+pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String) {
+    update_store_dat_setting(app_handle, |setting| {
+        setting.dsh_pkg_commit = Some(commit);
+        setting.dsh_pkg_tag = Some(tag);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
         default_close_action, default_zoom_factor, normalize_close_action,
         normalize_plugin_registry, normalize_setting, normalize_zoom_factor,
         preserve_persisted_fields, resolve_e2e_app_data_dir,
@@ -32,6 +725,29 @@
                 "local_plugin_hmr": false
             })
         );
+    }
+
+    #[test]
+    fn wholesale_setting_writes_preserve_toolchain_fields() {
+        let mut current = Setting::default();
+        current.toolchain_mode = "always_bundled".to_string();
+        current.tool_takeover.node = false;
+        current.toolchain_overrides.insert(
+            "profile-demo".to_string(),
+            super::ToolchainOverrideSetting {
+                node: Some("D:\\node.exe".into()),
+                npm: None,
+                pnpm: None,
+            },
+        );
+        current.toolchain_selected.npm = Some("D:\\npm-cli.js".into());
+
+        let replacement = preserve_persisted_fields(Setting::default(), &current);
+
+        assert_eq!(replacement.toolchain_mode, "always_bundled");
+        assert!(!replacement.tool_takeover.node);
+        assert!(replacement.toolchain_overrides.contains_key("profile-demo"));
+        assert_eq!(replacement.toolchain_selected.npm.as_deref(), Some("D:\\npm-cli.js"));
     }
 
     #[test]
