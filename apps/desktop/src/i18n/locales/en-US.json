@@ -441,6 +441,7 @@
   "plugins.local_dir_failed": "Failed to open the folder picker",
   "plugins.hmr_restart_hint": "Hot reload setting updated — restart the service to apply",
   "core.title": "Harness Core",
+  "core.loading": "Loading core",
   "core.refresh": "Refresh",
   "core.refreshed_toast": "Core list refreshed",
   "core.refresh_failed": "Failed to refresh the core list",
