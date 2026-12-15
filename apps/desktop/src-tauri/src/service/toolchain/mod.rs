@@ -1,155 +1,7 @@
-//! 工具链解析、接管边界与插件交接。
-//!
-//! 解析顺序：显式覆盖（当前任务/作用域，通过兼容检查）→ 用户真实桌面环境
-//! （保留版本管理器当前软链，跳过 DSH 自己生成的目录）→ 用户先前选定 → 随包
-//! 私有运行时兜底。解析结果以结构化环境变量交给插件/子进程，不通过 `.cmd`
-//! 文本或 PATH 猜测入口。
-
-use crate::config;
-use crate::{AppHandle, config::ToolchainOverrideSetting};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-
-mod probe;
-mod resolve;
-
-pub use probe::SystemProbe;
-pub use resolve::{ToolchainInputs, detect_user_toolchain, resolve_with_probe};
-
-pub const MIN_PNPM_MAJOR: u32 = 10;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolSource {
-    Override,
-    UserEnv,
-    UserSelected,
-    Bundled,
-    #[default]
-    Missing,
-}
-
-impl ToolSource {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolSource::Override => "override",
-            ToolSource::UserEnv => "user_env",
-            ToolSource::UserSelected => "user_selected",
-            ToolSource::Bundled => "bundled",
-            ToolSource::Missing => "missing",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ProbeOutcome {
-    pub version: Option<String>,
-    pub compatible: bool,
-    pub reason: Option<String>,
-    pub stderr: Option<String>,
-    #[serde(default)]
-    pub electron: bool,
-}
-
-impl ProbeOutcome {
-    pub fn ok(version: String) -> Self {
-        Self {
-            version: Some(version),
-            compatible: true,
-            reason: None,
-            stderr: None,
-            electron: false,
-        }
-    }
-
-    pub fn failed(reason: impl Into<String>, stderr: Option<String>) -> Self {
-        Self {
-            version: None,
-            compatible: false,
-            reason: Some(reason.into()),
-            stderr,
-            electron: false,
-        }
-    }
-}
-
-pub trait ToolchainProbe {
-    fn node(&self, path: &Path) -> ProbeOutcome;
-    fn bundled_node(&self, path: &Path) -> ProbeOutcome {
-        self.node(path)
-    }
-    fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome;
-    fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome;
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CandidateCheck {
-    pub path: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolInfo {
-    pub tool: String,
-    pub path: Option<String>,
-    pub node_path: Option<String>,
-    pub version: Option<String>,
-    pub source: ToolSource,
-    pub compatible: bool,
-    pub reason: Option<String>,
-    pub user_detected: bool,
-    pub user_path: Option<String>,
-    pub takeover_enabled: bool,
-    pub takeover_available: bool,
-    pub takeover_disabled: bool,
-    pub takeover_reason: Option<String>,
-    pub candidates_checked: Vec<CandidateCheck>,
-    pub stderr: Option<String>,
-    pub last_effective_at: Option<String>,
-    #[serde(default)]
-    pub native: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolchainStatus {
-    pub mode: String,
-    pub override_paths: ToolchainOverrideSetting,
-    pub node: ToolInfo,
-    pub npm: ToolInfo,
-    pub pnpm: ToolInfo,
-    pub node_path: Option<String>,
-    pub npm_cli: Option<String>,
-    pub pnpm_cli: Option<String>,
-    pub compatible: bool,
-    pub modified_local_commands: bool,
-    pub bin_dir: String,
-    pub cli_link_enabled: bool,
-    pub path_registered: bool,
-    pub managed_commands: Vec<String>,
-    pub last_applied_at: Option<String>,
-    pub migration_diffs: Vec<String>,
-    pub diagnostics: BTreeMap<String, String>,
-}
-
-impl ToolchainStatus {
-    /// 提取交给插件/子进程的结构化环境变量。
-    pub fn structured_env(&self) -> HashMap<String, String> {
-        let mut env = HashMap::new();
-        if let Some(node) = &self.node_path {
-            env.insert("DSH_TOOLCHAIN_NODE".to_string(), node.clone());
-            env.insert("DSH_NODE_PATH".to_string(), node.clone());
-        }
-        if let Some(npm) = &self.npm_cli {
-            env.insert("DSH_TOOLCHAIN_NPM_CLI".to_string(), npm.clone());
-            env.insert("DSH_NPM_CLI".to_string(), npm.clone());
-        }
-        if let Some(pnpm) = &self.pnpm_cli {
-            env.insert("DSH_TOOLCHAIN_PNPM_CLI".to_string(), pnpm.clone());
-            env.insert("DSH_PNPM_CLI".to_string(), pnpm.clone());
-            if self.pnpm.native {
-                env.insert("DSH_TOOLCHAIN_PNPM_NATIVE".to_string(), "1".to_string());
-            }
+            env.insert(
+                "DSH_TOOLCHAIN_PNPM_NATIVE".to_string(),
+                if self.pnpm.native { "1" } else { "0" }.to_string(),
+            );
         }
         for (name, tool) in [
             ("NODE", &self.node),
@@ -385,26 +237,25 @@ pub fn apply_to_env<R: tauri::Runtime>(
     status
 }
 
-pub fn remember_selected(
-    app_handle: &AppHandle,
+pub fn apply_override_selection(
+    setting: &mut config::Setting,
     scope: Option<&str>,
     override_setting: &ToolchainOverrideSetting,
 ) {
-    config::update_store_dat_setting(app_handle, |setting| {
-        let target = scope.unwrap_or("default");
-        let clearing = override_setting.node.is_none()
-            && override_setting.npm.is_none()
-            && override_setting.pnpm.is_none();
-        if clearing {
-            setting.toolchain_overrides.remove(target);
-            if target == "default" {
-                setting.toolchain_selected = ToolchainOverrideSetting::default();
-            }
-            return;
-        }
+    if let Some(scope) = scope {
         setting
             .toolchain_overrides
-            .insert(target.to_string(), override_setting.clone());
+            .insert(scope.to_string(), override_setting.clone());
+    } else if override_setting.node.is_some()
+        || override_setting.npm.is_some()
+        || override_setting.pnpm.is_some()
+    {
+        setting
+            .toolchain_overrides
+            .insert("default".to_string(), override_setting.clone());
+    }
+    let is_global = scope.is_none() || scope == Some("default");
+    if is_global {
         if override_setting.node.is_some() {
             setting.toolchain_selected.node = override_setting.node.clone();
         }
@@ -414,5 +265,33 @@ pub fn remember_selected(
         if override_setting.pnpm.is_some() {
             setting.toolchain_selected.pnpm = override_setting.pnpm.clone();
         }
-    });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_override_selection;
+    use crate::config::{Setting, ToolchainOverrideSetting};
+
+    #[test]
+    fn scoped_override_does_not_overwrite_global_selected_tools() {
+        let mut setting = Setting::default();
+        let scoped = ToolchainOverrideSetting {
+            node: Some("D:\\profile-node\\node.exe".into()),
+            npm: None,
+            pnpm: None,
+        };
+        apply_override_selection(&mut setting, Some("profile-demo"), &scoped);
+        assert_eq!(setting.toolchain_selected.node, None);
+        assert!(setting.toolchain_overrides.contains_key("profile-demo"));
+
+        let global = ToolchainOverrideSetting {
+            node: None,
+            npm: Some("D:\\global\\npm-cli.js".into()),
+            pnpm: None,
+        };
+        apply_override_selection(&mut setting, Some("default"), &global);
+        assert_eq!(setting.toolchain_selected.npm.as_deref(), Some("D:\\global\\npm-cli.js"));
+        assert!(setting.toolchain_overrides.contains_key("default"));
+    }
 }

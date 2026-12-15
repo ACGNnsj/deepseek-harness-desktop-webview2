@@ -1,10 +1,6 @@
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
-
 use serde::Serialize;
-
-use crate::config;
+use std::fs;
+use std::sync::Mutex;
 use crate::AppHandle;
 
 use super::ownership::{
@@ -17,14 +13,6 @@ use super::path::{
 use super::shim::{remove_shims, user_dsh_preserved, write_shims};
 
 static CLI_SYNC_LOCK: Mutex<()> = Mutex::new(());
-
-fn shim_names(written: &[String]) -> String {
-    if written.is_empty() {
-        "none".to_string()
-    } else {
-        written.join(", ")
-    }
-}
 
 /// 串行化命令行集成与工具链接管的「读设置 -> 应用资源 -> 提交设置」流程，
 /// 避免旧的状态刷新在关闭集成后重新写回 shim / PATH。
@@ -70,7 +58,7 @@ pub fn get_status<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CliLinkStatus
 ///
 /// 只做 shim 生成与 PATH 注册，不要求 node/dsh/pnpm 已安装——运行时缺失时
 /// shim 会给出友好报错，因此安装前后调用都是安全的。
-pub fn ensure(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
+pub(crate) fn ensure_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
     // 保证 DSH_HOME 目录存在（shim 会写入该路径）
     let dsh_home = config::get_dsh_data_path(app_handle);
     fs::create_dir_all(&dsh_home).map_err(|e| format!("create dsh home failed: {e}"))?;
@@ -106,31 +94,14 @@ pub fn ensure(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
 pub fn ensure_shims(app_handle: &AppHandle) -> Result<(), String> {
     with_cli_sync(|| {
         let bin_dir = get_bin_dir(app_handle);
-        let written = write_shims(app_handle, &bin_dir)?;
-        log::info!(
-            "CLI shims ensured at {}: {}",
-            bin_dir.display(),
-            shim_names(&written)
-        );
+        write_shims(app_handle, &bin_dir)?;
+        log::info!("dsh/pnpm shims ensured at {}", bin_dir.display());
         Ok(())
     })
 }
 
-/// 确保内部插件安装专用 pnpm shim 存在；返回其目录供子进程 PATH 前置。
-pub(crate) fn ensure_internal_pnpm_shims(app_handle: &AppHandle) -> Result<PathBuf, String> {
-    with_cli_sync(|| {
-        let (dir, written) = super::shim::ensure_internal_pnpm_shims(app_handle)?;
-        log::info!(
-            "internal plugin pnpm shims ensured at {}: {}",
-            dir.display(),
-            shim_names(&written)
-        );
-        Ok(dir)
-    })
-}
-
 /// 禁用并清理命令行集成（删除 shim + 移除 PATH 注册）
-pub fn remove(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
+pub(crate) fn remove_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
     // 开发（debug）构建不删除 shim、不注销 PATH：这些是共享的用户级状态，
     // 由生产版维护——开发版执行清理会让正在运行的生产版命令行集成失效。
     if cfg!(debug_assertions) {
@@ -195,28 +166,33 @@ pub fn ownership_status<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Ownersh
 
 /// 按当前设置同步命令行集成与工具链接管（启动、环境页刷新、设置变更共用）。
 pub fn sync_from_settings(app_handle: &AppHandle) -> Result<(), String> {
-    with_cli_sync(|| {
-        let setting = config::get_store_dat_setting(app_handle);
-        if setting.cli_link_enabled {
-            ensure(app_handle).map(|_| ())
-        } else {
-            remove(app_handle).map(|_| ())
-        }
-    })
+    with_cli_sync(|| sync_from_settings_locked(app_handle))
+}
+
+/// 在已持有 [`with_cli_sync`] 锁时同步命令行集成与工具链接管。
+pub(crate) fn sync_from_settings_locked(app_handle: &AppHandle) -> Result<(), String> {
+    let setting = config::get_store_dat_setting(app_handle);
+    if setting.cli_link_enabled {
+        ensure_locked(app_handle)?;
+    } else {
+        remove_locked(app_handle)?;
+    }
+    Ok(())
 }
 
 /// 清理 DSH 内部持久 PATH 条目：只移除有所有权记录的条目，并返回剩余差异。
 pub fn cleanup_persistent_path(app_handle: &AppHandle) -> Result<Vec<String>, String> {
-    unregister_path(app_handle)?;
-    Ok(ownership_status(app_handle).diffs)
+    with_cli_sync(|| {
+        unregister_path(app_handle)?;
+        Ok(ownership_status(app_handle).diffs)
+    })
 }
 
 /// 完整撤销本机命令集成：删除 DSH 创建且未被他方修改的 shim 与 PATH 条目，
 /// 并落盘关闭接管，重启后不恢复；用户命令与无法确认归属的资源保持不变。
-pub fn revoke(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
-    with_cli_sync(|| {
-        remove(app_handle)?;
-        config::update_store_dat_setting(app_handle, |setting| {
+pub(crate) fn revoke_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
+        let old_setting = config::get_store_dat_setting(app_handle);
+        let staged = config::try_stage_store_dat_setting(app_handle, |setting| {
             setting.cli_link_enabled = false;
             setting.tool_takeover = config::ToolTakeoverSetting {
                 node: false,
@@ -227,11 +203,32 @@ pub fn revoke(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
             setting.toolchain_overrides.clear();
             setting.toolchain_selected = config::ToolchainOverrideSetting::default();
         });
+        let (_, value) = match staged {
+            Ok(staged) => staged,
+            Err(error) => {
+                let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
+                    *setting = old_setting;
+                });
+                return Err(error);
+            }
+        };
+        if let Err(error) = remove_locked(app_handle) {
+            let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
+                *setting = old_setting;
+            });
+            return Err(error);
+        }
         let bin_dir = get_bin_dir(app_handle);
-        let mut file = ownership::read_ownership(&bin_dir);
-        file.revoked = true;
-        file.last_applied_at = Some(ownership::now_rfc3339());
-        let _ = ownership::write_ownership(&bin_dir, &file);
+        if let Err(error) = ownership::update_ownership(&bin_dir, |file| {
+            file.revoked = true;
+            file.last_applied_at = Some(ownership::now_rfc3339());
+        }) {
+            let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
+                *setting = old_setting;
+            });
+            let _ = sync_from_settings_locked(app_handle);
+            return Err(error);
+        }
+        config::emit_staged_setting(app_handle, &value);
         Ok(get_status(app_handle))
-    })
 }
