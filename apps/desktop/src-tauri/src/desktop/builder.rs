@@ -1654,6 +1654,7 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::bridge::delete_plugin_backup,
         crate::bridge::report_plugin_error,
         crate::bridge::detect_plugin_recovery,
+        crate::bridge::upgrade_recovery_plugins,
         crate::bridge::recover_plugin,
         crate::bridge::get_profiles,
         crate::bridge::create_profile,
