@@ -1217,7 +1217,7 @@ pub fn build_shell_window(
     }
 
     let webview_builder = match navigation_script {
-        Some(script) => webview_builder.initialization_script_for_all_frames(script),
+        Some(script) => webview_builder.initialization_script(script),
         None => webview_builder,
     };
 
