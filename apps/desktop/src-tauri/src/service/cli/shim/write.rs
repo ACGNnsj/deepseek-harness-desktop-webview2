@@ -1,26 +1,253 @@
-/// 写入前核验已登记 shim 的哈希：用户改过的 shim 即使仍带生成标记也不能覆盖。
-fn write_managed_shim(bin_dir: &Path, target: &Path, content: &str) -> Result<bool, String> {
-    let name = target
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    if target.exists()
-        && !is_foreign_file(target)
-        && let ownership = super::super::ownership::read_ownership(bin_dir)
-        && let Some(record) = ownership.shims.get(name)
-        && let Ok(bytes) = fs::read(target)
+//! shim 落盘：生成标记识别、悬空符号链接处理、用户文件保留、按外部解析方的
+//! 代码页编码（cmd 用系统代码页、ps1 用带 BOM 的 UTF-8）与写入编排。
+
+use crate::AppHandle;
+use crate::config;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::Runtime;
+
+#[cfg(windows)]
+use super::SHIM_PS1_NAME;
+#[cfg(not(windows))]
+#[allow(unused_imports)] // debug 构建 dsh shim 不写入；测试仍引用
+use super::build::{build_node_sh_shim, build_sh_shim};
+#[allow(unused_imports)] // 构建函数在 debug 构建/异平台下由 cfg 裁剪，测试仍引用
+use super::build::{
+    ShimPaths, build_cmd_shim, build_node_cmd_shim, build_npm_cmd_shim,
+    build_npx_cmd_shim, build_pnpm_cmd_shim, build_pnpm_ps1_shim, build_pnpm_sh_shim,
+    build_ps1_shim,
+};
+#[cfg(windows)]
+use super::build::{build_console_preload, build_npm_ps1_shim, build_npx_ps1_shim};
+#[cfg(windows)]
+use super::{
+    CONSOLE_PRELOAD_NAME, NODE_SHIM_CMD_NAME, NPM_SHIM_CMD_NAME, NPM_SHIM_PS1_NAME,
+    NPX_SHIM_CMD_NAME, NPX_SHIM_PS1_NAME, PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME, SHIM_CMD_NAME,
+};
+#[cfg(not(windows))]
+use super::{NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME, SHIM_SH_NAME};
+
+/// 生成的 shim 自带的可识别标记（首行注释）。用于区分"本应用生成的 shim"
+/// 与"用户自行放置的同名文件"。读文件只读该标记行，避免误删用户自有文件。
+const GENERATED_MARKER: &str = "DeepSeek Harness Desktop - ";
+
+/// 目标路径已存在且不是本应用生成的 shim（即用户手动放置的 `dsh`/`pnpm`）。
+///
+/// 此时绝不覆盖，保留用户文件，避免"安装后清空了之前手动安装的工具"。
+fn is_foreign_file(path: &Path) -> bool {
+    !is_generated_shim(path)
+}
+
+/// 路径是否为悬空符号链接（链接本身存在，但指向的目标不存在）。
+///
+/// 官方 dsh 安装器会在 `~/.local/bin/dsh -> ~/.dsh/source/current/bin/dsh` 留下
+/// 符号链接；当 `current` 指向的目录被移动/删除后链接即悬空。此时
+/// `Path::exists()` 跟随链接返回 `false`，但直接 `fs::write` 会沿链接打开目标
+/// 并在其父目录缺失时报 `No such file or directory (os error 2)`——必须先把
+/// 已失效的链接本身移除，才能按"文件不存在"正常写入。
+fn is_dangling_symlink(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Ok(meta) => meta.file_type().is_symlink() && !path.exists(),
+        Err(_) => false,
+    }
+}
+
+/// 判断路径是否为本应用生成的 shim（生成标记出现在文件头部固定位置）。
+///
+/// 用于在本地 dsh 探测中区分"本应用 shim"与"用户自行放置的同名文件"：
+/// 前者应被排除（它转发到捆绑 dsh，不构成用户本地核心），后者应被识别。
+///
+/// 标记只在前两行匹配：所有生成的 shim 都在头部第一行（cmd 是 @echo off
+/// 后的第二行）写 #/rem DeepSeek Harness Desktop - ...；用户文件即使正文
+/// 提到同样的短语（如 README 引用）也不应被误判为本应用 shim。
+pub fn is_generated_shim(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes)
+            .lines()
+            .take(2)
+            .any(|line| line.contains(GENERATED_MARKER)),
+        Err(_) => false,
+    }
+}
+
+/// shim 落盘编码。
+///
+/// cmd.exe 按控制台代码页（中文 Windows 为 936）读取 `.cmd`，PowerShell 5.1 只认
+/// 带 BOM 的 UTF-8 `.ps1`。此前一律写 UTF-8：一旦烘焙进内容的绝对路径含非 ASCII
+/// （用户名 `小蔡`、含中文的安装目录），`if exist "%PNPM_BIN%"` 判定就落空，shim
+/// 走 `:no_pnpm` 以退出码 1 结束，`dsh plugin add` 随之失败并让 Harness 启动停在
+/// `INTERNAL_PLUGIN_INSTALL_FAILED: PREINSTALL_FAILED`（重试走同一条 preinstall，
+/// 因此永远无法恢复）。纯 ASCII 内容保持原字节，行为完全不变。
+fn encode_shim(target: &Path, content: &str) -> Vec<u8> {
+    #[cfg(not(windows))]
+    let _ = target;
+    if content.is_ascii() {
+        return content.as_bytes().to_vec();
+    }
+    #[cfg(windows)]
+    match target.extension().and_then(|ext| ext.to_str()) {
+        Some("cmd") | Some("bat") => {
+            if let Some(bytes) =
+                crate::utils::encode_multibyte(content, crate::utils::console_code_page())
+            {
+                return bytes;
+            }
+            log::warn!(
+                "Shim {target:?} contains characters the console code page cannot represent; \
+                 falling back to utf-8, its baked paths will not resolve"
+            );
+        }
+        Some("ps1") => {
+            let mut bytes = vec![0xEF, 0xBB, 0xBF];
+            bytes.extend_from_slice(content.as_bytes());
+            return bytes;
+        }
+        _ => {}
+    }
+    content.as_bytes().to_vec()
+}
+
+/// 写入单个 shim 文件，处理目标已存在时的三种情形：
+///
+/// 1. 悬空符号链接（用户/官方安装器残留、目标已失效）→ 移除链接后正常写入；
+/// 2. 已存在且非本应用生成（用户手动放置的 `dsh`/`pnpm`）→ 跳过，保留用户文件；
+/// 3. 其余（不存在，或本应用生成的 shim）→ 直接写入/覆盖。
+///
+/// 返回是否真的落盘：保留用户文件时为 false，调用方据此决定是否依赖该文件
+/// （如隐藏控制台预载）。
+fn write_shim_file(target: &Path, content: &str) -> Result<bool, String> {
+    if is_dangling_symlink(target) {
+        log::warn!(
+            "Removing dangling symlink {:?} before writing shim (its target is gone)",
+            target
+        );
+        fs::remove_file(target).map_err(|e| {
+            format!(
+                "SHIM_REMOVE_LINK_FAILED: remove dangling symlink {} failed: {e}",
+                target.display()
+            )
+        })?;
+    }
+    if target.exists() && is_foreign_file(target) {
+        log::warn!(
+            "Skipping shim write to {:?}: an existing user file is preserved",
+            target
+        );
+        return Ok(false);
+    }
+    fs::write(target, encode_shim(target, content))
+        .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))?;
+    Ok(true)
+}
+
+fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
+    let target = bin_dir.join(name);
+    if is_dangling_symlink(&target) {
+        let _ = fs::remove_file(&target);
+        return Ok(true);
+    }
+    if !target.is_file() || is_foreign_file(&target) {
+        return Ok(false);
+    }
+    if !is_generated_shim(&target) {
+        return Ok(false);
+    }
+    let ownership = super::super::ownership::read_ownership(bin_dir);
+    if let Some(record) = ownership.shims.get(name)
+        && let Ok(bytes) = fs::read(&target)
         && super::super::ownership::sha256_hex(&bytes) != record.sha256
     {
         super::super::ownership::record_diff(
             bin_dir,
             format!(
-                "{} was modified after DSH created it; DSH did not overwrite it",
+                "{} was modified after DSH created it; left untouched",
                 target.display()
             ),
         );
         return Ok(false);
     }
-    write_shim_file(target, content)
+    fs::remove_file(&target)
+        .map_err(|e| format!("SHIM_REMOVE_FAILED: remove {} failed: {e}", target.display()))?;
+    super::super::ownership::clear_shim_record(bin_dir, name)?;
+    Ok(true)
+}
+
+/// 写入 shim 并提交 ownership 记录：写入前核对已登记哈希以保留真实用户修改；
+/// ownership 提交失败时把文件恢复为写入前的字节，避免残留半提交内容。
+fn write_registered_shim(
+    bin_dir: &Path,
+    target: &Path,
+    content: &str,
+    name: &str,
+    tool: &str,
+    recorded_target: Option<&Path>,
+) -> Result<bool, String> {
+    if target.exists() && is_foreign_file(target) {
+        super::super::ownership::record_diff(
+            bin_dir,
+            format!(
+                "{} is owned by another program; DSH did not overwrite it",
+                target.display()
+            ),
+        );
+        return Ok(false);
+    }
+    if target.exists() {
+        let ownership = super::super::ownership::read_ownership(bin_dir);
+        if let Some(record) = ownership.shims.get(name)
+            && let Ok(bytes) = fs::read(target)
+            && super::super::ownership::sha256_hex(&bytes) != record.sha256
+        {
+            super::super::ownership::record_diff(
+                bin_dir,
+                format!(
+                    "{} was modified after DSH created it; DSH did not overwrite it",
+                    target.display()
+                ),
+            );
+            return Ok(false);
+        }
+    }
+    let previous = if target.is_file() && !is_dangling_symlink(target) {
+        Some(
+            fs::read(target)
+                .map_err(|e| format!("SHIM_READ_FAILED: read {} failed: {e}", target.display()))?,
+        )
+    } else {
+        None
+    };
+    if !write_shim_file(target, content)? {
+        super::super::ownership::record_diff(
+            bin_dir,
+            format!(
+                "{} is owned by another program; DSH did not overwrite it",
+                target.display()
+            ),
+        );
+        return Ok(false);
+    }
+    let bytes = encode_shim(target, content);
+    if let Err(error) =
+        super::super::ownership::record_shim(bin_dir, name, tool, recorded_target, &bytes)
+    {
+        let restore = match previous {
+            Some(previous) => fs::write(target, previous),
+            None => match fs::remove_file(target) {
+                Ok(()) => Ok(()),
+                Err(remove_error) if remove_error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(remove_error) => Err(remove_error),
+            },
+        };
+        if let Err(restore_error) = restore {
+            log::error!(
+                "failed to restore shim {} after ownership commit failure: {restore_error}",
+                target.display()
+            );
+        }
+        return Err(error);
+    }
+    Ok(true)
 }
 
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
@@ -79,7 +306,7 @@ pub fn shim_paths<R: Runtime>(
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_file());
-    let pnpm_native = toolchain.pnpm.native;
+    let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
     Ok(ShimPaths {
         node_bin,
         tool_node,
@@ -164,15 +391,14 @@ pub fn write_shims_at(
     {
         let preload_content = build_console_preload(&owned_paths);
         let preload_path = bin_dir.join(CONSOLE_PRELOAD_NAME);
-        if write_managed_shim(bin_dir, &preload_path, &preload_content)? {
-            let bytes = encode_shim(&preload_path, &preload_content);
-            super::super::ownership::record_shim(
-                bin_dir,
-                CONSOLE_PRELOAD_NAME,
-                "dsh",
-                None,
-                &bytes,
-            )?;
+        if write_registered_shim(
+            bin_dir,
+            &preload_path,
+            &preload_content,
+            CONSOLE_PRELOAD_NAME,
+            "dsh",
+            None,
+        )? {
             owned_paths.hide_console = true;
         }
     }
@@ -184,24 +410,14 @@ pub fn write_shims_at(
             let name = $name;
             let content = $content;
             let target_path = bin_dir.join(name);
-            if write_managed_shim(bin_dir, &target_path, &content)? {
-                let bytes = encode_shim(&target_path, &content);
-                super::super::ownership::record_shim(
-                    bin_dir,
-                    name,
-                    $tool,
-                    Some($target),
-                    &bytes,
-                )?;
-            } else {
-                super::super::ownership::record_diff(
-                    bin_dir,
-                    format!(
-                        "{} is owned by another program; DSH did not overwrite it",
-                        target_path.display()
-                    ),
-                );
-            }
+            let _ = write_registered_shim(
+                bin_dir,
+                &target_path,
+                &content,
+                name,
+                $tool,
+                Some($target),
+            )?;
         }};
     }
 
@@ -211,24 +427,14 @@ pub fn write_shims_at(
             let path = bin_dir.join(name);
             if $enabled {
                 let content = $content;
-                if write_managed_shim(bin_dir, &path, &content)? {
-                    let bytes = encode_shim(&path, &content);
-                    super::super::ownership::record_shim(
-                        bin_dir,
-                        name,
-                        $tool,
-                        Some($target),
-                        &bytes,
-                    )?;
-                } else {
-                    super::super::ownership::record_diff(
-                        bin_dir,
-                        format!(
-                            "{} is owned by another program; DSH did not overwrite it",
-                            path.display()
-                        ),
-                    );
-                }
+                let _ = write_registered_shim(
+                    bin_dir,
+                    &path,
+                    &content,
+                    name,
+                    $tool,
+                    Some($target),
+                )?;
             } else if remove_owned_shim(bin_dir, name)? {
                 log::info!("removed DSH-owned shim {} (takeover inactive)", path.display());
             }
@@ -1055,6 +1261,35 @@ mod tests {
                 .iter()
                 .any(|diff| diff.contains("modified after DSH created it"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ownership_commit_failure_restores_previous_shim_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("ownership-commit-rollback");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+        let target = bin_dir.join(PNPM_SHIM_SH_NAME);
+        let before = std::fs::read(&target).unwrap();
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = write_registered_shim(
+            &bin_dir,
+            &target,
+            "changed shim\n",
+            PNPM_SHIM_SH_NAME,
+            "pnpm",
+            None,
+        );
+
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
