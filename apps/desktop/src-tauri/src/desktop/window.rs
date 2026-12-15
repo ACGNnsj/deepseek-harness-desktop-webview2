@@ -25,7 +25,7 @@
     if let (Some(script), Some(layout), Some(PRESENTATION_FULL_SIDEBAR), None) =
         (&mut navigation, sidebar_layout, presentation.as_deref(), &profile)
     {
-        let origin = webview.url().map_err(|error| error.to_string())?.origin();
+        let origin = webview.url().map_err(|error| format!("WINDOW_CREATE_FAILED: {error}"))?.origin();
         script.push_str(&sidebar_layout_script(&origin.ascii_serialization(), &layout));
     }
     let _transition = crate::service::workflow::acquire_core_transition().await?;
