@@ -18,6 +18,9 @@ export const WEBVIEW_LOAD_TIMEOUT = 20000
  */
 export const WEBVIEW_FRAME_GRACE_TIMEOUT = 5000
 
+/** 文档即 DSH 形态下等待 DSH 主框架挂载的兜底上限；超过后转错误页提供重试 */
+export const HOSTED_DOCUMENT_READY_TIMEOUT = 60000
+
 /**
  * 服务就绪探测间隔。
  *

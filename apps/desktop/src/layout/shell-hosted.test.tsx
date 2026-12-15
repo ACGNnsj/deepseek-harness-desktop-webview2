@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { harness } from '@/store/modules/harness/store'
 import { Shell } from './shell'
 
+vi.mock('i18next', () => ({ default: { t: (key: string) => key } }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }))
@@ -250,6 +251,37 @@ it('keeps service metadata covered until a visible populated DSH frame mounts', 
   })
   expect(view.queryByText('status.loading_plugins')).toBeNull()
 })
+it('falls to a retryable error page when the hosted document never becomes ready', async () => {
+  vi.useFakeTimers()
+  try {
+    const reload = vi.fn()
+    vi.stubGlobal('__DSH_BOOT__', { entries: [] })
+    vi.stubGlobal('location', Object.assign(new URL('http://127.0.0.1:3081/'), { reload }))
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'read_service_logs')
+        return ''
+      return undefined
+    })
+    const view = render(<Shell />)
+    await act(async () => {})
+    expect(view.getByTestId('dsh-hosted-loading')).toBeTruthy()
+    expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000)
+    })
+    expect(view.getByTestId('dsh-setup-error').textContent).toContain('errors.hosted_document_timeout')
+    expect(harness.status).toBe('error')
+    expect(harness.serviceRunning).toBe(true)
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: 'app.retry' }))
+    })
+    expect(reload).toHaveBeenCalledOnce()
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
 it('falls to the plugin error page when the hosted document shows the boot failure card', async () => {
   vi.stubGlobal('__DSH_BOOT__', { entries: [] })
   vi.stubGlobal('location', new URL('http://127.0.0.1:3081/'))

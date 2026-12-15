@@ -529,6 +529,21 @@ export const harness = defineStore({
       )
     },
 
+    async handleHostedDocumentTimeout() {
+      if (this.status !== 'ready' || !this.serviceHealthy || this.restartPending || this.webviewAlive || !isHostedServiceDocument())
+        return
+      const error = await attachStartupDiagnostics(new Error(i18next.t('errors.hosted_document_timeout')))
+      this.fail(
+        error.message,
+        error.logs,
+        error.pluginConflictHint,
+        error.inotifyLimitHint,
+        this.serviceRunning,
+        error.patchLayerHint,
+        error.heapOomHint,
+      )
+    },
+
     /** 安装进度流：只前进不后退，供首次安装/手动更新共用 */
     async listenInstallProgress(): Promise<UnlistenFn> {
       return listen<InstallProgress>('install-progress', (e) => {
