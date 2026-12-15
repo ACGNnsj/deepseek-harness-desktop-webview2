@@ -1,15 +1,49 @@
-import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, Power, Server } from '@gravity-ui/icons'
-import { Button, Description, Dropdown, Label } from '@heroui/react'
-import { useWatch } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
-import { If } from 'react-if-lite'
-import { cn } from 'tailwind-variants'
-import { dotClassOf, useRemote } from '@/hooks/use-remote'
-import { toast } from '@/utils/toast'
-import { ConnectDialog } from './connect-dialog'
-import { remoteMachineSubtitleOf } from './machine.utils'
+function WindowActions({ current, opening, disabled, onOpen }: {
+  current: boolean
+  opening: boolean
+  disabled: boolean
+  onOpen: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2">
+      <If cond={current}>
+        <Description>{t('remote.current')}</Description>
+      </If>
+      <button
+        type="button"
+        aria-label={t('remote.open_new_window')}
+        aria-busy={opening}
+        aria-disabled={disabled}
+        className={cn(
+          'inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-panel2 hover:text-ink',
+          opening ? 'cursor-progress opacity-60' : 'cursor-pointer',
+        )}
+        onPointerDown={e => e.stopPropagation()}
+        onPointerUp={e => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (!disabled)
+            onOpen()
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ')
+            return
+          e.preventDefault()
+          e.stopPropagation()
+          if (!disabled && !e.repeat)
+            onOpen()
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'Enter' || e.key === ' ')
+            e.stopPropagation()
+        }}
+      >
+        <ArrowUpRightFromSquare className="size-3.5" />
+      </button>
+    </span>
+  )
+}
 
 export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
