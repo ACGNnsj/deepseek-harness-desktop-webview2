@@ -750,18 +750,23 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
         return Ok(false);
     }
 
+    let seeded = defaults_seeded(dir);
     // 历史实验调度若排在桌面调度后，禁用覆写会落空；直接关闭组合包，不改核心加载器。
+    // 首次迁移把默认官方 bundle 播种到核心层之后；之后只保留用户当前的列表，
+    // 用户移除或关闭的默认 bundle 不再补回。
     let mut desired: Vec<String> = WEB_PROFILE_BUNDLES
         .iter()
         .map(|bundle| (*bundle).to_string())
         .collect();
-    desired.extend(DESKTOP_DEFAULT_BUNDLES.iter().map(|bundle| (*bundle).to_string()));
+    if !seeded {
+        desired.extend(DESKTOP_DEFAULT_BUNDLES.iter().map(|bundle| (*bundle).to_string()));
+    }
     desired.extend(
         current
             .iter()
             .filter(|bundle| {
                 !WEB_PROFILE_BUNDLES.contains(&bundle.as_str())
-                    && !DESKTOP_DEFAULT_BUNDLES.contains(&bundle.as_str())
+                    && (seeded || !DESKTOP_DEFAULT_BUNDLES.contains(&bundle.as_str()))
                     && bundle.as_str() != "@deepseek-ai/dsh-experimental-schedule-bundle"
             })
             .cloned(),
@@ -1385,8 +1390,6 @@ mod tests {
 
     #[test]
     fn core_bundles_disable_legacy_official_schedule_without_removing_dependencies() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("package.json");
         for bundles in [
             serde_json::json!([
                 "@deepseek-ai/dsh-base",
@@ -1405,6 +1408,8 @@ mod tests {
                 "@deepseek-ai/dsh-experimental-schedule-bundle"
             ]),
         ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("package.json");
             let mut expected = serde_json::json!({
                 "name": "dsh-profile-tauri",
                 "private": true,
@@ -1432,6 +1437,55 @@ mod tests {
             assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), repaired);
         }
+    }
+
+    #[test]
+    fn official_default_bundles_are_seeded_once_and_respect_user_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let original = serde_json::json!({
+            "name": "dsh-profile-tauri",
+            "private": true,
+            "dependencies": {},
+            "dsh": { "profile": { "bundles": [
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "user-plugin"
+            ] } }
+        });
+        std::fs::write(&path, serde_json::to_string(&original).unwrap()).unwrap();
+
+        assert!(ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        let seeded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            seeded["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+                "user-plugin"
+            ])
+        );
+        assert!(dir.path().join(PROFILE_DEFAULTS_MARKER).is_file());
+
+        // 用户在官方插件页关闭默认 bundle，并移除默认市场配置
+        let mut disabled = seeded.clone();
+        disabled["dsh"]["profile"]["bundles"] = serde_json::json!([
+            "@deepseek-ai/dsh-base",
+            "@deepseek-ai/dsh-web-app",
+            "user-plugin"
+        ]);
+        let disabled_raw = format!("{}\n", serde_json::to_string_pretty(&disabled).unwrap());
+        std::fs::write(&path, &disabled_raw).unwrap();
+        let patch_path = dir.path().join("cordis.patch.yml");
+        let user_patch = "# user edit\n[]\n";
+        std::fs::write(&patch_path, user_patch).unwrap();
+
+        assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disabled_raw);
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), user_patch);
     }
 
     /// 非 web 表面（CLI 的 headless/acp/sdk 档案）不参与 web 层补齐：web 层与其
