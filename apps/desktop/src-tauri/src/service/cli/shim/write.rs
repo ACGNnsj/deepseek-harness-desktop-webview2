@@ -229,9 +229,12 @@ pub fn shim_paths<R: Runtime>(
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_file());
+    let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
+    let tool_node_electron = toolchain.node.source == crate::service::toolchain::ToolSource::Bundled;
     Ok(ShimPaths {
         node_bin,
         tool_node,
+        tool_node_electron,
         npm_cli,
         pnpm_cli,
         npm_candidates: toolchain

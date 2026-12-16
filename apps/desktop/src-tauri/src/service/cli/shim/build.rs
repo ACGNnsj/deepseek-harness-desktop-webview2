@@ -25,6 +25,8 @@ pub struct ShimPaths {
     pub node_bin: PathBuf,
     /// 选定工具链的 Node 可执行文件（工具 shim 使用；None 时回退 node_bin）
     pub tool_node: Option<PathBuf>,
+    /// 选定工具 Node 是否就是随包 Electron（需要 ELECTRON_RUN_AS_NODE=1）
+    pub tool_node_electron: bool,
     /// 解析后的 npm CLI 入口（npm-cli.js）
     pub npm_cli: Option<PathBuf>,
     /// 解析后的 pnpm CLI 入口（pnpm.cjs 或已验证的原生适配器）
@@ -371,6 +373,15 @@ pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
     // When the bundled package exists it is the local fallback; a resolved user
     // pnpm CLI entry (if any) is baked explicitly and never guessed from PATH.
     let resolved_cli = paths.pnpm_cli_cmd();
+    let pnpm_native = if paths.pnpm_native { "1" } else { "0" };
+    let node_resolve = if paths.tool_node.is_some() {
+        cmd_tool_node_resolve(&paths.tool_node_cmd(), true, paths.tool_node_electron)
+    } else {
+        format!(
+            "set \"NODE=\"\nset \"PNPM_NODE_FALLBACK=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"PNPM_NODE_FALLBACK=1\"\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nif \"%PNPM_NODE_FALLBACK%\"==\"1\" set \"ELECTRON_RUN_AS_NODE=1\"\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
+            node_bin = paths.tool_node_cmd(),
+        )
+    };
     normalize_cmd_line_endings(format!(
         r#"@echo off
 rem DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -475,7 +486,11 @@ exit $LASTEXITCODE
         pnpm_cli = paths.pnpm_cli_ps1(),
         pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_pnpm_node_resolve(
+            &paths.tool_node_ps1(),
+            paths.tool_node.is_some(),
+            paths.tool_node_electron,
+        ),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -485,6 +500,11 @@ pub fn build_pnpm_sh_shim(paths: &ShimPaths) -> String {
     let use_tool_node = paths.tool_node.is_some();
     let tool_node_baked = escape_path_sh(paths.tool_node_bin());
     let node_resolve = if use_tool_node {
+        let electron_export = if paths.tool_node_electron {
+            "\nexport ELECTRON_RUN_AS_NODE=1"
+        } else {
+            ""
+        };
         format!(
             r#"NODE=""
 if [ -n "$DSH_TOOLCHAIN_NODE" ] && [ -x "$DSH_TOOLCHAIN_NODE" ]; then
@@ -497,9 +517,9 @@ if [ -z "$NODE" ]; then
   echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
   exit 1
 fi
-export PATH="$(dirname "$NODE"):$PATH"
-export ELECTRON_RUN_AS_NODE=1
-"#
+export PATH="$(dirname "$NODE"):$PATH"{electron_export}
+"#,
+            electron_export = electron_export,
         )
     } else {
         SH_NODE_RESOLVE.to_string()
@@ -677,6 +697,7 @@ exit /b 1
         node_resolve = cmd_tool_node_resolve(
             &paths.tool_node_cmd(),
             paths.tool_node.is_some(),
+            paths.tool_node_electron,
         ),
         console_preload = paths.console_preload_cmd(),
     ))
@@ -742,7 +763,11 @@ exit $LASTEXITCODE
         npm_cli = cli_display,
         npm_candidates = ps1_single_quote(&candidates_text(&paths.npm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_tool_node_resolve(
+            &paths.tool_node_ps1(),
+            paths.tool_node.is_some(),
+            paths.tool_node_electron,
+        ),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -1478,6 +1503,115 @@ exit $LASTEXITCODE
         // Same verbatim-prefix stripping as the CMD shim.
         assert!(content.contains("StartsWith"));
         assert!(content.contains("Substring(4)"));
+    }
+
+    #[test]
+    fn dsh_ps1_shim_does_not_use_toolchain_node() {
+        let content = build_ps1_shim(&sample_shim_paths(), &sample_dsh_home());
+        assert!(!content.contains("DSH_TOOLCHAIN_NODE"));
+    }
+
+    #[test]
+    fn npx_shim_converts_npm_handoff_to_npx_cli() {
+        let cmd = build_npx_cmd_shim(&sample_shim_paths());
+        assert!(cmd.contains("set \"NPM_CLI=%%~dpfnpx-cli.js\""), "{cmd}");
+        #[cfg(windows)]
+        {
+            let ps1 = build_npx_ps1_shim(&sample_shim_paths());
+            assert!(ps1.contains("'npx-cli.js'"), "{ps1}");
+        }
+    }
+
+    #[test]
+    fn pnpm_shims_honor_native_adapter_flag() {
+        let mut paths = shim_paths_for(&sample_app_dir());
+        paths.pnpm_native = true;
+        paths.pnpm_cli = Some(sample_app_dir().join("dependencies/pnpm/pnpm.exe"));
+        let cmd = build_pnpm_cmd_shim(&paths);
+        assert!(cmd.contains("set \"PNPM_NATIVE=1\""), "{cmd}");
+        assert!(cmd.contains("goto :launch_native"), "{cmd}");
+        let ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(ps1.contains("$pnpmNative = $true"), "{ps1}");
+        assert!(ps1.contains("& $pnpmCli @args"), "{ps1}");
+        let sh = build_pnpm_sh_shim(&paths);
+        assert!(sh.contains("PNPM_NATIVE=1"), "{sh}");
+        assert!(sh.contains("exec \"$PNPM_CLI\" \"$@\""), "{sh}");
+        assert!(
+            cmd.contains(
+                "if defined DSH_TOOLCHAIN_PNPM_CLI if exist \"%DSH_TOOLCHAIN_PNPM_CLI%\" if defined DSH_TOOLCHAIN_PNPM_NATIVE"
+            ),
+            "{cmd}"
+        );
+        assert!(
+            cmd.find("if \"%PNPM_NATIVE%\"==\"1\" goto :launch_native").unwrap()
+                < cmd.find("if not defined NODE goto :no_node").unwrap()
+        );
+        assert!(ps1.find("if ($pnpmNative)").unwrap() < ps1.find("$node = $null").unwrap());
+        assert!(sh.find("if [ \"$PNPM_NATIVE\" = \"1\" ]; then").unwrap() < sh.find("NODE=\"\"").unwrap());
+    }
+
+    #[test]
+    fn bundled_electron_tool_node_sets_node_mode_in_tool_shims() {
+        let mut paths = sample_shim_paths();
+        paths.tool_node = Some(paths.node_bin.clone());
+        paths.tool_node_electron = true;
+        let npm_cmd = build_npm_cmd_shim(&paths);
+        assert!(npm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{npm_cmd}");
+        let pnpm_cmd = build_pnpm_cmd_shim(&paths);
+        assert!(pnpm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{pnpm_cmd}");
+        let pnpm_ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(
+            pnpm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+            "{pnpm_ps1}"
+        );
+        let pnpm_sh = build_pnpm_sh_shim(&paths);
+        assert!(
+            pnpm_sh.contains("export ELECTRON_RUN_AS_NODE=1"),
+            "{pnpm_sh}"
+        );
+        #[cfg(windows)]
+        {
+            let npm_ps1 = build_npm_ps1_shim(&paths);
+            assert!(
+                npm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+                "{npm_ps1}"
+            );
+        }
+    }
+
+    #[test]
+    fn pnpm_candidate_diagnostics_are_shell_literals() {
+        let mut paths = shim_paths_for(&sample_app_dir());
+        paths.pnpm_candidates = vec![
+            "C:\\$(touch marker)\\pnpm.cjs".to_string(),
+            "C:\\o'brien\\pnpm.cjs".to_string(),
+        ];
+
+        let ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(
+            ps1.contains("[Console]::Error.WriteLine('[pnpm] checked candidates: C:\\$(touch marker)\\pnpm.cjs; C:\\o''brien\\pnpm.cjs')"),
+            "{ps1}"
+        );
+        let sh = build_pnpm_sh_shim(&paths);
+        assert!(
+            sh.contains("printf '%s\\n' '[pnpm] checked candidates: C:\\$(touch marker)\\pnpm.cjs; C:\\o'\\''brien\\pnpm.cjs'"),
+            "{sh}"
+        );
+    }
+
+    #[test]
+    fn pnpm_shims_only_enter_electron_node_mode_for_the_baked_fallback() {
+        let mut paths = shim_paths_for(&sample_app_dir());
+        let ps1_fallback = build_pnpm_ps1_shim(&paths);
+        assert!(ps1_fallback.contains("$env:ELECTRON_RUN_AS_NODE = '1'"));
+        let sh_fallback = build_pnpm_sh_shim(&paths);
+        assert!(sh_fallback.contains("export ELECTRON_RUN_AS_NODE=1"));
+
+        paths.tool_node = Some(sample_app_dir().join("runtime/node.exe"));
+        let ps1_tool = build_pnpm_ps1_shim(&paths);
+        assert!(!ps1_tool.contains("ELECTRON_RUN_AS_NODE"), "{ps1_tool}");
+        let sh_tool = build_pnpm_sh_shim(&paths);
+        assert!(!sh_tool.contains("ELECTRON_RUN_AS_NODE"), "{sh_tool}");
     }
 
     #[test]
