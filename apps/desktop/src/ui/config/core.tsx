@@ -1,3 +1,4 @@
+import type { InstallProgress } from '@/store/modules/harness'
 import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
@@ -5,7 +6,7 @@ import { useOverlay } from '@overlastic/react'
 import { useToggle, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { Empty } from '@/components/empty'
@@ -55,6 +56,11 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
 
+  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
+  const activeCoreAsar = asarDraft ?? coreAsar ?? true
+  const formatDraftPending = activeCoreAsar !== (coreAsar ?? true)
+  const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
+
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
   }
@@ -72,12 +78,14 @@ export function ConfigCore() {
     onSuccess: invalidate,
   })
   const setCoreAsar = useMutation({
-    mutationFn: (enabled: boolean) => invoke<void>('set_core_asar', { enabled }),
-    onSuccess: (_data, enabled) => {
-      queryClient.setQueryData(queryKeys.coreAsar, enabled)
+    mutationFn: (payload: { enabled: boolean, tag?: string }) => invoke<void>('set_core_asar', payload),
+    onSuccess: (_data, payload) => {
+      queryClient.setQueryData(queryKeys.coreAsar, payload.enabled)
+      setAsarDraft(null)
       invalidate()
     },
     onError: () => {
+      setAsarDraft(null)
       // 失败时后端会回滚设置：重拉一次让开关回到真实值
       void queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar })
     },
@@ -200,6 +208,16 @@ export function ConfigCore() {
     const payload = event.payload
     setDepsProgress(payload)
     setDepsLogs(prev => [...prev, describeDepsProgress(payload)].slice(-PROGRESS_LOG_LIMIT))
+  })
+  useListen<InstallProgress>('install-progress', (event) => {
+    const active = formatSwitchToastRef.current
+    if (!active)
+      return
+    const { percentage, detail } = event.payload
+    toast.update(active.key, {
+      title: t('core.asar_switching_toast', { version: active.version }),
+      description: `${Math.round(percentage)}%${detail ? ` · ${detail}` : ''}`,
+    })
   })
 
   /** 选新目录 → 确认 → 迁移；取消或选目录失败都不改任何东西 */
@@ -379,7 +397,7 @@ export function ConfigCore() {
     }
   }
 
-  /** 切换核心格式：成功下载并切换后重启服务。 */
+  /** ASAR 开关只进入格式草稿；实际下载与切换在用户选择版本并确认后开始。 */
   async function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
@@ -392,13 +410,44 @@ export function ConfigCore() {
         })
       }
       catch (e) {
-        silence(e, 'core asar: dialog cancelled')
+        silence(e, 'core asar: warning cancelled')
         return
       }
     }
+    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
+  }
+
+  /** 用户选定版本后，才下载目标格式的核心、切换并重启服务。 */
+  async function onFormatSwitch(core: HarnessCore) {
+    if (busy || core.source !== 'app' || core.bundled || core.orphaned || isUnavailableApp(core))
+      return
+    const targetAsar = activeCoreAsar
+    const version = displayVersion(core)
     try {
-      await setCoreAsar.mutateAsync(enabled)
-      const key = toast(t(enabled ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
+      await openDialog({
+        status: 'warning',
+        title: t('core.switch_confirm_title'),
+        description: <p>{t('core.asar_switch_confirm_desc', { version })}</p>,
+      })
+    }
+    catch (e) {
+      silence(e, 'core switch: dialog cancelled')
+      return
+    }
+    const progressKey = toast(t('core.asar_switching_toast', { version }), {
+      variant: 'accent',
+      timeout: 0,
+    })
+    formatSwitchToastRef.current = { key: progressKey, version }
+    setBusyId(core.id)
+    try {
+      await setCoreAsar.mutateAsync({
+        enabled: targetAsar,
+        ...(core.tag ? { tag: core.tag } : {}),
+      })
+      formatSwitchToastRef.current = null
+      toast.close(progressKey)
+      const key = toast(t(targetAsar ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
         variant: 'accent',
         description: t('core.switch_restart_hint'),
         timeout: 10_000,
@@ -412,8 +461,13 @@ export function ConfigCore() {
       }
     }
     catch (err) {
+      formatSwitchToastRef.current = null
+      toast.close(progressKey)
       console.error('[ConfigCore] switch core format failed:', err)
       toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
+    }
+    finally {
+      setBusyId(null)
     }
   }
 
@@ -525,7 +579,7 @@ export function ConfigCore() {
           {/* 加载 / 失败 / 列表 */}
           <Panel.Loadable loading={loading} loadingLabel={t('core.loading')} error={error}>
             <div className="flex flex-col gap-4">
-              {/* 高级选项：核心引擎的发行格式。关闭 asar 会重下目录版核心并重启 */}
+              {/* 高级选项：核心引擎的发行格式。开关只进入格式草稿，选版本确认后才下载切换 */}
               <If cond={advanced}>
                 <div className="flex flex-col gap-1 px-1">
                   <div className="flex items-center justify-between gap-2">
@@ -730,12 +784,188 @@ export function ConfigCore() {
                 </Fragment>
               ))}
             </div>
+<<<<<<< HEAD
           </Panel.Loadable>
         </>
       </If>
       <If cond={selectedMachineId !== undefined}>
         <RemoteCoreList machineId={selectedMachineId!} />
       </If>
+=======
+          </If>
+          {/* 本地核心提示：未检测到时说明如何安装。放在列表首位，先解释「为什么没有本地行」 */}
+          <If cond={!localCore?.present}>
+            <Empty size="sm">{t('core.local_missing_hint')}</Empty>
+          </If>
+          {displayRows.map(core => (
+            <Fragment key={core.id}>
+              {/* 「不兼容版本」分组头：默认折叠，点标题展开/收起 */}
+              <If cond={core === incompatibleRows[0]}>
+                <button
+                  type="button"
+                  className="flex items-center gap-1 px-1 pt-2 text-left text-xs font-medium text-muted"
+                  aria-expanded={showIncompatible}
+                  onClick={() => setShowIncompatible(value => !value)}
+                >
+                  <ChevronRight className={showIncompatible ? 'size-3.5 rotate-90' : 'size-3.5'} />
+                  {t('core.incompatible_title', { count: incompatibleRows.length })}
+                </button>
+              </If>
+              <If cond={core.orphaned && (core === firstOrphanRow)}>
+                <div className="px-1 pt-2 text-xs font-medium text-muted">
+                  {t('core.orphaned_title')}
+                </div>
+              </If>
+              <Item
+                className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
+                onClick={!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
+                footer={(
+                  <If cond={core.source === 'app' && !!core.error}>
+                    <Description className="text-xs text-danger">
+                      {t(core.error === 'CORE_VERSION_LEGACY_DIRECTORY' || core.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
+                    </Description>
+                  </If>
+                )}
+                left={(
+                  <>
+                    <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">
+                      {displayVersion(core)}
+                    </Label>
+                    {/* 随包内核（离线包）与用户 CLI 安装的本地核心都标记「本地」 */}
+                    <If cond={core.source === 'local' || core.bundled}>
+                      <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
+                        {t('core.local')}
+                      </Chip>
+                    </If>
+                    <If cond={core.orphaned}>
+                      <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                        {t('core.orphaned')}
+                      </Chip>
+                    </If>
+                    {/* 预览版标记：Pre-release label 或 tag 命名判定的预览版，可下载安装但不参与更新提示 */}
+                    <If cond={core.preview}>
+                      <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                        {t('core.preview')}
+                      </Chip>
+                    </If>
+                    <If cond={isUnsupportedLocal(core)}>
+                      <Chip size="sm" variant="soft" color="danger" className="shrink-0 font-medium">
+                        {t('core.local_unsupported')}
+                      </Chip>
+                    </If>
+                    {/* 已下载：Chip 右侧的文件夹图标，点击打开所在目录 */}
+                    <If cond={core.present}>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="h-6 w-6 shrink-0 p-0"
+                        isDisabled={busy}
+                        aria-label={t('core.open_dir')}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openCoreDir(core)
+                        }}
+                      >
+                        <FolderOpen className="size-3.5" />
+                      </Button>
+                    </If>
+                    <If cond={!core.present && !formatDraftPending}>
+                      <Description className="min-w-0 text-xs text-muted">
+                        {t('core.not_downloaded')}
+                      </Description>
+                    </If>
+                  </>
+                )}
+                right={(
+                  <>
+                    <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="h-7 text-xs"
+                        isDisabled={busy}
+                        aria-label={`${t('core.switch')} ${displayVersion(core)}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void onFormatSwitch(core)
+                        }}
+                      >
+                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                        {t('core.switch')}
+                      </Button>
+                    </If>
+                    {/* 已下载：切换（选中当前使用版本） */}
+                    <If cond={!formatDraftPending && core.present}>
+                      <Checkbox
+                        isSelected={core.active}
+                        isDisabled={busy || isUnavailableApp(core)}
+                        onChange={() => onActivate(core)}
+                        aria-label={core.version || core.id}
+                        className="shrink-0"
+                      >
+                        <Checkbox.Content>
+                          <Checkbox.Control>
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                        </Checkbox.Content>
+                      </Checkbox>
+                    </If>
+                    {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
+                    <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="h-7 text-xs"
+                        isDisabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onDownload(core)
+                        }}
+                      >
+                        <DownloadIcon className="size-3.5" />
+                        {t('core.download')}
+                      </Button>
+                    </If>
+                    {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
+                    <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="h-7 text-xs"
+                        isDisabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onRemove(core)
+                        }}
+                      >
+                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                        {t('core.uninstall')}
+                      </Button>
+                    </If>
+                    {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
+                    <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="h-7 text-xs"
+                        isDisabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onUpdateLocal()
+                        }}
+                      >
+                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
+                        {t('core.update_local')}
+                      </Button>
+                    </If>
+                  </>
+                )}
+              />
+            </Fragment>
+          ))}
+        </div>
+      </Panel.Loadable>
+>>>>>>> ac718724 (fix(desktop): defer core format switch until version selection)
     </div>
   )
 }
