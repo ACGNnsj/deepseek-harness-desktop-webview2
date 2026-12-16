@@ -1,9 +1,8 @@
-import type { ComponentPropsWithoutRef, MouseEvent } from 'react'
-import { cn } from 'tailwind-variants'
+import type { PathValueProps as SharedPathValueProps } from '../../../../packages/builtin-plugin-ui/src/client/components/path-value'
 import { writeClipboardText } from '@/utils/clipboard'
+import { PathValue as SharedPathValue } from '../../../../packages/builtin-plugin-ui/src/client/components/path-value'
 
-const PATH_DISPLAY_LIMIT = 56
-const PATH_DISPLAY_LIMIT_SMALL = 40
+export type PathValueProps = Omit<SharedPathValueProps, 'onCopy'>
 
 export interface PathValueProps extends Omit<ComponentPropsWithoutRef<'button'>, 'children' | 'onClick' | 'type'> {
   path: string
