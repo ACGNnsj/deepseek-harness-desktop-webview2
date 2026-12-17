@@ -573,13 +573,18 @@
   const NATIVE_IMAGE_PASTE_REFRESH_MS = 400
   let nativeImageClipboard = false
   let nativeImageClipboardCheckedAt = 0
-  function refreshNativeImageClipboard() {
+  let nativeImageClipboardRequest = 0
+  function refreshNativeImageClipboard(force = false) {
     const now = Date.now()
-    if (now - nativeImageClipboardCheckedAt < NATIVE_IMAGE_PASTE_REFRESH_MS) return
+    if (!force && now - nativeImageClipboardCheckedAt < NATIVE_IMAGE_PASTE_REFRESH_MS) return
     nativeImageClipboardCheckedAt = now
+    const request = ++nativeImageClipboardRequest
     ipc.invoke("read_clipboard_native_image_state")
-      .then((state) => { nativeImageClipboard = state === true })
-      .catch(() => { nativeImageClipboard = false })
+      .then((state) => { if (request === nativeImageClipboardRequest) nativeImageClipboard = state === true })
+      .catch(() => { if (request === nativeImageClipboardRequest) nativeImageClipboard = false })
+  }
+  function refreshNativeImageClipboardAfterCopy() {
+    void Promise.resolve().then(() => refreshNativeImageClipboard(true))
   }
   async function deliverNativeImagePaste() {
     const [imageResult, textResult] = await Promise.allSettled([
@@ -610,13 +615,14 @@
       dispatchPaste(textTarget, textOnly)
       return
     }
+    const header = bytes.byteLength >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47 && bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A
     const transfer = new DataTransfer()
-    transfer.items.add(new File([bytes], "clipboard.jpg", { type: "image/jpeg" }))
+    transfer.items.add(header ? new File([bytes], "clipboard.png", { type: "image/png" }) : new File([bytes], "clipboard.jpg", { type: "image/jpeg" }))
     if (text !== "") transfer.setData("text/plain", text)
     const target = document.activeElement instanceof Element ? document.activeElement : document.body
     dispatchPaste(target, transfer)
   }
-  // keep:effect 剪贴板只有位图格式时由宿主解码，避免浏览器现场转码大图
+  // keep:effect 剪贴板带图片时由宿主直读原始字节或解码位图，避免浏览器现场转码大图
   document.addEventListener("keydown", (event) => {
     if (!nativeImageClipboard) return
     if (!event.ctrlKey || event.altKey || event.shiftKey) return
@@ -624,8 +630,10 @@
     event.preventDefault()
     void deliverNativeImagePaste()
   }, true)
-  document.addEventListener("keyup", refreshNativeImageClipboard, true)
-  document.addEventListener("pointerdown", refreshNativeImageClipboard, true)
-  document.addEventListener("visibilitychange", refreshNativeImageClipboard)
-  window.addEventListener("focus", refreshNativeImageClipboard)
+  document.addEventListener("keyup", (event) => refreshNativeImageClipboard(), true)
+  document.addEventListener("pointerdown", (event) => refreshNativeImageClipboard(), true)
+  document.addEventListener("copy", refreshNativeImageClipboardAfterCopy, true)
+  document.addEventListener("cut", refreshNativeImageClipboardAfterCopy, true)
+  document.addEventListener("visibilitychange", () => refreshNativeImageClipboard())
+  window.addEventListener("focus", () => refreshNativeImageClipboard())
 })()
