@@ -481,6 +481,38 @@ fn cancelled_outcome(cancelled: &AtomicBool) -> Result<(), String> {
     }
 }
 
+fn desktop_profile_carrier_insert_at(args: &[OsString]) -> Option<usize> {
+    let carrier = crate::service::profile::carrier_node_args(false);
+    if carrier.iter().all(|needle| args.iter().any(|arg| arg == needle)) {
+        return None;
+    }
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--require" {
+            index += 2;
+            continue;
+        }
+        if arg == crate::config::proxy::NODE_SYSTEM_CA_FLAG {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+
+    if args.get(index + 1).is_some_and(|arg| arg == "plugin")
+        && args.get(index + 2).is_some_and(|arg| arg == "--profile")
+        && args
+            .get(index + 3)
+            .is_some_and(|arg| arg == crate::service::profile::DESKTOP_PROFILE)
+    {
+        Some(index)
+    } else {
+        None
+    }
+}
+
 /// 启动 `dsh plugin` 进程并等待结束，返回 `(退出码, 捕获的完整输出)`。
 ///
 /// 输出仍然逐行实时转发为 `preinstall-log` 事件（供前端进度反馈），同时把
@@ -496,16 +528,15 @@ pub(crate) async fn run_plugin_process(
     owner: ProcessOwner,
 ) -> Result<(i32, String), String> {
     let profile = crate::service::profile::active_profile(window.app_handle());
-    let mut carrier_args = Vec::new();
-    let args = if args.get(1).is_some_and(|arg| arg == "plugin")
-        && args.get(2).is_some_and(|arg| arg == "--profile")
-        && args
-            .get(3)
-            .is_some_and(|arg| arg == crate::service::profile::DESKTOP_PROFILE)
-    {
-        carrier_args.extend(crate::service::profile::carrier_node_args(false));
-        carrier_args.extend_from_slice(args);
-        carrier_args.as_slice()
+    // 调用方可能在脚本路径前插入 --use-system-ca，先跳过这些 Node 选项再识别
+    // `plugin --profile desktop`；已带整段 carrier 时不再重复注入。
+    let mut rewritten_args;
+    let args = if let Some(insert_at) = desktop_profile_carrier_insert_at(args) {
+        rewritten_args = Vec::with_capacity(args.len() + 2);
+        rewritten_args.extend_from_slice(&args[..insert_at]);
+        rewritten_args.extend(crate::service::profile::carrier_node_args(false));
+        rewritten_args.extend_from_slice(&args[insert_at..]);
+        rewritten_args.as_slice()
     } else {
         args
     };
@@ -682,6 +713,47 @@ async fn wait_emitters_done(done_rx: &mut tokio::sync::mpsc::Receiver<()>, expec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_profile_carrier_detects_system_ca_shift() {
+        let plain = [
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ];
+        assert_eq!(desktop_profile_carrier_insert_at(&plain), Some(0));
+
+        let mut shifted = vec![
+            OsString::from(crate::config::proxy::NODE_SYSTEM_CA_FLAG),
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ];
+        assert_eq!(desktop_profile_carrier_insert_at(&shifted), Some(1));
+
+        shifted.insert(0, OsString::from("--require"));
+        shifted.insert(1, OsString::from("bridge.cjs"));
+        assert_eq!(desktop_profile_carrier_insert_at(&shifted), Some(3));
+
+        let mut with_carrier = vec![
+            OsString::from("--require"),
+            OsString::from("bridge.cjs"),
+        ];
+        with_carrier.extend(crate::service::profile::carrier_node_args(false));
+        with_carrier.extend([
+            OsString::from(crate::config::proxy::NODE_SYSTEM_CA_FLAG),
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ]);
+        assert_eq!(desktop_profile_carrier_insert_at(&with_carrier), None);
+    }
 
     #[test]
     fn cancellation_flag_decides_the_operation_cancelled_error() {
