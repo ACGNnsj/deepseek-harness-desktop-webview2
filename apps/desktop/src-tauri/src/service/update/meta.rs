@@ -4,16 +4,14 @@
 //! 轻量解析最新 tag、发布时间、资产名与作者填写的 SHA-256 摘要。摘要缺失不阻断
 //! 官方直连下载，但会禁用镜像兜底（见 [`super::install`]）。
 //!
-//! 更新只接受 `webview2-v` 前缀的纯正式 semver；GitHub 的 prerelease 标记不参与判定。
-//! rc/beta/alpha 等 pre-release 与手动测试 release（`test-*` tag）一律跳过，
-//! 用户不会收到非正式版的更新通知；装了 rc 的用户仍会按 semver 收到之后的正式版。
+//! 更新只接受 `v` 或 `webview2-v` 前缀的纯正式 semver；GitHub 的 prerelease 标记不参与判定。
+//! rc/beta/alpha 等 pre-release 与手动测试 release（`test-*` tag）一律跳过。
+//! 旧预览渠道的 `webview2-v` 与当前正式发布的 `v` 前缀并存时按同一版本比较。
 //!
-//! 夜间构建（`nightly-YYYYMMDD` 的滚动 pre-release，见 `.github/workflows/release-nightly.yml`）
-//! 同样被跳过，但 `releases.atom` 只保留最近 10 条：夜间版按天滚动后会把窗口占满，
-//! 正式版全部被挤出，更新检查会静默失效（用户永远停在当前版本）。因此窗口里一条正式版
-//! 都看不见时会再问一次 `/releases/latest`；若它不可用、属于其他渠道或没有安装包，
-//! 再翻 `releases` 列表页（HTML，支持 `?page=`）继续找本渠道的
-//! 正式版——这是唯一能枚举历史的入口（atom feed 不接受 `?page=`，实测仍返回同一批 10 条）。
+//! 夜间构建（`nightly-YYYYMMDD` 的滚动 pre-release）同样被跳过，但 `releases.atom`
+//! 只保留最近 10 条且 CDN 可能滞后于已删除的旧 tag：窗口里一条正式版都看不见时会问
+//! `/releases/latest`；候选资产页 404/410 视为该 tag 已撤回并继续看下一个候选；仍找不到时
+//! 再翻 `releases` 列表页（HTML，支持 `?page=`）继续找本渠道的正式版。
 
 use std::time::Duration;
 
@@ -135,11 +133,22 @@ async fn fetch_expanded_assets(
     repo: &str,
     tag: &str,
 ) -> Result<(Vec<String>, String), String> {
-    let body = client
+    let response = client
         .get(format!("{repo}/releases/expanded_assets/{tag}"))
         .send()
         .await
-        .map_err(|e| format!("UPDATE_ASSETS: {e}"))?
+        .map_err(|e| format!("UPDATE_ASSETS: {e}"))?;
+    if matches!(
+        response.status(),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE
+    ) {
+        log::warn!(
+            "UPDATE_SKIP: {tag} 的发布资产页已不存在（HTTP {}）",
+            response.status()
+        );
+        return Ok((Vec::new(), String::new()));
+    }
+    let body = response
         .error_for_status()
         .map_err(|e| format!("UPDATE_ASSETS: {e}"))?
         .text()
@@ -178,7 +187,9 @@ fn stable_candidates(
 }
 
 fn stable_tag_version(tag: &str) -> Option<&str> {
-    let version = tag.strip_prefix("webview2-v")?;
+    let version = tag
+        .strip_prefix("webview2-v")
+        .or_else(|| tag.strip_prefix('v'))?;
     semver::Version::parse(version)
         .ok()
         .filter(is_stable)
@@ -487,7 +498,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn candidates_accept_only_webview2_stable_semver_in_descending_order() {
+    fn candidates_accept_canonical_and_legacy_stable_tags_in_descending_order() {
         let releases = [
             "v99.0.0",
             "99.0.0",
@@ -496,11 +507,14 @@ mod tests {
             "webview2-v99.0.0+nightly",
             "nightly-20261120",
             "webview2-v0.32.0",
+            "v0.35.12",
             "webview2-v0.33.0",
             "webview2-v0.31.0",
         ]
         .map(|tag| (tag.to_string(), String::new()));
         let expected = vec![
+            ("v99.0.0".to_string(), String::new()),
+            ("v0.35.12".to_string(), String::new()),
             ("webview2-v0.33.0".to_string(), String::new()),
             ("webview2-v0.32.0".to_string(), String::new()),
         ];
@@ -514,9 +528,13 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(listed_stable_candidates(&tags, "0.31.22", &[]), expected);
         assert_eq!(
-            stable_candidates(&releases[..6], "0.31.22"),
+            stable_candidates(&releases[1..6], "0.31.22"),
             (vec![], false)
         );
+        assert_eq!(stable_tag_version("v0.35.12"), Some("0.35.12"));
+        assert_eq!(stable_tag_version("webview2-v0.35.12"), Some("0.35.12"));
+        assert_eq!(stable_tag_version("v0.36.0-beta.1"), None);
+        assert_eq!(stable_tag_version("electron-v0.35.12"), None);
     }
 
     #[cfg(target_os = "windows")]
@@ -534,8 +552,8 @@ mod tests {
             let mut routes = vec![(format!("{prefix}/releases.atom"), "200 OK", feed.to_string())];
             if let Some(listing) = listing {
                 if wrong_latest {
-                    routes.push((format!("{prefix}/releases/latest"), "302 Found\r\nLocation: /releases/tag/v99.0.0", String::new()));
-                    routes.push(("/releases/tag/v99.0.0".into(), "200 OK", String::new()));
+                    routes.push((format!("{prefix}/releases/latest"), "302 Found\r\nLocation: /releases/tag/electron-v99.0.0", String::new()));
+                    routes.push(("/releases/tag/electron-v99.0.0".into(), "200 OK", String::new()));
                 } else {
                     routes.push((format!("{prefix}/releases/latest"), "404 Not Found", String::new()));
                 }
@@ -574,20 +592,20 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn webview2_atom_prerelease_flag_still_selects_nsis() {
-        webview2_fixture(r#"<feed><entry><link href="/releases/tag/v99.0.0"/></entry><entry><link href="/releases/tag/webview2-v99.0.0-rc.1"/></entry><entry><link href="/releases/tag/webview2-v0.32.0"/><category term="prerelease"/></entry></feed>"#, None, false, false).await;
+        webview2_fixture(r#"<feed><entry><link href="/releases/tag/webview2-v99.0.0-rc.1"/></entry><entry><link href="/releases/tag/webview2-v0.32.0"/><category term="prerelease"/></entry></feed>"#, None, false, false).await;
     }
 
     #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn webview2_listing_after_latest_404_selects_msi_fallback() {
-        webview2_fixture(r#"<feed><entry><link href="/releases/tag/nightly-20261120"/></entry></feed>"#, Some(r#"<a href="/releases/tag/v99.0.0">old channel</a><a href="/releases/tag/webview2-v0.32.0">Pre-release</a>"#), true, false).await;
+        webview2_fixture(r#"<feed><entry><link href="/releases/tag/nightly-20261120"/></entry></feed>"#, Some(r#"<a href="/releases/tag/electron-v99.0.0">other channel</a><a href="/releases/tag/webview2-v0.32.0">Pre-release</a>"#), true, false).await;
     }
 
     #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn webview2_listing_after_wrong_channel_latest_selects_nsis() {
         webview2_fixture(
-            r#"<feed><entry><link href="/releases/tag/v99.0.0"/></entry></feed>"#,
+            r#"<feed><entry><link href="/releases/tag/electron-v99.0.0"/></entry></feed>"#,
             Some(r#"<a href="/releases/tag/webview2-v0.32.0">Pre-release</a>"#),
             false,
             true,
@@ -939,6 +957,76 @@ mod tests {
         assert_eq!(
             parse_published_at(r#"<p datetime="2026-10-06 15:28:28 UTC">x</p>"#),
             None
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn stale_atom_candidate_is_skipped_and_canonical_tag_is_selected() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let repo = format!("http://{}", listener.local_addr().unwrap());
+        let asset = pick_asset(
+            &["app.AppImage", "app.deb", "app.rpm", "app.dmg", "app.exe"].map(str::to_string),
+        )
+        .unwrap();
+        let digest = format!("sha256:{}", "c".repeat(64));
+        let assets = format!(
+            r#"<li><a href="/releases/download/v0.35.12/{asset}">{asset}</a><span>{digest}</span></li>"#
+        );
+        let feed = r#"<feed><entry><link href="/releases/tag/webview2-v0.35.13"/><updated>2026-12-15T09:00:19Z</updated></entry><entry><link href="/releases/tag/v0.35.12"/><updated>2026-12-15T11:10:09Z</updated></entry></feed>"#;
+        let server = tokio::spawn(async move {
+            for (path, status, body) in [
+                ("/releases.atom", "200 OK", feed),
+                (
+                    "/releases/expanded_assets/webview2-v0.35.13",
+                    "404 Not Found",
+                    "",
+                ),
+                (
+                    "/releases/expanded_assets/v0.35.12",
+                    "200 OK",
+                    assets.as_str(),
+                ),
+            ] {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut line = String::new();
+                socket.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with(&format!("GET {path} ")), "{line}");
+                loop {
+                    line.clear();
+                    assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                socket.get_mut().write_all(format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).as_bytes()).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let release = fetch_latest_release_from(&client, &repo, "0.35.11")
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(release.tag, "v0.35.12");
+        assert_eq!(release.version, "0.35.12");
+        assert_eq!(release.asset_name, asset);
+        assert_eq!(release.digest.as_deref(), Some(digest.as_str()));
+        assert_eq!(
+            release.url,
+            format!("{repo}/releases/download/v0.35.12/{asset}")
         );
     }
 
