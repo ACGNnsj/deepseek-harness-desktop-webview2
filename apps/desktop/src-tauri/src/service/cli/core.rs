@@ -1,8 +1,5 @@
-//! 命令行集成对外接口：状态查询、启用/确保（幂等自愈）、禁用/清理。
-
-use crate::config;
-use serde::Serialize;
-use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use crate::AppHandle;
 
 use super::ownership::{
@@ -13,6 +10,23 @@ use super::path::{
     unregister_path,
 };
 use super::shim::{remove_shims, user_dsh_preserved, write_shims};
+
+static CLI_SYNC_LOCK: Mutex<()> = Mutex::new(());
+
+fn shim_names(written: &[String]) -> String {
+    if written.is_empty() {
+        "none".to_string()
+    } else {
+        written.join(", ")
+    }
+}
+
+/// 串行化命令行集成与工具链接管的「读设置 -> 应用资源 -> 提交设置」流程，
+/// 避免旧的状态刷新在关闭集成后重新写回 shim / PATH。
+pub fn with_cli_sync<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = CLI_SYNC_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    f()
+}
 
 /// 命令行集成状态（设置页展示）
 #[derive(Debug, Clone, Serialize)]
@@ -57,20 +71,26 @@ pub fn ensure(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
     fs::create_dir_all(&dsh_home).map_err(|e| format!("create dsh home failed: {e}"))?;
 
     let bin_dir = get_bin_dir(app_handle);
-    write_shims(app_handle, &bin_dir)?;
+    let written = write_shims(app_handle, &bin_dir)?;
     // 开发（debug）构建不注册用户 PATH：bin 目录与 PATH 是共享的用户级状态，
     // 由生产版维护；开发版只写 shim（debug 下仅 pnpm shim，见 write_shims），
     // 既不增删 PATH 条目、也不覆盖生产的 dsh shim，避免干扰生产命令行集成。
     if cfg!(debug_assertions) {
         log::info!(
-            "dsh/pnpm CLI shims ensured at {} (debug build: PATH registration skipped)",
-            bin_dir.display()
+            "CLI shims ensured at {}: {} (debug build: PATH registration skipped)",
+            bin_dir.display(),
+            shim_names(&written)
         );
         return Ok(get_status(app_handle));
     }
     register_path(app_handle)?;
 
-    log::info!("dsh/pnpm CLI links ensured at {}", bin_dir.display());
+    log::info!(
+        "CLI shims ensured at {}: {}",
+        bin_dir.display(),
+        shim_names(&written)
+    );
+    log::info!("CLI links ensured at {}", bin_dir.display());
     Ok(get_status(app_handle))
 }
 
@@ -79,10 +99,29 @@ pub fn ensure(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
 /// 供预装插件等应用内部流程使用：需要 `pnpm`/`dsh` 可被子进程解析，
 /// 但不希望改动用户的 PATH 注册（避免与"命令行集成"开关状态不一致）。
 pub fn ensure_shims(app_handle: &AppHandle) -> Result<(), String> {
-    let bin_dir = get_bin_dir(app_handle);
-    write_shims(app_handle, &bin_dir)?;
-    log::info!("dsh/pnpm shims ensured at {}", bin_dir.display());
-    Ok(())
+    with_cli_sync(|| {
+        let bin_dir = get_bin_dir(app_handle);
+        let written = write_shims(app_handle, &bin_dir)?;
+        log::info!(
+            "CLI shims ensured at {}: {}",
+            bin_dir.display(),
+            shim_names(&written)
+        );
+        Ok(())
+    })
+}
+
+/// 确保内部插件安装专用 pnpm shim 存在；返回其目录供子进程 PATH 前置。
+pub(crate) fn ensure_internal_pnpm_shims(app_handle: &AppHandle) -> Result<PathBuf, String> {
+    with_cli_sync(|| {
+        let (dir, written) = super::shim::ensure_internal_pnpm_shims(app_handle)?;
+        log::info!(
+            "internal plugin pnpm shims ensured at {}: {}",
+            dir.display(),
+            shim_names(&written)
+        );
+        Ok(dir)
+    })
 }
 
 /// 禁用并清理命令行集成（删除 shim + 移除 PATH 注册）
