@@ -270,7 +270,54 @@ it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the 
   expect(h.outputs).toHaveLength(1)
   const transfer = h.outputs[0].clipboardData
   expect(transfer.files[0].name).toBe('clipboard.jpg')
+  expect(transfer.files[0].type).toBe('image/jpeg')
   expect(await transfer.files[0].text()).toBe('jpeg-bytes')
+})
+
+it('delivers raw PNG clipboard bytes without re-encoding', async () => {
+  const h = harness()
+  h.trigger('keyup')
+  h.pending[0].resolve(true)
+  await setImmediate()
+  h.trigger('keydown', {
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    code: 'KeyV',
+    preventDefault() { this.prevented = true },
+  })
+  const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+  h.pending[1].resolve(png)
+  h.pending[2].resolve('caption')
+  await setImmediate()
+  const transfer = h.outputs[0].clipboardData
+  expect(transfer.files[0].name).toBe('clipboard.png')
+  expect(transfer.files[0].type).toBe('image/png')
+  expect([...new Uint8Array(await transfer.files[0].arrayBuffer())]).toEqual([...png])
+  expect(transfer.getData('text/plain')).toBe('caption')
+})
+
+it('refreshes native image state after copy even inside the throttle window', async () => {
+  const h = harness()
+  h.trigger('pointerdown')
+  expect(h.pending).toHaveLength(1)
+  h.pending[0].resolve(false)
+  await setImmediate()
+  h.trigger('copy')
+  await setImmediate()
+  expect(h.pending).toHaveLength(2)
+  expect(h.pending[1].command).toBe('read_clipboard_native_image_state')
+  h.pending[1].resolve(true)
+  await setImmediate()
+  const keydown = {
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    code: 'KeyV',
+    preventDefault() { this.prevented = true },
+  }
+  h.trigger('keydown', keydown)
+  expect(keydown.prevented).toBe(true)
 })
 
 it('leaves ctrl+V to the browser when the clipboard has no native bitmap', async () => {
