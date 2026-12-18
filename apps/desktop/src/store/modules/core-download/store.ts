@@ -1,36 +1,8 @@
-import type { UnlistenFn } from '@tauri-apps/api/event'
-import type { InstallProgress } from '../harness'
-import type { CoreDownloadTask } from './types'
-import type { HarnessCore } from '@/types'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import i18next from 'i18next'
-import { defineStore } from 'valtio-define'
-import { queryClient } from '@/config/client'
-import { queryKeys } from '@/config/query-keys'
-import { installPercent } from '@/utils/install-percent'
-import { toast } from '@/utils/toast'
-import { harness } from '../harness'
-import { coreDownloadDescription } from './progress'
-
-/**
- * 核心下载任务：进度复用首次安装的 `install-progress` 事件流（下载与解压合并计一档）。
- *
- * 全过程走右下角 toast，与插件下载同款：下载中是一条常驻的加载气泡（描述位放状态行 +
- * 进度条），结束后换成成功/失败气泡并带切换或重试入口，不再占用界面的模态或浮层。
- */
-export const coreDownload = defineStore({
-  state: () => ({
-    task: null as CoreDownloadTask | null,
-    /** 下载中气泡的 key：被可见限额淘汰后 update 会静默失效，故按「已死」重建 */
-    progressKey: null as string | null,
-  }),
-  actions: {
-    async start(tag: string, version: string) {
+    async start(tag: string, version: string, format = setting.core_asar): Promise<boolean> {
       const current = this.task
       if (current && (current.status === 'running' || current.status === 'switching'))
-        return
-      this.task = { tag, version, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
+        return false
+      this.task = { tag, version, format, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
       await this.run()
     },
@@ -38,8 +10,10 @@ export const coreDownload = defineStore({
     /** 重试只针对提示对应的那次下载：任务已被后来的下载替换时不再代为重试 */
     async retry(tag: string) {
       const current = this.task
-      if (!current || current.tag !== tag || current.status !== 'failed')
-        return
+      if (!current || taskIdentity(current) !== identity || current.status !== 'failed')
+        return false
+      if (current.format !== setting.core_asar)
+        return false
       this.task = { ...current, status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
       await this.run()
@@ -141,8 +115,10 @@ export const coreDownload = defineStore({
     /** 切换到刚下载的核心并重启服务；重启失败由 harness 自身上报 */
     async activate(tag: string) {
       const current = this.task
-      if (!current || current.tag !== tag || current.status !== 'success')
-        return
+      if (!current || taskIdentity(current) !== identity || current.status !== 'success')
+        return false
+      if (current.format !== setting.core_asar)
+        return false
       this.task = { ...current, status: 'switching' }
       try {
         await invoke<HarnessCore>('set_active_core', { id: current.coreId })
