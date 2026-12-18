@@ -170,6 +170,7 @@
         "description": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
         "repo": "https://github.com/hairyf/dsh-office-kit",
         "recommended": true,
+        "new": true,
         "checked": false,
         "version": "latest"
       },
