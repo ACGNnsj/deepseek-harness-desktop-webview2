@@ -1,67 +1,11 @@
-    async start(tag: string, version: string, format = setting.core_asar): Promise<boolean> {
-      const current = this.task
-      if (current && (current.status === 'running' || current.status === 'switching'))
-        return false
-      this.task = { tag, version, format, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
-      this.syncProgress()
-      await this.run()
-    },
-
-    /** 重试只针对提示对应的那次下载：任务已被后来的下载替换时不再代为重试 */
-    async retry(tag: string) {
-      const current = this.task
-      if (!current || taskIdentity(current) !== identity || current.status !== 'failed')
-        return false
-      if (current.format !== setting.core_asar)
-        return false
-      this.task = { ...current, status: 'running', percentage: 0, detail: '', error: '' }
-      this.syncProgress()
-      await this.run()
-    },
-
-    syncProgress() {
-      const current = this.task
-      if (!current || current.status !== 'running')
-        return
-      const title = i18next.t('core.downloading', { version: current.version })
-      const description = coreDownloadDescription(current)
-      const key = this.progressKey
-      if (key === null || !toast.isActive(key))
-        this.progressKey = toast(title, { timeout: 0, isLoading: true, description })
-      else
-        toast.update(key, { title, isLoading: true, description })
-    },
-
-    hideProgress() {
-      if (this.progressKey !== null) {
-        toast.close(this.progressKey)
-        this.progressKey = null
-      }
-    },
-
-    /** 先挂监听再 invoke，避免漏掉首批进度事件；监听注册本身也放进 try，注册失败要落到失败态而不是卡在下载中 */
-    async run() {
-      const pending = this.task
-      if (!pending)
-        return
-      let unlisten: UnlistenFn | null = null
-      try {
-        unlisten = await listen<InstallProgress>('install-progress', (event) => {
-          const current = this.task
-          if (!current || current.status !== 'running')
-            return
-          const { percentage, detail } = event.payload
-          const next = installPercent(percentage, current.percentage)
-          if (next < current.percentage)
-            return
-          this.task = { ...current, percentage: next, detail }
-          this.syncProgress()
-        })
-        const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
-        const current = this.task
-        if (current?.tag === pending.tag) {
-          this.task = { ...current, coreId: core.id, status: 'success', percentage: 100 }
+        if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.hideProgress()
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+          invalidated = true
+          const finished = this.task
+          if (!finished || taskIdentity(finished) !== taskIdentity(pending))
+            return false
+          this.task = { ...finished, coreId: core.id, status: 'success', percentage: 100 }
           this.presentDownloaded()
         }
       }
@@ -76,7 +20,8 @@
       }
       finally {
         unlisten?.()
-        await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+        if (!invalidated)
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
       }
     },
 

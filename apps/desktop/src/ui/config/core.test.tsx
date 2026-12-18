@@ -1,3 +1,317 @@
+// @vitest-environment jsdom
+import type { DependenciesRootPreview, DependenciesRootStatus, HarnessCore } from '@/types'
+import { OverlaysProvider } from '@overlastic/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import semver from 'semver'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import enUS from '@/i18n/locales/en-US.json'
+import { readManifest } from '../../../../../scripts/bundle-metadata.mjs'
+import { ConfigCore } from './core'
+
+const minimum = readManifest().engines.dsh.minimum
+const baseline = new semver.SemVer(minimum)
+const series = `${baseline.major}.${baseline.minor}`
+const stable = `${series}.${baseline.patch + 2}`
+const nextPatch = `${series}.${baseline.patch + 1}`
+const previousSeries = `${baseline.major}.${baseline.minor - 1}.0`
+const belowMinimum = `${series}.${baseline.patch}-0`
+const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  restart: vi.fn(),
+  toast: Object.assign(vi.fn(), { close: vi.fn() }),
+  coreStart: vi.fn(async () => true),
+  coreActivate: vi.fn(async () => true),
+  settingRefresh: vi.fn(async () => {}),
+  loadRemoteMachines: vi.fn(),
+  getCoreCurrent: vi.fn(),
+  getCoreProfiles: vi.fn(),
+  getCoreVersions: vi.fn(),
+  getCoreTasksEvents: vi.fn(),
+  postCoreInstall: vi.fn(),
+}))
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
+vi.mock('@/store', () => ({
+  store: {
+    harness: { restart: mocks.restart },
+    coreDownload: { start: mocks.coreStart, activate: mocks.coreActivate },
+    setting: { refresh: mocks.settingRefresh },
+  },
+}))
+vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
+vi.mock('@/hooks/use-remote', () => ({
+  dotClassOf: () => 'bg-success',
+  loadRemoteMachines: mocks.loadRemoteMachines,
+}))
+vi.mock('@/apis/remote', () => ({
+  getCoreCurrent: mocks.getCoreCurrent,
+  getCoreProfiles: mocks.getCoreProfiles,
+  getCoreVersions: mocks.getCoreVersions,
+  getCoreTasksEvents: mocks.getCoreTasksEvents,
+  postCoreInstall: mocks.postCoreInstall,
+}))
+
+const localFixture: HarnessCore = {
+  id: 'local',
+  source: 'local',
+  version: minimum,
+  tag: '',
+  path: '/fixture/local/bin.js',
+  dir: '/fixture/local',
+  present: true,
+  active: false,
+  removable: false,
+  preview: false,
+  orphaned: false,
+  bundled: false,
+}
+const managedFixture: HarnessCore = {
+  id: `app-dsh-${nextPatch}-41234040595`,
+  source: 'app',
+  version: nextPatch,
+  tag: `dsh-${nextPatch}-41234040595`,
+  path: '/fixture/managed',
+  dir: '/fixture/managed',
+  present: true,
+  active: true,
+  removable: false,
+  preview: false,
+  orphaned: false,
+  bundled: false,
+}
+const clients = new Set<QueryClient>()
+let cores: HarnessCore[]
+let translations = createInstance()
+let updateVersion: string
+let updateError: string | Error | null
+let coreAsar: boolean
+let coreAsarError: string | Error | null
+let depsRoot: DependenciesRootStatus
+let depsPreview: DependenciesRootPreview
+let depsPick: string | null
+let depsMigrateError: string | Error | null
+
+let dialogsOpened = 0
+
+/** 打开确认框；登记次数好让 afterEach 知道要等 overlastic 的消失延迟落定 */
+function findDialog() {
+  dialogsOpened += 1
+  return screen.findByRole('alertdialog')
+}
+
+function renderCore() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  clients.add(client)
+  return {
+    client,
+    ...render(
+      <I18nextProvider i18n={translations}>
+        <QueryClientProvider client={client}>
+          <OverlaysProvider>
+            <ConfigCore />
+          </OverlaysProvider>
+        </QueryClientProvider>
+      </I18nextProvider>,
+    ),
+  }
+}
+
+function expectNoCoreOrProfileSwitch() {
+  const commands = mocks.invoke.mock.calls.map(([command]) => command)
+  expect(commands).not.toContain('set_active_core')
+  expect(commands).not.toContain('create_profile')
+  expect(commands).not.toContain('set_active_profile')
+  expect(mocks.restart).not.toHaveBeenCalled()
+}
+
+function expectManagedWarning() {
+  expect(mocks.toast).toHaveBeenCalledWith('Switch to a managed core before updating', {
+    variant: 'warning',
+    description: 'The package manager chooses the target version. Switch to a downloaded managed core first, update, then switch back manually.',
+    timeout: 10_000,
+  })
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  cores = [{ ...localFixture }, { ...managedFixture }]
+  updateVersion = nextPatch
+  updateError = null
+  coreAsar = true
+  coreAsarError = null
+  depsRoot = {
+    root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
+    defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
+    custom: false,
+    movable: true,
+  }
+  depsPreview = {
+    source: depsRoot.root,
+    target: 'D:\\DSH deps',
+    totalFiles: 120,
+    totalBytes: 1024 * 1024 * 1024,
+    targetFreeBytes: 200 * 1024 * 1024 * 1024,
+    enoughSpace: true,
+  }
+  depsPick = 'D:\\DSH deps'
+  depsMigrateError = null
+  translations = createInstance()
+  await translations.init({
+    lng: 'en-US',
+    fallbackLng: 'en-US',
+    resources: { 'en-US': { translation: enUS } },
+    interpolation: { escapeValue: false },
+  })
+  mocks.restart.mockResolvedValue(undefined)
+  mocks.loadRemoteMachines.mockResolvedValue({ enabled: false, machines: [] })
+  mocks.getCoreCurrent.mockResolvedValue({ item: undefined, error: 'REMOTE_CORE_UNAVAILABLE' })
+  mocks.getCoreProfiles.mockResolvedValue({ items: [] })
+  mocks.getCoreVersions.mockResolvedValue({ items: [] })
+  mocks.getCoreTasksEvents.mockResolvedValue({ items: [] })
+  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+    if (command === 'get_cores')
+      return cores.map(core => ({ ...core }))
+    if (command === 'get_core_asar')
+      return coreAsar
+    if (command === 'get_dependencies_root_status')
+      return { ...depsRoot }
+    if (command === 'pick_dependencies_root')
+      return depsPick
+    if (command === 'preview_dependencies_root_migration')
+      return { ...depsPreview }
+    if (command === 'migrate_dependencies_root') {
+      if (depsMigrateError)
+        throw depsMigrateError
+      depsRoot = { ...depsRoot, root: args?.path as string, custom: true }
+      return { source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 }
+    }
+    if (command === 'set_core_asar') {
+      if (coreAsarError)
+        throw coreAsarError
+      coreAsar = args?.enabled === true
+      return undefined
+    }
+    if (command === 'set_active_core')
+      return { ...managedFixture, active: true }
+    if (command === 'update_local_core') {
+      if (updateError)
+        throw updateError
+      cores[0] = { ...cores[0], version: updateVersion }
+      return updateVersion
+    }
+    if (command === 'get_profiles')
+      return [{ id: 'core-0.2.1', name: 'Core-0.2.1', active: true }]
+    throw new Error(`Unexpected command: ${command}`)
+  })
+})
+
+afterEach(async () => {
+  // overlastic 关闭对话框后有 300ms 消失延迟，定时器必须在本文件的 jsdom 环境销毁前
+  // 落定，否则它的 setState 会在下一个测试文件里执行并撞上 window 未定义（CI 上
+  // 稳定复现，本地因时序恰好不触发）。只有真正开过对话框的用例才付这份等待。
+  if (dialogsOpened > 0)
+    await new Promise<void>(resolve => setTimeout(resolve, 400))
+  dialogsOpened = 0
+  cleanup()
+  for (const client of clients)
+    client.clear()
+  clients.clear()
+  vi.restoreAllMocks()
+})
+
+it('核心版本列表加载时只显示核心加载提示，列表就绪后移除提示', async () => {
+  renderCore()
+
+  expect(screen.getByText('Loading core').textContent).toBe('Loading core')
+  expect(screen.queryByText('Loading plugins…')).toBeNull()
+  await screen.findByText(nextPatch)
+  expect(screen.queryByText('Loading core')).toBeNull()
+})
+
+it('本地核心缺失提示使用共享 Empty 的小尺寸变体', async () => {
+  cores = [{ ...managedFixture }]
+  renderCore()
+
+  const hint = await screen.findByText('No local core detected. Install @deepseek-ai/dsh globally via npm/pnpm and the desktop will prefer it automatically.')
+  expect(hint.className).toContain('px-2.5')
+  expect(hint.className).toContain('py-1.5')
+  expect(hint.className).toContain('text-[11px]')
+  expect(hint.className).toContain('leading-4')
+  expect(hint.className).not.toContain('p-3')
+})
+
+describe('核心激活兼容性', () => {
+  it.each([
+    ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],
+    ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
+    ['CORE_VERSION_INVALID_ASAR: invalid archive', 'This core is unavailable. Download it again.'],
+    ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
+  ])('有错误的 app 行不可激活：%s', async (error, hint) => {
+    cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
+    renderCore()
+
+    const switchButton = await screen.findByRole('button', { name: 'Switch' })
+    expect((switchButton as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(hint).textContent).toBe(hint)
+    fireEvent.click(switchButton)
+    fireEvent.click(screen.getByText(nextPatch))
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expectNoCoreOrProfileSwitch()
+    expect((screen.getByRole('button', { name: 'Uninstall' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it.each([previousSeries, belowMinimum, nextSeries])('范围外的 app 版本不能激活：%s', async (version) => {
+    cores = [{ ...managedFixture, version, active: false }]
+    renderCore()
+    fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
+
+    const switchButton = screen.getByRole('button', { name: 'Switch' })
+    expect((switchButton as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(switchButton)
+    fireEvent.click(screen.getByText(version))
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expectNoCoreOrProfileSwitch()
+  })
+
+  it.each([minimum, nextPatch])('清单基线和同系列更高补丁直接显示且可激活：%s', async (version) => {
+    cores = [{ ...managedFixture, id: `app-dsh-${version}-1`, version, tag: `dsh-${version}-1`, active: false }]
+    renderCore()
+
+    const switchButton = await screen.findByRole('button', { name: 'Switch' })
+    expect((switchButton as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Incompatible versions (1)' })).toBeNull()
+    fireEvent.click(switchButton)
+
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: `app-dsh-${version}-1` }))
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+  })
+
+  it.each(['row', 'switch'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
+    cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
+    renderCore()
+
+    const switchButton = await screen.findByRole('button', { name: 'Switch' })
+    expect((switchButton as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(target === 'row' ? screen.getByText(nextPatch) : switchButton)
+
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: managedFixture.id }))
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+  })
 
   it('未下载的 npm 版本行点「切换」先安装再激活', async () => {
     cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
