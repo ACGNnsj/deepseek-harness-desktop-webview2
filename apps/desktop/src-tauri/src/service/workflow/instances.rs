@@ -24,6 +24,7 @@ pub(super) struct Instance {
     pub launching: Arc<std::sync::atomic::AtomicBool>,
     pub status: Mutex<Status>,
     pub port: Mutex<Option<u16>>,
+    pub output_progress: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Instance {
@@ -47,6 +48,7 @@ impl Default for Instance {
             launching: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             status: Mutex::new(Status::Initial),
             port: Mutex::new(None),
+            output_progress: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 }

@@ -50,6 +50,15 @@ export async function waitForHarnessStopped(timeoutMs = 10_000, intervalMs = 500
   }
 }
 
+async function readOutputProgress(): Promise<number | undefined> {
+  try {
+    return await invoke<number>('harness_output_progress')
+  }
+  catch {
+    return undefined
+  }
+}
+
 export async function checkHealthViaProxy(): Promise<ReadinessProbeResult> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined
   try {
@@ -95,6 +104,7 @@ export async function checkHealthViaProxy(): Promise<ReadinessProbeResult> {
         notListening: true,
         phase: 'process-boot',
         reason: message,
+        progress: await readOutputProgress(),
       }
     }
     if (message.includes('boot page returned') || message.includes('HARNESS_BOOT_MANIFEST_REQUEST_FAILED')) {
@@ -105,6 +115,7 @@ export async function checkHealthViaProxy(): Promise<ReadinessProbeResult> {
         bootPending: true,
         phase: 'process-boot',
         reason: message,
+        progress: await readOutputProgress(),
       }
     }
     if (message.includes('502') || message.includes('Bad Gateway')) {
