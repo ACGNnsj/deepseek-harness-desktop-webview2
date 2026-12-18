@@ -322,6 +322,20 @@ describe('核心激活兼容性', () => {
     expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true)
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
   })
+
+  it('npm 安装返回失败时不再调用激活并提示切换失败', async () => {
+    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
+    mocks.coreStart.mockResolvedValueOnce(false)
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch))
+    expect(mocks.coreActivate).not.toHaveBeenCalled()
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_failed'], {}))
+  })
 })
 
 describe('本地核心更新档案安全', () => {
