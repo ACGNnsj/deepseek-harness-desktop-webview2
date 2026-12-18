@@ -726,8 +726,6 @@ pub fn get_dsh_core_version<R: Runtime>(app_handle: &AppHandle<R>) -> Option<Str
 pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
     update_store_dat_setting(app_handle, |setting| {
         setting.dsh_core_version = Some(version.to_string());
-        setting.dsh_pkg_tag = None;
-        setting.dsh_pkg_commit = None;
     });
 }
 
