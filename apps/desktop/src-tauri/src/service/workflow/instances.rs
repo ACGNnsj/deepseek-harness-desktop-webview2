@@ -24,7 +24,7 @@ pub(super) struct Instance {
     pub launching: Arc<std::sync::atomic::AtomicBool>,
     pub status: Mutex<Status>,
     pub port: Mutex<Option<u16>>,
-    pub output_progress: Arc<std::sync::atomic::AtomicU64>,
+    pub output_progress: Mutex<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl Instance {
@@ -36,6 +36,10 @@ impl Instance {
         if let Ok(mut host) = self.authenticated_host.try_lock() {
             *host = None;
         }
+        *self
+            .output_progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Arc::new(std::sync::atomic::AtomicU64::new(0));
     }
 }
 
@@ -48,7 +52,7 @@ impl Default for Instance {
             launching: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             status: Mutex::new(Status::Initial),
             port: Mutex::new(None),
-            output_progress: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            output_progress: Mutex::new(Arc::new(std::sync::atomic::AtomicU64::new(0))),
         }
     }
 }

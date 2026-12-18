@@ -45,6 +45,8 @@ fn ownership_recheck_signal(owned: bool, launch_in_progress: bool) -> Result<(),
 pub fn harness_output_progress() -> u64 {
     super::instances::instance()
         .output_progress
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
         .load(Ordering::Relaxed)
 }
 
