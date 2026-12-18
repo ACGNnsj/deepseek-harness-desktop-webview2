@@ -133,6 +133,7 @@ export async function pollReadiness({
   const startedAt = now()
   let lastActivityAt = startedAt
   let lastKey = ''
+  let lastProgress: number | undefined
   let lastResult: ReadinessProbeResult = { healthy: false, notOwned: false }
   let remainingAttempts = maxAttempts
 
@@ -155,7 +156,10 @@ export async function pollReadiness({
     lastResult = result
     onProbe?.(result)
 
-    const nextKey = activityKey(result)
+    if (result.progress !== undefined) {
+      lastProgress = result.progress
+    }
+    const nextKey = activityKey({ ...result, progress: lastProgress })
     if (nextKey !== lastKey) {
       lastKey = nextKey
       lastActivityAt = now()
