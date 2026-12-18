@@ -97,7 +97,9 @@ export const coreDownload = defineStore({
           this.task = { ...current, percentage: next, detail }
           this.syncProgress()
         })
-        const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
+        const core = pending.tag
+          ? await invoke<HarnessCore>('download_core', { tag: pending.tag })
+          : await invoke<HarnessCore>('install_core', { version: pending.version })
         const current = this.task
         if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.hideProgress()

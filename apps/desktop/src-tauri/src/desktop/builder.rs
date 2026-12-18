@@ -1674,6 +1674,7 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::bridge::get_core_asar,
         crate::bridge::set_core_asar,
         crate::bridge::download_core,
+        crate::bridge::install_core,
         crate::bridge::remove_core,
         crate::bridge::update_local_core,
         crate::bridge::proxy_health_check,

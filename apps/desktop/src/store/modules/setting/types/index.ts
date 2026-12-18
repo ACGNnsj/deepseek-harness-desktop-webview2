@@ -13,6 +13,8 @@ export interface AppSettingUpdate {
   closeAction?: string
   backupRetentionCount?: number
   backupIncludeCredentials?: boolean
+  pluginRegistry?: string | null
+  coreNpmRegistry?: string | null
 }
 
 export type ZoomAction = 'increase' | 'decrease' | 'reset'

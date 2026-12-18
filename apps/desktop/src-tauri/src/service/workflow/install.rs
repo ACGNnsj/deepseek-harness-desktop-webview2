@@ -63,6 +63,7 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
 pub async fn install(
     app_handle: &crate::AppHandle,
     mut dsh_latest: Option<download::LatestDshPkg>,
+    dsh_version: Option<String>,
 ) -> Result<bool, String> {
     let _transition = super::process::acquire_core_transition().await?;
     super::instances::require_exclusive_profile()?;
@@ -102,7 +103,8 @@ pub async fn install(
     // 若先下载 latest、再因 API 限流从 Atom/HTML 解析 tag，latest 在两次请求间
     // 发生切换就会把另一份资产拿来匹配摘要，最终触发 INTEGRITY_CHECK_FAILED。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    if dsh_latest.is_none() && dsh_missing {
+    let core_asar = config::get_store_dat_setting(app_handle).core_asar;
+    if core_asar && dsh_latest.is_none() && dsh_missing {
         for attempt in 0..3 {
             // 安装目标跟随最新稳定发行版（推荐版本策略已废弃）：否则「提示有稳定版更新」
             // 与「安装后仍是旧推荐版」会互相打脸。
@@ -168,6 +170,21 @@ pub async fn install(
         }
 
         log::info!("Task {} not installed, starting installation", index + 1);
+
+        if kind == download::InstallKind::Dsh && !core_asar {
+            let version = match dsh_version.clone() {
+                Some(version) => version,
+                None => crate::service::core::resolve_install_target(app_handle, None).await?,
+            };
+            let dest = crate::service::core::install_dir(app_handle, false, &version);
+            log::info!("Installing npm core {version} into {}", dest.display());
+            crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
+            tracker.skip_phases(1);
+            config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(dest));
+            config::set_dsh_core_version(app_handle, &version);
+            dsh_updated = true;
+            continue;
+        }
 
         // 1. 下载
         tracker.start_phase("download", &format!("Downloading {}", task.title()));

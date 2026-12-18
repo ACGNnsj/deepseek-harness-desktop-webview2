@@ -76,6 +76,8 @@ pub async fn update_app_config(
     close_action: Option<String>,
     backup_retention_count: Option<u32>,
     backup_include_credentials: Option<bool>,
+    plugin_registry: Option<String>,
+    core_npm_registry: Option<String>,
 ) -> Result<config::Setting, String> {
     let proxy_url = proxy_url
         .as_deref()
@@ -84,6 +86,36 @@ pub async fn update_app_config(
     let update_mirror = update_mirror
         .as_deref()
         .map(|value| config::normalize_update_mirror(value).join("\n"));
+    // 空串 = 交回 pnpm 自身配置；非空必须是可用的 http(s) registry 根。
+    let plugin_registry = plugin_registry
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                config::normalize_plugin_registry(value)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        "PLUGIN_REGISTRY_INVALID: expected an http(s) registry URL".to_string()
+                    })
+            }
+        })
+        .transpose()?;
+    // 空串 = 交回按地区自动选择；非空必须是可用的 http(s) registry 根。
+    let core_npm_registry = core_npm_registry
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                config::normalize_plugin_registry(value)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        "CORE_NPM_REGISTRY_INVALID: expected an http(s) registry URL".to_string()
+                    })
+            }
+        })
+        .transpose()?;
     if let Some(port) = port
         && port == 0
     {
@@ -132,6 +164,12 @@ pub async fn update_app_config(
         }
         if let Some(include) = backup_include_credentials {
             attempted.backup_include_credentials = include;
+        }
+        if let Some(registry) = plugin_registry {
+            attempted.plugin_registry = registry;
+        }
+        if let Some(registry) = core_npm_registry {
+            attempted.core_npm_registry = registry;
         }
         if let Some(enabled) = cli_link_enabled {
             if enabled {

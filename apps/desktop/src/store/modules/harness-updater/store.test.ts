@@ -30,7 +30,7 @@ vi.mock('../harness', () => ({
   },
 }))
 
-const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
+const UPDATE = { version: '0.2.2-rc.3' }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -65,7 +65,7 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
   warn.mockRestore()
 })
 
-it('renders the prompt with the new tag and replays the update action', async () => {
+it('renders the prompt with the version and replays the update action', async () => {
   mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
@@ -93,7 +93,7 @@ it('surfaces a newer release after the announced one', async () => {
   mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
+  const newer = { version: '0.2.2-rc.4' }
   mockBackend(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)
