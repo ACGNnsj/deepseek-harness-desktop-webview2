@@ -194,6 +194,8 @@ for (const preference of ['light'] as const) {
       const frames = await page.evaluate(() => window.__dshThemeFrames)
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
       expectThemeCanvas(frames, background, '启动全链路')
+      const themeSources = [...new Set(frames.flatMap(frame => frame.source === undefined ? [] : [frame.source]))]
+      expect(themeSources, '持久主题水合过程中不得短暂回退到系统主题').toEqual([preference])
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
       await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
@@ -208,6 +210,8 @@ for (const preference of ['light'] as const) {
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
       await oppositeButton.click()
       await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
+      await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题后系统主题按钮必须取消选中' }).toBe('false')
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题后文档不能继续跟随系统，即使画布颜色未变' }).toBe(preference === 'light' ? 'dark' : 'light')
       await captureTheme('after-opposite')
       // 从「跟随系统」切回具体主题同样要落盘，否则用户重启后选择就丢了。
       // 这里分开断言「有没有发出写入请求」和「请求有没有写进 patch」：前者说明前端
