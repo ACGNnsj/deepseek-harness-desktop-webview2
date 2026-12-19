@@ -7,7 +7,15 @@ import { harness } from '@/store/modules/harness/store'
 import { recovery } from '@/store/modules/recovery'
 import { Shell } from './shell'
 
-vi.mock('i18next', () => ({ default: { t: (key: string) => key } }))
+vi.mock('i18next', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('i18next')>()
+  return {
+    default: {
+      t: (key: string) => key,
+      createInstance: (...args: Parameters<typeof actual.default.createInstance>) => actual.default.createInstance(...args),
+    },
+  }
+})
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }))
@@ -18,10 +26,6 @@ vi.mock('@/utils/toast', () => ({ toast: Object.assign(vi.fn(), { close: vi.fn()
 vi.mock('@/store/modules/harness-updater', () => ({ harnessUpdater: { checkForUpdate: vi.fn() } }))
 vi.mock('@/store/modules/plugins', () => import('@/store/modules/plugins/utils'))
 vi.mock('@/store/modules/preinstall', () => ({ preinstall: {} }))
-vi.mock('@/store/modules/recovery', async () => {
-  const { defineStore } = await import('valtio-define')
-  return { recovery: defineStore({ state: () => ({ recovery: { required: false } }), actions: { clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }) }
-})
 vi.mock('@/store/modules/setting', async () => {
   const { defineStore } = await import('valtio-define')
   return {

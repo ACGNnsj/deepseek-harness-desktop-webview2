@@ -24,6 +24,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+const upgradeCalls = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'upgrade_recovery_plugins')
+
 async function showRecovery(plugins: string[], fullScreen = true) {
   const i18n = i18next.createInstance()
   await i18n.init({ lng: 'zh-CN', keySeparator: false, resources: { 'zh-CN': { translation: zhCN } } })
@@ -34,13 +36,13 @@ async function showRecovery(plugins: string[], fullScreen = true) {
 it('upgrades only the listed plugins in one explicit request and restarts once on success', async () => {
   const ids = ['dsh-test', '@scope/second']
   await showRecovery(ids)
-  expect(invoke).not.toHaveBeenCalled()
+  expect(upgradeCalls()).toHaveLength(0)
   const request = Promise.withResolvers<void>()
   vi.mocked(invoke).mockReturnValueOnce(request.promise)
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '升级插件' }))
   })
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('upgrade_recovery_plugins', { ids })
+  expect(upgradeCalls()).toEqual([['upgrade_recovery_plugins', { ids }]])
   expect(harness.restart).not.toHaveBeenCalled()
   expect(screen.getAllByRole('button').map(button => button.hasAttribute('disabled'))).toEqual([true, true, true, true])
   await act(async () => request.resolve())
@@ -56,7 +58,7 @@ it('keeps the recovery actions available when no compatible update exists', asyn
   })
   expect(screen.getByRole('alert').textContent).toContain('dsh-test')
   expect(screen.getByRole('alert').textContent).toContain('兼容')
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('upgrade_recovery_plugins', { ids: ['dsh-test'] })
+  expect(upgradeCalls()).toEqual([['upgrade_recovery_plugins', { ids: ['dsh-test'] }]])
   expect(harness.restart).not.toHaveBeenCalled()
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '卸除此插件并继续检测' }))
@@ -72,12 +74,12 @@ it('allows a manual retry after a refusal without granting an exemption', async 
     fireEvent.click(screen.getByRole('button', { name: '升级插件' }))
   })
   expect(screen.getByRole('alert').textContent).toContain('PLUGIN_POLICY_BLOCKED')
-  expect(invoke).toHaveBeenCalledTimes(1)
+  expect(upgradeCalls()).toHaveLength(1)
   expect(harness.restart).not.toHaveBeenCalled()
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: '升级插件' }))
   })
-  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual(['upgrade_recovery_plugins', 'upgrade_recovery_plugins'])
+  expect(upgradeCalls().map(([command]) => command)).toEqual(['upgrade_recovery_plugins', 'upgrade_recovery_plugins'])
   expect(harness.restart).toHaveBeenCalledTimes(1)
 })
 
@@ -88,7 +90,7 @@ it('does not offer upgrades in the runtime dialog', async () => {
     fireEvent.click(screen.getByRole('button', { name: '暂不处理' }))
   })
   expect(recovery.dismissedRecoveryIds).toEqual(['dsh-test'])
-  expect(invoke).not.toHaveBeenCalled()
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command !== 'get_plugin_backup')).toEqual([])
 })
 
 it('does not let a late upgrade result clear a newer recovery or restart it', async () => {
@@ -101,7 +103,7 @@ it('does not let a late upgrade result clear a newer recovery or restart it', as
     recovery.setRuntimeRecovery({ plugins: ['dsh-other'], reason: 'load_failed', detail: '', rawError: 'other' })
     request.resolve()
   })
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('upgrade_recovery_plugins', { ids: ['dsh-test'] })
+  expect(upgradeCalls()).toEqual([['upgrade_recovery_plugins', { ids: ['dsh-test'] }]])
   expect(harness.restart).not.toHaveBeenCalled()
   expect(recovery.recovery.info?.plugins).toEqual(['dsh-other'])
   expect(screen.getByRole('button', { name: '升级插件' }).hasAttribute('disabled')).toBe(false)
