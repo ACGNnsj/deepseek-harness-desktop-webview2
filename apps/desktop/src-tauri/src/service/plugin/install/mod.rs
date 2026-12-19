@@ -607,7 +607,7 @@ async fn install_with_guard(
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm)?;
+    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm, true)?;
     ensure_not_cancelled(cancel.as_ref())?;
     let (targets, dsh_bin, cwd) =
         resolve_install_targets(app_handle, &requested, cancel.as_ref()).await?;
@@ -900,7 +900,7 @@ pub async fn allow_version_exemptions(
 
     // 豁免分支不进 pnpm（见函数文档），这里不做 pnpm 就绪探测：探测失败不该
     // 让一条本不需要 pnpm 的授权落不了地。
-    let envs = build_plugin_envs(app_handle, false)?;
+    let envs = build_plugin_envs(app_handle, false, true)?;
     let cwd = crate::service::core::active_core_dir(app_handle);
     let profile = active_profile(app_handle);
     let owner = new_process_owner();

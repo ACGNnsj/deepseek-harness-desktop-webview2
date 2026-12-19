@@ -155,7 +155,7 @@ async fn repair_with_pnpm_install(app_handle: &AppHandle, profile: &Path) -> Res
 
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
-    let envs = build_plugin_envs(app_handle, prefer_bundled)?;
+    let envs = build_plugin_envs(app_handle, prefer_bundled, false)?;
     log::info!(
         "repairing profile node_modules via pnpm install in {}",
         profile.display()

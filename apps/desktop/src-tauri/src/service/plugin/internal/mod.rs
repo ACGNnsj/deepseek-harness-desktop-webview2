@@ -1310,6 +1310,12 @@ fn restore_removed_internal_entries(
             if !dependency_names.contains(name) {
                 continue;
             }
+            if !internal_plugin_entry_is_ready(&profile.join("node_modules").join(name)) {
+                log::warn!(
+                    "INTERNAL_PLUGIN_MANIFEST_RESTORE_SKIPPED: {name} 的旧入口不可用，保留移除状态"
+                );
+                continue;
+            }
             if !bundles
                 .iter()
                 .any(|bundle| bundle.as_str() == Some(name.as_str()))

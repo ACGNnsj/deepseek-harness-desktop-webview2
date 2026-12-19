@@ -66,6 +66,7 @@ fn resolve_internal_pnpm_shim(
 pub(crate) fn build_plugin_envs(
     app_handle: &AppHandle,
     prefer_bundled_pnpm: bool,
+    require_pnpm_shim: bool,
 ) -> Result<HashMap<String, String>, String> {
     // 运行时只有一个：随包 Electron（Node 模式）。canonicalize 掉 Windows 的
     // `\\?\` verbatim 前缀：cmd.exe 无法直接启动带该前缀的路径（issue #121）。
@@ -103,11 +104,15 @@ pub(crate) fn build_plugin_envs(
     if prefer_bundled_pnpm {
         envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
     }
-    let internal_shim_dir = resolve_internal_pnpm_shim(
-        prefer_bundled_pnpm,
-        || cli::ensure_internal_pnpm_shims(app_handle),
-        || cli::trusted_public_pnpm_shim_dir(app_handle),
-    )?;
+    let internal_shim_dir = if require_pnpm_shim {
+        resolve_internal_pnpm_shim(
+            prefer_bundled_pnpm,
+            || cli::ensure_internal_pnpm_shims(app_handle),
+            || cli::trusted_public_pnpm_shim_dir(app_handle),
+        )?
+    } else {
+        None
+    };
 
     // 捆绑 pnpm 的绝对路径也显式下传（shim 优先采用 `DSH_PNPM_BIN`）：shim 内
     // 烘焙的字面量要经 cmd.exe/PowerShell 的代码页解析，用户名含非 ASCII（如

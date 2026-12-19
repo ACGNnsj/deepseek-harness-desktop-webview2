@@ -670,7 +670,7 @@ async fn run_plugin_command(
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm)?;
+    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm, true)?;
 
     let profile = active_profile(app_handle);
     let profile_path = crate::service::profile::profile_dir_of(app_handle, &profile);
@@ -851,7 +851,7 @@ async fn verify_update_landed(
     };
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
-    let envs = build_plugin_envs(app_handle, harness_prefer_bundled_pnpm(app_handle).await?)?;
+    let envs = build_plugin_envs(app_handle, harness_prefer_bundled_pnpm(app_handle).await?, true)?;
     let pkg_dir = profile_dir(app_handle).join("node_modules").join(name);
     if let Err(e) = ensure_plugin_entry_built(app_handle, id, &pkg_dir, &envs, &window).await {
         if let Err(err) = errors::record(app_handle, id, "update", &e) {

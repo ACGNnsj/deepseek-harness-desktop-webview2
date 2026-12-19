@@ -195,13 +195,14 @@ pub fn ownership_status<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Ownersh
 
 /// 按当前设置同步命令行集成与工具链接管（启动、环境页刷新、设置变更共用）。
 pub fn sync_from_settings(app_handle: &AppHandle) -> Result<(), String> {
-    let setting = config::get_store_dat_setting(app_handle);
-    if setting.cli_link_enabled {
-        ensure(app_handle)?;
-    } else {
-        remove(app_handle)?;
-    }
-    Ok(())
+    with_cli_sync(|| {
+        let setting = config::get_store_dat_setting(app_handle);
+        if setting.cli_link_enabled {
+            ensure(app_handle).map(|_| ())
+        } else {
+            remove(app_handle).map(|_| ())
+        }
+    })
 }
 
 /// 清理 DSH 内部持久 PATH 条目：只移除有所有权记录的条目，并返回剩余差异。
@@ -213,22 +214,24 @@ pub fn cleanup_persistent_path(app_handle: &AppHandle) -> Result<Vec<String>, St
 /// 完整撤销本机命令集成：删除 DSH 创建且未被他方修改的 shim 与 PATH 条目，
 /// 并落盘关闭接管，重启后不恢复；用户命令与无法确认归属的资源保持不变。
 pub fn revoke(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
-    remove(app_handle)?;
-    config::update_store_dat_setting(app_handle, |setting| {
-        setting.cli_link_enabled = false;
-        setting.tool_takeover = config::ToolTakeoverSetting {
-            node: false,
-            npm: false,
-            pnpm: false,
-        };
-        setting.toolchain_mode = "auto".to_string();
-        setting.toolchain_overrides.clear();
-        setting.toolchain_selected = config::ToolchainOverrideSetting::default();
-    });
-    let bin_dir = get_bin_dir(app_handle);
-    let mut file = ownership::read_ownership(&bin_dir);
-    file.revoked = true;
-    file.last_applied_at = Some(ownership::now_rfc3339());
-    let _ = ownership::write_ownership(&bin_dir, &file);
-    Ok(get_status(app_handle))
+    with_cli_sync(|| {
+        remove(app_handle)?;
+        config::update_store_dat_setting(app_handle, |setting| {
+            setting.cli_link_enabled = false;
+            setting.tool_takeover = config::ToolTakeoverSetting {
+                node: false,
+                npm: false,
+                pnpm: false,
+            };
+            setting.toolchain_mode = "auto".to_string();
+            setting.toolchain_overrides.clear();
+            setting.toolchain_selected = config::ToolchainOverrideSetting::default();
+        });
+        let bin_dir = get_bin_dir(app_handle);
+        let mut file = ownership::read_ownership(&bin_dir);
+        file.revoked = true;
+        file.last_applied_at = Some(ownership::now_rfc3339());
+        let _ = ownership::write_ownership(&bin_dir, &file);
+        Ok(get_status(app_handle))
+    })
 }
