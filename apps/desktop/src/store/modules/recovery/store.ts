@@ -79,25 +79,39 @@ export const recovery = defineStore({
       }
     },
 
-    /** 「卸除此插件并继续检测」：离线卸载定位到的插件 → 重启并重新检测；仍有问题会再次触发修复界面。 */
-    async recoverAndRedetect(ids: readonly string[]) {
-      if (this.recovery.busy || ids.length === 0)
+    async recoverAndRedetect(action: 'upgrade' | 'remove') {
+      const current = this.recovery
+      if (current.busy || !current.required || !current.info?.plugins.length)
         return
-      this.recovery = { ...this.recovery, busy: true }
+      const ids = [...new Set(current.info.plugins)]
+      current.busy = action
+      current.upgradeError = undefined
       try {
-        for (const id of ids) {
-          await invoke('recover_plugin', { id })
+        if (action === 'upgrade') {
+          await invoke('upgrade_recovery_plugins', { ids })
         }
-        // 卸载成功：清空恢复态回到启动/就绪；若仍失败，boot 的 catch 会再次定位并弹出。
-        // 保留 attempts：连续失败会累加，达到上限后界面提示「查看日志 / 手动卸载」。
-        this.dismissedRecoveryIds = this.dismissedRecoveryIds.filter(x => !ids.includes(x))
-        this.clear()
-        await harness.restart()
+        else {
+          for (const id of ids) {
+            await invoke('recover_plugin', { id })
+          }
+        }
       }
       catch (err) {
-        console.error('[Harness] recover_plugin failed:', err)
-        this.recovery = { ...this.recovery, busy: false, attempts: this.recovery.attempts + 1 }
+        current.busy = false
+        if (action === 'upgrade') {
+          current.upgradeError = err instanceof Error ? err.message : String(err)
+        }
+        else {
+          console.error('[Harness] recover_plugin failed:', err)
+          current.attempts++
+        }
+        return
       }
+      if (current !== this.recovery)
+        return
+      this.dismissedRecoveryIds = this.dismissedRecoveryIds.filter(x => !ids.includes(x))
+      this.clear()
+      await harness.restart()
     },
 
     /**
@@ -107,7 +121,7 @@ export const recovery = defineStore({
     async restoreAndRedetect(ids: readonly string[]) {
       if (this.recovery.busy || ids.length === 0)
         return
-      this.recovery = { ...this.recovery, busy: true }
+      this.recovery = { ...this.recovery, busy: 'restore' }
       try {
         // 逐项还原，单项失败仅记录告警、不中断整体流程（无快照项由调用方过滤）
         for (const id of ids) {

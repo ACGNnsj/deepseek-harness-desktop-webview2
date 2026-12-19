@@ -858,6 +858,19 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     .await
 }
 
+fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<(), String> {
+    let mut paths = vec![dir.to_path_buf()];
+    if let Some(existing) = envs.get("PATH") {
+        paths.extend(std::env::split_paths(existing));
+    } else if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    let joined = std::env::join_paths(paths)
+        .map_err(|error| format!("HARNESS_ENV_PATH_INVALID: {error}"))?;
+    envs.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+    Ok(())
+}
+
 pub(super) async fn launch_prepared(
     plan: LaunchPlan,
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
@@ -992,6 +1005,9 @@ pub(super) async fn launch_prepared(
             envs.insert("DSH_PNPM".to_string(), pnpm_value);
         }
     }
+    if let Some(handle) = notifications.get() {
+        crate::service::toolchain::apply_to_env(handle, Some(&active_profile), &mut envs);
+    }
 
     // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
     // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
@@ -1009,6 +1025,17 @@ pub(super) async fn launch_prepared(
     {
         Ok(true) => {
             envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
+            // apply_to_env 可能把用户 pnpm 包装器目录排到应用 bin 之前；按名启动的
+            // pnpm 必须先命中读取该标记的内部 shim，才能执行与 store 检查一致的捆绑版。
+            if let Some(handle) = notifications.get() {
+                match crate::service::cli::ensure_internal_pnpm_shims(handle) {
+                    Ok(dir) => prepend_env_path(&mut envs, &dir)?,
+                    Err(error) => {
+                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
+                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
+                    }
+                }
+            }
         }
         Ok(false) => {}
         Err(e) if crate::service::plugin::is_process_cleanup_failure(&e) => {

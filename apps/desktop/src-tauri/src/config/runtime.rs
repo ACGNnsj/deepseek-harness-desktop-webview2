@@ -47,6 +47,36 @@ pub fn legacy_node_root<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     get_base_dir(app_handle).join(LEGACY_NODE_ROOT_DIR)
 }
 
+/// 私有 npm CLI 安装目录（纯 JS 包，由 Electron Node Runtime 执行）。
+pub fn get_npm_install_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::active_root(app_handle, dependencies::DEP_NPM)
+}
+
+/// 私有 npm CLI 入口路径。
+pub fn get_npm_cli_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::binary_path(app_handle, dependencies::DEP_NPM)
+}
+
+/// npm CLI 下载地址列表：地区首选源在前，另一官方源兜底。
+pub fn get_npm_download_urls() -> Vec<String> {
+    let filename = format!("npm-{NPM_VERSION}.tgz");
+    let primary = match detect_region() {
+        Region::Domestic => format!("{NPM_MIRROR_BASE_URL}{filename}"),
+        Region::Overseas => format!("{NPM_BASE_URL}{filename}"),
+    };
+    let fallback = match detect_region() {
+        Region::Domestic => format!("{NPM_BASE_URL}{filename}"),
+        Region::Overseas => format!("{NPM_MIRROR_BASE_URL}{filename}"),
+    };
+    vec![primary, fallback]
+}
+
+/// 当前私有 npm CLI 入口；不存在时返回 None。
+pub fn get_bundled_npm_cli_path<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
+    let path = get_npm_cli_path(app_handle);
+    path.is_file().then_some(path)
+}
+
 fn dsh_pkg_asset_stem(os: &str, arch: &str) -> Result<String, String> {
     match (os, arch) {
         ("windows", "x86_64") => Ok("deepseek-harness-pkg-windows".to_string()),

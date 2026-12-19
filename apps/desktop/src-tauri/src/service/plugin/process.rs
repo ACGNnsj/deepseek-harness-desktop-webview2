@@ -23,6 +23,28 @@ use crate::service::workflow;
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
+/// 插件子进程里由桌面端统一接管的 pnpm 环境交接变量。
+///
+/// 这些变量决定 shim 或 pnpm 包装器最终执行哪份 pnpm：继承自父进程的旧值会把
+/// 探测选中的 bundled pnpm 悄悄换回用户 pnpm（例如 nvm-windows 的代理）。
+/// `build_plugin_envs` 只显式写入本次要用的键；其余键在 spawn 边界从继承环境里整条剔除。
+pub(crate) const PNPM_CHILD_ENV_VARS: &[&str] = &[
+    "DSH_PREFER_BUNDLED_PNPM",
+    "DSH_PNPM_BIN",
+    "DSH_PNPM",
+    "DSH_PNPM_CLI",
+    "DSH_TOOLCHAIN_PNPM_CLI",
+    "DSH_TOOLCHAIN_PNPM_NATIVE",
+];
+
+fn plugin_env_removals(envs: &HashMap<String, String>) -> Vec<&'static str> {
+    PNPM_CHILD_ENV_VARS
+        .iter()
+        .copied()
+        .filter(|key| !envs.contains_key(*key))
+        .collect()
+}
+
 /// 前端监听的控制台事件名（进程输出行）
 pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
 
@@ -55,6 +77,9 @@ pub(crate) const OPERATION_CANCELLED_PREFIX: &str = "PLUGIN_OPERATION_CANCELLED:
 static NEXT_PROCESS_OWNER: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_PLUGIN_PIDS: OnceLock<Mutex<HashMap<ProcessOwner, ActivePluginProcess>>> =
     OnceLock::new();
+static ACTIVE_INSTALL_CANCELS: OnceLock<
+    Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>>,
+> = OnceLock::new();
 static PLUGIN_PROCESS_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 static PLUGIN_OPERATION_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 #[cfg(test)]
@@ -67,12 +92,51 @@ fn active_pid_lock() -> &'static Mutex<HashMap<ProcessOwner, ActivePluginProcess
     ACTIVE_PLUGIN_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn active_cancel_lock() -> &'static Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>> {
+    ACTIVE_INSTALL_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn cleanup_failure_sender() -> &'static tokio::sync::watch::Sender<Option<(ProcessOwner, String)>> {
     PLUGIN_CLEANUP_FAILURE.get_or_init(|| tokio::sync::watch::channel(None).0)
 }
 
 pub(crate) fn new_process_owner() -> ProcessOwner {
     ProcessOwner(NEXT_PROCESS_OWNER.fetch_add(1, Ordering::Relaxed))
+}
+
+pub(crate) struct InstallCancelGuard {
+    owner: ProcessOwner,
+}
+
+pub(crate) fn register_install_cancel(
+    owner: ProcessOwner,
+) -> (InstallCancelGuard, tokio::sync::watch::Receiver<bool>) {
+    let (sender, receiver) = tokio::sync::watch::channel(false);
+    active_cancel_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(owner, sender);
+    (InstallCancelGuard { owner }, receiver)
+}
+
+impl Drop for InstallCancelGuard {
+    fn drop(&mut self) {
+        active_cancel_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.owner);
+    }
+}
+
+pub(crate) fn cancel_waiting_installs() -> bool {
+    let cancels = active_cancel_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let signalled = !cancels.is_empty();
+    for sender in cancels.values() {
+        let _ = sender.send(true);
+    }
+    signalled
 }
 
 pub(crate) fn active_plugin_pid(owner: ProcessOwner) -> Option<u32> {
@@ -322,6 +386,7 @@ pub(crate) fn is_internal_plugin_startup_failure(error: &str) -> bool {
         if is_process_cleanup_failure(error)
             || [
                 "PLUGIN_POLICY_BLOCKED:",
+                "PLUGIN_VERSION_INCOMPATIBLE:",
                 "INTERNAL_PLUGIN_INSTALL_TIMEOUT:",
                 "INTERNAL_PLUGIN_INSTALL_CANCELLED:",
                 "INTERNAL_PLUGIN_REDIRECTION_TRUST_ENFORCED:",
@@ -481,6 +546,38 @@ fn cancelled_outcome(cancelled: &AtomicBool) -> Result<(), String> {
     }
 }
 
+fn desktop_profile_carrier_insert_at(args: &[OsString]) -> Option<usize> {
+    let carrier = crate::service::profile::carrier_node_args(false);
+    if carrier.iter().all(|needle| args.iter().any(|arg| arg == needle)) {
+        return None;
+    }
+
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--require" {
+            index += 2;
+            continue;
+        }
+        if arg == crate::config::proxy::NODE_SYSTEM_CA_FLAG {
+            index += 1;
+            continue;
+        }
+        break;
+    }
+
+    if args.get(index + 1).is_some_and(|arg| arg == "plugin")
+        && args.get(index + 2).is_some_and(|arg| arg == "--profile")
+        && args
+            .get(index + 3)
+            .is_some_and(|arg| arg == crate::service::profile::DESKTOP_PROFILE)
+    {
+        Some(index)
+    } else {
+        None
+    }
+}
+
 /// 启动 `dsh plugin` 进程并等待结束，返回 `(退出码, 捕获的完整输出)`。
 ///
 /// 输出仍然逐行实时转发为 `preinstall-log` 事件（供前端进度反馈），同时把
@@ -496,27 +593,33 @@ pub(crate) async fn run_plugin_process(
     owner: ProcessOwner,
 ) -> Result<(i32, String), String> {
     let profile = crate::service::profile::active_profile(window.app_handle());
-    let mut carrier_args = Vec::new();
-    let args = if args.get(1).is_some_and(|arg| arg == "plugin")
-        && args.get(2).is_some_and(|arg| arg == "--profile")
-        && args
-            .get(3)
-            .is_some_and(|arg| arg == crate::service::profile::DESKTOP_PROFILE)
-    {
-        carrier_args.extend(crate::service::profile::carrier_node_args(false));
-        carrier_args.extend_from_slice(args);
-        carrier_args.as_slice()
+    // 调用方可能在脚本路径前插入 --use-system-ca，先跳过这些 Node 选项再识别
+    // `plugin --profile desktop`；已带整段 carrier 时不再重复注入。
+    let mut rewritten_args;
+    let args = if let Some(insert_at) = desktop_profile_carrier_insert_at(args) {
+        rewritten_args = Vec::with_capacity(args.len() + 2);
+        rewritten_args.extend_from_slice(&args[..insert_at]);
+        rewritten_args.extend(crate::service::profile::carrier_node_args(false));
+        rewritten_args.extend_from_slice(&args[insert_at..]);
+        rewritten_args.as_slice()
     } else {
         args
     };
     let process_guard = acquire_process_lock().await?;
     let captured = Arc::new(Mutex::new(String::new()));
+    let removals = plugin_env_removals(envs);
 
     #[cfg(windows)]
     {
         let (stdout, stderr, pid, handle) =
-            workflow::win_spawn::spawn_with_hidden_console_owned(node, args, Some(cwd), envs, &[])
-                .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
+            workflow::win_spawn::spawn_with_hidden_console_owned(
+                node,
+                args,
+                Some(cwd),
+                envs,
+                &removals,
+            )
+            .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
         let pid_guard = PidGuard::set(owner, pid);
         let cancelled = pid_guard.cancelled.clone();
         log::info!("dsh plugin install started, pid {pid}");
@@ -558,7 +661,8 @@ pub(crate) async fn run_plugin_process(
     #[cfg(not(windows))]
     {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new(node)
+        let mut command = Command::new(node);
+        command
             .args(args)
             .envs(envs)
             .current_dir(cwd)
@@ -566,7 +670,11 @@ pub(crate) async fn run_plugin_process(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // 独立进程组：取消时可用 `kill(-pid, ...)` 一次结束整棵安装进程树
-            .process_group(0)
+            .process_group(0);
+        for key in &removals {
+            command.env_remove(key);
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
 
@@ -682,6 +790,47 @@ async fn wait_emitters_done(done_rx: &mut tokio::sync::mpsc::Receiver<()>, expec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_profile_carrier_detects_system_ca_shift() {
+        let plain = [
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ];
+        assert_eq!(desktop_profile_carrier_insert_at(&plain), Some(0));
+
+        let mut shifted = vec![
+            OsString::from(crate::config::proxy::NODE_SYSTEM_CA_FLAG),
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ];
+        assert_eq!(desktop_profile_carrier_insert_at(&shifted), Some(1));
+
+        shifted.insert(0, OsString::from("--require"));
+        shifted.insert(1, OsString::from("bridge.cjs"));
+        assert_eq!(desktop_profile_carrier_insert_at(&shifted), Some(3));
+
+        let mut with_carrier = vec![
+            OsString::from("--require"),
+            OsString::from("bridge.cjs"),
+        ];
+        with_carrier.extend(crate::service::profile::carrier_node_args(false));
+        with_carrier.extend([
+            OsString::from(crate::config::proxy::NODE_SYSTEM_CA_FLAG),
+            OsString::from("bin.js"),
+            OsString::from("plugin"),
+            OsString::from("--profile"),
+            OsString::from(crate::service::profile::DESKTOP_PROFILE),
+            OsString::from("add"),
+        ]);
+        assert_eq!(desktop_profile_carrier_insert_at(&with_carrier), None);
+    }
 
     #[test]
     fn cancellation_flag_decides_the_operation_cancelled_error() {
@@ -981,6 +1130,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn plugin_env_removals_strips_inherited_pnpm_routing_unless_explicitly_set() {
+        let envs = HashMap::from([
+            ("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string()),
+            ("DSH_PNPM_BIN".to_string(), "C:\\app\\pnpm.cjs".to_string()),
+            ("DSH_HOME".to_string(), "C:\\home".to_string()),
+        ]);
+
+        let removals = plugin_env_removals(&envs);
+
+        assert!(!removals.contains(&"DSH_PREFER_BUNDLED_PNPM"));
+        assert!(!removals.contains(&"DSH_PNPM_BIN"));
+        assert!(!removals.contains(&"DSH_HOME"));
+        for key in [
+            "DSH_PNPM",
+            "DSH_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_NATIVE",
+        ] {
+            assert!(removals.contains(&key), "{key} must not leak from parent env");
+        }
+    }
+
     #[tokio::test]
     async fn stale_guard_cannot_clear_a_new_process_for_the_same_owner() {
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
@@ -1084,6 +1256,9 @@ mod tests {
     #[test]
     fn internal_plugin_policy_blocks_remain_fatal_when_wrapped() {
         for blocked in [
+            "PLUGIN_VERSION_INCOMPATIBLE: []",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: []",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: []",
             "PLUGIN_POLICY_BLOCKED: []",
             "INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED: []",
             "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED: []",
@@ -1097,6 +1272,9 @@ mod tests {
         }
         assert!(!is_internal_plugin_startup_failure(
             "INTERNAL_PLUGIN_INSTALL_FAILED: pnpm add failed"
+        ));
+        assert!(!is_internal_plugin_startup_failure(
+            "INTERNAL_PLUGIN_INSTALL_FAILED: pnpm output mentions PLUGIN_VERSION_INCOMPATIBLE: []"
         ));
         assert!(!is_internal_plugin_startup_failure(
             "INTERNAL_PLUGIN_SOURCE_MISSING: optional bundle source missing"

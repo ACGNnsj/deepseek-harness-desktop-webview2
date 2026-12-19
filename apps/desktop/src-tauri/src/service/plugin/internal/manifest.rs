@@ -178,6 +178,27 @@ pub(super) fn remove_internal_plugin_bundles(
     modified
 }
 
+pub(super) fn seed_connectors(manifest: &mut serde_json::Value) -> bool {
+    const CONNECTORS: &str = "@deepseek-ai/dsh-client-ui-connectors";
+    if manifest["dshTauriConnectorsInitialized"] == true {
+        return false;
+    }
+    let Some(bundles) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return false;
+    };
+    if !bundles.iter().any(|name| name == "dsh-tauri-extension") {
+        return false;
+    }
+    if !bundles.iter().any(|name| name == CONNECTORS) {
+        bundles.push(CONNECTORS.into());
+    }
+    manifest["dshTauriConnectorsInitialized"] = true.into();
+    true
+}
+
 /// 经同目录临时文件原子替换 profile 清单，失败时保留原文件。
 pub(super) fn write_profile_manifest(
     path: &Path,
@@ -262,8 +283,16 @@ pub(super) fn remove_stale_plugin_entry(entry: &Path) -> std::io::Result<()> {
 /// 可以把悬空引用卸载；registry/git 引用（如 `dsh-tauri@0.2.0`、`github:x/y`）是用户
 /// 独立安装，绝不能误卸。路径值不做存在性判断，只判前缀。
 pub(super) fn is_local_link_dep(spec: &str) -> bool {
-    spec.starts_with("link:") || spec.starts_with("file:")
+    if spec.starts_with("link:") {
+        return true;
+    }
+    spec.strip_prefix("file:").is_some_and(|path| {
+        let lower = path.to_ascii_lowercase();
+        !ARCHIVE_EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+    })
 }
+
+const ARCHIVE_EXTENSIONS: [&str; 6] = [".tgz", ".tar.gz", ".tar.xz", ".tar.bz2", ".tar", ".zip"];
 
 /// 收集「本地链接目标已不存在、且不再是当前内置预设」的依赖名（排序后返回）。
 ///
@@ -298,7 +327,7 @@ pub(super) fn collect_dangling_local_link_deps(
 }
 
 /// 本地链接依赖的目标目录是否存在（相对值按 profile 目录解析，容忍 verbatim 前缀）。
-fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
+pub(super) fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
     let Some(raw) = spec
         .strip_prefix("link:")
         .or_else(|| spec.strip_prefix("file:"))
@@ -318,7 +347,7 @@ fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
     } else {
         profile.join(path)
     };
-    resolved.is_dir()
+    resolved.is_dir() || resolved.is_file()
 }
 
 /// 判断 pnpm 写入 profile 的依赖值与期望的 `link:` 捆绑路径是否一致。
@@ -594,6 +623,9 @@ mod tests {
             "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri"
         ));
         assert!(is_local_link_dep("file:/Applications/.../dsh-tauri-ui"));
+        assert!(!is_local_link_dep("file:C:/Users/ASUS/.dsh/dsh-ops/dsh-ops-0.5.9.tgz"));
+        assert!(!is_local_link_dep(r"file:vendor\dsh-vibe-math-2.9.0.tgz"));
+        assert!(!is_local_link_dep("file:/tmp/dsh-purge-community.TAR.GZ"));
         // 无前缀的裸路径、registry 版本、git 引用都不是本地链接，绝不能误卸
         assert!(!is_local_link_dep("dsh-tauri@0.2.0"));
         assert!(!is_local_link_dep("github:dsh-market/dshmarket"));
@@ -630,6 +662,26 @@ mod tests {
             dangling,
             vec!["dsh-tauri-archive".to_string(), "dsh-tauri-panel".to_string()]
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dangling_local_link_deps_ignore_tarball_file_deps() {
+        let root = std::env::temp_dir().join(format!("dsh-tarball-deps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profile = root.join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest = serde_json::json!({
+            "dependencies": {
+                "dsh-ops": "file:C:/Users/ASUS/.dsh/dsh-ops/dsh-ops-0.5.9.tgz",
+                "dsh-vibe-math": r"file:vendor\dsh-vibe-math-2.9.0.tgz",
+                "dsh-gone-dev": "link:D:/gone/packages/dsh-gone-dev"
+            }
+        });
+
+        let dangling = collect_dangling_local_link_deps(&manifest, &HashSet::new(), &profile);
+
+        assert_eq!(dangling, vec!["dsh-gone-dev".to_string()]);
         let _ = std::fs::remove_dir_all(root);
     }
 

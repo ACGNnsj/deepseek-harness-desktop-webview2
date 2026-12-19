@@ -1,4 +1,4 @@
-//! 安装环境（Node.js 运行时 + 打包的 Harness 发行版 + pnpm；Windows 缺失
+//! 安装环境（打包的 Harness 发行版 + pnpm + 私有 npm CLI；Windows 缺失
 //! 系统 Git 时再自动安装免安装 MinGit）。原 `workflow::install`。
 
 use crate::config;
@@ -7,7 +7,7 @@ use crate::service::download::Installable;
 
 use super::process::{has_owned_process, stop, terminate_stale_harness_processes};
 
-/// 安装环境（Node.js 运行时 + 打包的 Harness 发行版 + pnpm；Windows 缺失
+/// 安装环境（打包的 Harness 发行版 + pnpm + 私有 npm CLI；Windows 缺失
 /// 系统 Git 时再自动安装免安装 MinGit）。
 ///
 /// 返回是否真正落盘更新了 Harness（dsh 任务实际下载并解压）；仅重装
@@ -162,9 +162,13 @@ pub async fn install(
             urls.extend(config::mirror_download_urls(&primary));
             (urls, name)
         } else {
-            let url = task.get_download_url()?;
-            let name = url.rsplit('/').next().unwrap_or("").to_string();
-            (vec![url], name)
+            let urls = task.get_download_urls()?;
+            let name = urls
+                .first()
+                .and_then(|url| url.rsplit('/').next())
+                .unwrap_or("")
+                .to_string();
+            (urls, name)
         };
         // 取文件名用于解压类型判定；下载 URL 正常必含 '/'，但这里不 panic，
         // 防御性兜底为空串（后续 ensure_extract 会因无法判定类型而报错返回，
@@ -183,6 +187,7 @@ pub async fn install(
                         "DSH_INTEGRITY_UNAVAILABLE: trusted release digest is required".to_string()
                     })?
             }
+            download::InstallKind::Npm => config::NPM_SHA256.to_string(),
             download::InstallKind::Pnpm => config::PNPM_SHA256.to_string(),
             #[cfg(windows)]
             download::InstallKind::Git => config::get_mingit_sha256()?.to_string(),

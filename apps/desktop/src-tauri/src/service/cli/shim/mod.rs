@@ -13,7 +13,10 @@ mod build;
 mod templates;
 mod write;
 
-pub use write::{is_generated_shim, remove_shims, user_dsh_preserved, write_shims};
+pub use write::{
+    ensure_internal_pnpm_shims, is_generated_shim, remove_shims, trusted_public_pnpm_shim_dir,
+    user_dsh_preserved, write_shims,
+};
 
 /// Windows 下 shim 文件名（cmd 为主入口，ps1 供 PowerShell 原生体验）
 #[cfg(windows)]
@@ -31,6 +34,8 @@ pub const NODE_SHIM_CMD_NAME: &str = "node.cmd";
 pub const PNPM_SHIM_CMD_NAME: &str = "pnpm.cmd";
 #[cfg(windows)]
 pub const PNPM_SHIM_PS1_NAME: &str = "pnpm.ps1";
+/// 内部插件安装专用的 pnpm shim 子目录名（位于应用 bin 目录下，不加入用户 PATH）。
+pub const INTERNAL_PNPM_SHIM_DIR_NAME: &str = "internal-shims";
 #[cfg(windows)]
 pub const NPX_SHIM_CMD_NAME: &str = "npx.cmd";
 #[cfg(windows)]
@@ -144,6 +149,24 @@ mod test_util {
             } else {
                 node_root.join("bin").join("node")
             },
+            tool_node: None,
+            tool_node_electron: false,
+            npm_cli: Some(
+                app_dir
+                    .join("dependencies")
+                    .join("node")
+                    .join("node_modules")
+                    .join("npm")
+                    .join("bin")
+                    .join("npm-cli.js"),
+            ),
+            pnpm_cli: None,
+            pnpm_native: false,
+            npm_candidates: Vec::new(),
+            pnpm_candidates: Vec::new(),
+            node_takeover: true,
+            npm_takeover: true,
+            pnpm_takeover: true,
             dsh_bin: app_dir
                 .join("dependencies")
                 .join("dsh")

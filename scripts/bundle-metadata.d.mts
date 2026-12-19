@@ -5,12 +5,16 @@ export interface BundleAsset {
 }
 
 export interface BundleAssets {
+  npm: BundleAsset
   pnpm: BundleAsset
   dsh: BundleAsset
   git?: BundleAsset
 }
 
 export interface BundleConstants {
+  npmVersion: string
+  npmBaseUrl: string
+  npmSha256: string
   pnpmVersion: string
   pnpmBaseUrl: string
   pnpmSha256: string
@@ -38,6 +42,8 @@ export function dshAssetName(platform: BundlePlatform, arch: BundleArch): string
 export function dshArchiveName(platform: BundlePlatform, arch: BundleArch): string
 
 export function mingitAssetName(arch: BundleArch, version: string): string
+
+export function npmAssetName(version: string): string
 
 export function readBuildConstants(repo?: string): BundleConstants
 

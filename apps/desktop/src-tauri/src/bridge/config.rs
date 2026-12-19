@@ -89,56 +89,65 @@ pub async fn update_app_config(
     {
         return Err("port must be a positive number".to_string());
     }
+    let persist = |app_handle: &AppHandle| {
+        config::update_store_dat_setting(app_handle, |setting| {
+            if let Some(proxy_url) = &proxy_url {
+                setting.proxy_url = proxy_url.clone();
+            }
+            if let Some(appearance) = &appearance {
+                setting.appearance = appearance.clone();
+            }
+            if let Some(port) = port {
+                setting.port = port;
+                // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
+                // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
+                setting.manual_port = Some(port);
+            }
+            if let Some(zoom_factor) = zoom_factor {
+                setting.zoom_factor = zoom_factor;
+            }
+            if let Some(mb) = harness_max_heap_mb {
+                setting.harness_max_heap_mb = (mb != 0).then_some(mb);
+            }
+            if let Some(auto_start) = auto_start {
+                setting.auto_start = auto_start;
+            }
+            if let Some(auto_update) = auto_update {
+                setting.auto_update = auto_update;
+            }
+            if let Some(update_mirror) = &update_mirror {
+                setting.update_mirror = update_mirror.clone();
+            }
+            if let Some(enabled) = cli_link_enabled {
+                setting.cli_link_enabled = enabled;
+            }
+            if let Some(action) = &close_action {
+                setting.close_action = action.clone();
+            }
+            if let Some(count) = backup_retention_count {
+                setting.backup_retention_count = count;
+            }
+            if let Some(include) = backup_include_credentials {
+                setting.backup_include_credentials = include;
+            }
+        })
+    };
     // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
     // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
-    if let Some(enabled) = cli_link_enabled {
-        if enabled {
-            cli::ensure(&app_handle)?;
-        } else {
-            cli::remove(&app_handle)?;
-        }
-    }
-    let setting = config::update_store_dat_setting(&app_handle, |setting| {
-        if let Some(proxy_url) = proxy_url {
-            setting.proxy_url = proxy_url;
-        }
-        if let Some(appearance) = appearance {
-            setting.appearance = appearance;
-        }
-        if let Some(port) = port {
-            setting.port = port;
-            // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
-            // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
-            setting.manual_port = Some(port);
-        }
-        if let Some(zoom_factor) = zoom_factor {
-            setting.zoom_factor = zoom_factor;
-        }
-        if let Some(mb) = harness_max_heap_mb {
-            setting.harness_max_heap_mb = (mb != 0).then_some(mb);
-        }
-        if let Some(auto_start) = auto_start {
-            setting.auto_start = auto_start;
-        }
-        if let Some(auto_update) = auto_update {
-            setting.auto_update = auto_update;
-        }
-        if let Some(update_mirror) = update_mirror {
-            setting.update_mirror = update_mirror;
-        }
-        if let Some(enabled) = cli_link_enabled {
-            setting.cli_link_enabled = enabled;
-        }
-        if let Some(action) = close_action {
-            setting.close_action = action;
-        }
-        if let Some(count) = backup_retention_count {
-            setting.backup_retention_count = count;
-        }
-        if let Some(include) = backup_include_credentials {
-            setting.backup_include_credentials = include;
-        }
-    });
+    let setting = if cli_link_enabled.is_some() {
+        cli::with_cli_sync(|| -> Result<config::Setting, String> {
+            if let Some(enabled) = cli_link_enabled {
+                if enabled {
+                    cli::ensure(&app_handle)?;
+                } else {
+                    cli::remove(&app_handle)?;
+                }
+            }
+            Ok(persist(&app_handle))
+        })?
+    } else {
+        persist(&app_handle)
+    };
     if zoom_factor.is_some() {
         for (label, window) in app_handle.webview_windows() {
             if let Err(error) = crate::desktop::zoom::apply_native_zoom(&window, setting.zoom_factor) {
@@ -179,6 +188,137 @@ pub fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool,
 #[tauri::command]
 pub fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, String> {
     Ok(cli::get_status(&app_handle))
+}
+
+/// 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
+#[tauri::command]
+pub async fn get_toolchain_status(
+    app_handle: AppHandle,
+    scope: Option<String>,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = cli::sync_from_settings(&handle) {
+            log::warn!("toolchain sync on status refresh failed: {error}");
+        }
+        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_STATUS_FAILED: {error}"))?
+}
+
+/// 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
+#[tauri::command]
+pub async fn set_tool_takeover(
+    app_handle: AppHandle,
+    tool: String,
+    enabled: bool,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = crate::service::toolchain::resolve(&handle, None);
+        let detected = match tool.as_str() {
+            "node" => current.node.user_detected,
+            "npm" => current.npm.user_detected,
+            "pnpm" => current.pnpm.user_detected,
+            _ => return Err(format!("TOOLCHAIN_TOOL_INVALID: {tool}")),
+        };
+        if detected {
+            if enabled {
+                return Err(format!(
+                    "TOOLCHAIN_SYSTEM_TAKEOVER: {tool} is already provided by the system"
+                ));
+            }
+            return Ok(current);
+        }
+        config::update_store_dat_setting(&handle, |setting| match tool.as_str() {
+            "node" => setting.tool_takeover.node = enabled,
+            "npm" => setting.tool_takeover.npm = enabled,
+            "pnpm" => setting.tool_takeover.pnpm = enabled,
+            _ => {}
+        });
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
+#[tauri::command]
+pub async fn set_toolchain_mode(
+    app_handle: AppHandle,
+    mode: String,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let normalized = config::normalize_toolchain_mode(&mode);
+    if normalized != mode {
+        return Err(format!("TOOLCHAIN_MODE_INVALID: {mode}"));
+    }
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        config::update_store_dat_setting(&handle, |setting| {
+            setting.toolchain_mode = normalized;
+        });
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
+#[tauri::command]
+pub async fn set_toolchain_override(
+    app_handle: AppHandle,
+    scope: Option<String>,
+    node: Option<String>,
+    npm: Option<String>,
+    pnpm: Option<String>,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let clean = |value: Option<String>| {
+        value
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    };
+    let override_setting = config::ToolchainOverrideSetting {
+        node: clean(node),
+        npm: clean(npm),
+        pnpm: clean(pnpm),
+    };
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::service::toolchain::remember_selected(
+            &handle,
+            scope.as_deref(),
+            &override_setting,
+        );
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
+#[tauri::command]
+pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || cli::cleanup_persistent_path(&app_handle))
+        .await
+        .map_err(|error| format!("TOOLCHAIN_CLEANUP_FAILED: {error}"))?
+}
+
+/// 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
+#[tauri::command]
+pub async fn revoke_toolchain(
+    app_handle: AppHandle,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cli::revoke(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_REVOKE_FAILED: {error}"))?
 }
 
 /// 保存界面语言偏好。
