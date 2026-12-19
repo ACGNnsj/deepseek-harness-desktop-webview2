@@ -415,6 +415,9 @@ rem App-internal installs (DSH_PREFER_BUNDLED_PNPM=1) use the bundled pnpm,
 rem falling back to the user's only when the bundled one is missing.
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_CLI=%PNPM_BIN%"
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-3%"==".js" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-4%"==".cjs" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-4%"==".mjs" set "PNPM_NATIVE=0"
 if "%PNPM_NATIVE%"=="1" goto :launch_native
 {node_resolve}
 :launch
@@ -481,6 +484,7 @@ if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_
 if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf) -and $env:DSH_TOOLCHAIN_PNPM_NATIVE) {{ $pnpmNative = $true }}
 if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin }}
 if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmNative = $false }}
+if ($pnpmCli -match '\.(c|m)?js$') {{ $pnpmNative = $false }}
 
 if ($pnpmNative) {{
     if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
@@ -564,6 +568,7 @@ if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then PN
 if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE=1; fi
 if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; fi
 if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_NATIVE=0; fi
+case "$PNPM_CLI" in *.js|*.cjs|*.mjs) PNPM_NATIVE=0 ;; esac
 
 if [ "$PNPM_NATIVE" = "1" ]; then
   if [ ! -f "$PNPM_CLI" ]; then

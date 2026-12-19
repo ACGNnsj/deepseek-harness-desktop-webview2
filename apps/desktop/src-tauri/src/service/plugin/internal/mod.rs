@@ -1098,7 +1098,7 @@ async fn ensure_inner(
                     log::warn!(
                         "INTERNAL_PLUGIN_OFFLINE_LINK_RECOVERED: internal plugin links materialized after pnpm failure: {e}"
                     );
-                    return Ok(());
+                    return seed_installed_connectors(&manifest_path);
                 }
                 Err(fallback) => {
                     log::error!("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: {fallback}");
@@ -1141,7 +1141,7 @@ async fn ensure_inner(
         );
     }
 
-    Ok(())
+    seed_installed_connectors(&manifest_path)
 }
 
 async fn finish_internal_install(
