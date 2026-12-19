@@ -2320,6 +2320,10 @@ mod tests {
         let bundled = root.path().join("bundled").join("dsh-tauri");
         std::fs::create_dir_all(&bundled).unwrap();
         let restored_spec = format!("link:{}", bundled.display());
+        let entry = profile.join("node_modules").join("dsh-tauri");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("package.json"), r#"{"main":"index.js"}"#).unwrap();
+        std::fs::write(entry.join("index.js"), "").unwrap();
         let manifest_path = profile.join("package.json");
         std::fs::write(
             &manifest_path,
@@ -2388,6 +2392,10 @@ mod tests {
         .unwrap();
         let missing = root.path().join("removed-bundle").join("dsh-old");
         let stale_spec = format!("link:{}", missing.display());
+        let entry = profile.join("node_modules").join("dsh-registry");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("package.json"), r#"{"main":"index.js"}"#).unwrap();
+        std::fs::write(entry.join("index.js"), "").unwrap();
 
         restore_removed_internal_entries(
             &profile,
