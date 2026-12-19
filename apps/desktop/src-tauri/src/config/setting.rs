@@ -143,13 +143,6 @@ pub struct ToolchainOverrideSetting {
     pub pnpm: Option<String>,
 }
 
-impl Setting {
-    /// 归一化后的监听地址；`None` = 默认回环。
-    pub fn service_host(&self) -> Option<std::net::IpAddr> {
-        parse_service_host(&self.host).ok().flatten()
-    }
-}
-
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
 pub const ZOOM_FACTOR_MAX: f64 = 2.0;
 pub const ZOOM_FACTOR_STEP: f64 = 0.1;
@@ -332,6 +325,7 @@ impl Default for Setting {
             local_plugin_hmr: default_local_plugin_hmr(),
             core_asar: default_core_asar(),
             dependencies_root: None,
+            plugin_registry: None,
         }
     }
 }

@@ -163,11 +163,15 @@ pub(crate) fn build_plugin_envs(
         envs.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
     }
     let scope = crate::service::profile::active_profile(app_handle);
-    let toolchain = crate::service::toolchain::apply_to_env(app_handle, Some(&scope), &mut envs);
-    if prefer_bundled_pnpm {
-        clear_bundled_pnpm_routing_envs(&mut envs);
-    } else if let Some(pnpm) = toolchain.pnpm_cli.as_deref() {
-        envs.insert("DSH_PNPM".to_string(), pnpm.to_string());
+    crate::service::toolchain::apply_to_env(app_handle, Some(&scope), &mut envs);
+    // ensure_pnpm 已按 PATH 选出并校验过实际 pnpm；工具链 override 的 pnpm 路由
+    // 必须让位，否则 shim 会执行另一份没做过 store 检查的 pnpm。
+    clear_bundled_pnpm_routing_envs(&mut envs);
+    if !prefer_bundled_pnpm
+        && let Some(pnpm) = cli::find_user_pnpm(app_handle)
+        && let Some(value) = cli::pnpm_env_value(&pnpm, &bin_dir)
+    {
+        envs.insert("DSH_PNPM".to_string(), value);
     }
     if let Some(dir) = internal_shim_dir.as_deref() {
         prepend_path_dir(&mut envs, dir)?;

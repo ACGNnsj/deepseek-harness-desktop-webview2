@@ -76,6 +76,7 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
   const busy = fullScreen && Boolean(recovery.busy)
   const upgrading = recovery.busy === 'upgrade'
   const removing = recovery.busy === 'remove'
+  const restoring = recovery.busy === 'restore'
   const unavailable = recovery.upgradeError?.match(/^NO_COMPATIBLE_PLUGIN_UPGRADE: (.+)$/)?.[1]
   const upgradeFailure = unavailable
     ? t('recovery.upgrade_unavailable', { name: unavailable })
@@ -144,11 +145,12 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
             <If cond={restorableIds.length > 0}>
               <Button
                 variant="primary"
+                isDisabled={Boolean(recovery.busy)}
                 onPress={() => store.recovery.restoreAndRedetect(restorableIds)}
               >
                 <span className="flex items-center gap-1">
-                  <If cond={recovery.busy} then={<Spinner size="sm" color="current" />} />
-                  {recovery.busy ? t('recovery.restoring') : restoreLabel}
+                  <If cond={restoring} then={<Spinner size="sm" color="current" />} />
+                  {restoring ? t('recovery.restoring') : restoreLabel}
                 </span>
               </Button>
             </If>

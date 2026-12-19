@@ -1,3 +1,672 @@
+//! 内置插件启动自愈：随安装包分发的内置插件（条目位于
+//! `plugins.built-in`，产物目录 `resources/node_modules/<name>` 由构建期
+//! `scripts/build-plugins.ts` 的 `pnpm deploy` 打包）在服务启动前核对
+//! 「是否已安装 + 安装路径是否仍指向当前捆绑目录」：未安装 / 路径不正确 / 用户
+//! 卸载后残留缺失 → 一律走常规安装流程强制重装，保证桌面外壳依赖的桥接层
+//! （如 dsh-tauri）随包可用。
+//!
+//! debug 构建会自动发现仓库根 `packages/*` 中非私有且含 `dsh` 对象的包，把安装
+//! 目标指到本地插件源码（热更新迭代，见 [`super::preset::bundled_plugin_dir`]）。
+//!
+//! 为什么放在启动而非安装流程：安装是用户主动行为，内置插件是应用自身的完整性
+//! 要求——用户怎么卸载、何时卸载都不影响下次启动自动恢复，无需任何用户操作。
+//!
+//! 模块划分：协调/飞行（本文件）、profile 清单/入口文件操作（[`manifest`]）与
+//! pnpm 失败后的离线自建链接兜底（[`materialize`]）。
+
+use crate::AppHandle;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+
+use super::cancel::terminate_owned_install;
+use super::install::{install_internal, trust_policy_rejection};
+use super::installed::{ProfilePackageJson, installed_name, profile_dir};
+use super::preset::{PreinstallPluginInfo, bundled_dep_spec, bundled_plugin_dir, load_presets};
+use super::process::{PREINSTALL_LOG_EVENT, PreinstallLogPayload, ProcessOwner, new_process_owner};
+use crate::config;
+
+use manifest::internal_plugin_entry_is_ready;
+use manifest::{
+    collect_dangling_local_link_deps, dedupe_profile_bundles, dep_matches_spec,
+    internal_plugin_entry_problem, remove_duplicate_bundle_entries_from_patch,
+    remove_internal_plugins_from_manifest, remove_stale_plugin_entry, write_profile_manifest,
+};
+use materialize::{OfflineLink, materialize_links};
+
+mod manifest;
+mod materialize;
+
+/// 核对并强制安装缺失/路径不正确/被卸载的内置插件，在服务进程启动前调用。
+///
+/// 最佳努力：任何失败只记告警（调用方不阻断启动）；捆绑目录缺失（开发环境未跑
+/// build:plugins）时跳过，交由常规引导流程处理；批量待装列表为空则不触发任何安装。
+/// 唯一例外是继承了 RedirectionGuard 强制执行（448）：此时返回专用错误码终止启动，
+/// 既不删已有链接也不做无效重试，交回启动编排的逃逸重拉处理。
+/// 内置插件阶段事件载荷：除开始/结束外定期发送 heartbeat，令前端只在安装确实
+/// 无进展时触发 inactivity deadline，同时仍受绝对上限约束。
+#[derive(serde::Serialize, Clone)]
+struct InternalPluginsPhase {
+    phase: &'static str,
+    detail: InternalPluginPhaseDetail,
+    completed: usize,
+    total: usize,
+    /// 当前正在核对/安装的条目（安装名）。启动卡死时前端据此指名卡在哪个插件，
+    /// 因此只在 checking / installing 且确有当前条目时携带（issue #1503）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entry: Option<String>,
+}
+
+#[derive(serde::Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum InternalPluginPhaseDetail {
+    Waiting,
+    Checking,
+    Installing,
+    Heartbeat,
+    Done,
+    Timeout,
+    Cancelled,
+}
+
+/// 串行化内置插件核对/安装：auto_start（Rust 侧 start→launch）与前端 boot 流程
+/// （新增的 boot 期 ensure 命令）可能并发触发，而安装会启动 `dsh plugin add`
+/// 子进程——两个 pnpm 抢同一档案目录会互相打断。若另一路正在执行，这里等它
+/// 完成后再核对（幂等：上次已装好则本轮全部 no-op）。
+const ENSURE_ABSOLUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const ENSURE_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const ENSURE_OWNER_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const ENSURE_OWNER_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+/// 复用「刚刚成功过」的核对结论的时间窗（issue #766）。
+///
+/// 一次启动里两路调用的间隔是秒级，30s 足够覆盖；超过窗口一律重新核对，避免长
+/// 时间缓存掩盖窗口外的磁盘变化（例如手工删掉某个内置插件的 node_modules）。
+const ENSURE_REUSE_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 最近一次成功核对的输入指纹与完成时刻（issue #766）。
+///
+/// 一次启动里 `ensure` 会被调用两次：Rust 侧 auto_start（`workflow::start` →
+/// `launch`）与前端 boot 的 `ensure_internal_plugins` 命令，两者间隔只有几百
+/// 毫秒～几秒，输入（档案清单 + 核心版本 + 内置插件集合）完全一致，第二路必然
+/// 整轮 no-op，却仍要重跑清单解析、失效链接清理、可写性预检与 loader 状态修复。
+/// 记下成功结论后，第二路直接复用。
+///
+/// 只记成功：失败/取消绝不入缓存——两路中任何一路失败，另一路仍会完整重跑并把
+/// 真实错误暴露给前端。指纹含档案清单内容，安装/卸载/去重都会让它自然失效。
+#[derive(Clone)]
+struct EnsureReceipt {
+    fingerprint: u64,
+    completed_at: std::time::Instant,
+}
+
+#[derive(Clone)]
+struct EnsureFlight {
+    id: u64,
+    owner: ProcessOwner,
+    state: EnsureFlightState,
+    result: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+    cancel: tokio::sync::watch::Sender<bool>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum EnsureFlightState {
+    Running,
+    Cancelling,
+    CleanupFailed(String),
+}
+
+enum EnsureSubscription {
+    Running(tokio::sync::watch::Receiver<Option<Result<(), String>>>),
+    Cancelling(tokio::sync::watch::Receiver<Option<Result<(), String>>>),
+    CleanupFailed(String),
+}
+
+#[derive(Default)]
+struct EnsureCoordinator {
+    next_id: u64,
+    active: Option<EnsureFlight>,
+    receipt: Option<EnsureReceipt>,
+}
+
+impl EnsureCoordinator {
+    /// 输入未变、且上次成功核对仍在窗口内：本次调用无需再做任何事。
+    fn reuse(&self, fingerprint: u64) -> bool {
+        self.receipt.as_ref().is_some_and(|receipt| {
+            receipt.fingerprint == fingerprint
+                && receipt.completed_at.elapsed() <= ENSURE_REUSE_WINDOW
+        })
+    }
+
+    fn record(&mut self, fingerprint: u64) {
+        self.receipt = Some(EnsureReceipt {
+            fingerprint,
+            completed_at: std::time::Instant::now(),
+        });
+    }
+
+    fn subscribe(&self) -> Option<EnsureSubscription> {
+        self.active.as_ref().map(|flight| match &flight.state {
+            EnsureFlightState::Running => EnsureSubscription::Running(flight.result.clone()),
+            EnsureFlightState::Cancelling => EnsureSubscription::Cancelling(flight.result.clone()),
+            EnsureFlightState::CleanupFailed(reason) => {
+                EnsureSubscription::CleanupFailed(reason.clone())
+            }
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn start(
+        &mut self,
+    ) -> (
+        u64,
+        ProcessOwner,
+        tokio::sync::watch::Sender<Option<Result<(), String>>>,
+        tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+        tokio::sync::watch::Sender<bool>,
+        tokio::sync::watch::Receiver<bool>,
+    ) {
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
+        let owner = new_process_owner();
+        let (result_tx, result_rx) = tokio::sync::watch::channel(None);
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        self.active = Some(EnsureFlight {
+            id,
+            owner,
+            state: EnsureFlightState::Running,
+            result: result_rx.clone(),
+            cancel: cancel_tx.clone(),
+        });
+        (id, owner, result_tx, result_rx, cancel_tx, cancel_rx)
+    }
+
+    fn finish(&mut self, id: u64) {
+        if self.active.as_ref().is_some_and(|flight| flight.id == id) {
+            self.active = None;
+        }
+    }
+
+    fn begin_cancel(&mut self) -> Option<tokio::sync::watch::Receiver<Option<Result<(), String>>>> {
+        let active = self.active.as_mut()?;
+        if !matches!(&active.state, EnsureFlightState::CleanupFailed(_)) {
+            active.state = EnsureFlightState::Cancelling;
+            let _ = active.cancel.send(true);
+        }
+        Some(active.result.clone())
+    }
+
+    fn mark_cleanup_failed(&mut self, id: u64, reason: String) {
+        if let Some(active) = self.active.as_mut().filter(|flight| flight.id == id) {
+            active.state = EnsureFlightState::CleanupFailed(reason);
+        }
+    }
+}
+
+fn ensure_lock(profile: &str) -> std::sync::Arc<tokio::sync::Mutex<EnsureCoordinator>> {
+    static COORDINATORS: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<EnsureCoordinator>>>>,
+    > = std::sync::OnceLock::new();
+    COORDINATORS
+        .get_or_init(std::sync::Mutex::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entry(profile.to_string())
+        .or_default()
+        .clone()
+}
+
+/// 在启动 Harness 前修复旧桌面目录遗留的 profile loader 状态。
+///
+/// 这一步必须发生在启动 dsh 子进程之前：dsh 会同时合并 bundle patch、profile
+/// patch、home patch；如果旧 checkout 曾把内置插件 patch 写入其中，单纯重装
+/// `node_modules` 无法消除重复 loader entry。只清理桌面端明确拥有的内置 id，
+/// 绝不触碰用户插件。
+fn repair_loader_state(
+    profile: &Path,
+    dsh_home: &Path,
+    internal: &[&PreinstallPluginInfo],
+    manifest: &mut Option<serde_json::Value>,
+    prepare: bool,
+) -> Result<bool, String> {
+    let bundle_ids: HashSet<&str> = internal.iter().map(|preset| preset.id.as_str()).collect();
+    let mut pending = false;
+    if let Some(manifest) = manifest.as_mut()
+        && dedupe_profile_bundles(manifest)
+    {
+        if prepare {
+            write_profile_manifest(&profile.join("package.json"), manifest)?;
+        } else {
+            pending = true;
+        }
+    }
+
+    for patch_path in super::patch_layer_paths(profile, dsh_home) {
+        let raw = match std::fs::read_to_string(&patch_path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                let code = if error.kind() == std::io::ErrorKind::InvalidData {
+                    super::patch_guard::PATCH_ENCODING_FAILED
+                } else {
+                    "INTERNAL_PLUGIN_PATCH_READ_FAILED"
+                };
+                return Err(format!("{code}: {}: {error}", patch_path.display()));
+            }
+        };
+        let mut patch = super::parse_patch_layer(&raw).map_err(|e| {
+            format!(
+                "INTERNAL_PLUGIN_PATCH_PARSE_FAILED: {}: {e}",
+                patch_path.display()
+            )
+        })?;
+        if remove_duplicate_bundle_entries_from_patch(&mut patch, &bundle_ids) {
+            if !prepare {
+                pending = true;
+                continue;
+            }
+            let rendered = super::render_patch_layer(&patch)
+                .map_err(|e| format!("INTERNAL_PLUGIN_PATCH_RENDER_FAILED: {e}"))?;
+            super::atomic_write::write_patch_layer_atomically(&patch_path, &rendered).map_err(
+                |e| {
+                    format!(
+                        "INTERNAL_PLUGIN_PATCH_WRITE_FAILED: {}: {e}",
+                        patch_path.display()
+                    )
+                },
+            )?;
+            log::warn!(
+                "INTERNAL_PLUGIN_PROFILE_MIGRATED: removed stale internal loader entries from {}",
+                patch_path.display()
+            );
+        }
+    }
+
+    if !prepare {
+        return Ok(pending);
+    }
+
+    // dsh 会把运行时组合结果写回 cordis.yml；旧版本留下的组合结果会在下一次
+    // 启动时与新 patch 再合并，必须恢复官方约定的空根配置。
+    let root = profile.join("cordis.yml");
+    const EMPTY_ROOT: &str = "# dsh profile root — an empty entry list. The tree is composed as patches:\n# each bundle in package.json's dsh.profile.bundles, then cordis.patch.yml, then any\n# --patch overlays. Edit cordis.patch.yml, not this file.\n[]\n";
+    let existing = match std::fs::read_to_string(&root) {
+        Ok(raw) => Some(raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "INTERNAL_PLUGIN_ROOT_READ_FAILED: {}: {error}",
+                root.display()
+            ));
+        }
+    };
+    if existing.as_deref() != Some(EMPTY_ROOT) && profile.is_dir() {
+        std::fs::write(&root, EMPTY_ROOT)
+            .map_err(|e| format!("INTERNAL_PLUGIN_ROOT_WRITE_FAILED: {}: {e}", root.display()))?;
+        log::warn!(
+            "INTERNAL_PLUGIN_PROFILE_MIGRATED: reset stale profile root {}",
+            root.display()
+        );
+    }
+    Ok(false)
+}
+
+/// 核对输入指纹：档案路径 + loader 状态修复的全部输入 + 核心版本 + 内置插件的安装规格。
+///
+/// 只用于判断「这次调用与上次成功的那次是不是同一份输入」，因此取的都是廉价且必然
+/// 随状态变化而变化的量。除了档案清单，还必须带上 `repair_loader_state` 会读写的另三个
+/// 文件（档案根 `cordis.yml` 与两层 patch 层）：只盯 `package.json` 的话，patch 被改或
+/// 根被写脏时指纹不变，复用就会连修复一起跳过，把脏状态留在档案里。内置插件按元组排序
+/// 后整体喂入，避免清单条目顺序抖动造成假失效。
+fn ensure_fingerprint(app_handle: &AppHandle, internal: &[PreinstallPluginInfo]) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let profile = profile_dir(app_handle);
+    let dsh_home = config::get_dsh_data_path(app_handle);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    profile.to_string_lossy().as_ref().hash(&mut hasher);
+    std::fs::read(profile.join("package.json"))
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    std::fs::read(profile.join("cordis.yml"))
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    for patch_path in super::patch_layer_paths(&profile, &dsh_home) {
+        std::fs::read(patch_path)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+    }
+    crate::service::core::active_version(app_handle).hash(&mut hasher);
+    let mut specs: Vec<(&str, &str, &str)> = internal
+        .iter()
+        .map(|preset| {
+            (
+                preset.id.as_str(),
+                preset.spec.as_str(),
+                installed_name(preset),
+            )
+        })
+        .collect();
+    specs.sort_unstable();
+    specs.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(crate) async fn ensure(app_handle: &AppHandle) -> Result<(), String> {
+    let profile = crate::service::profile::active_profile(app_handle);
+    crate::service::workflow::instances::scope(profile, ensure_scoped(app_handle)).await
+}
+
+async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
+    let lock = ensure_lock(&crate::service::profile::active_profile(app_handle));
+    let presets = load_presets(app_handle);
+    let core_version = crate::service::core::active_version(app_handle);
+    let internal: Vec<_> = presets
+        .into_iter()
+        .filter(|p| p.internal && !p.unsupported_on(core_version.as_deref()))
+        .collect();
+    if crate::service::workflow::has_owned_process() {
+        if config::manifest::read(app_handle).is_none() {
+            return Err("INTERNAL_PLUGIN_RESTART_REQUIRED: 内置插件清单不可读；请恢复应用资源后通过正常启动重试。".into());
+        }
+        let refs: Vec<_> = internal.iter().collect();
+        let profile = profile_dir(app_handle);
+        let check = prepare_internal_plugins(
+            &profile,
+            &config::get_dsh_data_path(app_handle),
+            &refs,
+            false,
+            |entry: &str| {
+                emit_phase(
+                    app_handle,
+                    "progress",
+                    InternalPluginPhaseDetail::Checking,
+                    0,
+                    refs.len(),
+                    Some(entry),
+                );
+            },
+            |id| bundled_plugin_dir(app_handle, id),
+        )?;
+        return require_running_plugins_ready(&profile, &check);
+    }
+    // 同一次启动的两路调用：后到的一路输入未变、且前一路刚成功，直接复用结论，
+    // 连下面的失效链接清理、可写性预检与 loader 状态修复一起跳过（issue #766）。
+    let fingerprint = ensure_fingerprint(app_handle, &internal);
+    let reused = if internal.is_empty() {
+        false
+    } else {
+        lock.lock().await.reuse(fingerprint)
+    };
+    if reused {
+        log::debug!(
+            "Internal plugin check already succeeded for the current profile state, skipping"
+        );
+        return Ok(());
+    }
+    let outcome =
+        receive_current_or_next_flight(|| subscribe_or_start(app_handle, &internal)).await;
+    if outcome.is_ok() {
+        // 记「完成后的」指纹：本轮自己写回的状态（去重/修复/安装）就是已被核对过的
+        // 状态，后到的那一路按同一状态算指纹即可命中，不会白跑第二轮。
+        lock.lock()
+            .await
+            .record(ensure_fingerprint(app_handle, &internal));
+    }
+    outcome
+}
+
+async fn subscribe_or_start(
+    app_handle: &AppHandle,
+    internal: &[PreinstallPluginInfo],
+) -> EnsureSubscription {
+    let profile = crate::service::profile::active_profile(app_handle);
+    let lock = ensure_lock(&profile);
+    let mut coordinator = lock.lock().await;
+    match coordinator.subscribe() {
+        Some(subscription) => subscription,
+        None => {
+            let (id, owner, result_tx, result_rx, cancel_tx, cancel_rx) = coordinator.start();
+            let app_handle = app_handle.clone();
+            let internal = internal.to_vec();
+            let lock = lock.clone();
+            tauri::async_runtime::spawn(crate::service::workflow::instances::scope(
+                profile,
+                async move {
+                    let mut outcome =
+                        run_ensure_operation(&app_handle, &internal, owner, cancel_tx, cancel_rx)
+                            .await;
+                    // 强杀返回不等于持有句柄的 wait 已完成；必须等精确 owner 的 PID
+                    // 守卫随 wait 退出，才能发布结果并允许 Retry 创建下一次 flight。
+
+                    if !wait_for_owner_release(owner, ENSURE_OWNER_DRAIN_TIMEOUT).await {
+                        let reason = format!(
+                            "INTERNAL_PLUGIN_PROCESS_REAP_TIMEOUT: plugin process owner {owner:?} remained active for {} seconds",
+                            ENSURE_OWNER_DRAIN_TIMEOUT.as_secs()
+                        );
+                        log::error!("{reason}");
+                        outcome = Err(reason.clone());
+                        let _ = result_tx.send(Some(outcome));
+                        lock.lock().await.mark_cleanup_failed(id, reason);
+                        // 保留 cleanup-failed flight 与唯一 owner；进程锁仍由 wait 线程持有。
+                        // 若系统最终完成 reap，再释放 flight 允许后续 Retry。
+                        while super::process::active_plugin_pid(owner).is_some() {
+                            tokio::time::sleep(ENSURE_OWNER_DRAIN_INTERVAL).await;
+                        }
+                        lock.lock().await.finish(id);
+                        return;
+                    }
+                    lock.lock().await.finish(id);
+                    let _ = result_tx.send(Some(outcome));
+                },
+            ));
+            EnsureSubscription::Running(result_rx)
+        }
+    }
+}
+
+async fn receive_current_or_next_flight<F, Fut>(mut acquire: F) -> Result<(), String>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = EnsureSubscription>,
+{
+    loop {
+        let subscription = acquire().await;
+        match subscription {
+            EnsureSubscription::Running(mut result) => {
+                return receive_flight_result(&mut result).await?;
+            }
+            EnsureSubscription::Cancelling(mut result) => {
+                // Retry 不继承已取消 flight 的结果；等它完成清理并从 coordinator
+                // 移除后回到循环，创建且只创建一个全新的 flight。
+                let _ = receive_flight_result(&mut result).await?;
+            }
+            EnsureSubscription::CleanupFailed(reason) => return Err(reason),
+        }
+    }
+}
+
+async fn wait_for_owner_release(
+    owner: super::process::ProcessOwner,
+    timeout: std::time::Duration,
+) -> bool {
+    wait_for_release_with(
+        || super::process::active_plugin_pid(owner).is_some(),
+        timeout,
+        ENSURE_OWNER_DRAIN_INTERVAL,
+    )
+    .await
+}
+
+async fn wait_for_release_with<F>(
+    mut is_active: F,
+    timeout: std::time::Duration,
+    interval: std::time::Duration,
+) -> bool
+where
+    F: FnMut() -> bool,
+{
+    let started = tokio::time::Instant::now();
+    loop {
+        if !is_active() {
+            return true;
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= timeout {
+            return false;
+        }
+        tokio::time::sleep(interval.min(timeout - elapsed)).await;
+    }
+}
+
+async fn receive_flight_result(
+    result: &mut tokio::sync::watch::Receiver<Option<Result<(), String>>>,
+) -> Result<Result<(), String>, String> {
+    loop {
+        if let Some(outcome) = result.borrow().clone() {
+            return Ok(outcome);
+        }
+        result.changed().await.map_err(|_| {
+            "INTERNAL_PLUGIN_ENSURE_DROPPED: install task ended without result".to_string()
+        })?;
+    }
+}
+
+/// 取消共享的内置插件安装并等待拥有者完成清理，确保 Retry 不会叠加新进程。
+pub(crate) async fn cancel() -> Result<(), String> {
+    let mut result = {
+        let profile = crate::service::workflow::instances::current_profile()
+            .unwrap_or_else(|| crate::service::profile::DEFAULT_PROFILE.into());
+        let lock = ensure_lock(&profile);
+        let mut coordinator = lock.lock().await;
+        let Some(active) = &coordinator.active else {
+            return Ok(());
+        };
+        log::info!(
+            "cancelling internal plugin ensure flight owned by {:?}",
+            active.owner
+        );
+        coordinator
+            .begin_cancel()
+            .expect("active flight must remain present while coordinator lock is held")
+    };
+    match receive_flight_result(&mut result).await? {
+        Err(reason) if reason.starts_with("INTERNAL_PLUGIN_PROCESS_REAP_TIMEOUT:") => Err(reason),
+        _ => Ok(()),
+    }
+}
+
+async fn run_ensure_operation(
+    app_handle: &AppHandle,
+    internal: &[PreinstallPluginInfo],
+    owner: ProcessOwner,
+    cancel_tx: tokio::sync::watch::Sender<bool>,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), String> {
+    let total = internal.len();
+    emit_phase(
+        app_handle,
+        "loading",
+        InternalPluginPhaseDetail::Waiting,
+        0,
+        total,
+        None,
+    );
+    let refs: Vec<_> = internal.iter().collect();
+    let operation = ensure_inner(app_handle, &refs, cancel.clone(), owner);
+    wait_for_ensure_operation(
+        operation,
+        total,
+        owner,
+        cancel_tx,
+        cancel,
+        |phase, detail, completed| emit_phase(app_handle, phase, detail, completed, total, None),
+    )
+    .await
+}
+
+async fn wait_for_ensure_operation(
+    operation: impl Future<Output = Result<(), String>>,
+    total: usize,
+    owner: ProcessOwner,
+    cancel_tx: tokio::sync::watch::Sender<bool>,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+    mut emit: impl FnMut(&'static str, InternalPluginPhaseDetail, usize),
+) -> Result<(), String> {
+    tokio::pin!(operation);
+    let deadline = tokio::time::sleep(ENSURE_ABSOLUTE_TIMEOUT);
+    tokio::pin!(deadline);
+    let period = std::time::Duration::from_secs(5);
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            outcome = &mut operation => {
+                if outcome.as_ref().is_err_and(|reason| reason.starts_with("INTERNAL_PLUGIN_INSTALL_CANCELLED:")) {
+                    emit("done", InternalPluginPhaseDetail::Cancelled, 0);
+                } else {
+                    emit("done", InternalPluginPhaseDetail::Done, total);
+                }
+                return outcome;
+            }
+            _ = &mut deadline => {
+                let reason = "INTERNAL_PLUGIN_INSTALL_TIMEOUT: plugin install exceeded 600 seconds";
+                log::error!("{reason}");
+                let _ = cancel_tx.send(true);
+                terminate_owned_install(owner).await;
+                if tokio::time::timeout(ENSURE_CLEANUP_TIMEOUT, &mut operation).await.is_err() {
+                    log::error!("INTERNAL_PLUGIN_CLEANUP_TIMEOUT: plugin process did not exit after forced termination");
+                }
+                emit("done", InternalPluginPhaseDetail::Timeout, 0);
+                return Err(reason.to_string());
+            }
+            changed = cancel.changed() => {
+                if changed.is_err() || *cancel.borrow() {
+                    let reason = "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled";
+                    log::warn!("{reason}");
+                    terminate_owned_install(owner).await;
+                    if tokio::time::timeout(ENSURE_CLEANUP_TIMEOUT, &mut operation).await.is_err() {
+                        log::error!("INTERNAL_PLUGIN_CLEANUP_TIMEOUT: plugin process did not exit after forced termination");
+                    }
+                    emit("done", InternalPluginPhaseDetail::Cancelled, 0);
+                    return Err(reason.to_string());
+                }
+            }
+            _ = heartbeat.tick() => {
+                emit("progress", InternalPluginPhaseDetail::Heartbeat, 0);
+            }
+        }
+    }
+}
+
+fn emit_phase(
+    app_handle: &AppHandle,
+    phase: &'static str,
+    detail: InternalPluginPhaseDetail,
+    completed: usize,
+    total: usize,
+    entry: Option<&str>,
+) {
+    crate::service::workflow::instances::emit(
+        app_handle,
+        "internal-plugins-phase",
+        InternalPluginsPhase {
+            phase,
+            detail,
+            completed,
+            total,
+            entry: entry.map(str::to_string),
+        },
+    );
+}
+
+struct InternalPluginCheck {
+    manifest: Option<serde_json::Value>,
+    need: Vec<(String, String, PathBuf)>,
+    orphans: Vec<String>,
+    sources_ready: bool,
+    migration_pending: bool,
+}
+
 fn read_profile_manifest(manifest_path: &Path) -> Result<Option<serde_json::Value>, String> {
     match std::fs::read_to_string(manifest_path) {
         Ok(raw) => serde_json::from_str(&raw)

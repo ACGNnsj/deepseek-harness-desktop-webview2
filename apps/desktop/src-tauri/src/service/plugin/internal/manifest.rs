@@ -178,6 +178,27 @@ pub(super) fn remove_internal_plugin_bundles(
     modified
 }
 
+pub(super) fn seed_connectors(manifest: &mut serde_json::Value) -> bool {
+    const CONNECTORS: &str = "@deepseek-ai/dsh-client-ui-connectors";
+    if manifest["dshTauriConnectorsInitialized"] == true {
+        return false;
+    }
+    let Some(bundles) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return false;
+    };
+    if !bundles.iter().any(|name| name == "dsh-tauri-extension") {
+        return false;
+    }
+    if !bundles.iter().any(|name| name == CONNECTORS) {
+        bundles.push(CONNECTORS.into());
+    }
+    manifest["dshTauriConnectorsInitialized"] = true.into();
+    true
+}
+
 /// 经同目录临时文件原子替换 profile 清单，失败时保留原文件。
 pub(super) fn write_profile_manifest(
     path: &Path,

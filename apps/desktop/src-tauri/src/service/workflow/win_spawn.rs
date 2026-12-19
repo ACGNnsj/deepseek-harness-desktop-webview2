@@ -1403,23 +1403,19 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 
-    /// 打包用的 Electron 运行时（测试可执行文件可能落在 `target/debug/build/**/out`
-    /// 下，按 `target` 锚点反查，避免依赖 `deps/` 相对路径）。
-    fn console_fixture_runtime() -> Option<std::path::PathBuf> {
-        let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("target/electron")];
-        if let Ok(executable) = std::env::current_exe() {
-            for ancestor in executable.ancestors() {
-                if ancestor.file_name().is_some_and(|name| name == "target") {
-                    roots.push(ancestor.join("electron"));
-                    roots.push(ancestor.join("debug/runtime"));
-                }
-            }
-        }
-        roots.iter().find_map(|root| {
-            electron_rs::electron_binary(root)
-                .ok()
-                .filter(|path| path.is_file())
-        })
+    /// 最小 PE 夹具：DOS 头 + PE 签名 + COFF/可选头，只填子系统字段，
+    /// 不依赖机器上是否装有 Electron 运行时。
+    fn pe_fixture(subsystem: u16) -> tempfile::NamedTempFile {
+        let pe_offset = 0x40usize;
+        let mut image = vec![0u8; pe_offset + 4 + 20 + 70];
+        image[0..2].copy_from_slice(b"MZ");
+        image[0x3C..0x40].copy_from_slice(&(pe_offset as u32).to_le_bytes());
+        image[pe_offset..pe_offset + 4].copy_from_slice(b"PE\0\0");
+        image[pe_offset + PE_SUBSYSTEM_OFFSET..pe_offset + PE_SUBSYSTEM_OFFSET + 2]
+            .copy_from_slice(&subsystem.to_le_bytes());
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, &image).unwrap();
+        file
     }
 
     /// issue #1724：隐藏控制台的控制台标记只给控制台子系统镜像；GUI 镜像（Electron
@@ -1436,9 +1432,11 @@ mod tests {
         assert!(!creates_own_console(Path::new(
             r"C:\Windows\System32\notepad.exe"
         )));
-        if let Some(electron) = console_fixture_runtime() {
-            assert!(!creates_own_console(&electron), "{}", electron.display());
-        }
+        const IMAGE_SUBSYSTEM_WINDOWS_GUI: u16 = 2;
+        let gui = pe_fixture(IMAGE_SUBSYSTEM_WINDOWS_GUI);
+        assert!(!creates_own_console(gui.path()));
+        let cui = pe_fixture(IMAGE_SUBSYSTEM_WINDOWS_CUI);
+        assert!(creates_own_console(cui.path()));
     }
 
     fn isolated_node_env(root: &Path) -> HashMap<String, String> {

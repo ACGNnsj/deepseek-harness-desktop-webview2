@@ -133,12 +133,13 @@ pub fn record_shim(
     write_ownership(bin_dir, &file)
 }
 
-pub fn clear_shim_record(bin_dir: &Path, name: &str) {
+pub fn clear_shim_record(bin_dir: &Path, name: &str) -> Result<(), String> {
     let mut file = read_ownership(bin_dir);
     if file.shims.remove(name).is_some() {
         file.last_applied_at = Some(now_rfc3339());
-        let _ = write_ownership(bin_dir, &file);
+        write_ownership(bin_dir, &file)?;
     }
+    Ok(())
 }
 
 pub fn mark_path_registration(bin_dir: &Path, entry: Option<&str>, registered: bool) {

@@ -2,6 +2,7 @@
 
 use super::{MIN_PNPM_MAJOR, ProbeOutcome, ToolchainProbe};
 use crate::config;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -23,6 +24,30 @@ fn truncate(text: &str) -> String {
     format!("{}...", &trimmed[..end])
 }
 
+fn timeout_error() -> String {
+    format!("probe timed out after {} seconds", PROBE_TIMEOUT.as_secs())
+}
+
+fn drain(mut reader: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = reader.read_to_end(&mut buffer);
+        let _ = sender.send(buffer);
+    });
+    receiver
+}
+
+fn collect(
+    receiver: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    let receiver = receiver?;
+    receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
 fn run_bounded(mut command: Command) -> Result<std::process::Output, String> {
     command
         .stdin(Stdio::null())
@@ -35,19 +60,18 @@ fn run_bounded(mut command: Command) -> Result<std::process::Output, String> {
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
-    loop {
+    let stdout = child.stdout.take().map(drain);
+    let stderr = child.stderr.take().map(drain);
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output().map_err(|error| error.to_string()),
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(15));
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!(
-                    "probe timed out after {} seconds",
-                    PROBE_TIMEOUT.as_secs()
-                ));
+                return Err(timeout_error());
             }
             Err(error) => {
                 let _ = child.kill();
@@ -55,7 +79,14 @@ fn run_bounded(mut command: Command) -> Result<std::process::Output, String> {
                 return Err(error.to_string());
             }
         }
-    }
+    };
+    let stdout = collect(stdout, deadline).ok_or_else(timeout_error)?;
+    let stderr = collect(stderr, deadline).ok_or_else(timeout_error)?;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn command_env(command: &mut Command) {
@@ -263,8 +294,20 @@ mod tests {
 
     #[test]
     fn bundled_probe_accepts_electron_node_mode_while_user_probe_rejects_it() {
-        let Some(runtime) = crate::service::workflow::test_runtime_executable() else {
-            return;
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let runtime = {
+            let path = dir.path().join("fake-electron.cmd");
+            std::fs::write(&path, "@echo off\r\necho [\"24.1.0\",1]\r\n").unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let runtime = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.path().join("fake-electron");
+            std::fs::write(&path, "#!/bin/sh\necho '[\"24.1.0\",1]'\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
         };
         let probe = SystemProbe;
         let bundled = probe.bundled_node(&runtime);

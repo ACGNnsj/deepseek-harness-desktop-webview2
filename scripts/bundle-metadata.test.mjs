@@ -99,7 +99,7 @@ it('generates offline assets including the private npm CLI', () => {
   const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: `dsh-${CORE_BASELINE}-100`, withGit: true })
   expect(Object.keys(assets)).toEqual(['npm', 'pnpm', 'dsh', 'git'])
   expect(assets.npm.name).toBe('npm-10.9.4.tgz')
-  expect(assets.npm.sha256).toMatch(/^[a-f0-9]{64}$/)
+  expect(assets.npm.sha256).toBe(readManifest(repoRoot).engines.npm.sha256)
   expect(assets.dsh.url).toBe(`https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-${CORE_BASELINE}-100/deepseek-harness-pkg-windows-arm64.asar.zip`)
   expect(assets.git.name).toBe('MinGit-2.53.0.2-arm64.zip')
 })

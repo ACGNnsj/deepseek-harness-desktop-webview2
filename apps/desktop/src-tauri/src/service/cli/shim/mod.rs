@@ -161,6 +161,7 @@ mod test_util {
                     .join("npm-cli.js"),
             ),
             pnpm_cli: None,
+            pnpm_native: false,
             npm_candidates: Vec::new(),
             pnpm_candidates: Vec::new(),
             node_takeover: true,

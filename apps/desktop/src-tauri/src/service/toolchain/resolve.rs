@@ -613,10 +613,12 @@ pub fn resolve_with_probe(
     // --- pnpm 最终解析 ---
     let mut pnpm_failure_reason = None;
     let mut pnpm_stderr = None;
-    let mut pnpm: Option<(PathBuf, String, ToolSource)> = None;
+    let mut pnpm: Option<(PathBuf, String, ToolSource, bool)> = None;
     if let Some(override_path) = inputs.override_setting.pnpm.as_deref().map(Path::new) {
         match probe_override_pnpm(override_path, probe_node_for_cli, probe, &mut pnpm_candidates) {
-            Ok((path, version, _)) => pnpm = Some((path, version, ToolSource::Override)),
+            Ok((path, version, native)) => {
+                pnpm = Some((path, version, ToolSource::Override, native))
+            }
             Err(failure) => {
                 pnpm_failure_reason = Some(failure.reason);
                 pnpm_stderr = failure.stderr;
@@ -635,6 +637,7 @@ pub fn resolve_with_probe(
                         .or_else(|| inputs.bundled_pnpm_version.clone())
                         .unwrap_or_default(),
                     ToolSource::Bundled,
+                    false,
                 ));
             } else if pnpm_failure_reason.is_none() {
                 pnpm_failure_reason = outcome.reason;
@@ -643,15 +646,17 @@ pub fn resolve_with_probe(
         }
     }
     if pnpm.is_none()
-        && let Some((path, version, _native)) = &user_pnpm
+        && let Some((path, version, native)) = &user_pnpm
     {
-        pnpm = Some((path.clone(), version.clone(), ToolSource::UserEnv));
+        pnpm = Some((path.clone(), version.clone(), ToolSource::UserEnv, *native));
     }
     if pnpm.is_none()
         && let Some(selected) = inputs.selected.pnpm.as_deref().map(Path::new)
     {
         match probe_override_pnpm(selected, probe_node_for_cli, probe, &mut pnpm_candidates) {
-            Ok((path, version, _)) => pnpm = Some((path, version, ToolSource::UserSelected)),
+            Ok((path, version, native)) => {
+                pnpm = Some((path, version, ToolSource::UserSelected, native))
+            }
             Err(failure) => {
                 if pnpm_failure_reason.is_none() {
                     pnpm_failure_reason = Some(failure.reason);
@@ -673,6 +678,7 @@ pub fn resolve_with_probe(
                     .or_else(|| inputs.bundled_pnpm_version.clone())
                     .unwrap_or_default(),
                 ToolSource::Bundled,
+                false,
             ));
         } else if pnpm_failure_reason.is_none() {
             pnpm_failure_reason = outcome.reason;
@@ -704,10 +710,10 @@ pub fn resolve_with_probe(
         npm_failure_reason,
         npm_stderr,
     );
-    let pnpm_info = make_tool_info(
+    let mut pnpm_info = make_tool_info(
         "pnpm",
         pnpm.as_ref()
-            .map(|(path, version, source)| (path.as_path(), version.as_str(), *source)),
+            .map(|(path, version, source, _)| (path.as_path(), version.as_str(), *source)),
         selected_node_path.map(|path| path.to_path_buf()),
         inputs.override_setting.pnpm.is_some(),
         user_pnpm_present,
@@ -716,6 +722,7 @@ pub fn resolve_with_probe(
         pnpm_failure_reason,
         pnpm_stderr,
     );
+    pnpm_info.native = pnpm.as_ref().is_some_and(|(_, _, _, native)| *native);
 
     let node_path = node_info.path.clone();
     let npm_cli = npm_info.path.clone();
@@ -890,6 +897,10 @@ mod tests {
         path
     }
 
+    fn touch_node(root: &Path, rel: &str) -> PathBuf {
+        touch(root, &format!("{rel}/{}", node_file_name()))
+    }
+
     fn base_inputs(root: &Path) -> ToolchainInputs {
         ToolchainInputs {
             mode: "auto".to_string(),
@@ -913,7 +924,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let override_node = touch(root, "override/node.exe");
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let selected_node = touch(root, "selected/node.exe");
         let bundled_node = touch(root, "bundled/node.exe");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
@@ -983,7 +994,7 @@ mod tests {
     fn always_bundled_mode_uses_bundled_runtime_even_when_user_env_exists() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let bundled_node = touch(root, "bundled/node.exe");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
@@ -1012,7 +1023,7 @@ mod tests {
     fn incompatible_user_node_falls_back_to_bundled_and_keeps_details() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let bundled_node = touch(root, "bundled/node.exe");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
@@ -1046,7 +1057,7 @@ mod tests {
     fn compatible_user_tool_disables_takeover_switch_and_reports_system_takeover() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let user_npm = touch(root, "user-bin/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")
@@ -1070,7 +1081,7 @@ mod tests {
     fn npm_cmd_wrapper_without_cli_entry_is_not_accepted_as_user_install() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let _npm_wrapper = touch(root, "user-bin/npm.cmd");
         let probe = FakeProbe::default().node_ok(&user_node, "24.24.0");
         let inputs = base_inputs(root);
@@ -1088,7 +1099,7 @@ mod tests {
     fn dsh_generated_directory_is_skipped_during_user_detection() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let shim_node = touch(root, "dsh-bin/node.exe");
+        let shim_node = touch_node(root, "dsh-bin");
         let probe = FakeProbe::default().node_ok(&shim_node, "24.24.0");
         let mut inputs = base_inputs(root);
         inputs.path_dirs = vec![root.join("dsh-bin")];
@@ -1102,7 +1113,7 @@ mod tests {
     fn user_pnpm_resolves_global_cli_layout_and_rejects_outdated_major() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let pnpm_cli = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")
@@ -1138,7 +1149,7 @@ mod tests {
     fn structured_env_contains_matching_paths_versions_sources_and_compatibility() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let user_npm = touch(root, "user-bin/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")

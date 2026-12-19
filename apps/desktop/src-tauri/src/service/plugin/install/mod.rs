@@ -181,7 +181,7 @@ async fn install_with_cancel_cleanup(
     targets: &[InstallTarget],
 ) -> Result<(), String> {
     let installed_before = super::installed::declared_packages(app_handle);
-    let result = install_with_cancel(app_handle, &targets, None, new_process_owner()).await;
+    let result = install_with_cancel(app_handle, targets.to_vec(), new_process_owner()).await;
     let Err(error) = result else {
         return result;
     };
@@ -603,7 +603,7 @@ async fn install_with_guard(
     // （issue #303：自动快照失败不阻塞主流程，避免升级被陈旧快照问题拖垮）。
     // 这里**不再**为了快照停掉运行中的服务：插件包只会被随后的 pnpm 改写，先停服对
     // 快照一致性没有帮助，却让用户看到一次「服务被重启」；是否重启交给结算后的提示。
-    for target in targets {
+    for target in &requested {
         if is_installed(app_handle, &target.id) {
             super::snapshot::create_best_effort(app_handle, &target.id);
         }

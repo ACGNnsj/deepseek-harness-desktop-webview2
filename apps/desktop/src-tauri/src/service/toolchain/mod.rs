@@ -107,6 +107,8 @@ pub struct ToolInfo {
     pub candidates_checked: Vec<CandidateCheck>,
     pub stderr: Option<String>,
     pub last_effective_at: Option<String>,
+    #[serde(default)]
+    pub native: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +147,9 @@ impl ToolchainStatus {
         if let Some(pnpm) = &self.pnpm_cli {
             env.insert("DSH_TOOLCHAIN_PNPM_CLI".to_string(), pnpm.clone());
             env.insert("DSH_PNPM_CLI".to_string(), pnpm.clone());
+            if self.pnpm.native {
+                env.insert("DSH_TOOLCHAIN_PNPM_NATIVE".to_string(), "1".to_string());
+            }
         }
         for (name, tool) in [
             ("NODE", &self.node),

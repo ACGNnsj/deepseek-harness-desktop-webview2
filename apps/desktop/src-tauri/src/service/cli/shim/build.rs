@@ -13,7 +13,8 @@ use super::templates::SH_USER_DSH_PRECEDENCE;
 use super::templates::SH_USER_NODE_PRECEDENCE;
 use super::templates::{
     CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
-    cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_tool_node_resolve,
+    cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_pnpm_node_resolve,
+    ps1_tool_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -31,6 +32,8 @@ pub struct ShimPaths {
     pub npm_cli: Option<PathBuf>,
     /// 解析后的 pnpm CLI 入口（pnpm.cjs 或已验证的原生适配器）
     pub pnpm_cli: Option<PathBuf>,
+    /// 选定的 pnpm 入口是否为原生可执行文件（直接执行，不经 Node）
+    pub pnpm_native: bool,
     /// npm 解析时检查过的候选（错误信息用）
     pub npm_candidates: Vec<String>,
     /// pnpm 解析时检查过的候选（错误信息用）
@@ -391,6 +394,7 @@ set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
 set "PNPM_BIN={pnpm_bin}"
 set "PNPM_CLI={pnpm_cli}"
+set "PNPM_NATIVE={pnpm_native}"
 rem Tools must not see Electron's asar shim (issue #1739): it reads any path
 rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
 set "ELECTRON_NO_ASAR=1"
@@ -405,14 +409,22 @@ for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-h
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
 rem Explicit toolchain handoff wins; never search PATH or forward through .cmd.
 if defined DSH_TOOLCHAIN_PNPM_CLI set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
+if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" if defined DSH_TOOLCHAIN_PNPM_NATIVE set "PNPM_NATIVE=1"
 rem App-internal installs (DSH_PREFER_BUNDLED_PNPM=1) use the bundled pnpm,
 rem falling back to the user's only when the bundled one is missing.
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_CLI=%PNPM_BIN%"
+if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_NATIVE=0"
+if "%PNPM_NATIVE%"=="1" goto :launch_native
 {node_resolve}
 :launch
 if not exist "%PNPM_CLI%" goto :no_pnpm
 if not defined NODE goto :no_node
 "%NODE%"{console_preload}{system_ca} "%PNPM_CLI%" %*
+exit /b %ERRORLEVEL%
+
+:launch_native
+if not exist "%PNPM_CLI%" goto :no_pnpm
+"%PNPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
 :no_pnpm
@@ -431,12 +443,10 @@ exit /b 1
         git_dir = portable_path_cmd(&paths.git_dir()),
         pnpm_bin = portable_path_cmd(&paths.pnpm_bin),
         pnpm_cli = resolved_cli,
+        pnpm_native = pnpm_native,
         pnpm_candidates = pnpm_candidates,
         system_ca = paths.system_ca_flag(),
-        node_resolve = cmd_tool_node_resolve(
-            &paths.tool_node_cmd(),
-            paths.tool_node.is_some(),
-        ),
+        node_resolve = node_resolve,
         console_preload = paths.console_preload_cmd(),
     ))
 }
@@ -452,6 +462,7 @@ $nodeDir = '{node_dir}'
 $gitDir = '{git_dir}'
 $pnpmBin = '{pnpm_bin}'
 $pnpmCli = '{pnpm_cli}'
+$pnpmNative = {pnpm_native}
 # Runtime override: the baked literal may be non-ASCII; the desktop app passes the
 # real path in DSH_PNPM_BIN (see the cmd shim note).
 if ($env:DSH_PNPM_BIN -and (Test-Path -LiteralPath $env:DSH_PNPM_BIN -PathType Leaf)) {{ $pnpmBin = $env:DSH_PNPM_BIN }}
@@ -466,7 +477,18 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
 }}
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
 if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{ $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI }}
+if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf) -and $env:DSH_TOOLCHAIN_PNPM_NATIVE) {{ $pnpmNative = $true }}
 if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin }}
+if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmNative = $false }}
+
+if ($pnpmNative) {{
+    if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
+        [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
+        exit 1
+    }}
+    & $pnpmCli @args
+    exit $LASTEXITCODE
+}}
 
 {node_resolve}
 
@@ -484,6 +506,7 @@ exit $LASTEXITCODE
         git_dir = escape_path_ps1(&paths.git_dir()),
         pnpm_bin = escape_path_ps1(&paths.pnpm_bin),
         pnpm_cli = paths.pnpm_cli_ps1(),
+        pnpm_native = if paths.pnpm_native { "$true" } else { "$false" },
         pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
         node_resolve = ps1_pnpm_node_resolve(
@@ -532,11 +555,22 @@ NODE_BIN='{node_bin}'
 NODE_DIR='{node_dir}'
 PNPM_BIN='{pnpm_bin}'
 PNPM_CLI='{pnpm_cli}'
+PNPM_NATIVE={pnpm_native}
 # Runtime override: the desktop app passes the real bundled pnpm path here.
 if [ -n "$DSH_PNPM_BIN" ] && [ -f "$DSH_PNPM_BIN" ]; then PNPM_BIN="$DSH_PNPM_BIN"; fi
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
 if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"; fi
+if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE=1; fi
 if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; fi
+if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_NATIVE=0; fi
+
+if [ "$PNPM_NATIVE" = "1" ]; then
+  if [ ! -f "$PNPM_CLI" ]; then
+    echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
+    exit 1
+  fi
+  exec "$PNPM_CLI" "$@"
+fi
 
 {node_resolve}
 
@@ -552,6 +586,7 @@ exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
         node_dir = escape_path_sh(&paths.tool_node_dir()),
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
         pnpm_cli = paths.pnpm_cli_sh(),
+        pnpm_native = if paths.pnpm_native { "1" } else { "0" },
         pnpm_candidates = candidates_text(&paths.pnpm_candidates),
         system_ca = paths.system_ca_flag(),
         node_resolve = node_resolve,
@@ -650,6 +685,13 @@ fn build_npm_cli_cmd_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) ->
         baked_cli.clone()
     };
     let npm_candidates = cmd_echo_text(&candidates_text(&paths.npm_candidates));
+    let handoff = if cli_file == "npm-cli.js" {
+        "if defined DSH_TOOLCHAIN_NPM_CLI set \"NPM_CLI=%DSH_TOOLCHAIN_NPM_CLI%\"".to_string()
+    } else {
+        format!(
+            "if defined DSH_TOOLCHAIN_NPM_CLI for %%f in (\"%DSH_TOOLCHAIN_NPM_CLI%\") do set \"NPM_CLI=%%~dpf{cli_file}\""
+        )
+    };
     normalize_cmd_line_endings(format!(
         r#"@echo off
 rem DeepSeek Harness Desktop - {shim_name} command shim (generated)
@@ -670,7 +712,7 @@ set "ELECTRON_NO_ASAR=1"
 :launch
 rem Resolve the npm CLI from the explicit toolchain handoff; never guess it by
 rem searching PATH or reading a wrapper's text.
-if defined DSH_TOOLCHAIN_NPM_CLI set "NPM_CLI=%DSH_TOOLCHAIN_NPM_CLI%"
+{handoff}
 if not exist "%NPM_CLI%" goto :no_npm
 if not defined NODE goto :no_node
 "%NODE%"{console_preload}{system_ca} "%NPM_CLI%" %*
@@ -692,6 +734,7 @@ exit /b 1
         git_dir = portable_path_cmd(&paths.git_dir()),
         shim_name = shim_name,
         npm_cli = cli_display,
+        handoff = handoff,
         npm_candidates = npm_candidates,
         system_ca = paths.system_ca_flag(),
         node_resolve = cmd_tool_node_resolve(
@@ -726,6 +769,13 @@ fn build_npm_cli_ps1_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) ->
     } else {
         baked_cli.clone()
     };
+    let handoff = if cli_file == "npm-cli.js" {
+        "if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) { $npmCli = $env:DSH_TOOLCHAIN_NPM_CLI }".to_string()
+    } else {
+        format!(
+            "if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) {{ $npmCli = Join-Path (Split-Path -Parent $env:DSH_TOOLCHAIN_NPM_CLI) '{cli_file}' }}"
+        )
+    };
     format!(
         r#"# DeepSeek Harness Desktop - {shim_name} command shim (generated)
 # Do not edit: regenerated by the desktop app on install/startup.
@@ -745,7 +795,7 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
 }}
 # Resolve the npm CLI from the explicit toolchain handoff; never guess it via
 # PATH or a .cmd wrapper's text.
-if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) {{ $npmCli = $env:DSH_TOOLCHAIN_NPM_CLI }}
+{handoff}
 {node_resolve}
 if (-not (Test-Path -LiteralPath $npmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[{shim_name}] npm cli not found: $npmCli")
@@ -761,6 +811,7 @@ exit $LASTEXITCODE
         git_dir = escape_path_ps1(&paths.git_dir()),
         shim_name = shim_name,
         npm_cli = cli_display,
+        handoff = handoff,
         npm_candidates = ps1_single_quote(&candidates_text(&paths.npm_candidates)),
         system_ca = paths.system_ca_flag(),
         node_resolve = ps1_tool_node_resolve(
@@ -1724,7 +1775,7 @@ exit $LASTEXITCODE
             #[cfg(not(windows))]
             (
                 build_pnpm_sh_shim(&paths),
-                r#"exec "$NODE" --use-system-ca "$PNPM_BIN" "$@""#,
+                r#"exec "$NODE" --use-system-ca "$PNPM_CLI" "$@""#,
             ),
         ] {
             assert!(content.contains(launch), "{content}");
