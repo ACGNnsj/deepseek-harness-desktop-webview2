@@ -1,6 +1,7 @@
 use super::constants::*;
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
@@ -42,6 +43,18 @@ pub struct Setting {
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
+    /// 工具链接管模式：`auto` / `dsh_only_bundled` / `always_bundled`。
+    #[serde(default = "default_toolchain_mode")]
+    pub toolchain_mode: String,
+    /// 环境页 Node/npm/pnpm 各自的接管开关；检测到用户兼容工具时自动关闭且不落盘。
+    #[serde(default)]
+    pub tool_takeover: ToolTakeoverSetting,
+    /// 按任务/插件作用域保存的显式工具链覆盖（`default` 或档案/插件标识）。
+    #[serde(default)]
+    pub toolchain_overrides: BTreeMap<String, ToolchainOverrideSetting>,
+    /// 用户先前选定且仍可用的工具链路径（覆盖失效后的回退候选）。
+    #[serde(default)]
+    pub toolchain_selected: ToolchainOverrideSetting,
     /// 预装插件引导是否已完成（确认安装或跳过都算完成，之后不再弹出）
     #[serde(default)]
     pub preinstall_done: bool,
@@ -94,6 +107,40 @@ pub struct Setting {
     /// 记录绝对路径即可把约 1GB 的 dsh/pnpm/git 运行时搬出系统盘；入口与槽位布局不变。
     #[serde(default)]
     pub dependencies_root: Option<String>,
+    /// 插件安装页「数据源」保存的 npm registry 地址（issue #1665）。
+    ///
+    /// 目前只做持久化，壳驱动的安装/升级/卸载与探测仍沿用 pnpm 自身配置；
+    /// 后续接入消费侧时再读这份值。空值表示未填写。
+    #[serde(default)]
+    pub plugin_registry: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ToolTakeoverSetting {
+    pub node: bool,
+    pub npm: bool,
+    pub pnpm: bool,
+}
+
+impl Default for ToolTakeoverSetting {
+    fn default() -> Self {
+        Self {
+            node: true,
+            npm: true,
+            pnpm: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolchainOverrideSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pnpm: Option<String>,
 }
 
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
@@ -115,6 +162,23 @@ fn default_active_profile() -> String {
 /// 命令行集成默认开启（开发者工具场景，安装完成即可用）
 fn default_cli_link_enabled() -> bool {
     true
+}
+
+pub const TOOLCHAIN_MODE_AUTO: &str = "auto";
+pub const TOOLCHAIN_MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
+pub const TOOLCHAIN_MODE_ALWAYS_BUNDLED: &str = "always_bundled";
+
+fn default_toolchain_mode() -> String {
+    TOOLCHAIN_MODE_AUTO.to_string()
+}
+
+pub fn normalize_toolchain_mode(value: &str) -> String {
+    match value {
+        TOOLCHAIN_MODE_AUTO | TOOLCHAIN_MODE_DSH_ONLY_BUNDLED | TOOLCHAIN_MODE_ALWAYS_BUNDLED => {
+            value.to_string()
+        }
+        _ => default_toolchain_mode(),
+    }
 }
 
 /// 自动更新默认开启：与沿袭下来的「静默下载 + 退出时自动安装」行为一致，
@@ -208,6 +272,7 @@ fn normalize_setting(setting: &mut Setting) {
     setting.close_action = normalize_close_action(&setting.close_action);
     setting.update_mirror = normalize_update_mirror(&setting.update_mirror).join("\n");
     setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
+    setting.toolchain_mode = normalize_toolchain_mode(&setting.toolchain_mode);
     setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
 }
 
@@ -243,6 +308,10 @@ impl Default for Setting {
             dsh_pkg_commit: None,
             dsh_pkg_tag: None,
             cli_link_enabled: default_cli_link_enabled(),
+            toolchain_mode: default_toolchain_mode(),
+            tool_takeover: ToolTakeoverSetting::default(),
+            toolchain_overrides: BTreeMap::new(),
+            toolchain_selected: ToolchainOverrideSetting::default(),
             preinstall_done: false,
             preset_hash: None,
             active_profile: default_active_profile(),
@@ -256,6 +325,7 @@ impl Default for Setting {
             local_plugin_hmr: default_local_plugin_hmr(),
             core_asar: default_core_asar(),
             dependencies_root: None,
+            plugin_registry: None,
         }
     }
 }

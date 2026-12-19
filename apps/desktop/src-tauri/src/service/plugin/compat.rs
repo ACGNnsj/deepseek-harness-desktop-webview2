@@ -162,10 +162,189 @@ pub fn evaluate(peers: &BTreeMap<String, String>, runtime: &str) -> Option<bool>
     Some(true)
 }
 
+fn manifest_constraints(manifest: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let dependencies = ["dependencies", "peerDependencies"]
+        .into_iter()
+        .filter_map(|section| manifest.get(section)?.as_object())
+        .flatten()
+        .filter(|(name, _)| is_dsh_package(name))
+        .map(|(_, range)| range);
+    manifest
+        .pointer("/engines/dsh")
+        .into_iter()
+        .chain(dependencies)
+        .collect()
+}
+
+fn supports_runtime(manifest: &serde_json::Value, runtime: &str) -> bool {
+    manifest_constraints(manifest)
+        .into_iter()
+        .all(|constraint| {
+            constraint
+                .as_str()
+                .is_none_or(|raw| range_matches(raw, runtime) != Some(false))
+        })
+}
+
+pub(super) fn install_version(registry: &serde_json::Value, runtime: &str) -> Option<String> {
+    Version::parse(runtime.trim()).ok()?;
+    let versions = registry.get("versions")?.as_object()?;
+    versions
+        .iter()
+        .filter_map(|(raw, manifest)| {
+            let version = Version::parse(raw).ok()?;
+            if manifest.get("deprecated").is_some() || !supports_runtime(manifest, runtime) {
+                return None;
+            }
+            Some(version)
+        })
+        .max()
+        .map(|version| version.to_string())
+}
+
+pub(super) fn recovery_upgrade(
+    registry: &serde_json::Value,
+    runtime: &str,
+    installed: &Version,
+) -> Option<Version> {
+    let versions = registry.get("versions")?.as_object()?;
+    versions
+        .iter()
+        .filter_map(|(raw, manifest)| {
+            let version = Version::parse(raw).ok()?;
+            if !version.cmp_precedence(installed).is_gt() || manifest.get("deprecated").is_some() {
+                return None;
+            }
+            let mut constraints = manifest_constraints(manifest).into_iter().peekable();
+            constraints.peek()?;
+            for constraint in constraints {
+                let raw = constraint.as_str()?;
+                if raw.contains(':') || range_matches(raw, runtime) != Some(true) {
+                    return None;
+                }
+            }
+            Some(version)
+        })
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recovery_selects_the_highest_proven_upgrade_not_the_latest_tag() {
+        let registry = json!({"versions": {
+            "1.1.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.3.0-rc.1"}},
+            "1.2.0": {"engines": {"dsh": ">=0.3.0-rc.1 <0.4.0"}},
+            "1.3.0": {"engines": {"dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.4.0": {"engines": {"dsh": "*"}, "peerDependencies": {"@deepseek-ai/dsh-base": "^0.4.0"}},
+            "1.5.0": {"engines": {"dsh": "broken"}},
+            "1.6.0": {"peerDependencies": {"@deepseek-ai/dsh": "broken"}},
+            "1.7.0": {"engines": {"dsh": "*"}, "deprecated": "removed"},
+            "1.8.0": {"dependencies": {"@deepseek-ai/dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.9.0": {"engines": {"dsh": "*"}, "dependencies": {"@deepseek-ai/dsh": null}},
+            "2.0.0": {}
+        }});
+        let current = Version::parse("1.0.0").unwrap();
+        let target = recovery_upgrade(&registry, "0.3.0-rc.2", &current).unwrap();
+        assert_eq!(target.to_string(), "1.2.0");
+        assert_eq!(recovery_upgrade(&registry, "0.3.0-rc.2", &target), None);
+        assert_eq!(recovery_upgrade(&registry, "unknown", &current), None);
+    }
+
+    #[test]
+    fn install_version_picks_highest_compatible_version_not_latest_tag() {
+        let registry = json!({
+            "dist-tags": {"latest": "0.2.1-alpha.2", "next": "0.3.0-rc.2"},
+            "versions": {
+                "0.2.1-alpha.2": {"peerDependencies": {
+                    "@deepseek-ai/dsh-tools": "0.2.1-alpha.2",
+                    "@deepseek-ai/dsh-experimental-worktree": "0.2.1-alpha.2"
+                }},
+                "0.3.0-rc.1": {"peerDependencies": {
+                    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
+                    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.1",
+                    "@deepseek-ai/cordis": "~9.0.0"
+                }},
+                "0.3.0-rc.2": {"peerDependencies": {
+                    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
+                    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.2"
+                }}
+            }
+        });
+
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            Some("0.3.0-rc.1")
+        );
+    }
+
+    #[test]
+    fn install_version_checks_engines_dsh_and_dsh_family_dependencies() {
+        let registry = json!({"versions": {
+            "1.0.0": {
+                "engines": {"dsh": ">=0.3.0-rc.1 <0.4.0"},
+                "peerDependencies": {"@deepseek-ai/dsh-tools": "0.3.0-rc.1"}
+            },
+            "2.0.0": {"engines": {"dsh": "^0.4.0"}},
+            "1.8.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}},
+            "1.6.0": {"peerDependencies": {"@deepseek-ai/dsh-fs": "0.4.0-rc.1"}},
+            "1.4.0": {"deprecated": "removed", "engines": {"dsh": "0.3.0-rc.1"}}
+        }});
+
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            Some("1.0.0")
+        );
+        assert_eq!(
+            install_version(&registry, "0.4.0").as_deref(),
+            Some("2.0.0")
+        );
+    }
+
+    #[test]
+    fn install_version_keeps_unconstrained_versions_eligible() {
+        let registry = json!({"versions": {
+            "1.0.0": {"dependencies": {"zod": "^4.0.0"}},
+            "2.0.0": {"peerDependencies": {"@deepseek-ai/cordis": "~4.2.0"}},
+            "3.0.0": {"deprecated": "removed"}
+        }});
+
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            Some("2.0.0")
+        );
+    }
+
+    #[test]
+    fn install_version_returns_none_when_no_version_is_compatible() {
+        let registry = json!({"versions": {
+            "1.0.0": {"engines": {"dsh": "^0.2.0"}},
+            "2.0.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.4.0"}}
+        }});
+
+        assert_eq!(install_version(&registry, "0.3.0-rc.1"), None);
+        assert_eq!(install_version(&json!({"versions": {}}), "0.3.0-rc.1"), None);
+        assert_eq!(install_version(&json!({}), "0.3.0-rc.1"), None);
+        assert_eq!(install_version(&registry, "unknown"), None);
+    }
+
+    #[test]
+    fn install_version_treats_unparseable_constraints_as_compatible() {
+        let registry = json!({"versions": {
+            "1.0.0": {
+                "engines": {"dsh": "^0.3.0-rc.1"},
+                "peerDependencies": {"@deepseek-ai/dsh-tools": "not-a-range"}
+            }
+        }});
+
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            Some("1.0.0")
+        );
+    }
 
     fn peers(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
         entries

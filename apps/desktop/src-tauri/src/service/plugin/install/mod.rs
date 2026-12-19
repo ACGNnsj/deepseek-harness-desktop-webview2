@@ -39,7 +39,7 @@ use crate::service::profile::{
 use crate::{AppHandle, Window, config};
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::Emitter;
 
 // plugin 兄弟模块的再导出：子模块经 `super::` 统一从这里取，跨模块边界只在此定义。
@@ -51,7 +51,7 @@ pub(crate) use super::preset::{
 };
 pub(crate) use super::process::{
     PREINSTALL_LOG_EVENT, PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
-    acquire_process_lock, new_process_owner, run_plugin_process,
+    acquire_process_lock, new_process_owner, register_install_cancel, run_plugin_process,
 };
 pub(crate) use super::recovery::is_actionable_plugin_ref;
 pub(crate) use super::uninstall_recovery;
@@ -75,17 +75,19 @@ pub(crate) use pnpm::{
     harness_prefer_bundled_pnpm_from, pnpm_major_version_at_bounded, profile_store_dir,
     user_pnpm_store_compat,
 };
+pub(crate) use single::upgrade_recovery;
 pub use single::{remove_many, update_many};
 // 版本兼容性/发布时长两类拦截的解析结果都要跨到 `bridge`（前端逐项确认后授权），在此定义出口
 pub(crate) use diagnose::trust_policy_rejection;
+pub(super) use diagnose::incompatible_versions;
 pub use diagnose::{IncompatibleVersion, PolicyBlockedVersion};
 
 use allowlist::{add_allow_build_keys, parse_allowlist_keys};
 use artifact::{ensure_plugin_entry_built, verify_installed_products};
 use diagnose::{
-    diagnostic_suffix, git_transport_hint, incompatible_versions, network_error_hint,
+    diagnostic_suffix, git_transport_hint, network_error_hint,
     pick_error_message, policy_blocked_versions, policy_verification_network_failure,
-    release_age_policy_rejected, store_mismatch_hint,
+    pnpm_execution_failed, release_age_policy_rejected, store_mismatch_hint,
 };
 use pnpm::ensure_pnpm;
 use single::single_plugin_args;
@@ -137,7 +139,7 @@ fn policy_verification_retry_delay(retry: usize) -> std::time::Duration {
 /// 一次安装操作的目标：`id` 是稳定标识（错误记录 / 快照 / bundles 对账），
 /// `name` 是 `node_modules` 下的目录名（产物核验与入口补构建用，无法解析时为
 /// `None`，此时跳过这两步），`spec` 是最终交给 `dsh plugin add` 的参数。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct InstallTarget {
     pub id: String,
     pub name: Option<String>,
@@ -159,7 +161,7 @@ pub(crate) async fn install_internal(
     operation: &tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_guard(app_handle, &targets, Some(cancel), owner, operation).await
+    install_with_guard(app_handle, targets, Some(cancel), owner, operation).await
 }
 
 /// 按原始 spec 安装（插件市场 / 手动输入）：与预装路径共用同一套编排，只是目标
@@ -179,7 +181,7 @@ async fn install_with_cancel_cleanup(
     targets: &[InstallTarget],
 ) -> Result<(), String> {
     let installed_before = super::installed::declared_packages(app_handle);
-    let result = install_with_cancel(app_handle, &targets, None, new_process_owner()).await;
+    let result = install_with_cancel(app_handle, targets.to_vec(), new_process_owner()).await;
     let Err(error) = result else {
         return result;
     };
@@ -241,6 +243,129 @@ async fn cleanup_cancelled_install(
             cleanup_errors.join("; ")
         ))
     }
+}
+
+fn ensure_not_cancelled(
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<(), String> {
+    if cancel.is_some_and(|signal| *signal.borrow()) {
+        return Err("PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string());
+    }
+    Ok(())
+}
+
+async fn with_cancel<T>(
+    future: impl std::future::Future<Output = T>,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<T, String> {
+    ensure_not_cancelled(cancel)?;
+    tokio::pin!(future);
+    match cancel {
+        Some(signal) => {
+            let mut wait = signal.clone();
+            tokio::select! {
+                value = &mut future => Ok(value),
+                _ = wait.wait_for(|cancelled| *cancelled) => {
+                    Err("PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string())
+                }
+            }
+        }
+        None => Ok(future.await),
+    }
+}
+
+async fn resolve_targets(
+    app_handle: &AppHandle,
+    targets: &[InstallTarget],
+    runtime: Option<&str>,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<Vec<InstallTarget>, String> {
+    ensure_not_cancelled(cancel)?;
+    if !targets
+        .iter()
+        .any(|target| spec::is_bare_package_spec(&target.spec))
+    {
+        return Ok(targets.to_vec());
+    }
+    let Some(runtime) = runtime else {
+        log::warn!(
+            "active dsh version unavailable; installing bare plugin specs without compatibility resolution"
+        );
+        return Ok(targets.to_vec());
+    };
+    let results = futures_util::future::join_all(
+        targets
+            .iter()
+            .map(|target| resolve_target(app_handle, target, runtime, cancel)),
+    )
+    .await;
+    results.into_iter().collect()
+}
+
+async fn resolve_target(
+    app_handle: &AppHandle,
+    target: &InstallTarget,
+    runtime: &str,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<InstallTarget, String> {
+    if !spec::is_bare_package_spec(&target.spec) {
+        return Ok(target.clone());
+    }
+    let registry = with_cancel(packument(app_handle, &target.spec), cancel).await?;
+    ensure_not_cancelled(cancel)?;
+    if registry.is_none() {
+        log::warn!(
+            "failed to fetch registry metadata for {}; leaving bare spec to dsh",
+            target.spec
+        );
+    }
+    let resolved = spec::resolve_bare_spec(&target.spec, Some(runtime), registry.as_ref())?;
+    if resolved != target.spec {
+        log::info!(
+            "Resolved plugin {} to compatible version {resolved}",
+            target.id
+        );
+    }
+    Ok(InstallTarget {
+        spec: resolved,
+        ..target.clone()
+    })
+}
+
+async fn resolve_install_targets(
+    app_handle: &AppHandle,
+    requested: &[InstallTarget],
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<(Vec<InstallTarget>, PathBuf, PathBuf), String> {
+    const MAX_CORE_RESOLVE_ATTEMPTS: usize = 3;
+    for attempt in 1..=MAX_CORE_RESOLVE_ATTEMPTS {
+        ensure_not_cancelled(cancel)?;
+        let runtime = core::active_version(app_handle);
+        let dsh_bin = core::active_dsh_binary(app_handle);
+        let cwd = core::active_core_dir(app_handle);
+        let resolved = resolve_targets(app_handle, requested, runtime.as_deref(), cancel).await;
+        if let Err(error) = &resolved
+            && error.starts_with("PLUGIN_OPERATION_CANCELLED:")
+        {
+            return Err(error.clone());
+        }
+        ensure_not_cancelled(cancel)?;
+        let current_bin = core::active_dsh_binary(app_handle);
+        let current_cwd = core::active_core_dir(app_handle);
+        if core::active_version(app_handle) == runtime
+            && current_bin == dsh_bin
+            && current_cwd == cwd
+        {
+            return resolved.map(|targets| (targets, current_bin, current_cwd));
+        }
+        log::warn!(
+            "active dsh core changed while resolving plugin versions (attempt {attempt}/{MAX_CORE_RESOLVE_ATTEMPTS}); re-resolving"
+        );
+    }
+    Err(
+        "CORE_CHANGED_DURING_PLUGIN_INSTALL: active dsh core changed while resolving plugin versions"
+            .to_string(),
+    )
 }
 
 /// 预设 id → 安装目标：解析捆绑目录与清单 spec，规范化为 `git+https://`。
@@ -414,17 +539,17 @@ fn heal_locked_release_age(profile: &Path, output: &str) -> bool {
 
 async fn install_with_cancel(
     app_handle: &AppHandle,
-    targets: &[InstallTarget],
-    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    targets: Vec<InstallTarget>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
     let operation = acquire_operation_lock().await?;
-    install_with_guard(app_handle, targets, cancel, owner, &operation).await
+    let (_cancel_guard, cancel) = register_install_cancel(owner);
+    install_with_guard(app_handle, targets, Some(cancel), owner, &operation).await
 }
 
 async fn install_with_guard(
     app_handle: &AppHandle,
-    targets: &[InstallTarget],
+    targets: Vec<InstallTarget>,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
     _operation: &tokio::sync::OwnedMutexGuard<()>,
@@ -432,11 +557,12 @@ async fn install_with_guard(
     if targets.is_empty() {
         return Err("PREINSTALL_EMPTY: no plugins selected".to_string());
     }
+    let requested = targets;
+    ensure_not_cancelled(cancel.as_ref())?;
 
-    let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
     // 规范化后 `git+...` 前缀即 git 托管依赖：pnpm 安装时需要实际可用的 git
     // （见下方预检）；npm 包名（如 `dshmarket`）与 `link:` 本地依赖无需 git。
-    let needs_git = specs.iter().any(|s| s.starts_with("git+"));
+    let needs_git = requested.iter().any(|t| t.spec.starts_with("git+"));
 
     // git 托管插件安装前预检（issue #369）：Linux/macOS 完全依赖系统 git（不在
     // 空白 Windows 自动配置范围，`config::git_runtime_ready` 非 Windows 恒真），
@@ -456,13 +582,8 @@ async fn install_with_guard(
     cli::ensure_shims(app_handle)?;
 
     let node = crate::service::workflow::node_executable(app_handle)?;
-    // 活动核心的 dsh 入口：本地核心存在时用本地 CLI，否则预打包
-    let dsh_bin = core::active_dsh_binary(app_handle);
     if !node.exists() {
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
-    }
-    if !config::core_entry_exists(&dsh_bin) {
-        return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
     }
 
     let window = crate::utils::operation_window(app_handle)
@@ -480,13 +601,21 @@ async fn install_with_guard(
     // （issue #303：自动快照失败不阻塞主流程，避免升级被陈旧快照问题拖垮）。
     // 这里**不再**为了快照停掉运行中的服务：插件包只会被随后的 pnpm 改写，先停服对
     // 快照一致性没有帮助，却让用户看到一次「服务被重启」；是否重启交给结算后的提示。
-    for target in targets {
+    for target in &requested {
         if is_installed(app_handle, &target.id) {
             super::snapshot::create_best_effort(app_handle, &target.id);
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm)?;
+    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm, true)?;
+    ensure_not_cancelled(cancel.as_ref())?;
+    let (targets, dsh_bin, cwd) =
+        resolve_install_targets(app_handle, &requested, cancel.as_ref()).await?;
+    ensure_not_cancelled(cancel.as_ref())?;
+    if !config::core_entry_exists(&dsh_bin) {
+        return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
+    }
+    let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
 
     // 拼装命令行参数
     let profile = active_profile(app_handle);
@@ -511,7 +640,6 @@ async fn install_with_guard(
     ]);
     args.extend(specs.iter().map(OsString::from));
 
-    let cwd = crate::service::core::active_core_dir(app_handle);
     // 日志打印实际传给 dsh 的 spec（此前打印 id 会误导排查：安装用的是 spec）
     log::info!("Running dsh plugin install for {specs:?}");
 
@@ -635,7 +763,7 @@ async fn install_with_guard(
         };
         // 批量安装失败时给本次选中的每个插件记一条错误（前端据此展示异常标记，
         // 可针对单个插件重试更新/卸载）
-        for target in targets {
+        for target in &targets {
             if let Err(e) = errors::record(app_handle, &target.id, "install", &message) {
                 log::warn!("failed to record plugin error for {}: {e}", target.id);
             }
@@ -678,6 +806,15 @@ async fn install_with_guard(
                 "PREINSTALL_FAILED: dsh plugin exited with code {exit_code} ({store_hint})"
             ));
         }
+        if pnpm_execution_failed(&last_attempt) {
+            log::warn!(
+                "pnpm execution failure detected during plugin install (exit code {exit_code})"
+            );
+            return Err(format!(
+                "PREINSTALL_PNPM_EXECUTION_FAILED: dsh plugin exited with code {exit_code}{}",
+                diagnostic_suffix(&detail)
+            ));
+        }
         let detail = pick_error_message(&last_output, None);
         return Err(format!(
             "PREINSTALL_FAILED: dsh plugin exited with code {exit_code}{}",
@@ -688,7 +825,7 @@ async fn install_with_guard(
     // 真正修复：核验本次安装是否真实落盘。pnpm 可能在 allowBuilds 阻断时仍以
     // exit 0 退出（假成功），若产物缺失则记录错误并返回 Err，让前端如实展示失败、
     // 允许重试，而不是误报「已安装」。已落盘的插件在上一步被核验并清除历史错误。
-    verify_installed_products(app_handle, targets, &last_output)?;
+    verify_installed_products(app_handle, &targets, &last_output)?;
 
     // 产物级核验：包已落盘但声明入口（如 `lib/index.js`）未构建时，本次安装
     // 同样是假成功——cordis 加载器在下一次启动必然 ERR_MODULE_NOT_FOUND 崩溃
@@ -696,7 +833,7 @@ async fn install_with_guard(
     // 静默进入下一次启动；包目录按预设的 `installed_name` 解析（scoped 插件
     // 与 id 不同名），失败跨插件聚合后一次性返回，前端可一并重试。
     let mut entry_errors = Vec::new();
-    for target in targets {
+    for target in &targets {
         let Some(name) = target.name.as_deref() else {
             continue;
         };
@@ -763,7 +900,7 @@ pub async fn allow_version_exemptions(
 
     // 豁免分支不进 pnpm（见函数文档），这里不做 pnpm 就绪探测：探测失败不该
     // 让一条本不需要 pnpm 的授权落不了地。
-    let envs = build_plugin_envs(app_handle, false)?;
+    let envs = build_plugin_envs(app_handle, false, true)?;
     let cwd = crate::service::core::active_core_dir(app_handle);
     let profile = active_profile(app_handle);
     let owner = new_process_owner();
@@ -1495,5 +1632,37 @@ mod tests {
             "false 唤醒不得缩短退避，实际等了 {:?}",
             started.elapsed()
         );
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_pending_compatibility_lookup() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let sender = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let _ = tx.send(true);
+        });
+
+        let err = with_cancel(std::future::pending::<()>(), Some(&rx))
+            .await
+            .unwrap_err();
+
+        assert!(err.starts_with("PLUGIN_OPERATION_CANCELLED:"), "{err}");
+        sender.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pre_cancelled_operation_skips_compatibility_lookup() {
+        let (_tx, rx) = tokio::sync::watch::channel(true);
+
+        let err = with_cancel(std::future::pending::<()>(), Some(&rx))
+            .await
+            .unwrap_err();
+
+        assert!(err.starts_with("PLUGIN_OPERATION_CANCELLED:"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn compatibility_lookup_returns_value_without_cancel_signal() {
+        assert_eq!(with_cancel(async { "ok" }, None).await.unwrap(), "ok");
     }
 }
