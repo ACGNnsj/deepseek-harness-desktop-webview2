@@ -27,7 +27,7 @@ mod process;
 mod runtime;
 mod sweep;
 
-pub use health::{proxy_health_check, recheck_ownership, HealthCheck};
+pub use health::{harness_output_progress, proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
 pub use launch::{launch, restart, start};

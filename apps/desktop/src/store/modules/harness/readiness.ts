@@ -27,6 +27,13 @@ export interface ReadinessProbeResult {
   bootPending?: boolean
   phase?: StartupPhase
   reason?: string
+  /**
+   * Harness 子进程已写出的 stdout 行数。
+   *
+   * 冷启动时 Harness 导入插件期间持续输出，而端口探测一直返回同一个失败原因；
+   * 进度变化说明启动仍在推进，据此区分「慢」与「卡住」。
+   */
+  progress?: number
 }
 
 export interface ReadinessPollResult extends ReadinessProbeResult {
@@ -75,7 +82,7 @@ export interface ActivityTaskResult<T> {
 }
 
 function activityKey(result: ReadinessProbeResult): string {
-  return `${result.phase ?? ''}\0${result.reason ?? ''}`
+  return `${result.phase ?? ''}\0${result.reason ?? ''}\0${result.progress ?? ''}`
 }
 
 function timedOut(
@@ -126,6 +133,7 @@ export async function pollReadiness({
   const startedAt = now()
   let lastActivityAt = startedAt
   let lastKey = ''
+  let lastProgress: number | undefined
   let lastResult: ReadinessProbeResult = { healthy: false, notOwned: false }
   let remainingAttempts = maxAttempts
 
@@ -148,7 +156,10 @@ export async function pollReadiness({
     lastResult = result
     onProbe?.(result)
 
-    const nextKey = activityKey(result)
+    if (result.progress !== undefined) {
+      lastProgress = result.progress
+    }
+    const nextKey = activityKey({ ...result, progress: lastProgress })
     if (nextKey !== lastKey) {
       lastKey = nextKey
       lastActivityAt = now()

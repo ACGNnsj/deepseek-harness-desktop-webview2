@@ -69,6 +69,7 @@ commands.allow = [
   "get_core_asar",
   "set_core_asar",
   "proxy_health_check",
+  "harness_output_progress",
   "harness_ownership",
   "get_runtime_info",
   "runtime_ready",

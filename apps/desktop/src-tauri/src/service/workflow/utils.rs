@@ -122,10 +122,16 @@ where
             .port
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let progress = instance
+            .output_progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         #[cfg(test)]
         check_output_reader_spawn()?;
         thread::Builder::new().spawn(move || {
             drain_subprocess_output(BufReader::new(stdout), log_path, log::Level::Info, |line| {
+                progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((port, url)) = port
                     .and_then(|port| super::auth::launch_url_in(line, port).map(|url| (port, url)))
                 {

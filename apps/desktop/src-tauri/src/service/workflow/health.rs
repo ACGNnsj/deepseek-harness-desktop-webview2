@@ -38,6 +38,18 @@ fn ownership_recheck_signal(owned: bool, launch_in_progress: bool) -> Result<(),
     Err(not_owned_probe_signal(false).to_string())
 }
 
+/// Harness 子进程已写出的 stdout 行数。
+///
+/// 冷启动时 Harness 会在导入插件期间持续输出，端口探测却一直返回同一个失败
+/// 原因；前端据此区分「仍在推进」与「卡住不动」，避免慢机器上误报启动失败。
+pub fn harness_output_progress() -> u64 {
+    super::instances::instance()
+        .output_progress
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .load(Ordering::Relaxed)
+}
+
 pub fn recheck_ownership() -> Result<(), String> {
     ownership_recheck_signal(has_owned_process(), launch_guard().load(Ordering::SeqCst))
 }

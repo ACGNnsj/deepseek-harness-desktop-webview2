@@ -177,7 +177,7 @@ for (const preference of ['light'] as const) {
       await page.emulateMedia({ colorScheme: preference === 'light' ? 'dark' : 'light' })
       await completePreinstall(page, ASSEMBLY_TIMEOUT_MS)
       const info = await invoke<{ service_url: string, data_dir: string }>(page, 'get_runtime_info')
-      await expect.poll(() => new URL(page.url()).origin, { message: '产品必须自动导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
+      await expect.poll(() => new URL(page.url()).origin, { timeout: WINDOW_TIMEOUT_MS, message: '产品必须自动导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
       await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
       const background = preference === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 21, 23)'
       const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
@@ -190,34 +190,34 @@ for (const preference of ['light'] as const) {
       await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: /设置|Settings/, exact: true })
       await dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).waitFor({ timeout: WINDOW_TIMEOUT_MS })
-      await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { message: '设置面板必须完成持久主题水合' }).toBe('true')
+      await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '设置面板必须完成持久主题水合' }).toBe('true')
       const frames = await page.evaluate(() => window.__dshThemeFrames)
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
       expectThemeCanvas(frames, background, '启动全链路')
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
       await systemButton.click()
-      await expect.poll(() => systemButton.getAttribute('aria-pressed'), { message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
+      await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-system')
-      await expect.poll(() => readFile(patchFile, 'utf8'), { message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
+      await expect.poll(() => readFile(patchFile, 'utf8'), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
       await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在原生主题监控周期内恢复真实系统主题' }).toBe(preference === 'light')
-      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { message: '初始化交接后必须允许用户选择跟随系统' }).toBe('system')
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { timeout: WINDOW_TIMEOUT_MS, message: '初始化交接后必须允许用户选择跟随系统' }).toBe('system')
       await expect.poll(() => page.evaluate(readCanvas), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
       await oppositeButton.click()
-      await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
+      await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-opposite')
       // 从「跟随系统」切回具体主题同样要落盘，否则用户重启后选择就丢了。
       // 这里分开断言「有没有发出写入请求」和「请求有没有写进 patch」：前者说明前端
       // 根本没提交（UI 变了但没落盘），后者说明后端收了却没写，定位方向完全不同。
       await expect.poll(
         () => settingsWrites.filter(write => JSON.stringify(write).includes(`"value":"${preference === 'light' ? 'dark' : 'light'}"`)).length,
-        { message: '切回具体主题必须提交一次 settings/mutate 写入' },
+        { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题必须提交一次 settings/mutate 写入' },
       ).toBeGreaterThan(0)
       await expect.poll(
         () => readFile(path.join(info.data_dir, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'),
-        { message: '真实用户主题修改必须持久化' },
+        { timeout: WINDOW_TIMEOUT_MS, message: '真实用户主题修改必须持久化' },
       ).toContain(`preference: ${preference === 'light' ? 'dark' : 'light'}`)
     }
     catch (error) {

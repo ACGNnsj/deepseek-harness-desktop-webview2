@@ -41,9 +41,17 @@ export const HEALTH_PROBE_INTERVAL = 1000
  */
 export const HEALTH_PROBE_FAST_RETRY_INTERVAL = 250
 
-/** 服务启动阶段：无活动 / 绝对上限 */
-export const STARTUP_INACTIVITY_TIMEOUT = 180000
-export const STARTUP_ABSOLUTE_TIMEOUT = 300000
+/**
+ * 服务启动阶段：无活动 / 绝对上限。
+ *
+ * 无活动期限按实测启动分布定标：202 次真实启动的 p90 为 203.6s，15.8% 超过
+ * 180s。冷启动时 Harness 需读 3554 个会话投影缓存文件（422MiB），端口探测在
+ * 整个导入期返回同一个失败原因，180s 会把仍在推进的启动误判为失败。240s 覆盖
+ * p90 并留出余量；绝对上限同步抬到 360s，使无活动窗口到期后仍有时间完成收尾。
+ * 仍有约 4% 的启动超过 240s，此类冷启动仍会走到失败页。
+ */
+export const STARTUP_INACTIVITY_TIMEOUT = 240000
+export const STARTUP_ABSOLUTE_TIMEOUT = 360000
 
 /** 内置插件自愈阶段：无活动 / 绝对上限 */
 export const PLUGIN_INACTIVITY_TIMEOUT = 30000

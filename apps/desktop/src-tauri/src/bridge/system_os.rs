@@ -24,6 +24,16 @@ pub async fn proxy_health_check(
     .await
 }
 
+/// Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
+#[tauri::command]
+pub fn harness_output_progress(app_handle: AppHandle, window: crate::Window) -> u64 {
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    crate::service::workflow::instances::scope_sync(
+        profile,
+        crate::service::workflow::harness_output_progress,
+    )
+}
+
 /// 就绪提交窗口的 ownership 复核：只读后端进程槽位与启动守卫，不发 HTTP。
 ///
 /// 失败时返回与探测路径同一条 `HARNESS_NOT_OWNED` 信号，错误页据此识别进程退出。
