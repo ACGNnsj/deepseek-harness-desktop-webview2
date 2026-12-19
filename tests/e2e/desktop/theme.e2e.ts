@@ -196,6 +196,7 @@ for (const preference of ['light'] as const) {
       expectThemeCanvas(frames, background, '启动全链路')
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
+      await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
       await systemButton.click()
       await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-system')
