@@ -391,18 +391,20 @@ pub fn remember_selected(
     override_setting: &ToolchainOverrideSetting,
 ) {
     config::update_store_dat_setting(app_handle, |setting| {
-        if let Some(scope) = scope {
-            setting
-                .toolchain_overrides
-                .insert(scope.to_string(), override_setting.clone());
-        } else if override_setting.node.is_some()
-            || override_setting.npm.is_some()
-            || override_setting.pnpm.is_some()
-        {
-            setting
-                .toolchain_overrides
-                .insert("default".to_string(), override_setting.clone());
+        let target = scope.unwrap_or("default");
+        let clearing = override_setting.node.is_none()
+            && override_setting.npm.is_none()
+            && override_setting.pnpm.is_none();
+        if clearing {
+            setting.toolchain_overrides.remove(target);
+            if target == "default" {
+                setting.toolchain_selected = ToolchainOverrideSetting::default();
+            }
+            return;
         }
+        setting
+            .toolchain_overrides
+            .insert(target.to_string(), override_setting.clone());
         if override_setting.node.is_some() {
             setting.toolchain_selected.node = override_setting.node.clone();
         }
