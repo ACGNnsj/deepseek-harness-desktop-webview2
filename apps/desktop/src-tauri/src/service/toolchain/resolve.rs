@@ -809,6 +809,7 @@ fn make_tool_info(
         candidates_checked: candidates,
         stderr,
         last_effective_at: None,
+        native: false,
     }
 }
 

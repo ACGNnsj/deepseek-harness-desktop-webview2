@@ -146,7 +146,7 @@ pub(crate) fn build_plugin_envs(
         envs.insert("pnpm_config_store_dir".to_string(), store_dir);
     }
 
-    let mut paths = vec![bin_dir];
+    let mut paths = vec![bin_dir.clone()];
     if let Some(node_dir) = node_abs.parent() {
         paths.push(node_dir.to_path_buf());
     }

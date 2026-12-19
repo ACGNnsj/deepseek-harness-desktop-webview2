@@ -11,10 +11,11 @@ use super::portable_path_cmd;
 use super::templates::SH_USER_DSH_PRECEDENCE;
 #[cfg(not(windows))]
 use super::templates::SH_USER_NODE_PRECEDENCE;
+#[cfg(windows)]
+use super::templates::ps1_tool_node_resolve;
 use super::templates::{
     CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
     cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_pnpm_node_resolve,
-    ps1_tool_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），

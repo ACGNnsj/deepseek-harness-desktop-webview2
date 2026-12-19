@@ -2,7 +2,6 @@
 
 use super::{MIN_PNPM_MAJOR, ProbeOutcome, ToolchainProbe};
 use crate::config;
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

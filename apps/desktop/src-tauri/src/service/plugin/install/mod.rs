@@ -582,8 +582,6 @@ async fn install_with_guard(
     cli::ensure_shims(app_handle)?;
 
     let node = crate::service::workflow::node_executable(app_handle)?;
-    // 活动核心的 dsh 入口：本地核心存在时用本地 CLI，否则预打包
-    let dsh_bin = core::active_dsh_binary(app_handle);
     if !node.exists() {
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
     }
