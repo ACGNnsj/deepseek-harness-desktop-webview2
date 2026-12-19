@@ -89,58 +89,65 @@ pub async fn update_app_config(
     {
         return Err("port must be a positive number".to_string());
     }
+    let persist = |app_handle: &AppHandle| {
+        config::update_store_dat_setting(app_handle, |setting| {
+            if let Some(proxy_url) = &proxy_url {
+                setting.proxy_url = proxy_url.clone();
+            }
+            if let Some(appearance) = &appearance {
+                setting.appearance = appearance.clone();
+            }
+            if let Some(port) = port {
+                setting.port = port;
+                // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
+                // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
+                setting.manual_port = Some(port);
+            }
+            if let Some(zoom_factor) = zoom_factor {
+                setting.zoom_factor = zoom_factor;
+            }
+            if let Some(mb) = harness_max_heap_mb {
+                setting.harness_max_heap_mb = (mb != 0).then_some(mb);
+            }
+            if let Some(auto_start) = auto_start {
+                setting.auto_start = auto_start;
+            }
+            if let Some(auto_update) = auto_update {
+                setting.auto_update = auto_update;
+            }
+            if let Some(update_mirror) = &update_mirror {
+                setting.update_mirror = update_mirror.clone();
+            }
+            if let Some(enabled) = cli_link_enabled {
+                setting.cli_link_enabled = enabled;
+            }
+            if let Some(action) = &close_action {
+                setting.close_action = action.clone();
+            }
+            if let Some(count) = backup_retention_count {
+                setting.backup_retention_count = count;
+            }
+            if let Some(include) = backup_include_credentials {
+                setting.backup_include_credentials = include;
+            }
+        })
+    };
     // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
     // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
-    let setting = cli::with_cli_sync(|| -> Result<config::Setting, String> {
-        if let Some(enabled) = cli_link_enabled {
-            if enabled {
-                cli::ensure(&app_handle)?;
-            } else {
-                cli::remove(&app_handle)?;
+    let setting = if cli_link_enabled.is_some() {
+        cli::with_cli_sync(|| -> Result<config::Setting, String> {
+            if let Some(enabled) = cli_link_enabled {
+                if enabled {
+                    cli::ensure(&app_handle)?;
+                } else {
+                    cli::remove(&app_handle)?;
+                }
             }
-        }
-        Ok(config::update_store_dat_setting(&app_handle, |setting| {
-        if let Some(proxy_url) = proxy_url {
-            setting.proxy_url = proxy_url;
-        }
-        if let Some(appearance) = appearance {
-            setting.appearance = appearance;
-        }
-        if let Some(port) = port {
-            setting.port = port;
-            // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
-            // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
-            setting.manual_port = Some(port);
-        }
-        if let Some(zoom_factor) = zoom_factor {
-            setting.zoom_factor = zoom_factor;
-        }
-        if let Some(mb) = harness_max_heap_mb {
-            setting.harness_max_heap_mb = (mb != 0).then_some(mb);
-        }
-        if let Some(auto_start) = auto_start {
-            setting.auto_start = auto_start;
-        }
-        if let Some(auto_update) = auto_update {
-            setting.auto_update = auto_update;
-        }
-        if let Some(update_mirror) = update_mirror {
-            setting.update_mirror = update_mirror;
-        }
-        if let Some(enabled) = cli_link_enabled {
-            setting.cli_link_enabled = enabled;
-        }
-        if let Some(action) = close_action {
-            setting.close_action = action;
-        }
-        if let Some(count) = backup_retention_count {
-            setting.backup_retention_count = count;
-        }
-        if let Some(include) = backup_include_credentials {
-            setting.backup_include_credentials = include;
-        }
-        }))
-    })?;
+            Ok(persist(&app_handle))
+        })?
+    } else {
+        persist(&app_handle)
+    };
     if zoom_factor.is_some() {
         for (label, window) in app_handle.webview_windows() {
             if let Err(error) = crate::desktop::zoom::apply_native_zoom(&window, setting.zoom_factor) {
