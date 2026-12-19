@@ -121,7 +121,7 @@ export const recovery = defineStore({
     async restoreAndRedetect(ids: readonly string[]) {
       if (this.recovery.busy || ids.length === 0)
         return
-      this.recovery = { ...this.recovery, busy: true }
+      this.recovery = { ...this.recovery, busy: 'restore' }
       try {
         // 逐项还原，单项失败仅记录告警、不中断整体流程（无快照项由调用方过滤）
         for (const id of ids) {

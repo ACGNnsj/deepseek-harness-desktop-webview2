@@ -19,7 +19,7 @@ export interface RecoveryState {
   /** 已触发修复的次数（用于防死循环） */
   attempts: number
   /** 修复动作进行中 */
-  busy: false | 'remove' | 'upgrade'
+  busy: false | 'remove' | 'upgrade' | 'restore'
   upgradeError?: string
 }
 
