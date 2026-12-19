@@ -170,10 +170,10 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
                 {removing ? t('recovery.removing') : removeLabel}
               </span>
             </Button>
-            <Button variant="tertiary" isDisabled={busy} onPress={() => store.harness.restart()}>
+            <Button variant="tertiary" isDisabled={Boolean(recovery.busy)} onPress={() => store.harness.restart()}>
               {t('recovery.restart')}
             </Button>
-            <Button variant="ghost" isDisabled={busy} onPress={() => store.recovery.dismissRecovery()}>
+            <Button variant="ghost" isDisabled={Boolean(recovery.busy)} onPress={() => store.recovery.dismissRecovery()}>
               {t('recovery.dismiss')}
             </Button>
           </div>

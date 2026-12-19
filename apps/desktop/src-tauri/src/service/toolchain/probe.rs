@@ -24,7 +24,7 @@ fn truncate(text: &str) -> String {
 }
 
 fn timeout_error() -> String {
-    format!("probe timed out after {} seconds", PROBE_TIMEOUT.as_secs())
+    format!("PROBE_TIMEOUT: probe timed out after {} seconds", PROBE_TIMEOUT.as_secs())
 }
 
 fn drain(mut reader: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
@@ -57,7 +57,9 @@ fn run_bounded(mut command: Command) -> Result<std::process::Output, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("PROBE_SPAWN_FAILED: {error}"))?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
@@ -75,7 +77,7 @@ fn run_bounded(mut command: Command) -> Result<std::process::Output, String> {
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(error.to_string());
+                return Err(format!("PROBE_WAIT_FAILED: {error}"));
             }
         }
     };

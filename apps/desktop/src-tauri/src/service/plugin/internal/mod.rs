@@ -970,7 +970,7 @@ async fn ensure_inner(
     // 只记告警」的约定一致；安装失败分支同样忽略该错误。
     remove_legacy_profile_module_fallback_best_effort(&profile);
     if need.is_empty() {
-        return Ok(());
+        return seed_installed_connectors(&manifest_path);
     }
 
     let ids: Vec<String> = need.iter().map(|(id, _, _)| id.clone()).collect();

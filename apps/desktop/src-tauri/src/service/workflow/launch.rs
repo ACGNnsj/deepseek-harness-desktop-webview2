@@ -1030,7 +1030,10 @@ pub(super) async fn launch_prepared(
             if let Some(handle) = notifications.get() {
                 match crate::service::cli::ensure_internal_pnpm_shims(handle) {
                     Ok(dir) => prepend_env_path(&mut envs, &dir)?,
-                    Err(error) => log::warn!("internal pnpm shim unavailable: {error}"),
+                    Err(error) => {
+                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
+                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
+                    }
                 }
             }
         }
