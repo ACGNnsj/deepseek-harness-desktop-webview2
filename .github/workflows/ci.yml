@@ -370,11 +370,6 @@ jobs:
         if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os != 'Windows'
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
 
-      # Chromium 的 SUID sandbox helper 必须 root 所有且 4755，runner 镜像不保证。
-      - name: Fix Electron sandbox permissions (Linux)
-        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Linux'
-        run: sudo find apps/desktop/src-tauri/target/electron -name chrome-sandbox -exec chown root:root {} + -exec chmod 4755 {} +
-
       # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
       # target/debug 下的同名产物，Windows 上被占用的 exe 还会让链接直接失败。
       # Linux/macOS 冒烟车道同样先隔离二进制，避免与 cargo test 的链接冲突。
@@ -406,6 +401,7 @@ jobs:
             exit 1
           fi
           if [[ "$RUNNER_OS" == "Linux" ]]; then
+            sudo find apps/desktop/src-tauri/target/electron -name chrome-sandbox -exec chown root:root {} + -exec chmod 4755 {} +
             xvfb-run --auto-servernum "${args[@]}"
           else
             "${args[@]}"
