@@ -16,7 +16,7 @@ pub use source::{
 };
 pub(crate) use source::{
     app_core_meets_baseline, app_core_version, core_supports_bundled_plugins,
-    ensure_app_core_supported,
+    ensure_app_core_supported, installed_core_version,
 };
 pub(crate) use version::prune_stale_slots;
 pub(crate) use version::switch_format_to;
