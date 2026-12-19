@@ -122,8 +122,8 @@ jobs:
           - **iOS（Testflight）**: 打开 [TestFlight 邀请链接](https://testflight.apple.com/join/kYXkpnp1)，通过 beta 测试安装
           - **iOS（IPA）**: 桌面端发布后追加 `_unsigned.ipa`；需自行签名，不能直接安装
 
-          > 文件名带 `_Bundle` 后缀的是**离线捆绑包**：安装包里已内置 Node.js 运行时、pnpm
-          > 与打包好的 dsh 内核，首次启动无需联网即可直接运行。不带该后缀的是常规安装包，
+          > 文件名带 `_Bundle` 后缀的是**离线捆绑包**：安装包里已内置 npm、pnpm 与打包好的
+          > dsh 内核（Node 由应用自带的 Electron 运行时提供），首次启动无需联网即可直接运行。不带该后缀的是常规安装包，
           > 首次启动时按需下载运行时依赖。
           EOF
           gh release edit "$RELEASE_TAG" --notes-file release_notes.md

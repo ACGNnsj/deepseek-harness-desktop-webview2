@@ -7,6 +7,16 @@ use std::time::Duration;
 #[allow(dead_code)]
 pub const LEGACY_NODE_ROOT_DIR: &str = "runtime";
 
+/// 私有 npm CLI 的版本（纯 JS 包，经随包 Electron 的 Node 模式执行）。
+pub const NPM_VERSION: &str = "10.9.4";
+/// npm 官方 registry tarball 下载地址前缀。
+pub const NPM_BASE_URL: &str = "https://registry.npmjs.org/npm/-/";
+/// npm 镜像 registry tarball 下载地址前缀（npmmirror）。
+pub const NPM_MIRROR_BASE_URL: &str = "https://registry.npmmirror.com/npm/-/";
+/// npm 10.9.4 tarball 的固定 SHA-256；升级版本时必须同步更新。
+pub const NPM_SHA256: &str =
+    "4bfba8a0c823024d1926ec9d97a37a00eb60fd2adf44b3d34a686fc32e8f51e4";
+
 /// 打包的 DeepSeek Harness 发行版下载地址（GitHub Release，默认首选源）
 pub const DSH_CORE_URL: &str =
     "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/latest/download/";

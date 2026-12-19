@@ -7,7 +7,7 @@ const DSH_PKG_REPO = 'dsh-tauri/deepseek-harness-pkg'
 const DSH_LATEST_DOWNLOAD_SEGMENT = 'releases/latest/download/'
 const RESOURCES_TOKEN = '$Resources'
 
-const BUNDLED_DIRS = { pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
+const BUNDLED_DIRS = { npm: 'npm', pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
 
 function bundleError(message, cause) {
   const error = new Error(`BUNDLE_METADATA: ${message}`)
@@ -140,6 +140,10 @@ export function mingitAssetName(arch, version) {
   throw bundleError(`MinGit is not available for windows ${arch}`)
 }
 
+export function npmAssetName(version) {
+  return `npm-${version}.tgz`
+}
+
 export function readBuildConstants(repo = process.cwd()) {
   const constantsPath = path.join(repo, 'apps/desktop/src-tauri', 'src', 'config', 'constants.rs')
   let source
@@ -150,6 +154,9 @@ export function readBuildConstants(repo = process.cwd()) {
     throw bundleError(`cannot read ${constantsPath}`, error)
   }
   return {
+    npmVersion: readRustStringConst(source, 'NPM_VERSION'),
+    npmBaseUrl: readRustStringConst(source, 'NPM_BASE_URL'),
+    npmSha256: readRustStringConst(source, 'NPM_SHA256'),
     pnpmVersion: readRustStringConst(source, 'PNPM_VERSION'),
     pnpmBaseUrl: readRustStringConst(source, 'PNPM_BASE_URL'),
     pnpmSha256: readRustStringConst(source, 'PNPM_SHA256'),
@@ -162,7 +169,7 @@ export function readBuildConstants(repo = process.cwd()) {
 }
 
 export function bundleTargets(platform, { withGit = false } = {}) {
-  const keys = ['pnpm', 'dsh']
+  const keys = ['npm', 'pnpm', 'dsh']
   if (platform === 'windows' && withGit)
     keys.push('git')
   return keys
@@ -172,7 +179,13 @@ export function bundleAssets({ platform, arch, constants, dshTag, withGit = fals
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
     throw bundleError(`unsupported core tag ${dshTag}; expected 0.2.2 from rc.1`)
   const dshName = dshAssetName(platform, arch)
+  const npmName = npmAssetName(constants.npmVersion)
   const assets = {
+    npm: {
+      name: npmName,
+      url: `${constants.npmBaseUrl}${npmName}`,
+      sha256: constants.npmSha256,
+    },
     pnpm: {
       name: `pnpm-${constants.pnpmVersion}.tgz`,
       url: `${constants.pnpmBaseUrl}pnpm-${constants.pnpmVersion}.tgz`,
