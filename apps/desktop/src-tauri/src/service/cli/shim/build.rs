@@ -191,6 +191,10 @@ fn candidates_text(candidates: &[String]) -> String {
     }
 }
 
+fn sh_single_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 fn ps1_single_quote(text: &str) -> String {
     text.replace('\'', "''")
 }
@@ -500,7 +504,7 @@ if ($pnpmNative) {{
 if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
     [Console]::Error.WriteLine("[pnpm] resolved node: $node")
-    [Console]::Error.WriteLine("[pnpm] checked candidates: {pnpm_candidates}")
+    [Console]::Error.WriteLine('[pnpm] checked candidates: {pnpm_candidates}')
     exit 1
 }}
 Invoke-DshNode{console_preload}{system_ca} $pnpmCli @args
@@ -583,7 +587,7 @@ fi
 if [ ! -f "$PNPM_CLI" ]; then
   echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
   echo "[pnpm] resolved node: $NODE" >&2
-  echo "[pnpm] checked candidates: {pnpm_candidates}" >&2
+  printf '%s\n' {pnpm_candidates} >&2
   exit 1
 fi
 exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
@@ -593,7 +597,10 @@ exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
         pnpm_cli = paths.pnpm_cli_sh(),
         pnpm_native = if paths.pnpm_native { "1" } else { "0" },
-        pnpm_candidates = candidates_text(&paths.pnpm_candidates),
+        pnpm_candidates = sh_single_quote(&format!(
+            "[pnpm] checked candidates: {}",
+            candidates_text(&paths.pnpm_candidates)
+        )),
         system_ca = paths.system_ca_flag(),
         node_resolve = node_resolve,
     )
@@ -806,7 +813,7 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
 if (-not (Test-Path -LiteralPath $npmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[{shim_name}] npm cli not found: $npmCli")
     [Console]::Error.WriteLine("[{shim_name}] resolved node: $node")
-    [Console]::Error.WriteLine("[{shim_name}] checked candidates: {npm_candidates}")
+    [Console]::Error.WriteLine('[{shim_name}] checked candidates: {npm_candidates}')
     exit 1
 }}
 Invoke-DshNode{console_preload}{system_ca} $npmCli @args
