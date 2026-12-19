@@ -91,14 +91,15 @@ pub async fn update_app_config(
     }
     // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
     // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
-    if let Some(enabled) = cli_link_enabled {
-        if enabled {
-            cli::ensure(&app_handle)?;
-        } else {
-            cli::remove(&app_handle)?;
+    let setting = cli::with_cli_sync(|| -> Result<config::Setting, String> {
+        if let Some(enabled) = cli_link_enabled {
+            if enabled {
+                cli::ensure(&app_handle)?;
+            } else {
+                cli::remove(&app_handle)?;
+            }
         }
-    }
-    let setting = config::update_store_dat_setting(&app_handle, |setting| {
+        Ok(config::update_store_dat_setting(&app_handle, |setting| {
         if let Some(proxy_url) = proxy_url {
             setting.proxy_url = proxy_url;
         }
@@ -138,7 +139,8 @@ pub async fn update_app_config(
         if let Some(include) = backup_include_credentials {
             setting.backup_include_credentials = include;
         }
-    });
+        }))
+    })?;
     if zoom_factor.is_some() {
         for (label, window) in app_handle.webview_windows() {
             if let Err(error) = crate::desktop::zoom::apply_native_zoom(&window, setting.zoom_factor) {
