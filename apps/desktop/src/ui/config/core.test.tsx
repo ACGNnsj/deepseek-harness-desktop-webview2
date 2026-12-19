@@ -8,17 +8,18 @@ import { I18nextProvider } from 'react-i18next'
 import semver from 'semver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enUS from '@/i18n/locales/en-US.json'
+import { queryKeys } from '@/config/query-keys'
 import { readManifest } from '../../../../../scripts/bundle-metadata.mjs'
 import { ConfigCore } from './core'
 
-const minimum = readManifest().engines.dsh.minimum
+const minimum = (readManifest() as { engines: { dsh: { minimum: string } } }).engines.dsh.minimum
 const baseline = new semver.SemVer(minimum)
 const series = `${baseline.major}.${baseline.minor}`
-const stable = `${series}.${baseline.patch + 2}`
 const nextPatch = `${series}.${baseline.patch + 1}`
 const previousSeries = `${baseline.major}.${baseline.minor - 1}.0`
 const belowMinimum = `${series}.${baseline.patch}-0`
 const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
+const nextMajor = `${baseline.major + 1}.0.0`
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -141,7 +142,7 @@ function expectManagedWarning() {
 beforeEach(async () => {
   vi.clearAllMocks()
   cores = [{ ...localFixture }, { ...managedFixture }]
-  updateVersion = nextPatch
+  updateVersion = '0.3.0-rc.1'
   updateError = null
   coreAsar = true
   coreAsarError = null
@@ -256,10 +257,10 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()
 
-    const switchButton = await screen.findByRole('button', { name: 'Switch' })
-    expect((switchButton as HTMLButtonElement).disabled).toBe(true)
+    const checkbox = await screen.findByRole('checkbox', { name: managedFixture.version })
+    expect((checkbox as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText(hint).textContent).toBe(hint)
-    fireEvent.click(switchButton)
+    fireEvent.click(checkbox)
     fireEvent.click(screen.getByText(nextPatch))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -268,14 +269,14 @@ describe('核心激活兼容性', () => {
     expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each([previousSeries, belowMinimum, nextSeries])('范围外的 app 版本不能激活：%s', async (version) => {
+  it.each([previousSeries, belowMinimum, nextMajor])('范围外的 app 版本不能激活：%s', async (version) => {
     cores = [{ ...managedFixture, version, active: false }]
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
 
-    const switchButton = screen.getByRole('button', { name: 'Switch' })
-    expect((switchButton as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(switchButton)
+    const checkbox = screen.getByRole('checkbox', { name: version })
+    expect((checkbox as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(checkbox)
     fireEvent.click(screen.getByText(version))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -286,10 +287,10 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, id: `app-dsh-${version}-1`, version, tag: `dsh-${version}-1`, active: false }]
     renderCore()
 
-    const switchButton = await screen.findByRole('button', { name: 'Switch' })
-    expect((switchButton as HTMLButtonElement).disabled).toBe(false)
+    const checkbox = await screen.findByRole('checkbox', { name: version })
+    expect((checkbox as HTMLInputElement).disabled).toBe(false)
     expect(screen.queryByRole('button', { name: 'Incompatible versions (1)' })).toBeNull()
-    fireEvent.click(switchButton)
+    fireEvent.click(checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
@@ -298,13 +299,13 @@ describe('核心激活兼容性', () => {
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
-  it.each(['row', 'switch'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
+  it.each(['row', 'checkbox'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
     cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
     renderCore()
 
-    const switchButton = await screen.findByRole('button', { name: 'Switch' })
-    expect((switchButton as HTMLButtonElement).disabled).toBe(false)
-    fireEvent.click(target === 'row' ? screen.getByText(nextPatch) : switchButton)
+    const checkbox = await screen.findByRole('checkbox', { name: nextPatch })
+    expect((checkbox as HTMLInputElement).disabled).toBe(false)
+    fireEvent.click(target === 'row' ? screen.getByText(nextPatch) : checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
@@ -313,31 +314,13 @@ describe('核心激活兼容性', () => {
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
-  it('未下载的 npm 版本行点「切换」先安装再激活', async () => {
+  it('未下载的 npm 版本行提供下载入口', async () => {
     cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
     renderCore()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true))
-    await waitFor(() => expect(mocks.coreActivate).toHaveBeenCalledWith(nextPatch))
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+    expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true)
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
-  })
-
-  it('npm 安装返回失败时不再调用激活并提示切换失败', async () => {
-    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
-    mocks.coreStart.mockResolvedValueOnce(false)
-    renderCore()
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true))
-    expect(mocks.coreActivate).not.toHaveBeenCalled()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_failed'], {}))
   })
 })
 
@@ -473,7 +456,7 @@ describe('本地核心更新档案安全', () => {
       timeout: 10_000,
     }))
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: managedFixture.version }) as HTMLInputElement).checked).toBe(true)
     expectNoCoreOrProfileSwitch()
   })
 
@@ -530,15 +513,15 @@ describe('本地核心更新档案安全', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to update the local core', {}))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] update local core failed:', error)
     expectNoCoreOrProfileSwitch()
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.1' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: minimum }) as HTMLInputElement).checked).toBe(false)
     expect((screen.getByRole('button', { name: 'Update Local Core' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('更新为受支持的本地版本后手动切回只显示普通确认，取消不切核心', async () => {
-    updateVersion = '0.2.2'
+    updateVersion = nextSeries
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
-    const updatedLocal = await screen.findByRole('checkbox', { name: '0.2.2' })
+    const updatedLocal = await screen.findByRole('checkbox', { name: nextSeries })
     fireEvent.click(updatedLocal)
 
     const dialog = await findDialog()
@@ -589,9 +572,9 @@ describe('核心格式（ASAR）开关', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
-    expect((toggle as HTMLInputElement).checked).toBe(false)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
 
-    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: nextPatch }))
     const confirm = await findDialog()
     expect(within(confirm).getByRole('heading').textContent).toBe(enUS['core.switch_confirm_title'])
     const confirmDescription = enUS['core.asar_switch_confirm_desc'].replace('{{version}}', nextPatch)
@@ -614,7 +597,7 @@ describe('核心格式（ASAR）开关', () => {
       timeout: 10_000,
     }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
-    expect((toggle as HTMLInputElement).checked).toBe(false)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
   })
 
   it('取消确认框不切换格式、不重启', async () => {
@@ -628,38 +611,6 @@ describe('核心格式（ASAR）开关', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
     expect((toggle as HTMLInputElement).checked).toBe(true)
-  })
-
-  it('切换期间通过 toast 展示下载进度', async () => {
-    let release!: () => void
-    asarWait = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const toggle = await openAdvanced()
-    fireEvent.click(toggle)
-    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
-    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', {
-      enabled: false,
-      tag: managedFixture.tag,
-    }))
-    mocks.listeners['install-progress']?.({ payload: {
-      title: '',
-      detail: 'Extracting 50%',
-      log: '',
-      type: 'extract',
-      percentage: 50,
-      progress: 50,
-    } })
-    await waitFor(() => expect(mocks.toast.update).toHaveBeenCalledWith(undefined, {
-      title: `Downloading and switching to core ${nextPatch}…`,
-      description: '50% · Extracting 50%',
-    }))
-    release()
-    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
   it('随包内核构建禁用 ASAR 开关', async () => {
@@ -685,7 +636,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(toggle)
     fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: nextPatch }))
     fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))
@@ -710,7 +661,7 @@ describe('核心目录（依赖根）迁移', () => {
 
     fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
 
-    expect(await screen.findByText(depsRoot.root)).toBeTruthy()
+    expect(await screen.findByTitle(depsRoot.root)).toBeTruthy()
     expect(screen.getByText(enUS['core.deps_root'])).toBeTruthy()
   })
 

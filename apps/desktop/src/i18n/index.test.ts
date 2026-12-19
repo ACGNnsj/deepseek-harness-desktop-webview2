@@ -22,11 +22,12 @@ vi.mock('react-i18next', () => ({ initReactI18next: {} }))
 vi.mock('../store', () => ({ store: { setting: mocks.setting } }))
 
 const { changeLanguage, i18n } = await import('./index')
+const initOptions = mocks.init.mock.calls[0][0]
 
 it('加载提示仅使用英文，菜单仍使用当前语言', async () => {
   const { createInstance } = await vi.importActual<typeof import('i18next')>('i18next')
   const instance = createInstance()
-  await instance.init({ ...mocks.init.mock.calls[0][0], lng: 'zh-CN' })
+  await instance.init({ ...initOptions, lng: 'zh-CN' })
   expect(instance.t('remote.local')).toBe('本地')
   for (const lng of ['zh-CN', 'ko-KR', 'ru-RU', 'ar-SA']) {
     const t = instance.getFixedT(lng)

@@ -36,10 +36,26 @@ pub(crate) fn carrier_node_args(desktop_host: bool) -> [std::ffi::OsString; 2] {
 const WEB_PROFILE_BUNDLES: [&str; 2] = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"];
 
 /// 桌面端默认追加的官方可选 bundle：官方工作树（`create_worktree` 工具 +
-/// `ctx.worktrees` 运行时）。上游把它列为 optional bundle，默认不装配，需要档案
-/// 显式登记才生效；桌面端不再自带工作树实现，因此在这里统一补上，行为等同于
-/// 用户自己在插件页把它打开。
-const DESKTOP_DEFAULT_BUNDLES: [&str; 1] = ["@deepseek-ai/dsh-experimental-tool-worktree"];
+/// `ctx.worktrees` 运行时）与官方插件市场（`pluginMarket` 服务 + 插件页发现标签）。
+/// 上游把它们列为 optional bundle，默认不装配，需要档案显式登记才生效；桌面端
+/// 在这里统一补上，行为等同于用户自己在插件页把它们打开。
+const DESKTOP_DEFAULT_BUNDLES: [&str; 2] = [
+    "@deepseek-ai/dsh-experimental-tool-worktree",
+    "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+];
+
+/// 每个档案只播种一次桌面默认 bundle 的标记文件。播种完成后，用户在插件页
+/// 关闭官方默认 bundle（或删除市场配置）必须保持关闭，不能在启动、升级或
+/// 重复准备档案时自动补回。
+const PROFILE_DEFAULTS_MARKER: &str = ".default-bundles-seeded";
+const PROFILE_DEFAULTS_MARKER_CONTENT: &str = "1\n";
+
+/// 插件市场服务行（官方 market bundle 的 `cordis.patch.yml` 插入项）。
+const PLUGIN_MARKET_ENTRY_ID: &str = "plugin-market";
+
+/// 桌面端默认的社区插件目录源。
+const DEFAULT_PLUGIN_MARKET_INDEX: &str =
+    "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json";
 
 /// CLI 侧其它 surface 的 bundle（dsh-app-boot `PROFILE_TEMPLATES` 中除 web 外的
 /// 模板）。它们与 web 层存在同名 insert 行（如 `code-runtime`），把 web 层叠加到
@@ -698,8 +714,133 @@ fn web_profile_manifest(id: &str) -> serde_json::Value {
     })
 }
 
-/// 补齐 web 核心层，禁用与内置调度冲突的历史官方实验 bundle；不卸载依赖。
-/// 非 web 档案保持原样；损坏清单报错，不静默重建。返回是否写回清单。
+fn plugin_market_entry_yaml() -> String {
+    format!(
+        "- id: {PLUGIN_MARKET_ENTRY_ID}\n  config:\n    indexes:\n      - {DEFAULT_PLUGIN_MARKET_INDEX}\n"
+    )
+}
+
+/// 首次播种时向档案补丁层追加默认插件市场配置；已有 `plugin-market` 条目
+/// （用户改过源或停用）时保持原样，避免与设置页的写入互相覆盖。
+fn ensure_profile_market_index(dir: &Path) -> Result<bool, String> {
+    let patch_path = dir.join("cordis.patch.yml");
+    let entry_yaml = plugin_market_entry_yaml();
+    let content = match fs::read_to_string(&patch_path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let header = PROFILE_PATCH_TEMPLATE.strip_suffix("[]\n").unwrap_or("");
+            atomic_write(&patch_path, &format!("{header}{entry_yaml}"), "PROFILE_PATCH_WRITE")?;
+            log::info!(
+                "Profile patch seeded with the default plugin market index: {}",
+                patch_path.display()
+            );
+            return Ok(true);
+        }
+        Err(error) => {
+            return Err(format!(
+                "PROFILE_PATCH_READ_FAILED: {}: {error}",
+                patch_path.display()
+            ))
+        }
+    };
+    let document = if content.trim().is_empty() {
+        Value::Sequence(Vec::new())
+    } else {
+        let parsed = crate::service::plugin::parse_patch_layer(&content)
+            .map_err(|e| format!("PROFILE_PATCH_PARSE_FAILED: {e}"))?;
+        match parsed {
+            Value::Sequence(_) => parsed,
+            Value::Null => Value::Sequence(Vec::new()),
+            _ => {
+                return Err(
+                    "PROFILE_PATCH_NOT_ARRAY: cordis.patch.yml must be a top-level array"
+                        .to_string(),
+                )
+            }
+        }
+    };
+    let Value::Sequence(entries) = &document else {
+        unreachable!();
+    };
+    if entries
+        .iter()
+        .any(|entry| entry.get("id").and_then(Value::as_str) == Some(PLUGIN_MARKET_ENTRY_ID))
+    {
+        return Ok(false);
+    }
+    let rendered = if entries.is_empty() {
+        let kept: Vec<&str> = content
+            .lines()
+            .filter(|line| {
+                let trimmed = line.trim();
+                trimmed != "[]"
+                    && !trimmed
+                        .strip_prefix("[]")
+                        .is_some_and(|rest| rest.trim_start().starts_with('#'))
+            })
+            .collect();
+        let mut out = kept.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&entry_yaml);
+        out
+    } else {
+        let block = content
+            .lines()
+            .find(|line| {
+                let trimmed = line.trim();
+                !trimmed.is_empty() && !trimmed.starts_with('#')
+            })
+            .is_some_and(|line| line.trim_start().starts_with('-'));
+        if block {
+            let mut out = content.clone();
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(&entry_yaml);
+            out
+        } else {
+            let mut next = entries.clone();
+            let entry: Value = serde_yaml::from_str(&entry_yaml)
+                .map_err(|e| format!("PROFILE_PATCH_RENDER_FAILED: {e}"))?;
+            if let Value::Sequence(mut rows) = entry {
+                next.append(&mut rows);
+            }
+            crate::service::plugin::render_patch_layer(&Value::Sequence(next))
+                .map_err(|e| format!("PROFILE_PATCH_RENDER_FAILED: {e}"))?
+        }
+    };
+    atomic_write(&patch_path, &rendered, "PROFILE_PATCH_WRITE")?;
+    log::info!(
+        "Profile patch seeded with the default plugin market index: {}",
+        patch_path.display()
+    );
+    Ok(true)
+}
+
+fn defaults_seeded(dir: &Path) -> bool {
+    dir.join(PROFILE_DEFAULTS_MARKER).is_file()
+}
+
+fn mark_defaults_seeded(dir: &Path) -> Result<bool, String> {
+    if defaults_seeded(dir) {
+        return Ok(false);
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("PROFILE_DEFAULTS_MARKER_MKDIR: {e}"))?;
+    atomic_write(
+        &dir.join(PROFILE_DEFAULTS_MARKER),
+        PROFILE_DEFAULTS_MARKER_CONTENT,
+        "PROFILE_DEFAULTS_MARKER_WRITE",
+    )?;
+    Ok(true)
+}
+
+/// 补齐 web 核心层，并在首次迁移时播种桌面端默认官方 bundle 及默认插件市场
+/// 目录源；禁用与内置调度冲突的历史官方实验 bundle，不卸载依赖。
+/// 默认 bundle 和市场源只播种一次：之后的启动、升级或重复准备只保留用户当前
+/// 选择，用户关闭官方默认 bundle 后不会被自动恢复。
+/// 非 web 档案保持原样；损坏清单报错，不静默重建。返回是否修改了档案文件。
 fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
     let manifest_path = dir.join("package.json");
     let mut manifest: serde_json::Value = match fs::read_to_string(&manifest_path) {
@@ -717,6 +858,8 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
                 "Profile manifest created with the official web template: {}",
                 manifest_path.display()
             );
+            ensure_profile_market_index(dir)?;
+            mark_defaults_seeded(dir)?;
             return Ok(true);
         }
         Err(error) => {
@@ -772,7 +915,11 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
             .cloned(),
     );
     if existing.is_some() && current == desired {
-        return Ok(false);
+        if seeded {
+            return Ok(false);
+        }
+        ensure_profile_market_index(dir)?;
+        return mark_defaults_seeded(dir);
     }
 
     let root = manifest
@@ -806,6 +953,10 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
         desired,
         manifest_path.display()
     );
+    if !seeded {
+        ensure_profile_market_index(dir)?;
+        mark_defaults_seeded(dir)?;
+    }
     Ok(true)
 }
 
@@ -1070,6 +1221,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
                 "user-plugin"
             ])
         );
@@ -1082,7 +1234,10 @@ mod tests {
             .unwrap_err()
             .starts_with("PROFILE_MANIFEST_PARSE_FAILED:"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ broken");
-        assert_eq!(fs::read_to_string(patch).unwrap(), "# user patch\n[]\n");
+        assert_eq!(
+            fs::read_to_string(patch).unwrap(),
+            format!("# user patch\n{}", plugin_market_entry_yaml())
+        );
     }
 
     #[test]
@@ -1253,7 +1408,7 @@ mod tests {
         assert_eq!(manifest["dependencies"], serde_json::json!({}));
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree"])
+            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree", "@deepseek-ai/dsh-experimental-plugin-market-bundle"])
         );
         assert!(dir.join("cordis.patch.yml").is_file());
         assert!(dir.join("pnpm-workspace.yaml").is_file());
@@ -1283,14 +1438,14 @@ mod tests {
         assert_eq!(manifest["name"], "dsh-profile-desktop");
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree"])
+            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree", "@deepseek-ai/dsh-experimental-plugin-market-bundle"])
         );
         assert!(dir.join("cordis.patch.yml").is_file());
         assert!(dir.join("pnpm-workspace.yaml").is_file());
         let npmrc = std::fs::read_to_string(dir.join(".npmrc")).unwrap();
         assert!(npmrc.contains("confirmModulesPurge=false"));
 
-        // 幂等：目录已存在时直接复用，绝不覆盖用户改动
+        // 幂等：目录已存在时直接复用，绝不覆盖或自动恢复用户改动
         std::fs::write(dir.join("cordis.patch.yml"), "# user edit\n[]\n").unwrap();
         ensure_desktop_profile_with_root(&root).unwrap();
         assert_eq!(
@@ -1299,6 +1454,76 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn market_source_is_seeded_once_and_preserves_user_patch_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string(&web_profile_manifest("tauri")).unwrap(),
+        )
+        .unwrap();
+        let patch_path = dir.path().join("cordis.patch.yml");
+        let original = "# user edits\n- id: ui-theme\n  config:\n    preference: dark\n";
+        std::fs::write(&patch_path, original).unwrap();
+
+        assert!(ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        let seeded = std::fs::read_to_string(&patch_path).unwrap();
+        assert!(seeded.starts_with(original));
+        let parsed = crate::service::plugin::parse_patch_layer(&seeded).unwrap();
+        let entries = parsed.as_sequence().unwrap();
+        assert_eq!(entries.len(), 2);
+        let market = entries
+            .iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(PLUGIN_MARKET_ENTRY_ID))
+            .unwrap();
+        assert_eq!(
+            market
+                .get("config")
+                .and_then(|config| config.get("indexes"))
+                .and_then(Value::as_sequence),
+            Some(&vec![Value::String(DEFAULT_PLUGIN_MARKET_INDEX.to_string())])
+        );
+
+        assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), seeded);
+    }
+
+    #[test]
+    fn market_source_respects_existing_plugin_market_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::to_string(&web_profile_manifest("tauri")).unwrap(),
+        )
+        .unwrap();
+        let patch_path = dir.path().join("cordis.patch.yml");
+        let original = "- id: plugin-market\n  config:\n    indexes:\n      - https://example.com/custom.json\n";
+        std::fs::write(&patch_path, original).unwrap();
+
+        assert!(ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original);
+        assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original);
+    }
+
+    #[test]
+    fn market_source_leaves_broken_patch_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            serde_json::to_string(&web_profile_manifest("tauri")).unwrap(),
+        )
+        .unwrap();
+        let patch_path = dir.path().join("cordis.patch.yml");
+        let original = "not: [valid";
+        std::fs::write(&patch_path, original).unwrap();
+
+        let error = ensure_profile_core_bundles(dir.path(), "tauri").unwrap_err();
+        assert!(error.starts_with("PROFILE_PATCH_PARSE_FAILED:"));
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original);
     }
 
     #[test]
@@ -1366,6 +1591,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
                 "dsh-tauri-archive",
                 "dsh-better-sidebar"
             ])
@@ -1395,6 +1621,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
                 "dsh-tauri-archive",
                 "user-plugin",
                 "@deepseek-ai/dsh-experimental-schedule-bundle"
@@ -1424,6 +1651,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
                 "dsh-tauri-archive",
                 "user-plugin"
             ]);
@@ -1504,6 +1732,11 @@ mod tests {
             raw,
             "non-web surface profile must stay untouched"
         );
+        assert!(
+            !dir.join("cordis.patch.yml").exists(),
+            "non-web surface profile must not receive the plugin market source"
+        );
+        assert!(!dir.join(PROFILE_DEFAULTS_MARKER).exists());
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1526,7 +1759,7 @@ mod tests {
         assert_eq!(manifest["dependencies"], serde_json::json!({}));
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree"])
+            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree", "@deepseek-ai/dsh-experimental-plugin-market-bundle"])
         );
 
         std::fs::remove_dir_all(&dir).ok();
@@ -1585,6 +1818,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
                 "dsh-tauri"
             ])
         );
@@ -1624,7 +1858,7 @@ mod tests {
         assert_eq!(manifest["dependencies"], serde_json::json!({}));
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree"])
+            serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@deepseek-ai/dsh-experimental-tool-worktree", "@deepseek-ai/dsh-experimental-plugin-market-bundle"])
         );
         // 会话数据完整保留
         assert!(sessions.join("_no-cwd").join("s1.json").is_file());

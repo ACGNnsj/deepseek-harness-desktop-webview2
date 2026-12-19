@@ -903,9 +903,6 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
     const profileName = safeProfileName(profile.profileName)
     if (force) {
       const state = await readListenerState(session, profile.remotePort, profileName)
-      if (state.verdict === 'mismatch' && state.createdByDesktop === true) {
-        throw new Error(`REMOTE_INSTANCE_PROFILE_MISMATCH: 端口 ${profile.remotePort} 上跑的是远端档案「${state.actual}」，本机这条远端机器配的是「${profileName}」`)
-      }
       if (state.verdict === 'mismatch' && options.ackProfileMismatch !== true) {
         throw new Error(`REMOTE_PROFILE_MISMATCH_CONFIRM_REQUIRED: 端口 ${profile.remotePort} 上跑的是远端档案「${state.actual}」，本机这条远端机器配的是「${profileName}」。强制重装会中断该实例，确认后重试。`)
       }

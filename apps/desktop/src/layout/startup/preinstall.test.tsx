@@ -90,16 +90,17 @@ afterEach(() => {
 })
 
 describe('preinstall 推荐卡片', () => {
-  it.each(['ds-bot', 'ds-harness-remote'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
-    const { preset } = readManifest().plugins as { preset: { id: string, recommended: boolean, checked: boolean }[] }
-    preinstall.plugins = preset.filter(p => p.id === id).map(p => plugin({
-      id: p.id,
-      name: p.id,
-      recommended: p.recommended,
-      defaultUnchecked: !p.checked,
-    }))
+  it.each(['dsh-niub', 'dsh-office-kit'])('推荐预设 %s 首次引导仍标推荐，但不预选', (id) => {
+    const { preset } = readManifest().plugins as { preset: { id: string, name: string, recommended: boolean, checked: boolean }[] }
+    const entry = preset.find(p => p.id === id)!
+    preinstall.plugins = [plugin({
+      id: entry.id,
+      name: entry.name,
+      recommended: entry.recommended,
+      defaultUnchecked: !entry.checked,
+    })]
     render(<PreinstallSetup />)
-    expect(screen.getByRole('switch', { name: id }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: entry.name }).getAttribute('aria-checked')).toBe('false')
     expect(chipOf('preinstall.recommend')?.getAttribute('data-color')).toBe('success')
     expect(screen.queryByText('preinstall.confirm')).toBeNull()
   })

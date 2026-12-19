@@ -124,6 +124,29 @@ export function ConfigPlugin() {
 
   const openDialog = useOverlay(Modal)
 
+  async function openPluginHome(plugin: Plugin) {
+    const externalUrl = validExternalUrl(plugin.repoUrl) ?? npmPackageUrl(plugin.id)
+    if (externalUrl) {
+      try {
+        await invoke('open_external_url', { url: externalUrl })
+        return
+      }
+      catch (error) {
+        console.warn('[ConfigPlugin] open external URL failed:', error)
+      }
+    }
+    if (plugin.path) {
+      try {
+        await invoke('open_dir', { path: plugin.path })
+        return
+      }
+      catch (error) {
+        console.warn('[ConfigPlugin] open plugin directory failed:', error)
+      }
+    }
+    toast(t('messages.open_link_failed'), { variant: 'danger' })
+  }
+
   const snapshot = useMutation({
     mutationFn: (id: string) => invoke<void>('snapshot_plugin', { id }),
     onSuccess: (_data, id) => {

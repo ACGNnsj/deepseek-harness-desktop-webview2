@@ -11,10 +11,11 @@ use super::portable_path_cmd;
 use super::templates::SH_USER_DSH_PRECEDENCE;
 #[cfg(not(windows))]
 use super::templates::SH_USER_NODE_PRECEDENCE;
+#[cfg(windows)]
+use super::templates::ps1_tool_node_resolve;
 use super::templates::{
     CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
     cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_pnpm_node_resolve,
-    ps1_tool_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -26,11 +27,13 @@ pub struct ShimPaths {
     pub node_bin: PathBuf,
     /// 选定工具链的 Node 可执行文件（工具 shim 使用；None 时回退 node_bin）
     pub tool_node: Option<PathBuf>,
+    /// 选定工具 Node 是否就是随包 Electron（需要 ELECTRON_RUN_AS_NODE=1）
+    pub tool_node_electron: bool,
     /// 解析后的 npm CLI 入口（npm-cli.js）
     pub npm_cli: Option<PathBuf>,
     /// 解析后的 pnpm CLI 入口（pnpm.cjs 或已验证的原生适配器）
     pub pnpm_cli: Option<PathBuf>,
-    /// 解析后的 pnpm 入口是否为原生可执行适配器
+    /// 选定的 pnpm 入口是否为原生可执行文件（直接执行，不经 Node）
     pub pnpm_native: bool,
     /// npm 解析时检查过的候选（错误信息用）
     pub npm_candidates: Vec<String>,
@@ -188,12 +191,12 @@ fn candidates_text(candidates: &[String]) -> String {
     }
 }
 
-fn ps1_single_quote(text: &str) -> String {
-    text.replace('\'', "''")
-}
-
 fn sh_single_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn ps1_single_quote(text: &str) -> String {
+    text.replace('\'', "''")
 }
 
 // ---------------------------------------------------------------------------
@@ -380,7 +383,7 @@ pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
     let resolved_cli = paths.pnpm_cli_cmd();
     let pnpm_native = if paths.pnpm_native { "1" } else { "0" };
     let node_resolve = if paths.tool_node.is_some() {
-        cmd_tool_node_resolve(&paths.tool_node_cmd(), true)
+        cmd_tool_node_resolve(&paths.tool_node_cmd(), true, paths.tool_node_electron)
     } else {
         format!(
             "set \"NODE=\"\nset \"PNPM_NODE_FALLBACK=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"PNPM_NODE_FALLBACK=1\"\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nif \"%PNPM_NODE_FALLBACK%\"==\"1\" set \"ELECTRON_RUN_AS_NODE=1\"\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
@@ -410,12 +413,17 @@ set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
 rem Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
-if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" if defined DSH_TOOLCHAIN_PNPM_NATIVE set "PNPM_NATIVE=%DSH_TOOLCHAIN_PNPM_NATIVE%"
+if defined DSH_TOOLCHAIN_PNPM_CLI set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
+if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" if defined DSH_TOOLCHAIN_PNPM_NATIVE set "PNPM_NATIVE=1"
 rem App-internal installs (DSH_PREFER_BUNDLED_PNPM=1) use the bundled pnpm,
 rem falling back to the user's only when the bundled one is missing.
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_CLI=%PNPM_BIN%"
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-3%"==".js" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-4%"==".cjs" set "PNPM_NATIVE=0"
+if /I "%PNPM_CLI:~-4%"==".mjs" set "PNPM_NATIVE=0"
+if "%PNPM_NATIVE%"=="1" goto :launch_native
+{node_resolve}
 :launch
 if not exist "%PNPM_CLI%" goto :no_pnpm
 if "%PNPM_NATIVE%"=="1" goto :launch_native
@@ -425,6 +433,7 @@ if not defined NODE goto :no_node
 exit /b %ERRORLEVEL%
 
 :launch_native
+if not exist "%PNPM_CLI%" goto :no_pnpm
 "%PNPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
@@ -476,15 +485,26 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{
-    $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI
-    if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '1') {{ $pnpmNative = $true }}
-    if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '0') {{ $pnpmNative = $false }}
+if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{ $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI }}
+if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf) -and $env:DSH_TOOLCHAIN_PNPM_NATIVE) {{ $pnpmNative = $true }}
+if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin }}
+if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmNative = $false }}
+if ($pnpmCli -match '\.(c|m)?js$') {{ $pnpmNative = $false }}
+
+if ($pnpmNative) {{
+    if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
+        [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
+        exit 1
+    }}
+    & $pnpmCli @args
+    exit $LASTEXITCODE
 }}
-if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin; $pnpmNative = $false }}
+
+{node_resolve}
 
 if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
+    [Console]::Error.WriteLine("[pnpm] resolved node: $node")
     [Console]::Error.WriteLine('[pnpm] checked candidates: {pnpm_candidates}')
     exit 1
 }}
@@ -504,7 +524,11 @@ exit $LASTEXITCODE
         pnpm_native = if paths.pnpm_native { "$true" } else { "$false" },
         pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_pnpm_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_pnpm_node_resolve(
+            &paths.tool_node_ps1(),
+            paths.tool_node.is_some(),
+            paths.tool_node_electron,
+        ),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -531,8 +555,9 @@ if [ -z "$NODE" ]; then
   echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
   exit 1
 fi
-export PATH="$(dirname "$NODE"):$PATH"
-"#
+export PATH="$(dirname "$NODE"):$PATH"{electron_export}
+"#,
+            electron_export = electron_export,
         )
     } else {
         let node_bin_baked = escape_path_sh(paths.tool_node_bin());
@@ -553,10 +578,6 @@ fi
 "#
         )
     };
-    let pnpm_candidates = sh_single_quote(&format!(
-        "[pnpm] checked candidates: {}",
-        candidates_text(&paths.pnpm_candidates)
-    ));
     format!(
         r#"#!/bin/sh
 # DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -569,14 +590,25 @@ PNPM_NATIVE={pnpm_native}
 # Runtime override: the desktop app passes the real bundled pnpm path here.
 if [ -n "$DSH_PNPM_BIN" ] && [ -f "$DSH_PNPM_BIN" ]; then PNPM_BIN="$DSH_PNPM_BIN"; fi
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then
-  PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"
-  if [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE="$DSH_TOOLCHAIN_PNPM_NATIVE"; fi
+if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"; fi
+if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE=1; fi
+if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; fi
+if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_NATIVE=0; fi
+case "$PNPM_CLI" in *.js|*.cjs|*.mjs) PNPM_NATIVE=0 ;; esac
+
+if [ "$PNPM_NATIVE" = "1" ]; then
+  if [ ! -f "$PNPM_CLI" ]; then
+    echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
+    exit 1
+  fi
+  exec "$PNPM_CLI" "$@"
 fi
-if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; PNPM_NATIVE=0; fi
+
+{node_resolve}
 
 if [ ! -f "$PNPM_CLI" ]; then
   echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
+  echo "[pnpm] resolved node: $NODE" >&2
   printf '%s\n' {pnpm_candidates} >&2
   exit 1
 fi
@@ -591,7 +623,10 @@ exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
         pnpm_cli = paths.pnpm_cli_sh(),
         pnpm_native = if paths.pnpm_native { "1" } else { "0" },
-        pnpm_candidates = pnpm_candidates,
+        pnpm_candidates = sh_single_quote(&format!(
+            "[pnpm] checked candidates: {}",
+            candidates_text(&paths.pnpm_candidates)
+        )),
         system_ca = paths.system_ca_flag(),
         node_resolve = node_resolve,
     )
@@ -692,7 +727,9 @@ fn build_npm_cli_cmd_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) ->
     let handoff = if cli_file == "npm-cli.js" {
         "if defined DSH_TOOLCHAIN_NPM_CLI set \"NPM_CLI=%DSH_TOOLCHAIN_NPM_CLI%\"".to_string()
     } else {
-        format!("if defined DSH_TOOLCHAIN_NPM_CLI for %%f in (\"%DSH_TOOLCHAIN_NPM_CLI%\") do set \"NPM_CLI=%%~dpf{cli_file}\"")
+        format!(
+            "if defined DSH_TOOLCHAIN_NPM_CLI for %%f in (\"%DSH_TOOLCHAIN_NPM_CLI%\") do set \"NPM_CLI=%%~dpf{cli_file}\""
+        )
     };
     normalize_cmd_line_endings(format!(
         r#"@echo off
@@ -738,7 +775,6 @@ exit /b 1
         npm_cli = cli_display,
         handoff = handoff,
         npm_candidates = npm_candidates,
-        handoff = handoff,
         system_ca = paths.system_ca_flag(),
         node_resolve = cmd_tool_node_resolve(
             &paths.tool_node_cmd(),
@@ -775,7 +811,9 @@ fn build_npm_cli_ps1_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) ->
     let handoff = if cli_file == "npm-cli.js" {
         "if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) { $npmCli = $env:DSH_TOOLCHAIN_NPM_CLI }".to_string()
     } else {
-        format!("if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) {{ $npmCli = Join-Path (Split-Path -Parent $env:DSH_TOOLCHAIN_NPM_CLI) '{cli_file}' }}")
+        format!(
+            "if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) {{ $npmCli = Join-Path (Split-Path -Parent $env:DSH_TOOLCHAIN_NPM_CLI) '{cli_file}' }}"
+        )
     };
     format!(
         r#"# DeepSeek Harness Desktop - {shim_name} command shim (generated)
@@ -1600,6 +1638,35 @@ exit $LASTEXITCODE
         );
         assert!(ps1.find("if ($pnpmNative)").unwrap() < ps1.find("$node = $null").unwrap());
         assert!(sh.find("if [ \"$PNPM_NATIVE\" = \"1\" ]; then").unwrap() < sh.find("NODE=\"\"").unwrap());
+    }
+
+    #[test]
+    fn bundled_electron_tool_node_sets_node_mode_in_tool_shims() {
+        let mut paths = sample_shim_paths();
+        paths.tool_node = Some(paths.node_bin.clone());
+        paths.tool_node_electron = true;
+        let npm_cmd = build_npm_cmd_shim(&paths);
+        assert!(npm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{npm_cmd}");
+        let pnpm_cmd = build_pnpm_cmd_shim(&paths);
+        assert!(pnpm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{pnpm_cmd}");
+        let pnpm_ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(
+            pnpm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+            "{pnpm_ps1}"
+        );
+        let pnpm_sh = build_pnpm_sh_shim(&paths);
+        assert!(
+            pnpm_sh.contains("export ELECTRON_RUN_AS_NODE=1"),
+            "{pnpm_sh}"
+        );
+        #[cfg(windows)]
+        {
+            let npm_ps1 = build_npm_ps1_shim(&paths);
+            assert!(
+                npm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+                "{npm_ps1}"
+            );
+        }
     }
 
     #[test]

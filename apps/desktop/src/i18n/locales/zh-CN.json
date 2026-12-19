@@ -766,7 +766,6 @@
   "recovery.restore_one": "从快照还原此插件",
   "recovery.restore_many": "从快照还原这 {{count}} 个插件",
   "recovery.restoring": "正在还原并重新检测…",
-  "remote.loading": "正在加载远端界面…",
   "remote.share": "远程",
   "remote.share.settings": "打开远程访问设置",
   "remote.share.mobile": "DSH Mobile",

@@ -1,49 +1,15 @@
-function WindowActions({ current, opening, disabled, onOpen }: {
-  current: boolean
-  opening: boolean
-  disabled: boolean
-  onOpen: () => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-2">
-      <If cond={current}>
-        <Description>{t('remote.current')}</Description>
-      </If>
-      <button
-        type="button"
-        aria-label={t('remote.open_new_window')}
-        aria-busy={opening}
-        aria-disabled={disabled}
-        className={cn(
-          'inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-panel2 hover:text-ink',
-          opening ? 'cursor-progress opacity-60' : 'cursor-pointer',
-        )}
-        onPointerDown={e => e.stopPropagation()}
-        onPointerUp={e => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation()
-          if (!disabled)
-            onOpen()
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' && e.key !== ' ')
-            return
-          e.preventDefault()
-          e.stopPropagation()
-          if (!disabled && !e.repeat)
-            onOpen()
-        }}
-        onKeyUp={(e) => {
-          if (e.key === 'Enter' || e.key === ' ')
-            e.stopPropagation()
-        }}
-      >
-        <ArrowUpRightFromSquare className="size-3.5" />
-      </button>
-    </span>
-  )
-}
+import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, Power, Server } from '@gravity-ui/icons'
+import { Button, Description, Dropdown, Label } from '@heroui/react'
+import { useWatch } from '@reause/core'
+import { invoke } from '@tauri-apps/api/core'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { If } from 'react-if-lite'
+import { cn } from 'tailwind-variants'
+import { dotClassOf, useRemote } from '@/hooks/use-remote'
+import { toast } from '@/utils/toast'
+import { ConnectDialog } from './connect-dialog'
+import { remoteMachineSubtitleOf } from './machine.utils'
 
 export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
@@ -67,6 +33,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
     console.warn('[remote] open window failed:', err)
   }
 
+  /** 未连接的机器先等连接成功，避免新窗口开出来再自己连、整页刷新一次 */
   async function openMachineWindow(machine: (typeof machines)[number]): Promise<void> {
     if (openingId !== null)
       return
@@ -178,9 +145,8 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                           RAC 菜单项的 press 由原生事件冒泡驱动（其 PressEvent 无
                           stopPropagation），故图标用原生 span + 事件阻断：
                           点击只发 remote_open_window，本窗口不跟着切换 */}
-                        <span
-                          role="button"
-                          tabIndex={-1}
+                        <button
+                          type="button"
                           aria-label={t('remote.open_new_window')}
                           aria-busy={opening}
                           className={cn(
@@ -193,9 +159,21 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                             e.stopPropagation()
                             void openMachineWindow(machine)
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Enter' && e.key !== ' ')
+                              return
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (!e.repeat)
+                              void openMachineWindow(machine)
+                          }}
+                          onKeyUp={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ')
+                              e.stopPropagation()
+                          }}
                         >
                           <ArrowUpRightFromSquare className="size-3.5" />
-                        </span>
+                        </button>
                       </span>
                     </span>
                   </Dropdown.Item>

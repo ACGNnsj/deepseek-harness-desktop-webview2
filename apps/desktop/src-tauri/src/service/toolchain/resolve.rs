@@ -402,6 +402,30 @@ fn bundled_mode(mode: &str) -> bool {
     matches!(mode, MODE_ALWAYS_BUNDLED | MODE_DSH_ONLY_BUNDLED)
 }
 
+/// 只探测真实用户 PATH：不读取覆盖/选定/模式，返回兼容的用户 Node 与伴随 npm CLI。
+pub fn detect_user_toolchain(
+    inputs: &ToolchainInputs,
+    probe: &dyn ToolchainProbe,
+) -> (
+    Option<(PathBuf, String)>,
+    Option<(PathBuf, String)>,
+) {
+    let mut node_candidates = Vec::new();
+    let (user_node, _) = detect_user_node(inputs, probe, &mut node_candidates);
+    let mut npm_candidates = Vec::new();
+    let (user_npm, _) = detect_user_npm(
+        inputs,
+        probe,
+        user_node.as_ref().map(|(path, _)| path.as_path()),
+        user_node
+            .as_ref()
+            .map(|(path, _)| path.as_path())
+            .or(inputs.bundled_node.as_deref()),
+        &mut npm_candidates,
+    );
+    (user_node, user_npm)
+}
+
 fn takeover_flags(
     user_detected: bool,
     preferred: bool,
@@ -456,7 +480,7 @@ pub fn resolve_with_probe(
     }
     if node.is_none() && bundled_mode(&inputs.mode) {
         if let Some(bundled) = inputs.bundled_node.as_deref() {
-            let outcome = probe.node(bundled);
+            let outcome = probe.bundled_node(bundled);
             push_candidate(&mut node_candidates, bundled, &outcome);
             if outcome.compatible {
                 node = Some((
@@ -494,7 +518,7 @@ pub fn resolve_with_probe(
     if node.is_none()
         && let Some(bundled) = inputs.bundled_node.as_deref()
     {
-        let outcome = probe.node(bundled);
+        let outcome = probe.bundled_node(bundled);
         push_candidate(&mut node_candidates, bundled, &outcome);
         if outcome.compatible {
             node = Some((

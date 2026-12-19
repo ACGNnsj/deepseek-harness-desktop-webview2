@@ -16,6 +16,9 @@ vi.mock('i18next', () => ({
   t: (key: string, options?: { tag?: string }) => options?.tag === undefined ? key : `${key}:${options.tag}`,
 }))
 vi.mock('@/utils/toast', () => ({ toast: Object.assign(mocks.toast, { clear: vi.fn() }) }))
+function mockBackend(checkResult: unknown) {
+  mocks.invoke.mockImplementation(async (command: string) => command === 'get_core_asar' ? mocks.setting.core_asar : checkResult)
+}
 vi.mock('../harness', () => ({
   harness: {
     $state: {},
@@ -26,7 +29,6 @@ vi.mock('../harness', () => ({
     status: 'ready',
   },
 }))
-vi.mock('../setting', () => ({ setting: mocks.setting }))
 
 const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
 
@@ -41,15 +43,16 @@ beforeEach(async () => {
 })
 
 it('keeps the discovered update so the shell can render a prompt', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
+  mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
-  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('check_dsh_update')
+  expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'check_dsh_update')
+  expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'get_core_asar')
   expect(harnessUpdater.updateInfo).toEqual(UPDATE)
 })
 
 it('clears a stale prompt when the backend reports no update', async () => {
   harnessUpdater.updateInfo = UPDATE
-  mocks.invoke.mockResolvedValue(null)
+  mockBackend(null)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).toBeNull()
 })
@@ -63,7 +66,7 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
 })
 
 it('renders the prompt with the new tag and replays the update action', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
+  mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
   harnessUpdater.showToast(onUpdate)
@@ -75,7 +78,7 @@ it('renders the prompt with the new tag and replays the update action', async ()
 })
 
 it('keeps the prompt reference stable while the same version keeps coming back', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
+  mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
   await harnessUpdater.checkForUpdate()
@@ -87,20 +90,21 @@ it('keeps the prompt reference stable while the same version keeps coming back',
 })
 
 it('surfaces a newer release after the announced one', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
+  mockBackend(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
   const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
-  mocks.invoke.mockResolvedValue(newer)
+  mockBackend(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)
   expect(harnessUpdater.updateInfo).toEqual(newer)
 })
 
 it('discards a stale update prompt after the core channel changes', async () => {
-  harnessUpdater.updateInfo = UPDATE
+  mockBackend(UPDATE)
+  await harnessUpdater.checkForUpdate()
   mocks.setting.core_asar = false
-  mocks.invoke.mockResolvedValueOnce(null)
+  mockBackend(null)
 
   expect(await harnessUpdater.handleUpdate()).toBe(false)
   expect(mocks.invoke).toHaveBeenCalledWith('check_dsh_update')

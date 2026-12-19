@@ -1,6 +1,10 @@
-use serde::Serialize;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Mutex;
+
+use serde::Serialize;
+
+use crate::config;
 use crate::AppHandle;
 
 use super::ownership::{
@@ -13,6 +17,14 @@ use super::path::{
 use super::shim::{remove_shims, user_dsh_preserved, write_shims};
 
 static CLI_SYNC_LOCK: Mutex<()> = Mutex::new(());
+
+fn shim_names(written: &[String]) -> String {
+    if written.is_empty() {
+        "none".to_string()
+    } else {
+        written.join(", ")
+    }
+}
 
 /// 串行化命令行集成与工具链接管的「读设置 -> 应用资源 -> 提交设置」流程，
 /// 避免旧的状态刷新在关闭集成后重新写回 shim / PATH。
@@ -94,9 +106,26 @@ pub(crate) fn ensure_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, Str
 pub fn ensure_shims(app_handle: &AppHandle) -> Result<(), String> {
     with_cli_sync(|| {
         let bin_dir = get_bin_dir(app_handle);
-        write_shims(app_handle, &bin_dir)?;
-        log::info!("dsh/pnpm shims ensured at {}", bin_dir.display());
+        let written = write_shims(app_handle, &bin_dir)?;
+        log::info!(
+            "CLI shims ensured at {}: {}",
+            bin_dir.display(),
+            shim_names(&written)
+        );
         Ok(())
+    })
+}
+
+/// 确保内部插件安装专用 pnpm shim 存在；返回其目录供子进程 PATH 前置。
+pub(crate) fn ensure_internal_pnpm_shims(app_handle: &AppHandle) -> Result<PathBuf, String> {
+    with_cli_sync(|| {
+        let (dir, written) = super::shim::ensure_internal_pnpm_shims(app_handle)?;
+        log::info!(
+            "internal plugin pnpm shims ensured at {}: {}",
+            dir.display(),
+            shim_names(&written)
+        );
+        Ok(dir)
     })
 }
 

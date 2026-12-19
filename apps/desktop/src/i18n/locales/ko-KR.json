@@ -762,7 +762,6 @@
   "recovery.restore_one": "스냅샷에서 이 플러그인 복구",
   "recovery.restore_many": "스냅샷에서 플러그인 {{count}}개 복원",
   "recovery.restoring": "복원 후 다시 확인 중…",
-  "remote.loading": "원격 인터페이스 불러오는 중…",
   "remote.share": "공유",
   "remote.share.settings": "원격 접속 설정 열기",
   "remote.share.mobile": "DSH Mobile",

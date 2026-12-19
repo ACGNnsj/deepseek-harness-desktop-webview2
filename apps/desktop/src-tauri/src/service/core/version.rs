@@ -1123,6 +1123,14 @@ fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
 mod tests {
     use super::*;
 
+    fn test_core_version() -> String {
+        "0.2.2-rc.1".to_string()
+    }
+
+    fn test_core_tag(build: &str) -> String {
+        format!("dsh-{}-{build}", test_core_version())
+    }
+
     fn write_core_archive(root: &Path) {
         let package = br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#;
         let json = serde_json::to_vec(&serde_json::json!({"files": {

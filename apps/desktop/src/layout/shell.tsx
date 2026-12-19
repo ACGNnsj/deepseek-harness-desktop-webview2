@@ -65,7 +65,7 @@ export function Shell() {
   })
   useListen<Parameters<typeof setDshStyle>[0]>('dsh://style', ({ payload }) => setDshStyle(payload))
   useListen<{ tab?: unknown } | null>('dsh://desktop-settings:open', ({ payload }) => {
-    openConfig(payload?.tab === 'plugins' ? 'plugins' : undefined)
+    void openConfigDialog({ tab: payload?.tab === 'plugins' ? 'plugins' : undefined })
   })
   useListen<{ action?: unknown }>('dsh://zoom-shortcut', ({ payload }) => {
     switch (payload.action) {

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
     invoke: vi.fn(),
     restart: vi.fn(),
     invalidate: vi.fn(),
-    setting: { core_asar: true },
+    getQueryData: vi.fn(),
   }
 })
 
@@ -27,10 +27,9 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('i18next', () => ({
   default: { t: (key: string, options?: Record<string, unknown>) => options?.version === undefined ? key : `${key}:${options.version}` },
 }))
-vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: mocks.invalidate } }))
+vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: mocks.invalidate, getQueryData: mocks.getQueryData } }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('../harness', () => ({ harness: { restart: mocks.restart } }))
-vi.mock('../setting', () => ({ setting: mocks.setting }))
 
 const { coreDownload } = await import('./store')
 
@@ -67,7 +66,7 @@ beforeEach(() => {
   mocks.toast.isActive.mockReturnValue(true)
   mocks.restart.mockResolvedValue(undefined)
   mocks.invalidate.mockResolvedValue(undefined)
-  mocks.setting.core_asar = true
+  mocks.getQueryData.mockReturnValue(undefined)
   coreDownload.task = null
   coreDownload.progressKey = null
 })
@@ -223,7 +222,7 @@ describe('格式切换后的任务保护', () => {
   it('旧格式的成功任务不能激活', async () => {
     mocks.invoke.mockResolvedValueOnce({ id: 'app-0.3.0' })
     await coreDownload.start('', '0.3.0')
-    mocks.setting.core_asar = false
+    mocks.getQueryData.mockReturnValue(false)
     mocks.invoke.mockClear()
 
     expect(await coreDownload.activate('0.3.0')).toBe(false)
@@ -235,7 +234,7 @@ describe('格式切换后的任务保护', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockRejectedValueOnce(new Error('CORE_INSTALL_FAILED'))
     await coreDownload.start('', '0.3.1')
-    mocks.setting.core_asar = false
+    mocks.getQueryData.mockReturnValue(false)
     mocks.invoke.mockClear()
 
     expect(await coreDownload.retry('0.3.1')).toBe(false)

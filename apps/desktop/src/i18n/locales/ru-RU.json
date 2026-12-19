@@ -762,7 +762,6 @@
   "recovery.restore_one": "Восстановить этот плагин из снимка",
   "recovery.restore_many": "Восстановить эти {{count}} плагинов из снимка",
   "recovery.restoring": "Восстановление и повторная проверка…",
-  "remote.loading": "Загрузка удалённого интерфейса…",
   "remote.share": "Поделиться",
   "remote.share.settings": "Открыть настройки удалённого доступа",
   "remote.share.mobile": "DSH Mobile",

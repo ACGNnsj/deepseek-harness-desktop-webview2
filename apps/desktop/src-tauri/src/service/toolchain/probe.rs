@@ -1,22 +1,99 @@
+//! 真实进程探测：Node / npm / pnpm 版本与兼容判断（带超时、隐藏控制台、stderr 捕获）。
+
+use super::{MIN_PNPM_MAJOR, ProbeOutcome, ToolchainProbe};
+use crate::config;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const STDERR_LIMIT: usize = 4096;
+
+pub struct SystemProbe;
+
+fn truncate(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.len() <= STDERR_LIMIT {
+        return trimmed.to_string();
+    }
+    let mut end = STDERR_LIMIT;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &trimmed[..end])
+}
+
+fn spawn_reader<R: Read + Send + 'static>(reader: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    if let Some(mut reader) = reader {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let _ = reader.read_to_end(&mut buffer);
+            let _ = sender.send(buffer);
+        });
+    } else {
+        let _ = sender.send(Vec::new());
+    }
+    receiver
+}
+
+fn run_bounded(mut command: Command) -> Result<Output, String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let stdout = spawn_reader(child.stdout.take());
+    let stderr = spawn_reader(child.stderr.take());
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let stdout = stdout.recv_timeout(remaining).map_err(|_| {
+                    format!(
+                        "probe timed out reading output after {} seconds",
+                        PROBE_TIMEOUT.as_secs()
+                    )
+                })?;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let stderr = stderr.recv_timeout(remaining).map_err(|_| {
+                    format!(
+                        "probe timed out reading output after {} seconds",
+                        PROBE_TIMEOUT.as_secs()
+                    )
+                })?;
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!(
-                    "TOOLCHAIN_PROBE_TIMEOUT: timed out after {} seconds",
+                    "probe timed out after {} seconds",
                     PROBE_TIMEOUT.as_secs()
                 ));
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("PROBE_WAIT_FAILED: {error}"));
+                return Err(error.to_string());
             }
         }
-    };
-    let stdout = collect(stdout, deadline).ok_or_else(timeout_error)?;
-    let stderr = collect(stderr, deadline).ok_or_else(timeout_error)?;
-    Ok(std::process::Output {
-        status,
-        stdout,
-        stderr,
-    })
+    }
 }
 
 fn command_env(command: &mut Command) {

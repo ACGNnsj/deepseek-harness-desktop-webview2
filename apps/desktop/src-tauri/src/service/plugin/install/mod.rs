@@ -1274,6 +1274,9 @@ mod tests {
         let installed = std::collections::HashSet::from(["package-name".to_string()]);
         assert!(half_installed_plugins(&targets, None, Some(&installed)).is_empty());
         assert!(half_installed_plugins(&targets, Some(&installed), None).is_empty());
+    }
+
+    #[test]
     fn plugin_cli_carrier_is_used_for_directory_and_asar_cores() {
         let node = Path::new("node");
         for bridge in [None, Some(Path::new("asar-native.cjs"))] {

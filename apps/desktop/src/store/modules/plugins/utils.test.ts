@@ -16,6 +16,7 @@ describe('plugin store mapping', () => {
       recommended: false,
       fix: false,
       internal: false,
+      hasSnapshot: false,
       updateAvailable: false,
     }
     expect(enrichInstalled([raw])[0]?.repoUrl).toBe('https://github.com/acme/dsh-demo')

@@ -15,10 +15,6 @@ pub struct Setting {
     pub appearance: super::Appearance,
     pub installed: bool,
     pub port: u16,
-    /// 服务监听地址：留空 = 默认 127.0.0.1；只接受具体 IPv4/IPv6 字面量，
-    /// 通配地址在写入前被拒绝（见 [`parse_service_host`]）。
-    #[serde(default)]
-    pub host: String,
     #[serde(default)]
     pub harness_max_heap_mb: Option<u32>,
     pub auto_start: bool,
@@ -28,6 +24,9 @@ pub struct Setting {
     /// issue #1132）。
     #[serde(default = "default_auto_update")]
     pub auto_update: bool,
+    /// 软件更新使用的代理站前缀（逗号或换行分隔），空 = 只走官方直连。
+    #[serde(default)]
+    pub update_mirror: String,
     pub language: String,
     /// 用户是否手动选过界面语言。
     ///
@@ -144,13 +143,6 @@ pub struct ToolchainOverrideSetting {
     pub pnpm: Option<String>,
 }
 
-impl Setting {
-    /// 归一化后的监听地址；`None` = 默认回环。
-    pub fn service_host(&self) -> Option<std::net::IpAddr> {
-        parse_service_host(&self.host).ok().flatten()
-    }
-}
-
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
 pub const ZOOM_FACTOR_MAX: f64 = 2.0;
 pub const ZOOM_FACTOR_STEP: f64 = 0.1;
@@ -216,9 +208,9 @@ pub fn default_local_plugin_hmr() -> bool {
     true
 }
 
-/// 核心引擎默认以 asar 归档分发：归档体积更小、解压更快，也是既有的安装形态。
+/// 核心引擎默认以目录分发：纯 Node 运行时无法读取 asar 归档内部路径。
 pub fn default_core_asar() -> bool {
-    true
+    false
 }
 
 /// 把外部或旧存储中的关闭行为收敛到白名单，未知值一律回落到默认行为。
@@ -230,6 +222,27 @@ pub fn normalize_close_action(value: &str) -> String {
         CLOSE_ACTION_TRAY | CLOSE_ACTION_QUIT => value.to_string(),
         _ => default_close_action(),
     }
+}
+
+/// 归一化用户填写的更新代理站前缀：按逗号/换行切分，只保留 http(s) 地址，
+/// 去掉首尾空白与重复项，统一补上结尾斜杠（代理站按「前缀 + 原始 URL」转发）。
+pub fn normalize_update_mirror(value: &str) -> Vec<String> {
+    let mut bases: Vec<String> = Vec::new();
+    for part in value.split([',', '\n', '\r']) {
+        let trimmed = part.trim();
+        let rest = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"));
+        let Some(rest) = rest else { continue };
+        if rest.is_empty() || rest.contains(char::is_whitespace) {
+            continue;
+        }
+        let base = format!("{}/", trimmed.trim_end_matches('/'));
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    bases
 }
 
 /// 将外部或旧存储中的缩放值限制到桌面端支持的稳定步长。
@@ -253,36 +266,14 @@ pub fn normalize_backup_retention(retention_count: u32) -> u32 {
 
 fn normalize_setting(setting: &mut Setting) {
     setting.proxy_url = super::proxy::normalize_proxy_url(&setting.proxy_url).unwrap_or_default();
-    setting.host = parse_service_host(&setting.host)
-        .map(service_host_value)
-        .unwrap_or_default();
     setting.appearance.normalize();
     setting.zoom_factor = normalize_zoom_factor(setting.zoom_factor);
     setting.harness_max_heap_mb = normalize_harness_max_heap_mb(setting.harness_max_heap_mb);
     setting.close_action = normalize_close_action(&setting.close_action);
+    setting.update_mirror = normalize_update_mirror(&setting.update_mirror).join("\n");
     setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
     setting.toolchain_mode = normalize_toolchain_mode(&setting.toolchain_mode);
     setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
-    setting.plugin_registry = setting
-        .plugin_registry
-        .take()
-        .and_then(|value| normalize_plugin_registry(&value));
-}
-
-/// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
-pub fn normalize_plugin_registry(value: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(value.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    if !url.path().ends_with('/') {
-        url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
-    }
-    Some(url.to_string())
 }
 
 /// 依赖根归一化：空白视为未设置（注册表/store 可被手工编辑成空串）。
@@ -305,10 +296,10 @@ impl Default for Setting {
     fn default() -> Self {
         Self {
             proxy_url: String::new(),
+            update_mirror: String::new(),
             appearance: super::Appearance::default(),
             installed: false,
             port: default_port(),
-            host: String::new(),
             harness_max_heap_mb: None,
             auto_start: true,
             auto_update: default_auto_update(),
@@ -419,10 +410,7 @@ pub(crate) fn unwrap_json_value(
 
 pub(crate) fn setting_from_value(value: Option<&serde_json::Value>) -> Setting {
     let mut setting = value
-        .and_then(|value| {
-            let unwrapped = unwrap_json_value(value);
-            Setting::deserialize(unwrapped.as_ref()).ok()
-        })
+        .and_then(|value| serde_json::from_value(unwrap_json_value(value).into_owned()).ok())
         .unwrap_or_default();
     normalize_setting(&mut setting);
     setting
@@ -445,11 +433,18 @@ fn write_store_dat_setting<R: Runtime>(
         .map_err(|error| format!("SETTING_STORE_UNAVAILABLE: {error}"))?;
     let value =
         serde_json::to_value(setting).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    // save 失败时内存里已经是新值：先恢复旧值，否则后续读取会拿到这次没落盘的迁移。
+    let previous = store.get(STORE_SETTING_KEY);
     store.set(STORE_SETTING_KEY, value.clone());
-    // 保存失败必须让调用方看得见：迁移这类流程要靠这个错误回滚，panic 会把回滚路径一起带走。
-    store
-        .save()
-        .map_err(|error| format!("SETTING_SAVE_FAILED: {error}"))?;
+    if let Err(error) = store.save() {
+        match previous {
+            Some(previous) => store.set(STORE_SETTING_KEY, previous),
+            None => {
+                store.delete(STORE_SETTING_KEY);
+            }
+        };
+        return Err(format!("SETTING_SAVE_FAILED: {error}"));
+    }
     Ok(value)
 }
 
@@ -477,7 +472,6 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.toolchain_overrides = current.toolchain_overrides.clone();
     replacement.toolchain_selected = current.toolchain_selected.clone();
     replacement.dependencies_root.clone_from(&current.dependencies_root);
-    replacement.plugin_registry.clone_from(&current.plugin_registry);
     replacement
 }
 
@@ -691,11 +685,10 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
 #[cfg(test)]
 mod tests {
     use super::{
-        default_close_action, default_zoom_factor, normalize_close_action,
-        normalize_plugin_registry, normalize_setting, normalize_zoom_factor,
-        preserve_persisted_fields, resolve_e2e_app_data_dir,
-        apply_changed_value, resolve_store_dat_file, restore_changed_value, setting_from_value,
-        unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
+        default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
+        normalize_update_mirror, normalize_zoom_factor, preserve_persisted_fields,
+        apply_changed_value, resolve_e2e_app_data_dir, resolve_store_dat_file,
+        restore_changed_value, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
 
@@ -776,37 +769,6 @@ mod tests {
                 "local_plugin_hmr": false
             })
         );
-    }
-
-    #[test]
-    fn host_defaults_empty_and_normalizes_persisted_values() {
-        let legacy = serde_json::json!({
-            "installed": true,
-            "port": 4099,
-            "auto_start": true,
-            "language": "zh-CN"
-        });
-        let setting = setting_from_value(Some(&legacy));
-        assert_eq!(setting.host, "");
-        assert_eq!(setting.service_host(), None);
-
-        for (raw, expected) in [
-            (" 192.168.1.20 ", "192.168.1.20"),
-            ("::1", "::1"),
-            ("::ffff:127.0.0.1", "127.0.0.1"),
-            ("0.0.0.0", ""),
-            ("::", ""),
-            ("localhost", ""),
-            ("not-an-ip", ""),
-        ] {
-            let mut value = legacy.clone();
-            value["host"] = serde_json::Value::String(raw.into());
-            assert_eq!(
-                setting_from_value(Some(&value)).host,
-                expected,
-                "stored host {raw} should normalize to {expected:?}"
-            );
-        }
     }
 
     #[test]

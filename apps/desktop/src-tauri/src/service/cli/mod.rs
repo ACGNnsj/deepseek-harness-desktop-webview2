@@ -34,7 +34,7 @@ pub use core::{
 pub(crate) use core::{
     ensure_locked, remove_locked, revoke_locked, sync_from_settings_locked, with_cli_sync,
 };
-pub(crate) use core::{ensure_internal_pnpm_shims, with_cli_sync};
+pub(crate) use core::ensure_internal_pnpm_shims;
 // 数据目录（issue #871）在 Unix 上复用同一套「标记块 + 备份写回」原语，
 // 免得再抄一份 rc 文件读写的实现。
 #[cfg(windows)]
