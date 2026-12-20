@@ -19,7 +19,8 @@ function shortenPath(value: string, limit: number): string {
   const separator = value.includes('\\') ? '\\' : '/'
   const parts = value.split(/[\\/]+/).filter(Boolean)
   if (parts.length <= 3) {
-    return `${value.slice(0, 26)}…${value.slice(-24)}`
+    const head = Math.ceil((limit - 1) / 2)
+    return `${value.slice(0, head)}…${value.slice(head - limit + 1)}`
   }
   const isAbsoluteUnix = separator === '/' && value.startsWith('/')
   const root = isAbsoluteUnix ? separator : `${parts[0]}${separator}`

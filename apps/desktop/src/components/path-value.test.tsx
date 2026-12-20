@@ -68,4 +68,16 @@ describe('path-value', () => {
     fireEvent.click(button)
     await waitFor(() => expect(mocks.writeClipboardText).toHaveBeenCalledWith(path))
   })
+
+  it('小尺寸下短段数路径也不会被裁得比原路径更长', () => {
+    const path = 'C:\\somebodyreallylongname\\short-file2.txt'
+    expect(path.length).toBeGreaterThan(40)
+    render(<PathValue path={path} size="sm" data-testid="path-value" />)
+
+    const shown = screen.getByTestId('path-value').textContent!
+    expect(shown).toHaveLength(40)
+    expect(shown).toContain('…')
+    expect(shown.startsWith(path.slice(0, 20))).toBe(true)
+    expect(shown.endsWith(path.slice(-19))).toBe(true)
+  })
 })

@@ -391,18 +391,20 @@ pub fn apply_override_selection(
     scope: Option<&str>,
     override_setting: &ToolchainOverrideSetting,
 ) {
-    if let Some(scope) = scope {
-        setting
-            .toolchain_overrides
-            .insert(scope.to_string(), override_setting.clone());
-    } else if override_setting.node.is_some()
-        || override_setting.npm.is_some()
-        || override_setting.pnpm.is_some()
+    let target = scope.unwrap_or("default");
+    if override_setting.node.is_none()
+        && override_setting.npm.is_none()
+        && override_setting.pnpm.is_none()
     {
-        setting
-            .toolchain_overrides
-            .insert("default".to_string(), override_setting.clone());
+        setting.toolchain_overrides.remove(target);
+        if target == "default" {
+            setting.toolchain_selected = ToolchainOverrideSetting::default();
+        }
+        return;
     }
+    setting
+        .toolchain_overrides
+        .insert(target.to_string(), override_setting.clone());
     let is_global = scope.is_none() || scope == Some("default");
     if is_global {
         if override_setting.node.is_some() {
@@ -442,5 +444,29 @@ mod tests {
         apply_override_selection(&mut setting, Some("default"), &global);
         assert_eq!(setting.toolchain_selected.npm.as_deref(), Some("D:\\global\\npm-cli.js"));
         assert!(setting.toolchain_overrides.contains_key("default"));
+    }
+
+    #[test]
+    fn empty_override_clears_scope_and_default_selection() {
+        let mut setting = Setting::default();
+        let installed = ToolchainOverrideSetting {
+            node: Some("D:\\node.exe".into()),
+            npm: None,
+            pnpm: None,
+        };
+
+        apply_override_selection(&mut setting, Some("profile-demo"), &installed);
+        apply_override_selection(
+            &mut setting,
+            Some("profile-demo"),
+            &ToolchainOverrideSetting::default(),
+        );
+        assert!(!setting.toolchain_overrides.contains_key("profile-demo"));
+
+        apply_override_selection(&mut setting, None, &installed);
+        assert_eq!(setting.toolchain_selected.node.as_deref(), Some("D:\\node.exe"));
+        apply_override_selection(&mut setting, None, &ToolchainOverrideSetting::default());
+        assert!(!setting.toolchain_overrides.contains_key("default"));
+        assert!(setting.toolchain_selected.node.is_none());
     }
 }

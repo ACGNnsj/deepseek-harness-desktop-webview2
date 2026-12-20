@@ -858,7 +858,9 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
                 "Profile manifest created with the official web template: {}",
                 manifest_path.display()
             );
-            ensure_profile_market_index(dir)?;
+            if let Err(error) = ensure_profile_market_index(dir) {
+                log::warn!("PROFILE_MARKET_INDEX_SKIPPED: {error}");
+            }
             mark_defaults_seeded(dir)?;
             return Ok(true);
         }
@@ -954,7 +956,9 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
         manifest_path.display()
     );
     if !seeded {
-        ensure_profile_market_index(dir)?;
+        if let Err(error) = ensure_profile_market_index(dir) {
+            log::warn!("PROFILE_MARKET_INDEX_SKIPPED: {error}");
+        }
         mark_defaults_seeded(dir)?;
     }
     Ok(true)
