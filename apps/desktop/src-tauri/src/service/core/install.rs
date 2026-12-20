@@ -166,12 +166,18 @@ pub(crate) async fn install_into_with_registry(
         }
     }
     // 把 pnpm 输出落到核心目录内的临时日志，失败时读回尾部作为错误详情。
-    let status_result = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err))
-        .status()
-        .await;
+    // stdin 必须是可读管道：pnpm 11 的包生命周期会给 process.stdin 建行流，
+    // Windows 上 NUL 设备不是可读流，会直接报 "readStream must be readable"。
+    let status_result = async {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_err))
+            .spawn()?;
+        drop(child.stdin.take());
+        child.wait().await
+    }
+    .await;
     if let Some(shim) = shim
         && let Err(error) = shim.close()
     {
