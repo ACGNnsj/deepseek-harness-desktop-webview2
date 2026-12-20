@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { remoteSlotClaimShell } from '../utils/instance'
-import { GithubHttpError } from '../utils/version'
+import { FALLBACK_DSH_TAG, GithubHttpError, parseVersionFromTag } from '../utils/version'
 import { assertRemoteDshVersion, buildCoreVersionInstallScript, buildInstallScript, planRemoteInstall, planRemoteVersionInstall, readRemoteDshVersion, remoteWebTokenCommand, startCommandFor } from './bootstrap.utils'
 
 const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v ln >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0 && process.platform !== 'win32'
@@ -511,6 +511,17 @@ describe('远端槽位锁的并发行为', () => {
 })
 
 describe('planRemoteInstall 的 release 候选选择', () => {
+  it('过时的发行列表不阻塞升级，也不绕过显式版本约束', async () => {
+    const stale = 'dsh-0.1.0-100'
+    const fetchers = {
+      listReleases: async () => [{ tag: stale, prerelease: false }],
+      listAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip' }],
+    }
+    const plan = await planRemoteInstall('Linux x86_64', {}, fetchers)
+    expect(plan.dshVersion).toBe(parseVersionFromTag(FALLBACK_DSH_TAG))
+    await expect(planRemoteInstall('Linux x86_64', { installRef: stale }, fetchers)).rejects.toThrow('REMOTE_DSH_VERSION_UNSUPPORTED')
+  })
+
   it('资产元数据缺失时按候选顺序取第一个存在的发行包', async () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,

@@ -802,6 +802,7 @@ fn make_tool_info(
         },
         user_detected,
         user_path: user_path.map(|path| path.to_string_lossy().into_owned()),
+        native: false,
         takeover_enabled,
         takeover_available,
         takeover_disabled,
@@ -809,7 +810,6 @@ fn make_tool_info(
         candidates_checked: candidates,
         stderr,
         last_effective_at: None,
-        native: false,
     }
 }
 
@@ -898,8 +898,8 @@ mod tests {
         path
     }
 
-    fn touch_node(root: &Path, rel: &str) -> PathBuf {
-        touch(root, &format!("{rel}/{}", node_file_name()))
+    fn touch_node(root: &Path, dir: &str) -> PathBuf {
+        touch(root, &format!("{dir}/{}", node_file_name()))
     }
 
     fn base_inputs(root: &Path) -> ToolchainInputs {
@@ -924,10 +924,10 @@ mod tests {
     fn selection_order_prefers_override_then_user_then_selected_then_bundled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let override_node = touch(root, "override/node.exe");
+        let override_node = touch_node(root, "override");
         let user_node = touch_node(root, "user-bin");
-        let selected_node = touch(root, "selected/node.exe");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let selected_node = touch_node(root, "selected");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
@@ -996,7 +996,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let user_node = touch_node(root, "user-bin");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
@@ -1025,7 +1025,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let user_node = touch_node(root, "user-bin");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_outcome(

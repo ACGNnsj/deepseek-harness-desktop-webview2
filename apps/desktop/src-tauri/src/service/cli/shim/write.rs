@@ -339,7 +339,10 @@ fn write_registered_shim(
             );
             return Ok(false);
         }
-        Err(error) => return Err(error),
+        Err(error) => {
+            restore_previous_shim(target, &previous);
+            return Err(error);
+        }
     }
     let bytes = encode_shim(target, content);
     if let Err(error) =
@@ -350,7 +353,6 @@ fn write_registered_shim(
     }
     Ok(true)
 }
-
 fn restore_previous_shim(target: &Path, previous: &Option<Vec<u8>>) {
     let restore = match previous {
         Some(previous) => fs::write(target, previous),

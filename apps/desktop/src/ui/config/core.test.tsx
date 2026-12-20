@@ -5,15 +5,29 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
+import semver from 'semver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/config/query-keys'
 import enUS from '@/i18n/locales/en-US.json'
+import { readManifest } from '../../../../../scripts/bundle-metadata.mjs'
 import { ConfigCore } from './core'
+
+const minimum = (readManifest() as { engines: { dsh: { minimum: string } } }).engines.dsh.minimum
+const baseline = new semver.SemVer(minimum)
+const series = `${baseline.major}.${baseline.minor}`
+const nextPatch = `${series}.${baseline.patch + 1}`
+const previousSeries = `${baseline.major}.${baseline.minor - 1}.0`
+const belowMinimum = `${series}.${baseline.patch}-0`
+const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
+const nextMajor = `${baseline.major + 1}.0.0`
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   restart: vi.fn(),
   toast: Object.assign(vi.fn(), { close: vi.fn() }),
+  coreStart: vi.fn(async () => true),
+  coreActivate: vi.fn(async () => true),
+  settingRefresh: vi.fn(async () => {}),
   loadRemoteMachines: vi.fn(),
   getCoreCurrent: vi.fn(),
   getCoreProfiles: vi.fn(),
@@ -24,7 +38,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
-vi.mock('@/store', () => ({ store: { harness: { restart: mocks.restart } } }))
+vi.mock('@/store', () => ({
+  store: {
+    harness: { restart: mocks.restart },
+    coreDownload: { start: mocks.coreStart, activate: mocks.coreActivate },
+    setting: { refresh: mocks.settingRefresh },
+  },
+}))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('@/hooks/use-remote', () => ({
   dotClassOf: () => 'bg-success',
@@ -41,7 +61,7 @@ vi.mock('@/apis/remote', () => ({
 const localFixture: HarnessCore = {
   id: 'local',
   source: 'local',
-  version: '0.2.2-rc.1',
+  version: minimum,
   tag: '',
   path: '/fixture/local/bin.js',
   dir: '/fixture/local',
@@ -53,10 +73,10 @@ const localFixture: HarnessCore = {
   bundled: false,
 }
 const managedFixture: HarnessCore = {
-  id: 'app-dsh-0.2.2-rc.2-41234040595',
+  id: `app-dsh-${nextPatch}-41234040595`,
   source: 'app',
-  version: '0.2.2-rc.2',
-  tag: 'dsh-0.2.2-rc.2-41234040595',
+  version: nextPatch,
+  tag: `dsh-${nextPatch}-41234040595`,
   path: '/fixture/managed',
   dir: '/fixture/managed',
   present: true,
@@ -206,21 +226,42 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it('核心版本列表加载时只显示核心加载提示，列表就绪后移除提示', async () => {
+  renderCore()
+
+  expect(screen.getByText('Loading core').textContent).toBe('Loading core')
+  expect(screen.queryByText('Loading plugins…')).toBeNull()
+  await screen.findByText(nextPatch)
+  expect(screen.queryByText('Loading core')).toBeNull()
+})
+
+it('本地核心缺失提示使用共享 Empty 的小尺寸变体', async () => {
+  cores = [{ ...managedFixture }]
+  renderCore()
+
+  const hint = await screen.findByText('No local core detected. Install @deepseek-ai/dsh globally via npm/pnpm and the desktop will prefer it automatically.')
+  expect(hint.className).toContain('px-2.5')
+  expect(hint.className).toContain('py-1.5')
+  expect(hint.className).toContain('text-[11px]')
+  expect(hint.className).toContain('leading-4')
+  expect(hint.className).not.toContain('p-3')
+})
+
 describe('核心激活兼容性', () => {
   it.each([
     ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],
     ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
     ['CORE_VERSION_INVALID_ASAR: invalid archive', 'This core is unavailable. Download it again.'],
     ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
-  ])('有错误的 app 行不可通过复选框或行点击激活：%s', async (error, hint) => {
+  ])('有错误的 app 行不可激活：%s', async (error, hint) => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
+    const checkbox = await screen.findByRole('checkbox', { name: managedFixture.version })
     expect((checkbox as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText(hint).textContent).toBe(hint)
     fireEvent.click(checkbox)
-    fireEvent.click(screen.getByText('0.2.2-rc.2'))
+    fireEvent.click(screen.getByText(nextPatch))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expectNoCoreOrProfileSwitch()
@@ -228,7 +269,7 @@ describe('核心激活兼容性', () => {
     expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each(['0.2.1', '0.2.2-rc.0', '1.0.0'])('范围外的 app 版本不能激活：%s', async (version) => {
+  it.each([previousSeries, belowMinimum, nextMajor])('范围外的 app 版本不能激活：%s', async (version) => {
     cores = [{ ...managedFixture, version, active: false }]
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
@@ -242,18 +283,19 @@ describe('核心激活兼容性', () => {
     expectNoCoreOrProfileSwitch()
   })
 
-  it('0.2.3 系列的 app 版本按受支持版本激活', async () => {
-    cores = [{ ...managedFixture, id: 'app-dsh-0.2.3-1', version: '0.2.3', tag: 'dsh-0.2.3-1', active: false }]
+  it.each([minimum, nextPatch])('清单基线和同系列更高补丁直接显示且可激活：%s', async (version) => {
+    cores = [{ ...managedFixture, id: `app-dsh-${version}-1`, version, tag: `dsh-${version}-1`, active: false }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.3' })
+    const checkbox = await screen.findByRole('checkbox', { name: version })
     expect((checkbox as HTMLInputElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Incompatible versions (1)' })).toBeNull()
     fireEvent.click(checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'app-dsh-0.2.3-1' }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: `app-dsh-${version}-1` }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
@@ -261,15 +303,24 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
+    const checkbox = await screen.findByRole('checkbox', { name: nextPatch })
     expect((checkbox as HTMLInputElement).disabled).toBe(false)
-    fireEvent.click(target === 'row' ? screen.getByText('0.2.2-rc.2') : checkbox)
+    fireEvent.click(target === 'row' ? screen.getByText(nextPatch) : checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: managedFixture.id }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+  })
+
+  it('未下载的 npm 版本行提供下载入口', async () => {
+    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+    expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
   })
 })
 
@@ -405,7 +456,7 @@ describe('本地核心更新档案安全', () => {
       timeout: 10_000,
     }))
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: managedFixture.version }) as HTMLInputElement).checked).toBe(true)
     expectNoCoreOrProfileSwitch()
   })
 
@@ -462,15 +513,15 @@ describe('本地核心更新档案安全', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to update the local core', {}))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] update local core failed:', error)
     expectNoCoreOrProfileSwitch()
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.1' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: minimum }) as HTMLInputElement).checked).toBe(false)
     expect((screen.getByRole('button', { name: 'Update Local Core' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('更新为受支持的本地版本后手动切回只显示普通确认，取消不切核心', async () => {
-    updateVersion = '0.2.2'
+    updateVersion = nextSeries
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
-    const updatedLocal = await screen.findByRole('checkbox', { name: '0.2.2' })
+    const updatedLocal = await screen.findByRole('checkbox', { name: nextSeries })
     fireEvent.click(updatedLocal)
 
     const dialog = await findDialog()
@@ -506,7 +557,7 @@ describe('核心格式（ASAR）开关', () => {
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
 
-  it('关闭 ASAR 先确认，确认后切换格式并重启服务', async () => {
+  it('关闭 ASAR 先警告，选择非 ASAR 核心并确认后才切换和重启', async () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
 
@@ -518,14 +569,35 @@ describe('核心格式（ASAR）开关', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', { enabled: false }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+    expect(mocks.restart).not.toHaveBeenCalled()
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: nextPatch }))
+    const confirm = await findDialog()
+    expect(within(confirm).getByRole('heading').textContent).toBe(enUS['core.switch_confirm_title'])
+    const confirmDescription = enUS['core.asar_switch_confirm_desc'].replace('{{version}}', nextPatch)
+    expect(within(confirm).getByText(confirmDescription).textContent).toBe(confirmDescription)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', {
+      enabled: false,
+      tag: managedFixture.tag,
+    }))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(`Downloading and switching to core ${nextPatch}…`, {
+      variant: 'accent',
+      timeout: 0,
+    }))
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Switched to the directory core', {
       variant: 'accent',
       description: 'Core switched — restarting the service…',
       timeout: 10_000,
     }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
-    expect((toggle as HTMLInputElement).checked).toBe(false)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
   })
 
   it('取消确认框不切换格式、不重启', async () => {
@@ -563,6 +635,9 @@ describe('核心格式（ASAR）开关', () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
     fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    fireEvent.click(await screen.findByRole('checkbox', { name: nextPatch }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] switch core format failed:', coreAsarError)
@@ -586,7 +661,7 @@ describe('核心目录（依赖根）迁移', () => {
 
     fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
 
-    expect(await screen.findByText(depsRoot.root)).toBeTruthy()
+    expect(await screen.findByTitle(depsRoot.root)).toBeTruthy()
     expect(screen.getByText(enUS['core.deps_root'])).toBeTruthy()
   })
 

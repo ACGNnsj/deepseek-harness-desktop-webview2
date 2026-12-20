@@ -75,6 +75,7 @@ vi.mock('@heroui/react', () => ({
 }))
 
 function plugin(overrides: Partial<Plugin> = {}): Plugin {
+  const path = '/tmp/dsh-tauri-archive'
   return {
     id: 'dsh-tauri-archive',
     name: 'DSH Tauri Archive',
@@ -93,6 +94,7 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
     incompatible: false,
     latestIncompatible: false,
     ...overrides,
+    path: overrides.path ?? path,
   }
 }
 
@@ -162,6 +164,15 @@ describe('built-in plugin toggles', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.enable' })))
     expect(manager.enable).toHaveBeenCalledExactlyOnceWith('dsh-tauri-archive')
     expect(openDialog).not.toHaveBeenCalled()
+  })
+
+  it('lists disabled plugins and only enables the one selected by the user', async () => {
+    manager.installed = ['dsh-better-sidebar', 'dshmarket'].map(id => plugin({ id, name: id, internal: false, disabled: true }))
+    render(<ConfigPlugin />)
+    expect(screen.getAllByText('plugins.disabled_badge')).toHaveLength(2)
+    expect(manager.enable).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'plugins.enable' })[0]!))
+    expect(manager.enable).toHaveBeenCalledExactlyOnceWith('dsh-better-sidebar')
   })
 
   it('keeps non-built-in disabling direct', async () => {

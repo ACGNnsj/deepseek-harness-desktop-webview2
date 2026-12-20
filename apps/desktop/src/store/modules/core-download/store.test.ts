@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     invoke: vi.fn(),
     restart: vi.fn(),
     invalidate: vi.fn(),
+    getQueryData: vi.fn(),
   }
 })
 
@@ -26,7 +27,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('i18next', () => ({
   default: { t: (key: string, options?: Record<string, unknown>) => options?.version === undefined ? key : `${key}:${options.version}` },
 }))
-vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: mocks.invalidate } }))
+vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: mocks.invalidate, getQueryData: mocks.getQueryData } }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('../harness', () => ({ harness: { restart: mocks.restart } }))
 
@@ -65,6 +66,7 @@ beforeEach(() => {
   mocks.toast.isActive.mockReturnValue(true)
   mocks.restart.mockResolvedValue(undefined)
   mocks.invalidate.mockResolvedValue(undefined)
+  mocks.getQueryData.mockReturnValue(undefined)
   coreDownload.task = null
   coreDownload.progressKey = null
 })
@@ -212,6 +214,31 @@ describe('核心下载的切换', () => {
     expect(mocks.restart).not.toHaveBeenCalled()
     expect(coreDownload.task?.status).toBe('failed')
     expect(lastToastCall().title).toBe('core.download_failed')
+    error.mockRestore()
+  })
+})
+
+describe('格式切换后的任务保护', () => {
+  it('旧格式的成功任务不能激活', async () => {
+    mocks.invoke.mockResolvedValueOnce({ id: 'app-0.3.0' })
+    await coreDownload.start('', '0.3.0')
+    mocks.getQueryData.mockReturnValue(false)
+    mocks.invoke.mockClear()
+
+    expect(await coreDownload.activate('0.3.0')).toBe(false)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
+    expect(mocks.restart).not.toHaveBeenCalled()
+  })
+
+  it('旧格式的失败任务不能重试', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.invoke.mockRejectedValueOnce(new Error('CORE_INSTALL_FAILED'))
+    await coreDownload.start('', '0.3.1')
+    mocks.getQueryData.mockReturnValue(false)
+    mocks.invoke.mockClear()
+
+    expect(await coreDownload.retry('0.3.1')).toBe(false)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('install_core', expect.anything())
     error.mockRestore()
   })
 })

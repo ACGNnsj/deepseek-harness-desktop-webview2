@@ -64,8 +64,8 @@ export function Shell() {
       store.harness.markHostedReady()
   })
   useListen<Parameters<typeof setDshStyle>[0]>('dsh://style', ({ payload }) => setDshStyle(payload))
-  useListen('dsh://desktop-settings:open', () => {
-    void openConfigDialog()
+  useListen<{ tab?: unknown } | null>('dsh://desktop-settings:open', ({ payload }) => {
+    void openConfigDialog({ tab: payload?.tab === 'plugins' ? 'plugins' : undefined })
   })
   useListen<{ action?: unknown }>('dsh://zoom-shortcut', ({ payload }) => {
     switch (payload.action) {

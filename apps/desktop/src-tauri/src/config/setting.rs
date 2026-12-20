@@ -467,6 +467,10 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.force_xwayland = current.force_xwayland;
     replacement.local_plugin_hmr = current.local_plugin_hmr;
     replacement.core_asar = current.core_asar;
+    replacement.toolchain_mode.clone_from(&current.toolchain_mode);
+    replacement.tool_takeover = current.tool_takeover.clone();
+    replacement.toolchain_overrides = current.toolchain_overrides.clone();
+    replacement.toolchain_selected = current.toolchain_selected.clone();
     replacement.dependencies_root.clone_from(&current.dependencies_root);
     replacement
 }
@@ -502,6 +506,19 @@ pub fn try_update_store_dat_setting<R: Runtime, F>(
 where
     F: FnOnce(&mut Setting),
 {
+    let (setting, value) = try_stage_store_dat_setting(app_handle, update)?;
+    emit_setting(app_handle, &value);
+    Ok(setting)
+}
+
+/// 写入设置但不发送 `setting_updated` 事件：供「先应用资源，成功后再广播」的事务流程使用。
+pub fn try_stage_store_dat_setting<R: Runtime, F>(
+    app_handle: &AppHandle<R>,
+    update: F,
+) -> Result<(Setting, serde_json::Value), String>
+where
+    F: FnOnce(&mut Setting),
+{
     let (setting, value) = {
         let _guard = setting_write_lock()
             .lock()
@@ -512,8 +529,133 @@ where
         let value = write_store_dat_setting(app_handle, &setting)?;
         (setting, value)
     };
-    emit_setting(app_handle, &value);
-    Ok(setting)
+    Ok((setting, value))
+}
+
+/// 广播已经落盘的设置值（配合 [`try_stage_store_dat_setting`]）。
+pub fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+    emit_setting(app_handle, value);
+}
+
+fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Value, attempted: &serde_json::Value) {
+    if old == attempted {
+        return;
+    }
+    if let (Some(current_obj), Some(old_obj), Some(attempted_obj)) = (
+        current.as_object_mut(),
+        old.as_object(),
+        attempted.as_object(),
+    ) {
+        let mut keys: Vec<String> = old_obj.keys().cloned().collect();
+        keys.extend(attempted_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (old_obj.get(&key), attempted_obj.get(&key)) {
+                (Some(old_value), Some(attempted_value)) if old_value != attempted_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        restore_changed_value(current_value, old_value, attempted_value);
+                    } else {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (Some(old_value), None) => {
+                    if !current_obj.contains_key(&key) {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (None, Some(attempted_value)) => {
+                    if current_obj.get(&key) == Some(attempted_value) {
+                        current_obj.remove(&key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = old.clone();
+    }
+}
+
+fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value, target: &serde_json::Value) {
+    if base == target {
+        return;
+    }
+    if let (Some(current_obj), Some(base_obj), Some(target_obj)) = (
+        current.as_object_mut(),
+        base.as_object(),
+        target.as_object(),
+    ) {
+        let mut keys: Vec<String> = base_obj.keys().cloned().collect();
+        keys.extend(target_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (base_obj.get(&key), target_obj.get(&key)) {
+                (Some(base_value), Some(target_value)) if base_value != target_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        apply_changed_value(current_value, base_value, target_value);
+                    } else {
+                        current_obj.insert(key, target_value.clone());
+                    }
+                }
+                (None, Some(target_value)) => {
+                    current_obj.insert(key, target_value.clone());
+                }
+                (Some(_), None) => {
+                    current_obj.remove(&key);
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = target.clone();
+    }
+}
+
+/// 只把 old -> attempted 之间变化的字段应用到当前设置，保留并发入口已保存的
+/// 其他字段；用于事务暂存阶段，避免用旧快照整份覆盖设置。
+pub fn stage_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<(Setting, serde_json::Value), String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        apply_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(next) = serde_json::from_value::<Setting>(current_value) {
+            *current = next;
+        }
+    })
+}
+
+/// 只回滚本事务尝试修改的字段：读取当前设置，把 old -> attempted 之间变化的
+/// 字段恢复为 old，其他字段（包括并发入口刚保存的设置）原样保留。
+pub fn rollback_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<Setting, String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        restore_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(restored) = serde_json::from_value::<Setting>(current_value) {
+            *current = restored;
+        }
+    })
+    .map(|(setting, _)| setting)
 }
 
 pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
@@ -545,10 +687,89 @@ mod tests {
     use super::{
         default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
         normalize_update_mirror, normalize_zoom_factor, preserve_persisted_fields,
-        resolve_e2e_app_data_dir,
-        resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
+        apply_changed_value, resolve_e2e_app_data_dir, resolve_store_dat_file,
+        restore_changed_value, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
+
+    #[test]
+    fn rollback_restores_only_fields_modified_by_the_transaction() {
+        let old = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": true
+        });
+        let attempted = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": true
+        });
+        let mut current = serde_json::json!({
+            "active_profile": "B",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": false
+        });
+        restore_changed_value(&mut current, &old, &attempted);
+        assert_eq!(
+            current,
+            serde_json::json!({
+                "active_profile": "B",
+                "toolchain_mode": "auto",
+                "local_plugin_hmr": false
+            })
+        );
+    }
+
+    #[test]
+    fn wholesale_setting_writes_preserve_toolchain_fields() {
+        let mut current = Setting::default();
+        current.toolchain_mode = "always_bundled".to_string();
+        current.tool_takeover.node = false;
+        current.toolchain_overrides.insert(
+            "profile-demo".to_string(),
+            super::ToolchainOverrideSetting {
+                node: Some("D:\\node.exe".into()),
+                npm: None,
+                pnpm: None,
+            },
+        );
+        current.toolchain_selected.npm = Some("D:\\npm-cli.js".into());
+
+        let replacement = preserve_persisted_fields(Setting::default(), &current);
+
+        assert_eq!(replacement.toolchain_mode, "always_bundled");
+        assert!(!replacement.tool_takeover.node);
+        assert!(replacement.toolchain_overrides.contains_key("profile-demo"));
+        assert_eq!(replacement.toolchain_selected.npm.as_deref(), Some("D:\\npm-cli.js"));
+    }
+
+    #[test]
+    fn staging_applies_only_changed_fields_and_keeps_concurrent_values() {
+        let old = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": true
+        });
+        let attempted = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": true
+        });
+        let mut current = serde_json::json!({
+            "active_profile": "B",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": false
+        });
+        apply_changed_value(&mut current, &old, &attempted);
+        assert_eq!(
+            current,
+            serde_json::json!({
+                "active_profile": "B",
+                "toolchain_mode": "always_bundled",
+                "local_plugin_hmr": false
+            })
+        );
+    }
 
     #[test]
     fn e2e_app_data_requires_an_absolute_scratch_home() {

@@ -2,60 +2,13 @@ import { cssr } from '../utils/cssr'
 
 export const GLOBAL_STYLE_ID = 'dsh-tauri-ui-global-styles'
 
+export const EXTERNAL_LINK_MENU_ICON_SELECTOR = '[data-context-menu] [class$="viewport"]:has(> [class$="itemWrap"]:nth-child(1) > button > [class$="itemIcon"]:not(:empty)):has(> [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty):has(> [class$="itemWrap"]:nth-child(3) > button > [class$="itemIcon"]:not(:empty)) > [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty'
+
+const EXTERNAL_LINK_ICON = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 16 16\' fill=\'none\' stroke-width=\'1\'%3E%3Cpath d=\'M11.7256 2.77441C12.5538 2.77469 13.2256 3.44616 13.2256 4.27441V10.1416H12.2256V4.27441C12.2256 3.99844 12.0015 3.77469 11.7256 3.77441H5.7207V2.77441H11.7256Z\' fill=\'black\'/%3E%3Cpath vector-effect=\'non-scaling-stroke\' d=\'M2.77441 13.2255L12.3756 3.62427\' stroke=\'black\'/%3E%3C/svg%3E")'
+
 const { c } = cssr
 
-const INPUT_DOCK_SELECTOR = '[data-slot="conversation.input.dock"]:has(> :nth-child(3))'
-
 export default c([
-  c(`:where(${INPUT_DOCK_SELECTOR})`, {
-    display: 'flex !important',
-    flexDirection: 'column',
-    width: 'calc(100% - var(--dsh-composer-side-clearance, 0px) * 2)',
-    maxWidth: 'var(--dsh-composer-card-max-width, 100%)',
-    marginInline: 'auto',
-    rowGap: '0',
-  }),
-  c(`${INPUT_DOCK_SELECTOR} > *`, {
-    '--dsh-composer-side-clearance': '0px',
-  }),
-  ...[2, 3, 4].flatMap((index) => {
-    const child = `> :nth-last-child(${index})`
-    return [
-      c(`${INPUT_DOCK_SELECTOR} ${child}`, {
-        position: 'relative',
-        height: 'auto',
-        minHeight: '0',
-        marginBlock: '0',
-        boxSizing: 'border-box',
-        overflow: 'clip',
-        transformOrigin: 'top center',
-        interpolateSize: 'allow-keywords',
-        transition: 'height 220ms ease, transform 220ms ease, margin-bottom 220ms ease',
-      }),
-      c(`${INPUT_DOCK_SELECTOR}:not(:has(> :hover)):not(:focus-within) ${child}`, {
-        height: '12px',
-        transform: `scale(${1 - (index - 1) * 0.02})`,
-      }),
-      c(`${INPUT_DOCK_SELECTOR}:is(:has(> :hover), :focus-within) ${child}`, {
-        transform: 'scale(1)',
-        marginBottom: '6px',
-        overflow: 'visible',
-      }),
-      c(`${INPUT_DOCK_SELECTOR}:is(:has(> :hover), :focus-within) ${child}::after`, {
-        content: '""',
-        position: 'absolute',
-        top: '100%',
-        left: '0',
-        right: '0',
-        height: '8px',
-      }),
-    ]
-  }),
-  c('@media (prefers-reduced-motion: reduce)', [
-    c(`${INPUT_DOCK_SELECTOR} > *`, {
-      transition: 'none !important',
-    }),
-  ]),
   c('[data-slot="sidebar.right.tab.guide"]', [
     c('[class$="guide"]', {
       gap: '8px',
@@ -89,6 +42,23 @@ export default c([
   c('[data-dsh-dock-fallback]', {
     display: 'none !important',
   }),
+  c(EXTERNAL_LINK_MENU_ICON_SELECTOR, [
+    c('&::before', {
+      content: '""',
+      display: 'block',
+      width: '14px',
+      height: '14px',
+      backgroundColor: 'currentColor',
+      WebkitMaskImage: EXTERNAL_LINK_ICON,
+      WebkitMaskRepeat: 'no-repeat',
+      WebkitMaskPosition: 'center',
+      WebkitMaskSize: '14px 14px',
+      maskImage: EXTERNAL_LINK_ICON,
+      maskRepeat: 'no-repeat',
+      maskPosition: 'center',
+      maskSize: '14px 14px',
+    }),
+  ]),
   c('[data-dsh-toggle-cluster], .nArs4W_toggleCluster', {
     top: '6px !important',
     right: '6px !important',
@@ -112,6 +82,19 @@ export default c([
   ]),
   c('[class*="collapsed"] [class$="logoRow"]', {
     justifyContent: 'flex-start !important',
+  }),
+  c('.triggerRow', {
+    position: 'relative',
+    flex: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    margin: '4px 0',
+  }),
+  c('.triggerRow.railRow', {
+    width: '36px',
+    margin: '8px 0 10px',
   }),
   c('[data-slot-sidebar="dsh-tauri-ui"]', [
     c('[data-slot="settings.section"] > :is(div, section)', {

@@ -146,7 +146,7 @@ pub async fn install_dependencies(
         workflow::status::set_status(workflow::status::Status::Installing);
         workflow::status::emit_status(&app_handle);
         if let Err(e) = workflow::install(&app_handle, None).await {
-            log::error!("Git dependency installation failed, resetting status: {e}");
+            log::error!("Auxiliary dependency installation failed, resetting status: {e}");
             reset_install_status(&app_handle);
             return Err(e);
         }

@@ -44,8 +44,6 @@ export function Loadable({
   const { startupPhase, startupReason } = useStore(store.harness)
   const error = errorMsg != null
   const wordmark = title ?? t('app.wordmark')
-  // 启动页副标题跟随内置插件阶段的实时原因（「Checking N… · Working on <条目>」），
-  // 卡住时用户能直接看到卡在哪个插件（issue #1503）；其余阶段与空原因沿用固定文案。
   const liveReason = startupPhase === 'plugin-install' ? startupReason : ''
   const hint = error ? errorMsg : subtitle ?? (liveReason || t('status.loading_plugins'))
   const hasLogs = logs != null
@@ -86,7 +84,7 @@ export function Loadable({
 
         <If cond={showPanel}>
           <div className="flex w-full flex-col gap-4">
-            <Panel.Progress percentage={percentage} logs={logs} />
+            <Panel.Progress percentage={percentage} logs={logs} logsBorderless />
           </div>
         </If>
 

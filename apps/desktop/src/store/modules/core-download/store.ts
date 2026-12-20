@@ -13,6 +13,15 @@ import { toast } from '@/utils/toast'
 import { harness } from '../harness'
 import { coreDownloadDescription } from './progress'
 
+function taskIdentity(task: { tag: string, version: string }): string {
+  return task.tag || task.version
+}
+
+function formatChanged(format: boolean): boolean {
+  const current = queryClient.getQueryData<boolean>(queryKeys.coreAsar)
+  return current !== undefined && current !== format
+}
+
 /**
  * 核心下载任务：进度复用首次安装的 `install-progress` 事件流（下载与解压合并计一档）。
  *
@@ -26,23 +35,27 @@ export const coreDownload = defineStore({
     progressKey: null as string | null,
   }),
   actions: {
-    async start(tag: string, version: string) {
+    async start(tag: string, version: string, format = true): Promise<boolean> {
       const current = this.task
       if (current && (current.status === 'running' || current.status === 'switching'))
-        return
-      this.task = { tag, version, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
+        return false
+      this.task = { tag, version, format, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
       await this.run()
+      return true
     },
 
-    /** 重试只针对提示对应的那次下载：任务已被后来的下载替换时不再代为重试 */
-    async retry(tag: string) {
+    /** 重试只针对提示对应的那次下载：任务已被后来的下载替换或核心格式已切换时不再代为重试 */
+    async retry(identity: string) {
       const current = this.task
-      if (!current || current.tag !== tag || current.status !== 'failed')
-        return
+      if (!current || taskIdentity(current) !== identity || current.status !== 'failed')
+        return false
+      if (formatChanged(current.format))
+        return false
       this.task = { ...current, status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
       await this.run()
+      return true
     },
 
     syncProgress() {
@@ -71,6 +84,7 @@ export const coreDownload = defineStore({
       if (!pending)
         return
       let unlisten: UnlistenFn | null = null
+      let invalidated = false
       try {
         unlisten = await listen<InstallProgress>('install-progress', (event) => {
           const current = this.task
@@ -85,9 +99,14 @@ export const coreDownload = defineStore({
         })
         const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
         const current = this.task
-        if (current?.tag === pending.tag) {
-          this.task = { ...current, coreId: core.id, status: 'success', percentage: 100 }
+        if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.hideProgress()
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+          invalidated = true
+          const finished = this.task
+          if (!finished || taskIdentity(finished) !== taskIdentity(pending))
+            return false
+          this.task = { ...finished, coreId: core.id, status: 'success', percentage: 100 }
           this.presentDownloaded()
         }
       }
@@ -102,7 +121,8 @@ export const coreDownload = defineStore({
       }
       finally {
         unlisten?.()
-        await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+        if (!invalidated)
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
       }
     },
 
@@ -111,13 +131,13 @@ export const coreDownload = defineStore({
       const current = this.task
       if (!current)
         return
-      const { tag } = current
+      const identity = taskIdentity(current)
       toast(i18next.t('core.downloaded_toast', { version: current.version }), {
         variant: 'success',
         timeout: 10_000,
         actionProps: {
           children: i18next.t('core.download_switch'),
-          onPress: () => void this.activate(tag),
+          onPress: () => void this.activate(identity),
         },
       })
     },
@@ -126,23 +146,25 @@ export const coreDownload = defineStore({
       const current = this.task
       if (!current)
         return
-      const { tag } = current
+      const identity = taskIdentity(current)
       toast(i18next.t('core.download_failed'), {
         variant: 'danger',
         timeout: 10_000,
         description: current.error,
         actionProps: {
           children: i18next.t('app.retry'),
-          onPress: () => void this.retry(tag),
+          onPress: () => void this.retry(identity),
         },
       })
     },
 
-    /** 切换到刚下载的核心并重启服务；重启失败由 harness 自身上报 */
-    async activate(tag: string) {
+    /** 切换到刚下载的核心并重启服务；核心格式已切换的旧任务不再生效，重启失败由 harness 自身上报 */
+    async activate(identity: string) {
       const current = this.task
-      if (!current || current.tag !== tag || current.status !== 'success')
-        return
+      if (!current || taskIdentity(current) !== identity || current.status !== 'success')
+        return false
+      if (formatChanged(current.format))
+        return false
       this.task = { ...current, status: 'switching' }
       try {
         await invoke<HarnessCore>('set_active_core', { id: current.coreId })

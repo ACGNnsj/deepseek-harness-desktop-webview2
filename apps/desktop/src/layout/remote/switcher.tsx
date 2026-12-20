@@ -33,6 +33,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
     console.warn('[remote] open window failed:', err)
   }
 
+  /** 未连接的机器先等连接成功，避免新窗口开出来再自己连、整页刷新一次 */
   async function openMachineWindow(machine: (typeof machines)[number]): Promise<void> {
     if (openingId !== null)
       return
@@ -144,9 +145,8 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                           RAC 菜单项的 press 由原生事件冒泡驱动（其 PressEvent 无
                           stopPropagation），故图标用原生 span + 事件阻断：
                           点击只发 remote_open_window，本窗口不跟着切换 */}
-                        <span
-                          role="button"
-                          tabIndex={-1}
+                        <button
+                          type="button"
                           aria-label={t('remote.open_new_window')}
                           aria-busy={opening}
                           className={cn(
@@ -159,9 +159,21 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                             e.stopPropagation()
                             void openMachineWindow(machine)
                           }}
+                          onKeyDown={(e) => {
+                            if (e.key !== 'Enter' && e.key !== ' ')
+                              return
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (!e.repeat)
+                              void openMachineWindow(machine)
+                          }}
+                          onKeyUp={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ')
+                              e.stopPropagation()
+                          }}
                         >
                           <ArrowUpRightFromSquare className="size-3.5" />
-                        </span>
+                        </button>
                       </span>
                     </span>
                   </Dropdown.Item>

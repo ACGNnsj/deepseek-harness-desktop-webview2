@@ -426,6 +426,8 @@ if "%PNPM_NATIVE%"=="1" goto :launch_native
 {node_resolve}
 :launch
 if not exist "%PNPM_CLI%" goto :no_pnpm
+if "%PNPM_NATIVE%"=="1" goto :launch_native
+{node_resolve}
 if not defined NODE goto :no_node
 "%NODE%"{console_preload}{system_ca} "%PNPM_CLI%" %*
 exit /b %ERRORLEVEL%
@@ -437,7 +439,6 @@ exit /b %ERRORLEVEL%
 
 :no_pnpm
 echo [pnpm] pnpm entry not found: "%PNPM_CLI%" 1>&2
-echo [pnpm] resolved node: "%NODE%" 1>&2
 echo [pnpm] checked candidates: {pnpm_candidates} 1>&2
 exit /b 1
 
@@ -507,6 +508,11 @@ if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine('[pnpm] checked candidates: {pnpm_candidates}')
     exit 1
 }}
+if ($pnpmNative) {{
+    & $pnpmCli @args
+    exit $LASTEXITCODE
+}}
+{node_resolve}
 Invoke-DshNode{console_preload}{system_ca} $pnpmCli @args
 exit $LASTEXITCODE
 "#,
@@ -554,7 +560,23 @@ export PATH="$(dirname "$NODE"):$PATH"{electron_export}
             electron_export = electron_export,
         )
     } else {
-        SH_NODE_RESOLVE.to_string()
+        let node_bin_baked = escape_path_sh(paths.tool_node_bin());
+        format!(
+            r#"NODE=""
+if [ -n "$DSH_NODE" ] && [ -x "$DSH_NODE" ]; then
+  NODE="$DSH_NODE"
+fi
+if [ -z "$NODE" ] && [ -x '{node_bin_baked}' ]; then
+  NODE='{node_bin_baked}'
+  export ELECTRON_RUN_AS_NODE=1
+  export PATH="$(dirname "$NODE"):$PATH"
+fi
+if [ -z "$NODE" ]; then
+  echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
+  exit 1
+fi
+"#
+        )
     };
     format!(
         r#"#!/bin/sh
@@ -590,6 +612,10 @@ if [ ! -f "$PNPM_CLI" ]; then
   printf '%s\n' {pnpm_candidates} >&2
   exit 1
 fi
+if [ "$PNPM_NATIVE" = "1" ]; then
+  exec "$PNPM_CLI" "$@"
+fi
+{node_resolve}
 exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
 "#,
         node_bin = escape_path_sh(paths.tool_node_bin()),

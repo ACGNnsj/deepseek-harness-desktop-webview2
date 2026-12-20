@@ -160,9 +160,6 @@ function ensureHostRoot(): void {
   // 菜单、对话框一起废掉。标成 top-layer 让它整棵跳过。
   host.setAttribute('data-react-aria-top-layer', '')
   host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
-  // 层级 999：高于 DSH 页面里除弹窗外的所有层（面板 40、遮罩 25、overlay 20 等），
-  // 又低于 DSH 自己的弹窗根（1000），这样参数面板、快捷键等弹窗能正常盖住导航栏，
-  // 不再需要用镜像层去「假装被遮住」。宿主本身铺满视口但整体穿透，交互区域各自声明 auto。
   host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:999'
   const shadow = host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')

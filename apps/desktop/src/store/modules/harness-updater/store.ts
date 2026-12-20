@@ -7,6 +7,16 @@ import { normalizeVersion } from '@/utils/core-version'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
 
+async function readCoreFormat(): Promise<boolean | null> {
+  try {
+    return await invoke<boolean>('get_core_asar')
+  }
+  catch (error) {
+    console.warn('[Harness] read core format failed:', error)
+    return null
+  }
+}
+
 /**
  * 版本更新模块：后台静默检查 + 手动更新安装。
  * 安装进度与启动等待复用 harness 模块的能力，本模块只负责"有没有新版本"的决策。
@@ -15,6 +25,8 @@ export const harnessUpdater = defineStore({
   state: () => ({
     /** 发现的新版本信息（null 表示暂无/已被忽略） */
     updateInfo: null as DshUpdateInfo | null,
+    /** 发现该版本时的核心格式：格式切换后旧提示不能继续安装 */
+    updateFormat: null as boolean | null,
     /** 是否正在安装更新 */
     updating: false,
   }),
@@ -25,8 +37,10 @@ export const harnessUpdater = defineStore({
         const info = await invoke<DshUpdateInfo | null>('check_dsh_update')
         // 同一版本不重复写回：引用变化会让界面层重复弹提示，而定时复查每轮都会
         // 拿到内容相同的新对象。null 必须写回，否则会留下已经过期的更新入口。
-        if (info === null || info.tag !== this.updateInfo?.tag)
+        if (info === null || info.tag !== this.updateInfo?.tag) {
           this.updateInfo = info
+          this.updateFormat = info === null ? null : await readCoreFormat()
+        }
       }
       catch (err) {
         // 后端已用 DSH_UPDATE_CHECK_FAILED 记录失败原因（限流/网络/解析），
@@ -39,6 +53,15 @@ export const harnessUpdater = defineStore({
     async handleUpdate(): Promise<boolean> {
       if (this.updating)
         return false
+      if (this.updateInfo) {
+        const format = await readCoreFormat()
+        if (format !== null && this.updateFormat !== null && format !== this.updateFormat) {
+          this.updateInfo = null
+          this.updateFormat = null
+          await this.checkForUpdate()
+          return false
+        }
+      }
       this.updating = true
       let unlistenInstall: UnlistenFn | null = null
       let installed = false
