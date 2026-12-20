@@ -207,8 +207,8 @@ pub(super) fn run(
             "DEPS_ROOT_COPY_INCOMPLETE: {} -> {}: {} files/{} bytes, expected {} files/{} bytes",
             source.display(),
             target.display(),
-            actual.files,
-            actual.bytes,
+            actual.files + npm_actual.files,
+            actual.bytes + npm_actual.bytes,
             total_files,
             total_bytes
         ));
@@ -239,11 +239,21 @@ pub(super) fn run(
                     .iter()
                     .filter_map(|key| before_mapping.get(key).map(|value| (key.clone(), value)))
                     .collect();
-                let _ = crate::config::dependencies::restore_mapping(app_handle, &entries);
-                let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                    setting.dependencies_root = previous.clone();
-                });
-                return Err(format!("DEPS_ROOT_TASK: {error}"));
+                let mapping_rollback =
+                    crate::config::dependencies::restore_mapping(app_handle, &entries).err();
+                let setting_rollback =
+                    crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                        setting.dependencies_root = previous.clone();
+                    })
+                    .err();
+                let mut message = format!("DEPS_ROOT_TASK: {error}");
+                if let Some(rollback) = mapping_rollback {
+                    message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
+                }
+                if let Some(rollback) = setting_rollback {
+                    message.push_str(&format!("; SETTING_ROLLBACK_FAILED: {rollback}"));
+                }
+                return Err(message);
             }
         }
     }

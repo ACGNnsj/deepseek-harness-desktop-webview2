@@ -291,13 +291,20 @@ pub async fn install_dependencies(
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
         let latest_version = latest.as_ref().ok().cloned().flatten();
+        // 本地核心生效时安装只会覆盖 npm 托管目录：用托管版本判定，避免反复重装。
+        let local_active = core::active_source(&app_handle) == core::CoreSource::Local;
+        let update_version = if local_active {
+            managed_version.as_deref().or(installed_version.as_deref())
+        } else {
+            installed_version.as_deref()
+        };
         let preserve_installed =
-            version_order(installed_version.as_deref(), latest_version.as_deref())
+            version_order(update_version, latest_version.as_deref())
                 == Some(std::cmp::Ordering::Greater);
         if preserve_installed {
             log::info!(
                 "Keeping installed dsh version above the latest npm release: {}",
-                installed_version.as_deref().unwrap_or_default()
+                update_version.unwrap_or_default()
             );
         }
         let target = (!preserve_installed).then(|| latest_version.clone()).flatten();
@@ -313,7 +320,7 @@ pub async fn install_dependencies(
                 }
                 (Err(_), _) => true,
                 (_, Some(version)) if dsh_files_ok => {
-                    installed_version.as_deref() != Some(version.as_str())
+                    update_version != Some(version.as_str())
                 }
                 (_, Some(_)) => true,
                 _ => !dsh_files_ok,

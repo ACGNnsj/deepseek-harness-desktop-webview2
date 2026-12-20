@@ -616,7 +616,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
 
     let mut seen_versions: HashSet<String> = versions.iter().cloned().collect();
     let mut seen_slots: HashSet<String> = versions.iter().cloned().collect();
-    if let Some(version) = &recorded {
+    // 目录清单不可用时没有对应行可去重，预置记录版本反而会把盘上的已下载槽位藏掉。
+    if remote_catalog_available && let Some(version) = &recorded {
         seen_versions.insert(version.clone());
     }
     if let Ok(entries) = std::fs::read_dir(&npm_root) {
@@ -1071,7 +1072,7 @@ pub(crate) async fn switch_format_to(
     {
         return Err("CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release to switch its format".into());
     }
-    if asar == setting.core_asar {
+    if asar == setting.core_asar && requested_tag.is_none() {
         return Ok(());
     }
     if asar {
@@ -1094,7 +1095,7 @@ pub(crate) async fn switch_format_to(
         validate_format_switch(&staged_core, app_handle, tag, true)?;
         let target = deps.join("dsh");
         let backup = target.with_file_name(".dsh.backup");
-        let old_entry = config::dsh_binary_at(&target, app_handle);
+        let old_entry = super::active_dsh_binary(app_handle);
         let was_running = workflow::has_owned_process();
         let result = async {
             stop_harness_for_core_switch(app_handle).await?;
@@ -1154,7 +1155,7 @@ pub(crate) async fn switch_format_to(
         Some(&version),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
-    let old_entry = config::dsh_binary_at(&dependencies_dir(app_handle).join("dsh"), app_handle);
+    let old_entry = super::active_dsh_binary(app_handle);
     let was_running = workflow::has_owned_process();
     let result = async {
         stop_harness_for_core_switch(app_handle).await?;
@@ -1207,6 +1208,7 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
 
 pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<HarnessCore, String> {
     fs_guard::validate_id(version)?;
+    let _transition_guard = workflow::acquire_core_transition().await?;
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
     if installed_npm_slot(&dest, app_handle) {
