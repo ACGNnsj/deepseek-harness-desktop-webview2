@@ -246,12 +246,12 @@ pub fn active_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<St
     }
 }
 
-pub(crate) fn running_npm_root(app_handle: &AppHandle) -> bool {
+pub(crate) fn running_npm_root<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
         .starts_with(config::dependencies::npm_deps_root(app_handle))
 }
 
-pub(crate) fn recorded_core_identity(app_handle: &AppHandle) -> Option<String> {
+pub(crate) fn recorded_core_identity<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
     if running_npm_root(app_handle) {
         config::get_dsh_core_version(app_handle)
     } else {

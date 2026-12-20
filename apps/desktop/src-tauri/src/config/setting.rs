@@ -717,7 +717,7 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
     });
 }
 
-pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
+pub fn get_dsh_core_version<R: Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
     get_store_dat_setting(app_handle)
         .dsh_core_version
         .and_then(|value| normalize_core_version(&value))

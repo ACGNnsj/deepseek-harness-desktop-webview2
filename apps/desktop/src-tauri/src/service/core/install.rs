@@ -31,7 +31,7 @@ pub async fn install_into(
     app: &AppHandle,
     dir: &Path,
     version: &str,
-    tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+    tracker: &mut download::ProgressTracker<'_, tauri::Wry>,
 ) -> Result<(), String> {
     if is_asar_core(dir) {
         return Err(format!(
@@ -39,7 +39,7 @@ pub async fn install_into(
             dir.display()
         ));
     }
-    let node = crate::service::workflow::electron_executable(app)?;
+    let node = crate::service::workflow::node_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
     let (program, prefix) = if bundled_pnpm.is_file() {
         (node, Some(bundled_pnpm))
