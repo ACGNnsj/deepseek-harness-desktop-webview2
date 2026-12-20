@@ -182,11 +182,17 @@ pub async fn install_dependencies(
     let installed_version = dsh_files_ok
         .then(|| core::installed_core_version(&app_handle))
         .flatten();
-    let managed_version = core::app_core_version(
-        &config::get_dsh_install_path(&app_handle),
-        config::get_dsh_pkg_tag(&app_handle).as_deref(),
-    )
-    .or_else(|| config::get_dsh_version(&app_handle));
+    // 核心文件缺失时（被删或首次安装），记录里的 tag 不代表盘上还有那份安装，
+    // 不能拿它参与「已装更高版本」的判断，否则会跳过缺失核心的修复。
+    let managed_version = dsh_files_ok
+        .then(|| {
+            core::app_core_version(
+                &config::get_dsh_install_path(&app_handle),
+                config::get_dsh_pkg_tag(&app_handle).as_deref(),
+            )
+            .or_else(|| config::get_dsh_version(&app_handle))
+        })
+        .flatten();
     let dsh_latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
     // 已装核心高于最新稳定版（用户主动装了预览版/更高版本）时保持本地安装：
     // 自动流程不做降级，用户想要更低的版本请自己到核心面板切换。
@@ -224,11 +230,18 @@ pub async fn install_dependencies(
             } else {
                 Vec::new()
             };
+            // 本地核心生效时安装只会覆盖托管目录：判定必须针对托管安装，而不是
+            // 活动的本地版本，否则「本地旧、托管已新」会被误判为可更新并重复安装。
+            let update_version = if local_active {
+                managed_version.as_deref().or(installed_version.as_deref())
+            } else {
+                installed_version.as_deref()
+            };
             match resolve_installed_update(
                 local_active,
                 record_commit.as_deref(),
                 record_tag.as_deref(),
-                installed_version.as_deref(),
+                update_version,
                 latest,
                 &legacy_tags,
             ) {

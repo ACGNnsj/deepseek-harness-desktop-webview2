@@ -13,9 +13,20 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
     dsh_latest: Option<&download::LatestDshPkg>,
     dsh_version: Option<&str>,
 ) -> bool {
-    let installed_version = crate::service::core::installed_core_version(app_handle);
     let local_active =
         crate::service::core::active_source(app_handle) == crate::service::core::CoreSource::Local;
+    // 本地核心生效时安装只会覆盖托管目录：判定必须以托管安装为准，否则会拿
+    // 活动的本地版本反复判定过期，每轮都重新下载同一个托管核心。
+    let installed_version = if local_active {
+        crate::service::core::app_core_version(
+            &config::get_dsh_install_path(app_handle),
+            config::get_dsh_pkg_tag(app_handle).as_deref(),
+        )
+        .or_else(|| config::get_dsh_version(app_handle))
+        .or_else(|| crate::service::core::installed_core_version(app_handle))
+    } else {
+        crate::service::core::installed_core_version(app_handle)
+    };
     if core_asar {
         dsh_latest.is_some_and(|info| {
             let latest_version = download::parse_version_from_tag(&info.tag);
@@ -32,7 +43,15 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
                     ))
         })
     } else {
-        dsh_version.is_some_and(|target| installed_version.as_deref() != Some(target))
+        dsh_latest.is_some_and(|info| {
+            dsh_version.is_some_and(|target| installed_version.as_deref() != Some(target))
+                || (!local_active
+                    && !download::record_matches_latest_release(
+                        config::get_dsh_pkg_commit(app_handle).as_deref(),
+                        config::get_dsh_pkg_tag(app_handle).as_deref(),
+                        info,
+                    ))
+        })
     }
 }
 

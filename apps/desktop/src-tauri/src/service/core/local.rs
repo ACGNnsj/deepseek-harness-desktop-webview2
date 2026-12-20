@@ -214,7 +214,11 @@ fn version_key(dir: &Path) -> (Option<semver::Version>, String) {
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_string();
-    let parsed = semver::Version::parse(name.trim_start_matches('v')).ok();
+    // pnpm 的全局目录常用纯数字（5、10、11）：semver 解析失败时按数值比较，
+    // 否则 "10" 会在字符串序里排在 "2" 之前，选到更旧的布局。
+    let parsed = semver::Version::parse(name.trim_start_matches('v'))
+        .ok()
+        .or_else(|| name.parse::<u64>().ok().map(|n| semver::Version::new(n, 0, 0)));
     (parsed, name)
 }
 
@@ -289,8 +293,10 @@ fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
             .flatten()
             .map(|entry| {
                 let path = entry.path();
+                // pnpm 11 的 global/v11/<hash> 是指向活动安装目录的符号链接，
+                // 更新后遗留的旧目录仍是真实目录：优先扫描符号链接才不会选到旧布局。
                 let real_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                (!real_dir, path)
+                (real_dir, path)
             })
             .collect();
         children.sort();
