@@ -1201,7 +1201,7 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
         return Ok(row_for_tag(app_handle, tag, &dest));
     }
 
-    download_core_into(app_handle, tag, true, &dest).await?;
+    download_core_into(app_handle, tag, &dest).await?;
     Ok(row_for_tag(app_handle, tag, &dest))
 }
 
@@ -1220,159 +1220,12 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
     Ok(row_for_npm_version(app_handle, version, &dest))
 }
 
-/// 把 `dsh` 映射写回托管根（预打包核心的激活目录）。
-fn record_managed_core(app_handle: &AppHandle) {
-    config::dependencies::record(
-        app_handle,
-        config::dependencies::DEP_DSH,
-        Some(dependencies_dir(app_handle).join("dsh")),
-    );
-}
-
-/// 切换核心格式并可选切换目标发布版本。目标 tag 来自用户在核心面板中的
-/// 显式选择；下载、校验、停服、原子替换与设置落库都在同一把核心转换锁内完成。
-pub(crate) async fn switch_format_to(
-    app_handle: &AppHandle,
-    asar: bool,
-    requested_tag: Option<&str>,
-) -> Result<(), String> {
-    let transition = workflow::acquire_core_transition().await?;
-    let setting = config::get_store_dat_setting(app_handle);
-    workflow::instances::require_exclusive_profile()?;
-    if config::dependencies::bundled_core_dir(app_handle).is_some()
-        || active_source(app_handle) != CoreSource::App
-    {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release to switch its format".into());
-    }
-
-    let deps = dependencies_dir(app_handle);
-    let active = config::get_dsh_install_path(app_handle);
-    if active.parent() != Some(deps.as_path())
-        || !std::fs::symlink_metadata(&active).is_ok_and(|meta| meta.is_dir())
-    {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: the active core is outside the managed installation directory".into());
-    }
-    fs_guard::ensure_within(&active, &deps)?;
-    let active_entry = config::dsh_binary_at(&active, app_handle);
-    if !config::core_entry_exists(&active_entry) {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: the active core entry is missing".into());
-    }
-    let active_tag = format_switch_tag(&active, setting.dsh_pkg_tag.as_deref())?;
-    let tag = format_switch_target(active_tag, requested_tag)?;
-    if setting.core_asar == asar && tag == active_tag {
-        return Ok(());
-    }
-    let staging = tempfile::Builder::new()
-        .prefix(".core-format-")
-        .tempdir_in(&deps)
-        .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
-    let staged_core = staging.path().join("core");
-    download_core_into(app_handle, &tag, asar, &staged_core).await?;
-    validate_format_switch(&staged_core, app_handle, &tag, asar)?;
-
-    let backup = active.with_file_name(format!(
-        ".{}.backup",
-        active.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    let was_running = workflow::has_owned_process();
-    let result = async {
-        stop_harness_for_core_switch(app_handle).await?;
-        download::commit_staged_install(&staged_core, &active, &backup).await
-    }
-    .await;
-    if let Err(error) = result {
-        drop(transition);
-        if was_running
-            && !workflow::has_owned_process()
-            && config::core_entry_exists(&active_entry)
-            && let Err(restart) = workflow::start(app_handle.clone()).await
-        {
-            return Err(format!(
-                "CORE_ASAR_SWITCH_FAILED: {error}; restarting the previous core failed: {restart}"
-            ));
-        }
-        return Err(format!("CORE_ASAR_SWITCH_FAILED: {error}"));
-    }
-    let commit = if tag == active_tag {
-        setting.dsh_pkg_commit.clone()
-    } else {
-        match download::fetch_dsh_pkg_tags(app_handle).await {
-            Ok(tags) => tags
-                .into_iter()
-                .find(|(candidate, _)| candidate == &tag)
-                .map(|(_, commit)| commit),
-            Err(error) => {
-                log::warn!("failed to resolve commit for tag {tag}: {error}");
-                None
-            }
-        }
-    };
-    config::update_store_dat_setting(app_handle, |setting| {
-        setting.core_asar = asar;
-        setting.active_core = Some(CoreSource::App.as_str().to_string());
-        setting.dsh_pkg_tag = Some(tag.clone());
-        if tag != active_tag {
-            setting.dsh_pkg_commit = commit;
-        }
-    });
-    record_managed_core(app_handle);
-    Ok(())
-}
-
-fn format_switch_target(active_tag: &str, requested: Option<&str>) -> Result<String, String> {
-    let tag = requested.unwrap_or(active_tag);
-    fs_guard::validate_id(tag)?;
-    if download::parse_version_from_tag(tag).is_none() {
-        return Err(format!(
-            "CORE_ASAR_SWITCH_UNSUPPORTED: invalid core release tag {tag}"
-        ));
-    }
-    Ok(tag.to_string())
-}
-
-fn format_switch_tag<'a>(active: &Path, tag: Option<&'a str>) -> Result<&'a str, String> {
-    let tag = tag.ok_or(
-        "CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release with a known tag",
-    )?;
-    fs_guard::validate_id(tag)?;
-    let version = read_manifest_dsh_version(active);
-    if trusted_release_version(Some(tag), version.as_deref()).is_none() {
-        return Err(
-            "CORE_ASAR_SWITCH_UNSUPPORTED: the recorded release does not match the active core"
-                .into(),
-        );
-    }
-    Ok(tag)
-}
-
-fn validate_format_switch<R: tauri::Runtime>(
-    core: &Path,
-    app_handle: &AppHandle<R>,
-    tag: &str,
-    asar: bool,
-) -> Result<(), String> {
-    if config::core_archive_in(core).is_some() != asar
-        || !config::core_entry_exists(&config::dsh_binary_at(core, app_handle))
-        || format_switch_tag(core, Some(tag)).is_err()
-    {
-        return Err(format!(
-            "CORE_ASAR_SWITCH_FAILED: the downloaded core does not match {tag} and the requested format"
-        ));
-    }
-    ensure_app_core_supported(
-        core,
-        Some(tag),
-        config::manifest::minimum_dsh_version(app_handle).as_deref(),
-    )
-}
-
 async fn download_core_into(
     app_handle: &AppHandle,
     tag: &str,
-    asar: bool,
     dest: &Path,
 ) -> Result<(), String> {
-    let info = download::fetch_dsh_pkg_asset(app_handle, tag, Some(asar))
+    let info = download::fetch_dsh_pkg_asset(app_handle, tag, Some(true))
         .await
         .map_err(|error| format!("CORE_METADATA_FAILED: {error}"))?;
     let digest = info.digest.ok_or_else(|| {
@@ -1892,30 +1745,6 @@ mod tests {
             .find(|row| row.active)
             .expect("directory core must stay active");
         assert!(!active_row.orphaned && active_row.present);
-    }
-
-    #[test]
-    fn format_switch_keeps_the_active_build_tag() {
-        let scratch = tempfile::tempdir().unwrap();
-        let active = scratch.path().join("dsh");
-        write_core_archive(&active);
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
-        assert_eq!(format_switch_tag(&active, Some(pinned)).unwrap(), pinned);
-        assert!(format_switch_tag(&active, None).is_err());
-        assert!(format_switch_tag(&active, Some("dsh-0.2.2-rc.2-43074821738")).is_err());
-    }
-
-    #[test]
-    fn format_switch_target_accepts_an_explicit_release_and_rejects_invalid_tags() {
-        let active = test_core_tag("43048423223");
-        assert_eq!(format_switch_target(&active, None).unwrap(), active);
-        let target = test_core_tag("43048423224");
-        assert_eq!(
-            format_switch_target(&active, Some(target.as_str())).unwrap(),
-            target
-        );
-        assert!(format_switch_target(&active, Some("../escape")).is_err());
-        assert!(format_switch_target(&active, Some("not-a-release-tag")).is_err());
     }
 
     #[test]

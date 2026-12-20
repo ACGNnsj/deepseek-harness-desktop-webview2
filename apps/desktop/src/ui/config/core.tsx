@@ -48,14 +48,6 @@ export function ConfigCore() {
     queryKey: queryKeys.coreAsar,
     queryFn: () => invoke<boolean>('get_core_asar'),
   })
-  const activeCoreAsar = asarDraft ?? coreAsar ?? true
-  const storedCoreAsar = coreAsar ?? true
-  const formatDraftPending = activeCoreAsar !== storedCoreAsar
-  const showAsarList = storedCoreAsar || activeCoreAsar
-  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
-    queryKey: [...queryKeys.cores, showAsarList ? 'asar' : 'npm'],
-    queryFn: () => showAsarList ? invoke<HarnessCore[]>('get_cores') : invoke<HarnessCore[]>('get_cores', { coreAsar: false }),
-  })
   const { data: depsRoot } = useQuery({
     queryKey: queryKeys.dependenciesRoot,
     queryFn: () => invoke<DependenciesRootStatus>('get_dependencies_root_status'),

@@ -81,7 +81,7 @@ pub(crate) async fn install_into_with_registry(
     app: &AppHandle,
     dir: &Path,
     version: &str,
-    tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+    tracker: &mut download::ProgressTracker<'_, tauri::Wry>,
     registry: &str,
 ) -> Result<(), String> {
     if is_asar_core(dir) {
@@ -120,8 +120,7 @@ pub(crate) async fn install_into_with_registry(
     );
 
     let proxy_setting = config::get_store_dat_setting(app);
-    let proxy_env =
-        config::proxy::proxy_child_env(&proxy_setting.proxy_url, proxy_setting.service_host());
+    let proxy_env = config::proxy::proxy_child_env(&proxy_setting.proxy_url);
     let mut command = Command::new(&program);
     if let Some(pnpm) = &prefix {
         command.arg(pnpm);

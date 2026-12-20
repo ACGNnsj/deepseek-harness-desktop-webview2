@@ -24,11 +24,10 @@ const nextMajor = `${baseline.major + 1}.0.0`
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   restart: vi.fn(),
-  toast: Object.assign(vi.fn(), { close: vi.fn(), update: vi.fn() }),
+  toast: Object.assign(vi.fn(), { close: vi.fn() }),
   coreStart: vi.fn(async () => true),
   coreActivate: vi.fn(async () => true),
   settingRefresh: vi.fn(async () => {}),
-  listeners: {} as Record<string, (event: { payload: any }) => void>,
   loadRemoteMachines: vi.fn(),
   getCoreCurrent: vi.fn(),
   getCoreProfiles: vi.fn(),
@@ -47,11 +46,6 @@ vi.mock('@/store', () => ({
   },
 }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
-vi.mock('@/hooks/use-listen', () => ({
-  useListen: (name: string, handler: (event: { payload: any }) => void) => {
-    mocks.listeners[name] = handler
-  },
-}))
 vi.mock('@/hooks/use-remote', () => ({
   dotClassOf: () => 'bg-success',
   loadRemoteMachines: mocks.loadRemoteMachines,
@@ -99,7 +93,6 @@ let updateVersion: string
 let updateError: string | Error | null
 let coreAsar: boolean
 let coreAsarError: string | Error | null
-let asarWait: Promise<void> | null
 let depsRoot: DependenciesRootStatus
 let depsPreview: DependenciesRootPreview
 let depsPick: string | null
@@ -153,7 +146,6 @@ beforeEach(async () => {
   updateError = null
   coreAsar = true
   coreAsarError = null
-  asarWait = null
   depsRoot = {
     root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
     defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
@@ -203,8 +195,6 @@ beforeEach(async () => {
     if (command === 'set_core_asar') {
       if (coreAsarError)
         throw coreAsarError
-      if (asarWait)
-        await asarWait
       coreAsar = args?.enabled === true
       return undefined
     }
@@ -241,7 +231,7 @@ it('核心版本列表加载时只显示核心加载提示，列表就绪后移�
 
   expect(screen.getByText('Loading core').textContent).toBe('Loading core')
   expect(screen.queryByText('Loading plugins…')).toBeNull()
-  await screen.findByRole('checkbox', { name: nextPatch })
+  await screen.findByText(nextPatch)
   expect(screen.queryByText('Loading core')).toBeNull()
 })
 
@@ -263,7 +253,7 @@ describe('核心激活兼容性', () => {
     ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
     ['CORE_VERSION_INVALID_ASAR: invalid archive', 'This core is unavailable. Download it again.'],
     ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
-  ])('有错误的 app 行不可通过复选框或行点击激活：%s', async (error, hint) => {
+  ])('有错误的 app 行不可激活：%s', async (error, hint) => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()
 
@@ -331,20 +321,6 @@ describe('核心激活兼容性', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
     expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, true)
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
-  })
-
-  it('npm 安装返回失败时不再调用激活并提示切换失败', async () => {
-    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
-    mocks.coreStart.mockResolvedValueOnce(false)
-    renderCore()
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch))
-    expect(mocks.coreActivate).not.toHaveBeenCalled()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_failed'], {}))
   })
 })
 
@@ -774,81 +750,5 @@ describe('面板头部控件顺序', () => {
     const scope = screen.getByTestId('dsh-config-core-target')
 
     expect(advanced.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-})
-
-describe('aSAR 开启保持基线交互', () => {
-  it('已下载行是原 Checkbox、未下载行是原下载按钮，不渲染切换按钮或当前使用标签', async () => {
-    cores = [
-      { ...managedFixture, active: true },
-      { ...managedFixture, id: `app-dsh-${stable}-999`, version: stable, tag: `dsh-${stable}-999`, active: false, present: false, removable: false },
-    ]
-    renderCore()
-
-    expect(await screen.findByRole('checkbox', { name: nextPatch })).toBeTruthy()
-    expect(screen.getByRole('button', { name: enUS['core.download'] })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: enUS['core.switch'] })).toBeNull()
-    expect(screen.queryByText(enUS['core.active'])).toBeNull()
-    expect(mocks.invoke).toHaveBeenCalledWith('get_cores')
-  })
-})
-
-describe('npm 渠道（ASAR 关闭）的新交互', () => {
-  it('显示 npm 版本列表与切换/当前使用，不渲染基线 Checkbox', async () => {
-    coreAsar = false
-    cores = [
-      { ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', active: true, present: true, removable: false },
-      { ...managedFixture, id: `app-${previousSeries}`, version: previousSeries, tag: '', active: false, present: false, removable: false },
-      { ...localFixture, active: false },
-    ]
-    renderCore()
-
-    expect(await screen.findByText(enUS['core.active'])).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: enUS['core.switch'] }).length).toBeGreaterThan(0)
-    expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(screen.queryByRole('button', { name: enUS['core.download'] })).toBeNull()
-    expect(mocks.invoke).toHaveBeenCalledWith('get_cores', { coreAsar: false })
-  })
-
-  it('未下载的 npm 版本行点「切换」先安装再激活', async () => {
-    coreAsar = false
-    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
-    renderCore()
-
-    fireEvent.click(await screen.findByRole('button', { name: enUS['core.switch'] }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, false))
-    await waitFor(() => expect(mocks.coreActivate).toHaveBeenCalledWith(nextPatch))
-    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
-  })
-
-  it('npm 安装返回失败时不再调用激活并提示切换失败', async () => {
-    coreAsar = false
-    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', present: false, active: false, removable: false }]
-    mocks.coreStart.mockResolvedValueOnce(false)
-    renderCore()
-
-    fireEvent.click(await screen.findByRole('button', { name: enUS['core.switch'] }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.coreStart).toHaveBeenCalledWith('', nextPatch, false))
-    expect(mocks.coreActivate).not.toHaveBeenCalled()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_failed'], {}))
-  })
-
-  it('已安装的 npm 行点「切换」走普通激活与重启，不调用安装', async () => {
-    coreAsar = false
-    cores = [{ ...managedFixture, id: `app-${nextPatch}`, version: nextPatch, tag: '', active: false, present: true, removable: true }]
-    renderCore()
-
-    fireEvent.click(await screen.findByRole('button', { name: enUS['core.switch'] }))
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: `app-${nextPatch}` }))
-    expect(mocks.coreStart).not.toHaveBeenCalled()
   })
 })
