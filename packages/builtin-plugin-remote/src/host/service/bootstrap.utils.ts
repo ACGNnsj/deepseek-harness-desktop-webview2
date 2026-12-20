@@ -1010,7 +1010,9 @@ export async function ensureRemoteInstance(
           ...hooks,
           onProgress: progress => onProgress?.(upgradeFrom === undefined ? progress : { ...progress, item: version }),
         }, {
-          force: upgradeFrom !== undefined, profileName, remotePort: profile.remotePort,
+          force: upgradeFrom !== undefined,
+          profileName,
+          remotePort: profile.remotePort,
         })
       }
       else {
