@@ -4,6 +4,7 @@ use std::path::Path;
 #[cfg(unix)]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::config;
@@ -64,7 +65,14 @@ pub(super) fn read_marker(path: &Path) -> Option<HarnessMarker> {
     parse_marker(&fs::read_to_string(path).ok()?)
 }
 
+static MARKER_LOCK: Mutex<()> = Mutex::new(());
 pub(super) fn write_marker(path: &Path, marker: &HarnessMarker) -> io::Result<()> {
+    let _guard = MARKER_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    write_marker_unlocked(path, marker)
+}
+fn write_marker_unlocked(path: &Path, marker: &HarnessMarker) -> io::Result<()> {
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -108,6 +116,9 @@ pub(super) fn write_marker(path: &Path, marker: &HarnessMarker) -> io::Result<()
 }
 
 pub(super) fn persist_marker(path: &Path, pid: u32, port: u16) {
+    let _guard = MARKER_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(existing) = read_marker(path)
         && existing.pid == pid
         && existing.port == port
@@ -119,12 +130,15 @@ pub(super) fn persist_marker(path: &Path, pid: u32, port: u16) {
         port,
         launch_url: None,
     };
-    if let Err(error) = write_marker(path, &marker) {
+    if let Err(error) = write_marker_unlocked(path, &marker) {
         log::warn!("HARNESS_MARKER_WRITE_FAILED: {}: {error}", path.display());
     }
 }
 
 pub(super) fn record_launch_url(path: &Path, pid: u32, port: u16, launch_url: &str) {
+    let _guard = MARKER_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let Some(existing) = read_marker(path) else {
         return;
     };
@@ -136,12 +150,15 @@ pub(super) fn record_launch_url(path: &Path, pid: u32, port: u16, launch_url: &s
         port,
         launch_url: Some(launch_url.to_string()),
     };
-    if let Err(error) = write_marker(path, &marker) {
+    if let Err(error) = write_marker_unlocked(path, &marker) {
         log::warn!("HARNESS_MARKER_WRITE_FAILED: {}: {error}", path.display());
     }
 }
 
 pub(super) fn remove_marker_for_pid(path: &Path, pid: u32) {
+    let _guard = MARKER_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if read_marker(path).is_some_and(|marker| marker.pid == pid) {
         let _ = fs::remove_file(path);
     }
@@ -181,6 +198,7 @@ fn process_is_harness(_pid: u32, _entry: &Path, _profile: &str, _port: u16) -> b
 pub(super) fn pid_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
+        // SAFETY: signal 0 only checks whether the process exists and sends no signal.
         if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
             return true;
         }
@@ -197,6 +215,10 @@ pub(super) fn pid_alive(pid: u32) -> bool {
 /// 交给原有清扫/启动路径处理。
 pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     if !isolated_harness_enabled() {
+        return false;
+    }
+    let instance = super::instances::instance();
+    if instance.launching.load(Ordering::SeqCst) {
         return false;
     }
     let pid_path = super::sweep::harness_pid_path(app_handle);
@@ -229,21 +251,22 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     if !process_is_harness(marker.pid, &entry, &profile, marker.port) {
         return false;
     }
-    let instance = super::instances::instance();
     let Some(owned) = OwnedProcess::adopted(marker.pid) else {
         return false;
     };
     {
+        let shutdown = super::instances::registration_gate()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut guard = instance
             .process
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if guard.is_some() {
+        if *shutdown || guard.is_some() || instance.launching.load(Ordering::SeqCst) {
             return false;
         }
         *guard = Some(owned);
     }
-    instance.launching.store(false, Ordering::SeqCst);
     instance.reset_launch_url();
     {
         let generation = instance
@@ -263,7 +286,7 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
         marker.port
     );
     let log_path = config::get_service_log_path(app_handle);
-    let start_offset = fs::metadata(&log_path).map(|meta| meta.len()).unwrap_or(0);
+    let start_offset = fs::metadata(&log_path).map_or(0, |meta| meta.len());
     let _ = super::utils::spawn_detached_output_reader(
         log_path,
         start_offset,

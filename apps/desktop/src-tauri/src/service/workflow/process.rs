@@ -204,6 +204,12 @@ pub fn owned_process_pid() -> Option<u32> {
         .as_ref()
         .map(|process| process.pid)
 }
+fn owned_harness_pids() -> Vec<u32> {
+    super::instances::profiles()
+        .into_iter()
+        .filter_map(|profile| super::instances::scope_sync(profile, owned_process_pid))
+        .collect()
+}
 
 /// 处理「持有的 dsh 进程退出」这一事实（由退出监视线程与健康检查 tick 共用）：
 ///
@@ -835,22 +841,16 @@ pub(super) fn terminate_stale_harness_processes_at(dsh_bin: &Path) -> Result<(),
     let dsh_bin = dsh_bin
         .to_str()
         .ok_or("HARNESS_SWEEP_FAILED: invalid entry path")?;
-    let instance = super::instances::instance();
-    let owned_pid = instance
-        .process
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .map(|process| process.pid);
+    let owned_pids = owned_harness_pids();
     // 结束进程后不再固定补睡：端口释放实测是毫秒级（taskkill 返回后约 1ms），
     // 而紧随其后的启动会以 `wait_for_port_release` 等到端口真正回落，固定睡眠
     // 只是把这段滞后放大成白等。
-    let targets = orphan_harness_pids(&output, dsh_bin, owned_pid);
+    let targets = orphan_harness_pids_excluding(&output, dsh_bin, &owned_pids);
     for &(pid, created) in &targets {
         terminate_confirmed_process(pid, created)?;
     }
     for line in String::from_utf8_lossy(&output).lines() {
-        if orphan_harness_pids(line.as_bytes(), dsh_bin, owned_pid).is_empty() {
+        if orphan_harness_pids_excluding(line.as_bytes(), dsh_bin, &owned_pids).is_empty() {
             continue;
         }
         if let Ok(entry) = serde_json::from_str::<WindowsProcessEntry>(line)
@@ -1105,7 +1105,7 @@ fn orphan_root(
     mut child_is_relay: bool,
     ancestors: &[WindowsProcessAncestor],
     dsh_bin: &str,
-    owned_pid: Option<u32>,
+    owned_pids: &[u32],
 ) -> Option<(u32, u64)> {
     let mut root = (pid, created);
     let mut descendant = created;
@@ -1121,7 +1121,7 @@ fn orphan_root(
                 windows_harness_arguments(command, dsh_bin).as_deref() == Some(arguments)
             });
         if ancestor.created == 0
-            || Some(ancestor.pid) == owned_pid
+            || owned_pids.contains(&ancestor.pid)
             || seen.contains(&ancestor.pid)
             || !(relay || shim)
         {
@@ -1132,19 +1132,30 @@ fn orphan_root(
         descendant = ancestor.created;
         child_is_relay = relay;
     }
-    (Some(root.0) != owned_pid).then_some(root)
+    (!owned_pids.contains(&root.0)).then_some(root)
 }
 
 // issue #1122：只穿过同一命令的 cmd 转发层及其直接 node 垫片，仍须向上确认真实宿主。
 // issue #1266：会话子进程命令行不含入口，但持有核心目录时，从其最近的入口祖先起按同一规则找根。
 #[cfg(windows)]
 fn orphan_harness_pids(output: &[u8], dsh_bin: &str, owned_pid: Option<u32>) -> Vec<(u32, u64)> {
+    orphan_harness_pids_excluding(output, dsh_bin, owned_pid.as_slice())
+}
+#[cfg(windows)]
+fn orphan_harness_pids_excluding(
+    output: &[u8],
+    dsh_bin: &str,
+    owned_pids: &[u32],
+) -> Vec<(u32, u64)> {
     let mut targets: Vec<(u32, u64)> = Vec::new();
     for entry in String::from_utf8_lossy(output)
         .lines()
         .filter_map(|line| serde_json::from_str::<WindowsProcessEntry>(line).ok())
     {
-        if entry.created == 0 || entry.ancestors_truncated || Some(entry.pid) == owned_pid {
+        if entry.created == 0
+            || entry.ancestors_truncated
+            || owned_pids.contains(&entry.pid)
+        {
             continue;
         }
         let root = if let Some(arguments) = windows_harness_arguments(&entry.command_line, dsh_bin)
@@ -1156,7 +1167,7 @@ fn orphan_harness_pids(output: &[u8], dsh_bin: &str, owned_pid: Option<u32>) -> 
                 false,
                 &entry.ancestors,
                 dsh_bin,
-                owned_pid,
+                owned_pids,
             )
         } else if entry.holds_core {
             entry
@@ -1178,7 +1189,7 @@ fn orphan_harness_pids(output: &[u8], dsh_bin: &str, owned_pid: Option<u32>) -> 
                         relay.is_some(),
                         &entry.ancestors[index + 1..],
                         dsh_bin,
-                        owned_pid,
+                        owned_pids,
                     ))
                 })
                 .flatten()
@@ -1259,12 +1270,8 @@ fn is_harness_command_line(cmdline: &str, dsh_bin: &str) -> bool {
 /// 因此转发层与其下方的真身会被分别命中，不存在 Windows 的转发层漏杀问题
 /// （debug 构建跳过该分支，只按 `.harness.pid` 标记回收）。
 pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Result<(), String> {
-    if super::instances::profiles()
-        .into_iter()
-        .any(|profile| super::instances::scope_sync(profile, has_owned_process))
-    {
-        return Ok(());
-    }
+    #[cfg(not(windows))]
+    let owned_pids = owned_harness_pids();
     #[cfg(windows)]
     {
         terminate_stale_harness_processes_at(&config::get_dsh_binary_path(app_handle))?;
@@ -1294,7 +1301,7 @@ pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Resul
             let Some((pid, cmdline)) = parse_ps_line(line) else {
                 continue;
             };
-            if !is_harness_command_line(cmdline, dsh_bin_str) {
+            if owned_pids.contains(&pid) || !is_harness_command_line(cmdline, dsh_bin_str) {
                 continue;
             }
             log::warn!("Terminating stale Harness service process {pid} (from dsh install dir)");

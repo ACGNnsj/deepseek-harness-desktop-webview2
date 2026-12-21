@@ -318,7 +318,7 @@ mod tests {
         }
         let parsed = semver::Version::parse(&minimum).unwrap();
         for version in [
-            String::new(),
+            String::default(),
             "unknown".to_string(),
             format!("{}.{}.0", parsed.major, parsed.minor.saturating_sub(1)),
             format!("{}.{}.0", parsed.major + 1, parsed.minor),

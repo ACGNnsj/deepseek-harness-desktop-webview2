@@ -1328,6 +1328,8 @@ pub(super) async fn launch_prepared(
                                 command
                                     .stdout(Stdio::from(log))
                                     .stderr(Stdio::from(stderr_log));
+                                // SAFETY: the pre-exec hook only calls async-signal-safe libc::setsid
+                                // before exec; an error is returned through std::io::Error.
                                 unsafe {
                                     command.pre_exec(|| {
                                         if libc::setsid() == -1 {

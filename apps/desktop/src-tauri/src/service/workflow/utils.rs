@@ -170,6 +170,7 @@ struct HarnessOutputTail {
     port: u16,
     pid_path: PathBuf,
     generation: super::instances::LaunchUrl,
+    progress: std::sync::Arc<std::sync::atomic::AtomicU64>,
     signature: mpsc::Sender<bool>,
 }
 
@@ -187,6 +188,11 @@ pub(super) fn spawn_detached_output_reader(
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
+    let progress = instance
+        .output_progress
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
     let (signature, receiver) = mpsc::channel();
     let liveness_pid = pid;
     thread::Builder::new()
@@ -200,6 +206,7 @@ pub(super) fn spawn_detached_output_reader(
                     port,
                     pid_path,
                     generation,
+                    progress,
                     signature,
                 },
                 || super::daemon::pid_alive(liveness_pid),
@@ -217,6 +224,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         port,
         pid_path,
         generation,
+        progress,
         signature,
     } = tail;
     let open_at = |offset: u64| -> io::Result<std::fs::File> {
@@ -234,6 +242,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let mut recorded_url = false;
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     let mut process_line = |line: &str| {
+        progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if !reported_duplicate && line.contains("duplicate loader entry") {
             reported_duplicate = true;
             let _ = signature.send(true);
@@ -270,10 +279,23 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
         if progressed {
             if log_rotation_due(&log_path) {
-                rotate_live_log(&log_path);
-                offset = 0;
-                pending.clear();
-                let _ = file.seek(SeekFrom::Start(0));
+                let rotated = rotate_live_log(&log_path, || {
+                    let mut tail = [0u8; 8192];
+                    loop {
+                        match file.read(&mut tail) {
+                            Ok(0) | Err(_) => break,
+                            Ok(read) => {
+                                offset += read as u64;
+                                pending.extend_from_slice(&tail[..read]);
+                                drain_pending_lines(&mut pending, &mut process_line);
+                            }
+                        }
+                    }
+                });
+                if rotated {
+                    offset = 0;
+                    let _ = file.rewind();
+                }
             }
             continue;
         }
@@ -331,7 +353,7 @@ fn log_rotation_due(path: &Path) -> bool {
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-fn rotate_live_log(path: &Path) {
+fn rotate_live_log(path: &Path, drain: impl FnOnce()) -> bool {
     let _guard = dsh_log_lock().lock().unwrap_or_else(|error| error.into_inner());
     let _ = std::fs::remove_file(indexed_log_path(path, DSH_MAX_BACKUPS));
     for index in (1..DSH_MAX_BACKUPS).rev() {
@@ -342,11 +364,13 @@ fn rotate_live_log(path: &Path) {
         }
     }
     if std::fs::copy(path, indexed_log_path(path, 1)).is_err() {
-        return;
+        return false;
     }
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
-        let _ = file.set_len(0);
-    }
+    drain();
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return false;
+    };
+    file.set_len(0).is_ok()
 }
 
 /// 逐行读取子进程输出并写入日志。
@@ -739,10 +763,12 @@ mod tests {
         )
         .unwrap();
         let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let (signature, receiver) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
         let alive_for_thread = alive.clone();
         let generation_for_thread = generation.clone();
+        let progress_for_thread = progress.clone();
         let log_for_thread = log_path.clone();
         let marker_for_thread = pid_path.clone();
         let handle = thread::spawn(move || {
@@ -754,6 +780,7 @@ mod tests {
                     port,
                     pid_path: marker_for_thread,
                     generation: generation_for_thread,
+                    progress: progress_for_thread,
                     signature,
                 },
                 || alive_for_thread.load(Ordering::SeqCst),
@@ -809,6 +836,7 @@ mod tests {
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
         alive.store(false, Ordering::SeqCst);
         handle.join().unwrap();
+        assert!(progress.load(Ordering::Relaxed) >= 3);
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
     }
 }

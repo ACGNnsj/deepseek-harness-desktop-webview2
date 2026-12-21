@@ -34,38 +34,15 @@ pub(super) fn harness_pid_path<R: tauri::Runtime>(
 /// - 端口占用者正是标记中的 PID → 本应用残留，结束其进程树并清标记；
 /// - 其余情况（标记不可解析、端口被其他程序占用、无法探测占用者）一律不动，
 ///   绝不凭端口猜进程、绝不杀未知进程。
-pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
-    if super::instances::current_profile().is_none() {
-        let root = config::get_dsh_data_path(app_handle).join("profiles");
-        if let Ok(entries) = fs::read_dir(root) {
-            for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
-                if let Some(profile) = entry.file_name().to_str() {
-                    super::instances::scope_sync(profile.into(), || {
-                        sweep_orphan_harness(app_handle)
-                    });
-                }
-            }
-        }
-    }
+fn adopt_profile_harness(app_handle: &crate::AppHandle) {
     if has_owned_process() {
         return;
     }
-    if super::daemon::adopt_existing(app_handle) {
-        return;
-    }
-    // 先按命令行路径清扫所有从本应用 dsh 安装目录启动的孤儿 Harness 实例：
-    // 标记文件只记录最近一次会话的 PID，应用多次崩溃/强杀会遗留更早的孤儿。
-    // Windows 按入口路径与转发链状态回收，不按共享标记结束另一个仍在运行的 dev 实例。
-    // 启动期只做一次：本次启动已清扫过就跳过（重复枚举同一份进程快照没有新结论）。
-    if take_startup_sweep() {
-        if let Err(error) = terminate_stale_harness_processes(app_handle) {
-            super::process::retry_startup_sweep();
-            log::warn!("Startup Harness sweep failed: {error}");
-        }
-    } else {
-        log::debug!("Skipping orphan Harness sweep: already swept during this launch");
-    }
-    if cfg!(windows) {
+    let _ = super::daemon::adopt_existing(app_handle);
+}
+
+fn sweep_profile_marker(app_handle: &crate::AppHandle) {
+    if cfg!(windows) || has_owned_process() {
         return;
     }
     let pid_file = harness_pid_path(app_handle);
@@ -93,6 +70,43 @@ pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
     log::warn!("Sweeping orphaned Harness process {pid} (port {port}) left by a previous session");
     kill_pid_tree(pid);
     let _ = fs::remove_file(&pid_file);
+}
+
+pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
+    let profiles: Vec<String> = if super::instances::current_profile().is_none() {
+        let root = config::get_dsh_data_path(app_handle).join("profiles");
+        fs::read_dir(root)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.path().is_dir())
+                    .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for profile in &profiles {
+        super::instances::scope_sync(profile.clone(), || adopt_profile_harness(app_handle));
+    }
+    adopt_profile_harness(app_handle);
+    // 先按命令行路径清扫所有从本应用 dsh 安装目录启动的孤儿 Harness 实例：
+    // 标记文件只记录最近一次会话的 PID，应用多次崩溃/强杀会遗留更早的孤儿。
+    // Windows 按入口路径与转发链状态回收，不按共享标记结束另一个仍在运行的 dev 实例。
+    // 启动期只做一次：本次启动已清扫过就跳过（重复枚举同一份进程快照没有新结论）。
+    if take_startup_sweep() {
+        if let Err(error) = terminate_stale_harness_processes(app_handle) {
+            super::process::retry_startup_sweep();
+            log::warn!("Startup Harness sweep failed: {error}");
+        }
+    } else {
+        log::debug!("Skipping orphan Harness sweep: already swept during this launch");
+    }
+    for profile in &profiles {
+        super::instances::scope_sync(profile.clone(), || sweep_profile_marker(app_handle));
+    }
+    sweep_profile_marker(app_handle);
 }
 
 /// 占用指定端口的进程 PID（LISTENING 状态）。
