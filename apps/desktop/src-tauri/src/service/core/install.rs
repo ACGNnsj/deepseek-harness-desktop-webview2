@@ -188,6 +188,7 @@ pub(crate) async fn install_into_with_registry(
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
             .output()
             .await
         {

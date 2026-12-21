@@ -568,6 +568,9 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         });
     }
 
+    let mut seen_versions: HashSet<String> = versions.iter().cloned().collect();
+    let mut seen_slots: HashSet<String> = versions.iter().cloned().collect();
+
     if npm_running && !active_rendered && let Some(dir) = &active_slot {
         rows.push(HarnessCore {
             id: "app".to_string(),
@@ -586,6 +589,12 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
                 .is_some_and(download::npm::is_preview_version),
             error: None,
         });
+        if let Some(version) = &recorded {
+            seen_versions.insert(version.clone());
+        }
+        if let Some(slot) = dir.file_name() {
+            seen_slots.insert(slot.to_string_lossy().into_owned());
+        }
     }
 
     if !npm_running && source == CoreSource::App && !bundled_active {
@@ -614,8 +623,6 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         }
     }
 
-    let mut seen_versions: HashSet<String> = versions.iter().cloned().collect();
-    let mut seen_slots: HashSet<String> = versions.iter().cloned().collect();
     // 目录清单不可用时没有对应行可去重，预置记录版本反而会把盘上的已下载槽位藏掉。
     if remote_catalog_available && let Some(version) = &recorded {
         seen_versions.insert(version.clone());

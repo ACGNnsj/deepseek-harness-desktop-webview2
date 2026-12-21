@@ -284,11 +284,23 @@ pub(super) fn run(
         match retire_old_root(&npm_source) {
             Ok(moved) => Some(moved),
             Err(error) => {
-                rollback_mapping();
-                let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                    setting.dependencies_root = previous.clone();
-                });
-                return Err(error);
+                let mapping_rollback = rollback_mapping();
+                let setting_rollback = if mapping_rollback.is_none() {
+                    crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                        setting.dependencies_root = previous.clone();
+                    })
+                    .err()
+                } else {
+                    None
+                };
+                let mut message = error;
+                if let Some(rollback) = mapping_rollback {
+                    message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
+                }
+                if let Some(rollback) = setting_rollback {
+                    message.push_str(&format!("; SETTING_ROLLBACK_FAILED: {rollback}"));
+                }
+                return Err(message);
             }
         }
     } else {

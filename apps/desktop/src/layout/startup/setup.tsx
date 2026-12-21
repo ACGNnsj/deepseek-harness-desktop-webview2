@@ -144,6 +144,7 @@ export function Setup() {
             </button>
             <button
               className={button({ tone: 'primary', size: 'sm' })}
+              disabled={savingSource}
               onClick={() => {
                 if (isHostedServiceDocument() && store.harness.serviceRunning) {
                   store.harness.reloadWebview()
