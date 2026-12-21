@@ -27,6 +27,19 @@ fn is_asar_core(dir: &Path) -> bool {
     config::core_archive_in(dir).is_some()
 }
 
+fn node_shim_root(dir: &Path) -> Result<std::path::PathBuf, String> {
+    dir.canonicalize()
+        .ok()
+        .and_then(|install_dir| {
+            install_dir
+                .ancestors()
+                .skip(1)
+                .find(|ancestor| !ancestor.as_os_str().is_empty() && ancestor.is_dir())
+                .map(Path::to_path_buf)
+        })
+        .ok_or_else(|| "CORE_INSTALL_NODE_SHIM_FAILED: install dir has no parent".to_string())
+}
+
 fn system_node_available(app: &AppHandle) -> bool {
     #[cfg(windows)]
     {
@@ -153,10 +166,8 @@ pub(crate) async fn install_into_with_registry(
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
     let shim = if !system_node_available(app) {
-        let root = dir
-            .parent()
-            .ok_or_else(|| "CORE_INSTALL_NODE_SHIM_FAILED: install dir has no parent".to_string())?;
-        Some(create_node_shim(&node, root)?)
+        let root = node_shim_root(dir)?;
+        Some(create_node_shim(&node, &root)?)
     } else {
         None
     };
@@ -318,5 +329,15 @@ mod tests {
         assert!(tail.contains("line-19"));
         assert!(!tail.contains("line-7"));
         assert!(tail.starts_with("line-8"));
+    }
+
+    #[test]
+    fn node_shim_root_handles_a_bare_relative_install_dir() {
+        let install = tempfile::tempdir_in(".").unwrap();
+        let relative_install = Path::new(install.path().file_name().unwrap());
+        let root = node_shim_root(relative_install).unwrap();
+
+        assert_eq!(root, std::env::current_dir().unwrap());
+        assert_ne!(root, relative_install.canonicalize().unwrap());
     }
 }
