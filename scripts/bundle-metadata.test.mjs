@@ -62,7 +62,7 @@ it('accepts the promoted packaged release', async () => {
     writeFileSync(path.join(resources, 'manifest.jsonc'), JSON.stringify({
       engines: { dsh: { minimum: baseline } },
     }))
-    await expect(resolveLatestStableDshTag(() => [release(`dsh-0.2.2-beta.2-41838008647`)], repo))
+    await expect(resolveLatestStableDshTag(() => [release('dsh-0.2.2-beta.2-41838008647')], repo))
       .rejects
       .toThrow(/no stable 0\.2\.2/)
     await expect(resolveLatestStableDshTag(() => [release(tag)], repo)).resolves.toBe(tag)
