@@ -1245,7 +1245,9 @@ async fn configure_launch_environment(
     // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
     // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
     // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
-    envs.extend(config::proxy::proxy_child_env(proxy_url));
+    for (key, value) in config::proxy::proxy_child_env(proxy_url) {
+        envs.entry(key).or_insert(value);
+    }
 
     envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
     envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
@@ -1436,7 +1438,7 @@ pub(super) async fn launch_prepared(
     // 每次真实启动前轮转：只保留最近 3 次启动的日志，旧文件后退为
     // `dsh-web.log.1` / `dsh-web.log.2`，避免单文件随多次启动无限增长。
     let log_path = config::service_log_path_from(&base, Some(&active_profile));
-    fs::create_dir_all(log_path.parent().unwrap_or(std::path::Path::new(".")))
+    fs::create_dir_all(log_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
     rotate_prelaunch_service_logs(&log_path);
 
