@@ -494,6 +494,7 @@ overrides:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': c125d0928d3e1450bbcdc074293b9c634e4c3b3d1858288d225019e9a7ab5f04
   bumpp: 3c551ac6d46eccd6824f26f0a256db4ccb6d91abdeb0c00a969da05a39d4d9b5
+  dsh-h3@0.4.0: fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a
   react-aria@3.53.1: b2b70182854039b570062814856ea1e0bc3baebd27c8379dbc747347f3e23176
 
 importers:
@@ -996,7 +997,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1069,7 +1070,7 @@ importers:
         version: 4.1.4
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       tsdown:
         specifier: catalog:cli
         version: 0.17.4(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)(publint@0.3.25)(synckit@0.11.13)(typescript@5.9.3)
@@ -1081,7 +1082,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1142,7 +1143,7 @@ importers:
         version: 1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.14.1)(ws@8.22.1)(zod@4.6.7)
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1176,7 +1177,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1198,7 +1199,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1271,7 +1272,7 @@ importers:
         version: 2.13.0
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       h3:
         specifier: 2.1.2
         version: 2.1.2
@@ -1326,7 +1327,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -13704,7 +13705,7 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  dsh-h3@0.4.0(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3):
+  dsh-h3@0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1))(@genapi/shared@4.1.4)(typescript@5.9.3):
     dependencies:
       '@deepseek-ai/cordis': 4.2.1(@deepseek-ai/cordis-plugin-include@1.2.1)(@deepseek-ai/cordis-plugin-loader@1.2.1)
       '@deepseek-ai/dsh-host-webserver': 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
