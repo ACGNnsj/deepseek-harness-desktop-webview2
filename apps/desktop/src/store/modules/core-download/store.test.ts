@@ -224,8 +224,10 @@ describe('核心下载的进度气泡', () => {
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
     mocks.invoke.mockClear()
-    successToast.options.actionProps!.onPress()
-    failureToast.options.actionProps!.onPress()
+    expect(successToast.options.actionProps).toBeDefined()
+    expect(failureToast.options.actionProps).toBeDefined()
+    successToast.options.actionProps?.onPress()
+    failureToast.options.actionProps?.onPress()
     await Promise.resolve()
     await Promise.resolve()
 

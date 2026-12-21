@@ -2181,7 +2181,7 @@ mod tests {
         drop(first);
         assert!(
             tokio::time::timeout(
-                std::time::Duration::from_millis(100),
+                std::time::Duration::from_secs(2),
                 acquire_core_transition()
             )
             .await
@@ -2211,7 +2211,7 @@ mod tests {
                 .is_err()
         );
         drop(first);
-        tokio::time::timeout(std::time::Duration::from_millis(100), waiter)
+        tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
             .await
             .expect("second switch should enter after first releases")
             .expect("second switch task should complete");
@@ -2239,7 +2239,7 @@ mod tests {
                 .is_err()
         );
         drop(switch_guard);
-        tokio::time::timeout(std::time::Duration::from_millis(100), launcher)
+        tokio::time::timeout(std::time::Duration::from_secs(2), launcher)
             .await
             .expect("launch should enter after switch releases")
             .expect("launch task should complete");

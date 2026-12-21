@@ -41,10 +41,10 @@ fn system_node_available(app: &AppHandle) -> bool {
     }
 }
 
-fn create_node_shim(program: &Path) -> Result<tempfile::TempDir, String> {
+fn create_node_shim(program: &Path, root: &Path) -> Result<tempfile::TempDir, String> {
     let dir = tempfile::Builder::new()
         .prefix("dsh-core-node-shim-")
-        .tempdir_in(std::env::temp_dir())
+        .tempdir_in(root)
         .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
     #[cfg(windows)]
     {
@@ -153,7 +153,10 @@ pub(crate) async fn install_into_with_registry(
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
     let shim = if !system_node_available(app) {
-        Some(create_node_shim(&node)?)
+        let root = dir
+            .parent()
+            .ok_or_else(|| "CORE_INSTALL_NODE_SHIM_FAILED: install dir has no parent".to_string())?;
+        Some(create_node_shim(&node, root)?)
     } else {
         None
     };

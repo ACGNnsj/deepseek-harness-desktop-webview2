@@ -88,13 +88,13 @@ it('仅 npm 渠道下载时显示 NPM 源选择，不显示下方说明文字，
   mocks.setting.__state.core_asar = false
   await renderSetup()
 
-  const select = screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement
-  expect(select.value).toBe('auto')
-  expect(select.closest('label')!.parentElement!.children.length).toBe(1)
+  const registrySelect = screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement
+  expect(registrySelect.value).toBe('auto')
+  expect(registrySelect.closest('label')?.parentElement?.children.length).toBe(1)
   expect(screen.queryByText(/Choosing an NPM source|installs the core with pnpm/i)).toBeNull()
   expect(screen.queryByRole('option', { name: /GitHub/i })).toBeNull()
 
-  fireEvent.change(select, { target: { value: 'https://registry.npmmirror.com/' } })
+  fireEvent.change(registrySelect, { target: { value: 'https://registry.npmmirror.com/' } })
 
   await waitFor(() => expect(mocks.settingUpdate).toHaveBeenCalledWith({
     coreNpmRegistry: 'https://registry.npmmirror.com/',

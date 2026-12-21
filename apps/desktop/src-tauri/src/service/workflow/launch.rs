@@ -601,7 +601,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     };
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.port = super::instances::port(&app_handle);
-    let transition = super::process::acquire_core_transition();
+    let transition = super::process::acquire_core_transition_for_install();
     tokio::pin!(transition);
     let _transition_guard = loop {
         if launch_guard().load(Ordering::SeqCst) && has_owned_process() {
