@@ -204,13 +204,17 @@ pub(super) fn run(
     if !actual.covers(&expected) || !npm_actual.covers(&npm_expected) {
         // 目标少于源：绝不继续改名，也绝不删目标（可能只是磁盘满，用户能腾出空间重试）
         return Err(format!(
-            "DEPS_ROOT_COPY_INCOMPLETE: {} -> {}: {} files/{} bytes, expected {} files/{} bytes",
+            "DEPS_ROOT_COPY_INCOMPLETE: {} -> {}: dsh {} files/{} bytes (expected {} files/{} bytes), npm {} files/{} bytes (expected {} files/{} bytes)",
             source.display(),
             target.display(),
-            actual.files + npm_actual.files,
-            actual.bytes + npm_actual.bytes,
-            total_files,
-            total_bytes
+            actual.files,
+            actual.bytes,
+            expected.files,
+            expected.bytes,
+            npm_actual.files,
+            npm_actual.bytes,
+            npm_expected.files,
+            npm_expected.bytes
         ));
     }
 
@@ -241,11 +245,15 @@ pub(super) fn run(
                     .collect();
                 let mapping_rollback =
                     crate::config::dependencies::restore_mapping(app_handle, &entries).err();
-                let setting_rollback =
+                // 映射回滚失败时保留新根设置：映射仍指向新根，退回旧根会分裂持久状态。
+                let setting_rollback = if mapping_rollback.is_some() {
+                    None
+                } else {
                     crate::config::try_update_store_dat_setting(app_handle, |setting| {
                         setting.dependencies_root = previous.clone();
                     })
-                    .err();
+                    .err()
+                };
                 let mut message = format!("DEPS_ROOT_TASK: {error}");
                 if let Some(rollback) = mapping_rollback {
                     message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
@@ -285,10 +293,14 @@ pub(super) fn run(
                 restore_retired_root(&npm_source, &moved_npm);
             }
             let mapping_rollback = rollback_mapping();
-            let setting_rollback = crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                setting.dependencies_root = previous.clone();
-            })
-            .err();
+            let setting_rollback = if mapping_rollback.is_some() {
+                None
+            } else {
+                crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                    setting.dependencies_root = previous.clone();
+                })
+                .err()
+            };
             let mut message = error;
             if let Some(rollback) = mapping_rollback {
                 message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
