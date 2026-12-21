@@ -78,7 +78,7 @@ export function gatewayAuthHtml(): Promise<string> {
 }
 
 async function renderGatewayAuthHtml(): Promise<string> {
-  const atomsEntry = require.resolve('@deepseek-ai/dsh-client-ui-primitives')
+  const atomsEntry = require.resolve('@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts')
   const atomsRequire = createRequire(atomsEntry)
   const styles: string[] = []
   const bundle = await bundler.rolldown({

@@ -176,8 +176,10 @@ export function bundleTargets(platform, { withGit = false } = {}) {
 }
 
 export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
-  if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
-    throw bundleError(`unsupported core tag ${dshTag}; expected 0.2.2 from rc.1`)
+  if (!isSupportedDshVersion(parseVersionFromTag(dshTag))) {
+    const baseline = coreBaseline()
+    throw bundleError(`unsupported core tag ${dshTag}; expected ${baseline.major}.${baseline.minor}.${baseline.patch}${baseline.prerelease === undefined ? '' : ` from ${baseline.prerelease}`}`)
+  }
   const dshName = dshAssetName(platform, arch)
   const npmName = npmAssetName(constants.npmVersion)
   const assets = {
@@ -252,52 +254,89 @@ async function githubJson(url) {
   return response.json()
 }
 
-let coreBaselineVersion
+function isCoreVersionIdentifier(value) {
+  if (value === '')
+    return false
+  for (const char of value) {
+    const digit = char >= '0' && char <= '9'
+    const lower = char >= 'a' && char <= 'z'
+    const upper = char >= 'A' && char <= 'Z'
+    if (!digit && !lower && !upper && char !== '.' && char !== '-')
+      return false
+  }
+  return true
+}
+
+function parseCoreVersion(value) {
+  if (typeof value !== 'string')
+    return null
+  const buildSeparator = value.indexOf('+')
+  if (buildSeparator !== -1 && !isCoreVersionIdentifier(value.slice(buildSeparator + 1)))
+    return null
+  const release = buildSeparator === -1 ? value : value.slice(0, buildSeparator)
+  const prereleaseSeparator = release.indexOf('-')
+  const core = prereleaseSeparator === -1 ? release : release.slice(0, prereleaseSeparator)
+  const prerelease = prereleaseSeparator === -1 ? undefined : release.slice(prereleaseSeparator + 1)
+  if (prerelease !== undefined && !isCoreVersionIdentifier(prerelease))
+    return null
+  const parts = core.split('.')
+  if (parts.length !== 3 || parts.some(part => part === '' || [...part].some(char => char < '0' || char > '9')))
+    return null
+  return {
+    major: Number(parts[0]),
+    minor: Number(parts[1]),
+    patch: Number(parts[2]),
+    prerelease,
+  }
+}
+
+function rcNumber(value) {
+  if (value === undefined || !value.startsWith('rc.'))
+    return null
+  const digits = value.slice(3)
+  if (digits === '' || (digits.length > 1 && digits[0] === '0') || [...digits].some(char => char < '0' || char > '9'))
+    return null
+  return Number(digits)
+}
+
+let coreBaselineVersion = null
 function coreBaseline() {
-  if (coreBaselineVersion === undefined) {
+  if (coreBaselineVersion === null) {
     const minimum = readManifest().engines?.dsh?.minimum
-    const match = typeof minimum === 'string'
-      ? /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(minimum)
-      : null
-    if (match === null)
+    const parsed = parseCoreVersion(minimum)
+    if (parsed === null)
       throw bundleError(`manifest engines.dsh.minimum is not a valid version: ${minimum}`)
-    coreBaselineVersion = {
-      raw: minimum,
-      major: Number(match[1]),
-      minor: Number(match[2]),
-      patch: Number(match[3]),
-      prerelease: match[4],
-    }
+    coreBaselineVersion = { raw: minimum, ...parsed }
   }
   return coreBaselineVersion
 }
 
 /** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包；取值同随包清单基线。 */
-let promotedPreviewVersions
+let promotedPreviewVersions = null
 function promotedVersions() {
-  if (promotedPreviewVersions === undefined)
+  if (promotedPreviewVersions === null)
     promotedPreviewVersions = new Set([coreBaseline().raw])
   return promotedPreviewVersions
 }
 
 function isSupportedDshVersion(version) {
-  if (typeof version !== 'string')
-    return false
   const baseline = coreBaseline()
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
-  if (match === null
-    || Number(match[1]) !== baseline.major
-    || Number(match[2]) !== baseline.minor
-    || Number(match[3]) !== baseline.patch)
+  const parsed = parseCoreVersion(version)
+  if (
+    parsed === null
+    || parsed.major !== baseline.major
+    || parsed.minor !== baseline.minor
+    || parsed.patch !== baseline.patch
+  ) {
     return false
-  const prerelease = match[4]
-  if (prerelease === undefined || promotedVersions().has(version))
+  }
+  if (parsed.prerelease === undefined || promotedVersions().has(version))
     return true
-  const rc = /^rc\.(0|[1-9]\d*)$/i.exec(prerelease)
+  const rc = rcNumber(parsed.prerelease)
   if (rc === null || baseline.prerelease === undefined)
     return false
-  const baselineRc = /^rc\.(0|[1-9]\d*)$/i.exec(baseline.prerelease)
-  return baselineRc === null || Number(rc[1]) >= Number(baselineRc[1])
+  const baselineRc = rcNumber(baseline.prerelease)
+  return baselineRc === null || rc >= baselineRc
 }
 
 export async function resolveLatestStableDshTag(fetchJson = githubJson) {
@@ -316,8 +355,10 @@ export async function resolveLatestStableDshTag(fetchJson = githubJson) {
       && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
         && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
   })
-  if (!release)
-    throw bundleError(`no stable 0.2.2 ${DSH_PKG_REPO} release with verified asar assets found`)
+  if (!release) {
+    const baseline = coreBaseline()
+    throw bundleError(`no stable ${baseline.major}.${baseline.minor}.${baseline.patch} ${DSH_PKG_REPO} release with verified asar assets found`)
+  }
   return requireString(release.tag_name, 'release tag_name')
 }
 

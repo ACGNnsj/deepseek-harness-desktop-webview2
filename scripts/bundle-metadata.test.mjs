@@ -53,7 +53,7 @@ it('selects a 0.2.2 release with every supported asar asset instead of newer inc
 
 it('accepts the promoted packaged release', async () => {
   const tag = `dsh-${CORE_BASELINE}-41838008646`
-  await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
+  await expect(resolveLatestStableDshTag(() => [release(tag)])).resolves.toBe(tag)
 })
 
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
@@ -80,7 +80,7 @@ it.each(['dsh-0.2.2-100', `dsh-${CORE_BASELINE}-100`])('accepts supported stable
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
-it.each(['dsh-0.2.2-preview.1-100', 'dsh-0.2.2-alpha.1-100', 'dsh-0.2.2-rc.0-100', 'dsh-0.2.2-rc.1.preview-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.2.3-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
+it.each(['dsh-0.2.2-preview.1-100', 'dsh-0.2.2-alpha.1-100', 'dsh-0.2.2-rc.0-100', 'dsh-0.2.2-RC.1-100', 'dsh-0.2.2-rc.1.preview-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.2.3-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no stable 0\.2\.2.*asar/)
 })
 
