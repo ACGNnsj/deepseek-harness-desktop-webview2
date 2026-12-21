@@ -126,6 +126,60 @@ fn remove_marker_after_release(pid_path: &Path, pid: u32, released: bool) {
     }
 }
 
+async fn configure_harness_heap(
+    node_abs: &Path,
+    configured: Option<u32>,
+    envs: &mut HashMap<String, String>,
+) -> Option<u32> {
+    // 先问运行时自己：运行时 V8 的上限笼会把超出的请求静默钳住，不问就会把
+    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
+    let runtime_cap = super::runtime::runtime_heap_cap(node_abs).await;
+    let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
+    let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
+    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
+        configured,
+        inherited_heap_flags,
+        super::heap::physical_memory_mb(),
+    );
+    let (heap_mb, runtime_clamped) =
+        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
+    // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
+    // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
+    // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
+    // 摘掉——只删堆相关项，`--require` 等其余选项原样保留；否则「已设置 16384」
+    // 仍可能是一句谎话。
+    if super::heap::heap_option_arg(heap_mb).is_some()
+        && let Ok(node_options) = std::env::var("NODE_OPTIONS")
+        && super::heap::node_options_has_heap_flags(&node_options)
+    {
+        let stripped = super::heap::node_options_without_heap_flags(&node_options);
+        log::info!(
+            "Dropped inherited heap flags from NODE_OPTIONS for the Harness process (kept={:?})",
+            stripped
+        );
+        envs.insert("NODE_OPTIONS".to_string(), stripped.unwrap_or_default());
+    }
+    // 提示里说的上限必须与进程真正拿到的上限一致，否则用户会看到「已设置 8192
+    // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
+    match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
+        Some(mb) => log::info!(
+            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
+            runtime_cap.map(|cap| cap.max_request_mb),
+            runtime_cap.map(|cap| cap.enforced_mb),
+            configured,
+            inherited_heap_mb
+        ),
+        None if inherited_heap_flags => log::info!(
+            "Starting Harness process with the heap limit inherited from NODE_OPTIONS (configured={configured:?})"
+        ),
+        None => log::info!(
+            "Starting Harness process with the Node default heap limit (configured={configured:?}, inherited_from_node_options={:?})",
+            inherited_heap_mb
+        ),
+    }
+    heap_mb
+}
+
 #[cfg(unix)]
 #[expect(
     clippy::too_many_arguments,
@@ -1334,54 +1388,8 @@ pub(super) async fn launch_prepared(
     }
     mark_phase("patch_entry_preflight", &mut phase_started);
 
-    // 先问运行时自己：运行时 V8 的上限笼会把超出的请求静默钳住，不问就会把
-    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
-    let runtime_cap = super::runtime::runtime_heap_cap(&node_abs).await;
-    let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
-    let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
-    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
-        setting.harness_max_heap_mb,
-        inherited_heap_flags,
-        super::heap::physical_memory_mb(),
-    );
-    let (heap_mb, runtime_clamped) =
-        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
-    // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
-    // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
-    // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
-    // 摘掉——只删堆相关项，`--require` 等其余选项原样保留；否则「已设置 16384」
-    // 仍可能是一句谎话。
-    if super::heap::heap_option_arg(heap_mb).is_some()
-        && let Ok(node_options) = std::env::var("NODE_OPTIONS")
-        && super::heap::node_options_has_heap_flags(&node_options)
-    {
-        let stripped = super::heap::node_options_without_heap_flags(&node_options);
-        log::info!(
-            "Dropped inherited heap flags from NODE_OPTIONS for the Harness process (kept={:?})",
-            stripped
-        );
-        envs.insert("NODE_OPTIONS".to_string(), stripped.unwrap_or_default());
-    }
-    // 提示里说的上限必须与进程真正拿到的上限一致，否则用户会看到「已设置 8192
-    // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
-    match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
-        Some(mb) => log::info!(
-            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
-            runtime_cap.map(|cap| cap.max_request_mb),
-            runtime_cap.map(|cap| cap.enforced_mb),
-            setting.harness_max_heap_mb,
-            inherited_heap_mb
-        ),
-        None if inherited_heap_flags => log::info!(
-            "Starting Harness process with the heap limit inherited from NODE_OPTIONS (configured={:?})",
-            setting.harness_max_heap_mb
-        ),
-        None => log::info!(
-            "Starting Harness process with the Node default heap limit (configured={:?}, inherited_from_node_options={:?})",
-            setting.harness_max_heap_mb,
-            inherited_heap_mb
-        ),
-    }
+    let heap_mb =
+        configure_harness_heap(&node_abs, setting.harness_max_heap_mb, &mut envs).await;
 
     // dsh 的 Loader 在插件 dispose 时会把组合后的整棵 entry 树回写进
     // `cordis.yml`（dsh-app-boot：plugin self-disposing persists the current
