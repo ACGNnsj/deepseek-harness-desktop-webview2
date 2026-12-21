@@ -1401,7 +1401,7 @@ exit $LASTEXITCODE
         .unwrap();
         let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         let output = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(120),
             tokio::process::Command::new(system32.join("WindowsPowerShell/v1.0/powershell.exe"))
                 .creation_flags(0x08000000)
                 .current_dir(&root)

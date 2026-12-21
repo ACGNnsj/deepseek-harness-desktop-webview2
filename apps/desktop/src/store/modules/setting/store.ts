@@ -25,6 +25,9 @@ export const setting = defineStore({
     close_action: 'tray',
     backup_retention_count: 10,
     backup_include_credentials: false,
+    plugin_registry: null as string | null,
+    core_npm_registry: null as string | null,
+    core_asar: true as boolean,
     language: null as string | null,
     hydrated: false,
   }),
@@ -38,14 +41,17 @@ export const setting = defineStore({
     },
     refresh(): Promise<void> {
       const revision = ++refreshRevision
-      latestRefresh = invoke<typeof setting.$state>('get_app_config').then(async (value) => {
+      const task: { current?: Promise<void> } = {}
+      task.current = invoke<typeof setting.$state>('get_app_config').then(async (value) => {
         if (revision !== refreshRevision) {
-          await latestRefresh
+          if (latestRefresh !== task.current)
+            await latestRefresh.catch(() => {})
           return
         }
         setting.$patch({ ...value, hydrated: true })
       })
-      return latestRefresh
+      latestRefresh = task.current
+      return task.current
     },
     zoom(action: ZoomAction): Promise<void> {
       const pending = zoomQueue.then(async () => {

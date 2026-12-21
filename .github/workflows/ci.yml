@@ -291,24 +291,10 @@ jobs:
           fi
           echo "runner arch OK: ${{ runner.arch }}"
 
-      # standalone 只解决 Windows 上找不到 pnpm.exe 的问题；@pnpm/exe 没有
-      # darwin-x64 的可用二进制（pnpm#11423），在 Intel macOS runner 上会直接装不上。
+      # Windows 不再暴露 standalone pnpm.exe：@pnpm/exe 内嵌的 Node 在核心安装的
+      # 生命周期脚本里会崩，改用 setup action 安装的 pnpm.cjs。
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
-        with:
-          standalone: ${{ runner.os == 'Windows' }}
-
-      - name: Expose pnpm.exe (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem "$env:USERPROFILE\setup-pnpm" -Recurse -Filter pnpm.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) {
-            npm install --no-save --prefix "$env:RUNNER_TEMP\pnpm-exe" '@pnpm/exe'
-            $exe = Get-ChildItem "$env:RUNNER_TEMP\pnpm-exe" -Recurse -Filter pnpm.exe | Select-Object -First 1
-          }
-          Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
-          Write-Host "pnpm.exe: $($exe.FullName)"
 
       # 不能加 --ignore-scripts：部分工作区依赖的 postinstall 要落原生产物，
       # 跳过脚本只能等运行时再下载。

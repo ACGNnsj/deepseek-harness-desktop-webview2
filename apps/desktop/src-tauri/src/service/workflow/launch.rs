@@ -601,7 +601,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     };
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.port = super::instances::port(&app_handle);
-    let transition = super::process::acquire_core_transition();
+    let transition = super::process::acquire_core_transition_for_install();
     tokio::pin!(transition);
     let _transition_guard = loop {
         if launch_guard().load(Ordering::SeqCst) && has_owned_process() {
@@ -623,7 +623,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     if dsh_binary_path == config::get_dsh_binary_path(&app_handle) {
         let core_dir = config::get_dsh_install_path(&app_handle);
         let tag = (config::dependencies::bundled_core_dir(&app_handle).as_ref() != Some(&core_dir))
-            .then(|| config::get_dsh_pkg_tag(&app_handle))
+            .then(|| crate::service::core::recorded_core_identity(&app_handle))
             .flatten();
         let baseline = config::manifest::minimum_dsh_version(&app_handle);
         crate::service::core::ensure_app_core_supported(

@@ -79,10 +79,10 @@ export const coreDownload = defineStore({
     },
 
     /** 先挂监听再 invoke，避免漏掉首批进度事件；监听注册本身也放进 try，注册失败要落到失败态而不是卡在下载中 */
-    async run() {
+    async run(): Promise<boolean> {
       const pending = this.task
       if (!pending)
-        return
+        return false
       let unlisten: UnlistenFn | null = null
       let invalidated = false
       try {
@@ -97,7 +97,9 @@ export const coreDownload = defineStore({
           this.task = { ...current, percentage: next, detail }
           this.syncProgress()
         })
-        const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
+        const core = pending.tag
+          ? await invoke<HarnessCore>('download_core', { tag: pending.tag })
+          : await invoke<HarnessCore>('install_core', { version: pending.version })
         const current = this.task
         if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.hideProgress()
@@ -108,16 +110,19 @@ export const coreDownload = defineStore({
             return false
           this.task = { ...finished, coreId: core.id, status: 'success', percentage: 100 }
           this.presentDownloaded()
+          return true
         }
+        return false
       }
       catch (error) {
         console.error('[CoreDownload] download failed:', error)
         const current = this.task
-        if (current?.tag === pending.tag) {
+        if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.task = { ...current, status: 'failed', error: String(error) }
           this.hideProgress()
           this.presentFailure()
         }
+        return false
       }
       finally {
         unlisten?.()
@@ -173,13 +178,19 @@ export const coreDownload = defineStore({
         console.error('[CoreDownload] switch failed:', error)
         this.task = { ...current, status: 'failed', error: String(error) }
         this.presentFailure()
-        return
+        return false
       }
       this.task = null
       // 不等待列表重拉：那个查询会走 GitHub，失败还要回退 git tags，让重启排在它后面
       // 等于把「已经切好了的核心」晾在旧服务上（与 config/core.tsx 的约定一致）。
       void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
-      await harness.restart()
+      try {
+        await harness.restart()
+      }
+      catch (error) {
+        console.error('[CoreDownload] restart failed:', error)
+      }
+      return true
     },
   },
 })

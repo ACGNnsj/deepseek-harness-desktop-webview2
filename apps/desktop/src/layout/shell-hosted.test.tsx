@@ -39,7 +39,8 @@ vi.mock('@/store/modules/setting', async () => {
 vi.mock('@/store', async () => {
   const { harness } = await import('@/store/modules/harness/store')
   const { recovery } = await import('@/store/modules/recovery')
-  return { store: { harness, recovery } }
+  const { setting } = await import('@/store/modules/setting')
+  return { store: { harness, recovery, setting } }
 })
 vi.mock('@/hooks/use-appearance', () => ({ useAppearance: () => '' }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}, vi.fn()] }))

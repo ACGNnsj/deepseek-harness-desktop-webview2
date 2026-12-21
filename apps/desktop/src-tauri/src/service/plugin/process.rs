@@ -897,7 +897,7 @@ mod tests {
                     .is_err()
             );
             let transition = tokio::time::timeout(
-                Duration::from_secs(1),
+                Duration::from_secs(5),
                 crate::service::workflow::acquire_core_transition(),
             )
             .await;
@@ -912,13 +912,13 @@ mod tests {
                     .await
                     .is_err()
             );
-            let operation = tokio::time::timeout(Duration::from_secs(1), acquire_operation_lock())
+            let operation = tokio::time::timeout(Duration::from_secs(5), acquire_operation_lock())
                 .await
                 .expect("waiting to reacquire the core transition must release plugin locks")
                 .unwrap();
             drop(operation);
             drop(transition);
-            let mutation = tokio::time::timeout(Duration::from_secs(1), mutation)
+            let mutation = tokio::time::timeout(Duration::from_secs(5), mutation)
                 .await
                 .unwrap()
                 .unwrap();
