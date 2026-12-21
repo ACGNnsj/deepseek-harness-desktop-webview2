@@ -40,20 +40,6 @@ fn node_shim_root(dir: &Path) -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| "CORE_INSTALL_NODE_SHIM_FAILED: install dir has no parent".to_string())
 }
 
-fn system_node_available(app: &AppHandle) -> bool {
-    #[cfg(windows)]
-    {
-        crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app)).is_some()
-    }
-    #[cfg(not(windows))]
-    {
-        let bin_dir = crate::service::cli::get_bin_dir(app);
-        std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|dir| dir != bin_dir && dir.join("node").is_file())
-        })
-    }
-}
-
 fn create_node_shim(program: &Path, root: &Path) -> Result<tempfile::TempDir, String> {
     let dir = tempfile::Builder::new()
         .prefix("dsh-core-node-shim-")
@@ -103,7 +89,9 @@ pub(crate) async fn install_into_with_registry(
             dir.display()
         ));
     }
-    let node = crate::service::workflow::node_executable(app)?;
+    let node = crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app))
+        .or_else(|| crate::service::workflow::node_executable(app).ok())
+        .ok_or_else(|| "NODE_EXECUTABLE_MISSING: node runtime was not found".to_string())?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
     let (program, prefix) = if bundled_pnpm.is_file() {
         (node.clone(), Some(bundled_pnpm))
@@ -165,17 +153,10 @@ pub(crate) async fn install_into_with_registry(
     let log_err = log_file
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let shim = if !system_node_available(app) {
-        let root = node_shim_root(dir)?;
-        Some(create_node_shim(&node, &root)?)
-    } else {
-        None
-    };
+    let shim = create_node_shim(&node, &node_shim_root(dir)?)?;
     if let Some(path) = std::env::var_os("PATH") {
         let mut entries = Vec::new();
-        if let Some(shim) = &shim {
-            entries.push(shim.path().to_path_buf());
-        }
+        entries.push(shim.path().to_path_buf());
         if let Some(parent) = program.parent() {
             entries.push(parent.to_path_buf());
         }
@@ -220,9 +201,7 @@ pub(crate) async fn install_into_with_registry(
         child.wait().await
     }
     .await;
-    if let Some(shim) = shim
-        && let Err(error) = shim.close()
-    {
+    if let Err(error) = shim.close() {
         log::warn!("CORE_INSTALL_NODE_SHIM_CLEANUP_FAILED: {error}");
     }
     let status = match status_result {

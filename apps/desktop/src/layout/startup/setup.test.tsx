@@ -84,12 +84,20 @@ it('默认 ASAR 下载中不显示 NPM 源切换，也不修改 ASAR 勾选', as
   expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 })
 
+function registrySelectValue(): string {
+  return (screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value
+}
+
+function registryLabelChildCount(): number | undefined {
+  return (screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).closest('label')?.parentElement?.children.length
+}
+
 it('仅 npm 渠道下载时显示 NPM 源选择，不显示下方说明文字，也不调用 ASAR 开关', async () => {
   mocks.setting.__state.core_asar = false
   await renderSetup()
 
-  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value).toBe('auto')
-  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).closest('label')?.parentElement?.children.length).toBe(1)
+  expect(registrySelectValue()).toBe('auto')
+  expect(registryLabelChildCount()).toBe(1)
   expect(screen.queryByText(/Choosing an NPM source|installs the core with pnpm/i)).toBeNull()
   expect(screen.queryByRole('option', { name: /GitHub/i })).toBeNull()
 
@@ -110,7 +118,7 @@ it('npm 渠道安装错误时仍可切换 NPM 源后重试', async () => {
   mocks.harness.__state.errorMsg = 'CORE_DOWNLOAD_FAILED: timeout'
   await renderSetup()
 
-  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value).toBe('https://registry.npmmirror.com/')
+  expect(registrySelectValue()).toBe('https://registry.npmmirror.com/')
   expect(screen.getByRole('option', { name: 'npmmirror mirror' })).toBeTruthy()
   expect(screen.getByRole('option', { name: 'npmjs official' })).toBeTruthy()
 

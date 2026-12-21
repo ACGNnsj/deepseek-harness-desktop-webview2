@@ -841,22 +841,36 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         && running_npm(app_handle)
         && same_dir(&actual_active, &target_dir);
     if already_running {
-        config::update_store_dat_setting(app_handle, |setting| {
+        config::try_update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
-        });
+        })
+        .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
         return Ok(());
     }
     stop_harness_for_core_switch(app_handle).await?;
+    let previous_root =
+        config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
     config::dependencies::try_record(
         app_handle,
         config::dependencies::DEP_DSH,
         Some(target_dir),
     )
     .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
-    config::update_store_dat_setting(app_handle, |setting| {
+    if let Err(error) = config::try_update_store_dat_setting(app_handle, |setting| {
         setting.active_core = Some(CoreSource::App.as_str().to_string());
         setting.dsh_core_version = Some(target_version);
-    });
+    }) {
+        let rollback = config::dependencies::try_record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(previous_root),
+        )
+        .map_err(|rollback_error| format!("CORE_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
+        return Err(match rollback {
+            Ok(()) => format!("CORE_SWITCH_FAILED: {error}"),
+            Err(rollback_error) => format!("CORE_SWITCH_FAILED: {error}; {rollback_error}"),
+        });
+    }
     Ok(())
 }
 
@@ -1165,6 +1179,8 @@ pub(crate) async fn switch_format_to(
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
     let old_entry = super::active_dsh_binary(app_handle);
+    let previous_root =
+        config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
     let was_running = workflow::has_owned_process();
     let result = async {
         stop_harness_for_core_switch(app_handle).await?;
@@ -1173,10 +1189,22 @@ pub(crate) async fn switch_format_to(
             config::dependencies::DEP_DSH,
             Some(dest),
         )
+        .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
+        config::try_update_store_dat_setting(app_handle, |setting| {
+            setting.core_asar = false;
+            setting.active_core = Some(CoreSource::App.as_str().to_string());
+            setting.dsh_core_version = Some(version.clone());
+        })
         .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))
     }
     .await;
     if let Err(error) = result {
+        let rollback = config::dependencies::try_record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(previous_root),
+        )
+        .map_err(|rollback_error| format!("CORE_ASAR_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         drop(transition);
         if was_running
             && !workflow::has_owned_process()
@@ -1187,13 +1215,11 @@ pub(crate) async fn switch_format_to(
                 "{error}; restarting the previous core failed: {restart}"
             ));
         }
-        return Err(error);
+        return Err(match rollback {
+            Ok(()) => error,
+            Err(rollback_error) => format!("{error}; {rollback_error}"),
+        });
     }
-    config::update_store_dat_setting(app_handle, |setting| {
-        setting.core_asar = false;
-        setting.active_core = Some(CoreSource::App.as_str().to_string());
-        setting.dsh_core_version = Some(version);
-    });
     Ok(())
 }
 
