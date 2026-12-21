@@ -135,6 +135,11 @@ pub(crate) async fn install_into_with_registry(
         .env("npm_config_registry", registry)
         .env("pnpm_config_registry", registry)
         .env_remove("NODE_OPTIONS");
+    // pnpm 11 在 Windows 上用 cmd 跑包生命周期时，byline 会包住子进程 stdout 并
+    // 抛 "readStream must be readable"（CI 上稳定复现，本地无法复现）。改走 pnpm
+    // 自带的 shell 模拟器，生命周期仍由 pnpm 执行，但不再经过该 spawn 路径。
+    #[cfg(windows)]
+    command.arg("--config.shell-emulator=true");
     for (key, value) in proxy_env {
         command.env(key, value);
     }
