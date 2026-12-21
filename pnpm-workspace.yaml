@@ -145,6 +145,7 @@ overrides:
   # react-aria 精确锁定 react-stately 3.51.0；catalog 若解析出 3.52 会形成两份副本，
   # enableShadowDOM() 设在一份、usePress 读另一份，Shadow DOM 内所有 onPress 全部失效。
   react-stately: 3.51.0
+  terser: 5.51.3
 
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': patches/@tauri-apps__plugin-http@2.10.0.patch
