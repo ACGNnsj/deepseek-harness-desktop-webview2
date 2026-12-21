@@ -147,25 +147,27 @@ fn core_transition_lock() -> &'static Arc<tokio::sync::Mutex<()>> {
     LOCK.get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
 }
 
-/// 获取核心目录操作互斥锁，最长等待 10 分钟。
-///
-/// 调用方必须从获取锁开始，持续持有到目录切换完成或 Harness 进程登记完成；
-/// RAII guard 会在所有成功/失败路径自动释放。安装一个完整核心（pnpm 拉取数百
-/// 个包并跑生命周期脚本）合法地占用数分钟，窗口创建/启动等操作应当等它结束；
-/// 超时必须失败返回，避免切换或启动卡死后永久阻塞后续所有核心操作。
+/// 获取核心目录操作互斥锁。交互调用方短等后失败，安装路径用长等版本：
+/// 完整核心安装合法占用数分钟，但不能让界面操作跟着挂 10 分钟。
 pub async fn acquire_core_transition() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    const CORE_TRANSITION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
-    tokio::time::timeout(
-        CORE_TRANSITION_TIMEOUT,
-        Arc::clone(core_transition_lock()).lock_owned(),
-    )
-    .await
-    .map_err(|error| {
-        format!(
-            "CORE_TRANSITION_TIMEOUT: timed out after {} seconds waiting for core transition lock: {error}",
-            CORE_TRANSITION_TIMEOUT.as_secs()
-        )
-    })
+    acquire_core_transition_within(std::time::Duration::from_secs(15)).await
+}
+
+pub async fn acquire_core_transition_for_install() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    acquire_core_transition_within(std::time::Duration::from_secs(600)).await
+}
+
+async fn acquire_core_transition_within(
+    timeout: std::time::Duration,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    tokio::time::timeout(timeout, Arc::clone(core_transition_lock()).lock_owned())
+        .await
+        .map_err(|error| {
+            format!(
+                "CORE_TRANSITION_TIMEOUT: timed out after {} seconds waiting for core transition lock: {error}",
+                timeout.as_secs()
+            )
+        })
 }
 
 /// 是否持有 Harness 进程。与其它访问器一致：锁被毒化（panic 残留）时取回

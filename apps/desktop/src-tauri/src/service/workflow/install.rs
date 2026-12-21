@@ -65,7 +65,7 @@ pub async fn install(
     mut dsh_latest: Option<download::LatestDshPkg>,
     dsh_version: Option<String>,
 ) -> Result<bool, String> {
-    let _transition = super::process::acquire_core_transition().await?;
+    let _transition = super::process::acquire_core_transition_for_install().await?;
     super::instances::require_exclusive_profile()?;
     log::info!("Starting installation process");
     // dsh 任务实际下载解压时置 true
@@ -317,7 +317,7 @@ mod tests {
             .next()
             .unwrap();
         let transition = source
-            .find("let _transition = super::process::acquire_core_transition().await?;")
+            .find("let _transition = super::process::acquire_core_transition_for_install().await?;")
             .unwrap();
         for effect in [
             "super::instances::require_exclusive_profile()?",

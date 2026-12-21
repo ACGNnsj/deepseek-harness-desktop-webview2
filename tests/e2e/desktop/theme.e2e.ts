@@ -208,7 +208,9 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => page.evaluate(readCanvas), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
-      // 偏好落盘会触发 Harness 配置重载，设置弹窗被重挂为关闭状态，先按用户路径重开。
+      // 偏好落盘触发配置重载后弹窗会异步重挂关闭，先等落定再决定要不要重开：
+      // 立刻快照可能测到重挂前的弹窗，随后点击会落空；窗口内没等到就按仍打开处理。
+      await expect.poll(() => oppositeButton.isVisible(), { timeout: 10_000, message: '等设置弹窗随配置重载重挂落定' }).toBe(false).catch(() => undefined)
       if (!await oppositeButton.isVisible()) {
         if (!await accountMenu.isVisible())
           await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })

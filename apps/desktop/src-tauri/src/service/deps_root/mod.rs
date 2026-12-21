@@ -125,7 +125,8 @@ pub(crate) async fn migrate(
 ) -> Result<DependenciesMigrationOutcome, String> {
     let source = crate::config::dependencies::deps_root(&app_handle);
     validate_target(&source, &target)?;
-    if !source.is_dir() {
+    let npm_source = crate::config::dependencies::npm_deps_root_from(&source);
+    if !source.is_dir() && !npm_source.is_dir() {
         return Err(format!(
             "DEPS_ROOT_MISSING: {} 不存在，没有可迁移的依赖",
             source.display()
@@ -158,8 +159,11 @@ pub(super) fn run(
     let npm_source = crate::config::dependencies::npm_deps_root_from(source);
     let npm_target = crate::config::dependencies::npm_deps_root_from(target);
     let has_npm = npm_source.is_dir();
+    let has_main = source.is_dir();
     let mut expected = TreeStats::default();
-    super::data_dir::scan_tree(source, &mut expected)?;
+    if has_main {
+        super::data_dir::scan_tree(source, &mut expected)?;
+    }
     let mut npm_expected = TreeStats::default();
     if has_npm {
         super::data_dir::scan_tree(&npm_source, &mut npm_expected)?;
@@ -182,7 +186,9 @@ pub(super) fn run(
         emit(step("copy", files, bytes, total_files, total_bytes));
     };
     let progress = CopyProgress::new(&tick);
-    super::data_dir::copy_tree(source, target, &progress)?;
+    if has_main {
+        super::data_dir::copy_tree(source, target, &progress)?;
+    }
     if has_npm {
         super::data_dir::copy_tree(&npm_source, &npm_target, &progress)?;
     }
@@ -196,7 +202,9 @@ pub(super) fn run(
         total_bytes,
     ));
     let mut actual = TreeStats::default();
-    super::data_dir::scan_tree(target, &mut actual)?;
+    if has_main {
+        super::data_dir::scan_tree(target, &mut actual)?;
+    }
     let mut npm_actual = TreeStats::default();
     if has_npm {
         super::data_dir::scan_tree(&npm_target, &mut npm_actual)?;
@@ -286,30 +294,34 @@ pub(super) fn run(
     } else {
         None
     };
-    let moved = match retire_old_root(source) {
-        Ok(moved) => moved,
-        Err(error) => {
-            if let Some(moved_npm) = moved_npm {
-                restore_retired_root(&npm_source, &moved_npm);
+    let moved = if has_main {
+        match retire_old_root(source) {
+            Ok(moved) => moved,
+            Err(error) => {
+                if let Some(moved_npm) = moved_npm {
+                    restore_retired_root(&npm_source, &moved_npm);
+                }
+                let mapping_rollback = rollback_mapping();
+                let setting_rollback = if mapping_rollback.is_some() {
+                    None
+                } else {
+                    crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                        setting.dependencies_root = previous.clone();
+                    })
+                    .err()
+                };
+                let mut message = error;
+                if let Some(rollback) = mapping_rollback {
+                    message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
+                }
+                if let Some(rollback) = setting_rollback {
+                    message.push_str(&format!("; SETTING_ROLLBACK_FAILED: {rollback}"));
+                }
+                return Err(message);
             }
-            let mapping_rollback = rollback_mapping();
-            let setting_rollback = if mapping_rollback.is_some() {
-                None
-            } else {
-                crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                    setting.dependencies_root = previous.clone();
-                })
-                .err()
-            };
-            let mut message = error;
-            if let Some(rollback) = mapping_rollback {
-                message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
-            }
-            if let Some(rollback) = setting_rollback {
-                message.push_str(&format!("; SETTING_ROLLBACK_FAILED: {rollback}"));
-            }
-            return Err(message);
         }
+    } else {
+        None
     };
 
     emit(step(
@@ -323,6 +335,7 @@ pub(super) fn run(
         source: source.to_string_lossy().into_owned(),
         target: target.to_string_lossy().into_owned(),
         moved_to: moved
+            .or_else(|| moved_npm.clone().flatten())
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
         files: copied.files,

@@ -1086,6 +1086,8 @@ pub(crate) async fn switch_format_to(
             ));
         }
         let deps = dependencies_dir(app_handle);
+        std::fs::create_dir_all(&deps)
+            .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
         let staging = tempfile::Builder::new()
             .prefix(".core-format-")
             .tempdir_in(&deps)
