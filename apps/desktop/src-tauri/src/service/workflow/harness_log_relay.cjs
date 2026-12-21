@@ -32,8 +32,8 @@ function isLaunchUrlLine(line) {
       || url.port !== String(expectedPort) || url.pathname !== '/'
       || url.username !== '' || url.password !== '' || url.hash !== '')
       return false
-    const keys = [...url.searchParams.keys()]
-    return keys.length === 1 && keys[0] === 'token' && Boolean(url.searchParams.get('token'))
+    const tokens = [...url.searchParams.entries()].filter(([key]) => key === 'token')
+    return tokens.length === 1 && Boolean(tokens[0][1])
   }
   catch {
     return false
@@ -239,6 +239,7 @@ function trimPending() {
   if (tailStart < pending.length)
     pieces.push(pending.subarray(tailStart))
   pending = Buffer.concat(pieces)
+  pendingHeadPartial = headActive || (pendingHeadPartial && completeEnd === 0)
 }
 
 function flush(final) {

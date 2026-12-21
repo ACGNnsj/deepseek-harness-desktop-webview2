@@ -1106,7 +1106,7 @@ mod tests {
         let mut stdin = child.stdin.take().unwrap();
         let mut payload =
             String::from("dsh web: http://127.0.0.1:9999/?token=stale\n");
-        let url = "dsh web: http://127.0.0.1:41234/?token=bounded\n";
+        let url = "dsh web: http://127.0.0.1:41234/?token=bounded&foo=bar\n";
         payload.push_str(url);
         for index in 0..2000 {
             payload.push_str(&format!(
