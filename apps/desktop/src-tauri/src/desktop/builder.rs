@@ -1851,19 +1851,15 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
-static INTENTIONAL_WINDOW_CLOSE_SEQ: AtomicU64 = AtomicU64::new(0);
-
 static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, u64>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
-fn mark_window_closing(label: &str) -> u64 {
-    let token = INTENTIONAL_WINDOW_CLOSE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+fn mark_window_closing(label: &str) {
     INTENTIONAL_WINDOW_CLOSES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(label.to_string(), token);
-    token
+        .insert(label.to_string());
 }
 
 fn take_window_closing(label: &str) -> bool {
@@ -1871,24 +1867,15 @@ fn take_window_closing(label: &str) -> bool {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(label)
-        .is_some()
 }
 
-fn clear_window_closing(label: &str, token: u64) {
-    let mut closes = INTENTIONAL_WINDOW_CLOSES
+/// Linux 上 CloseRequested 未被取消时，Destroyed 会在本轮事件分发内同步取出标记；
+/// 事件循环清空后仍留下的标记只可能来自被其它监听器取消的关闭请求。
+pub(crate) fn clear_pending_window_closes() {
+    INTENTIONAL_WINDOW_CLOSES
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    if closes.get(label) == Some(&token) {
-        closes.remove(label);
-    }
-}
-
-fn clear_window_closing_after_delay(label: String, token: u64) {
-    // 关闭请求可能被其他监听器取消；稍后按标记序号清理，不误删同标签新窗口的关闭标记。
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        clear_window_closing(&label, token);
-    });
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
 }
 
 fn stop_harness_after_window_destroyed(
@@ -2004,8 +1991,7 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             if window.label() != MAIN_WINDOW_LABEL {
-                let token = mark_window_closing(window.label());
-                clear_window_closing_after_delay(window.label().to_string(), token);
+                mark_window_closing(window.label());
                 return;
             }
             let close_action =

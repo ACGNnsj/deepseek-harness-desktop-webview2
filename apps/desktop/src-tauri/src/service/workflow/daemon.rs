@@ -368,42 +368,37 @@ fn spawn_adopted_monitor(
     pid_path: std::path::PathBuf,
     pid: u32,
 ) {
-    let spawned = std::thread::Builder::new()
-        .name("harness-adopted".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(500));
-                let still_owned = super::instances::scope_sync(profile.clone(), || {
-                    owned_process_pid() == Some(pid) && pid_alive(pid)
-                });
-                if !still_owned {
-                    break;
-                }
-            }
-            super::instances::scope_sync(profile, || {
-                if owned_process_pid() != Some(pid) {
-                    return;
-                }
-                remove_marker_for_pid(&pid_path, pid);
-                on_owned_process_exit_at(
-                    pid,
-                    |_| None,
-                    |payload| {
-                        status::emit_status(&app_handle);
-                        super::instances::emit(&app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
-                    },
-                );
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let still_owned = super::instances::scope_sync(profile.clone(), || {
+                owned_process_pid() == Some(pid) && pid_alive(pid)
             });
+            if !still_owned {
+                break;
+            }
+        }
+        super::instances::scope_sync(profile, || {
+            if owned_process_pid() != Some(pid) {
+                return;
+            }
+            remove_marker_for_pid(&pid_path, pid);
+            on_owned_process_exit_at(
+                pid,
+                |_| None,
+                |payload| {
+                    status::emit_status(&app_handle);
+                    super::instances::emit(&app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
+                },
+            );
         });
-    if let Err(error) = spawned {
-        log::warn!("HARNESS_ADOPT_MONITOR_FAILED: {error}");
-    }
+    });
 }
 
 /// 壳正常退出时才回收 Harness；Linux 下 Electron/窗口意外结束、系统终止桌面
 /// 会话属于基础设施层故障，Harness 作为独立会话继续运行，等下一次桌面启动认领。
-pub(crate) fn should_stop_on_exit(explicit_requested: bool, pending_installer: bool) -> bool {
-    !isolated_harness_enabled() || explicit_requested || pending_installer
+pub(crate) fn should_stop_on_exit(explicit_requested: bool) -> bool {
+    !isolated_harness_enabled() || explicit_requested
 }
 
 /// 窗口被销毁时，Linux 上只有壳自己发起的退出才回收 Harness；Electron/图形层
@@ -584,12 +579,8 @@ mod tests {
 
     #[test]
     fn exit_cleanup_only_skips_unexpected_ui_exit_on_linux() {
-        assert_eq!(
-            should_stop_on_exit(false, false),
-            !cfg!(target_os = "linux") || false
-        );
-        assert!(should_stop_on_exit(true, false));
-        assert!(should_stop_on_exit(false, true));
+        assert_eq!(should_stop_on_exit(false), !cfg!(target_os = "linux"));
+        assert!(should_stop_on_exit(true));
         assert_eq!(
             should_stop_on_window_destroyed(false),
             !cfg!(target_os = "linux")

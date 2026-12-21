@@ -274,8 +274,10 @@ fn read_service_log_tail(
     log_path: &std::path::Path,
     max_bytes: usize,
 ) -> Result<String, String> {
-    let main = read_file_tail_bytes(log_path, max_bytes)?;
-    let stderr = read_file_tail_bytes(&detached_stderr_log_path(log_path), max_bytes)?;
+    let main = read_file_tail_bytes(log_path, max_bytes)
+        .map_err(|error| format!("SERVICE_LOG_READ_FAILED: {error}"))?;
+    let stderr = read_file_tail_bytes(&detached_stderr_log_path(log_path), max_bytes)
+        .map_err(|error| format!("SERVICE_LOG_READ_FAILED: {error}"))?;
     Ok(merge_service_log_tails(&main, &stderr, max_bytes))
 }
 
@@ -292,8 +294,10 @@ fn read_service_log_lines(log_path: &std::path::Path, max_lines: usize) -> Strin
 }
 
 fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
-    std::fs::write(log_path, "").map_err(|error| error.to_string())?;
-    std::fs::write(detached_stderr_log_path(log_path), "").map_err(|error| error.to_string())
+    std::fs::write(log_path, "")
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+    std::fs::write(detached_stderr_log_path(log_path), "")
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
 }
 
 #[tauri::command]
@@ -730,6 +734,36 @@ mod tests {
         super::clear_service_log_files(&log).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
         assert_eq!(std::fs::read_to_string(&stderr).unwrap(), "");
+    }
+
+    #[test]
+    fn service_log_failures_keep_stable_prefix_and_os_cause() {
+        for fail_stderr in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let log = root.path().join("dsh-web.log");
+            let stderr = super::detached_stderr_log_path(&log);
+            let failing = if fail_stderr {
+                std::fs::write(&log, "main").unwrap();
+                std::fs::create_dir(&stderr).unwrap();
+                &stderr
+            } else {
+                std::fs::create_dir(&log).unwrap();
+                &log
+            };
+            let read_cause = std::fs::read(failing).unwrap_err().to_string();
+            assert_eq!(
+                super::read_service_log_tail(&log, 1024).unwrap_err(),
+                format!("SERVICE_LOG_READ_FAILED: {read_cause}")
+            );
+            let clear_cause = std::fs::write(failing, "").unwrap_err().to_string();
+            assert_eq!(
+                super::clear_service_log_files(&log).unwrap_err(),
+                format!("SERVICE_LOG_CLEAR_FAILED: {clear_cause}")
+            );
+            if fail_stderr {
+                assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+            }
+        }
     }
 
     #[test]

@@ -46,16 +46,42 @@ fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> s
 }
 
 #[cfg(unix)]
-fn spawn_log_relay(node: &Path, log_path: &Path, expected_port: Option<u16>) -> Result<Stdio, String> {
-    use std::os::fd::OwnedFd;
-    use std::os::unix::process::CommandExt;
-
+fn log_relay_pipe() -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd), String> {
     let (reader, writer) = std::io::pipe().map_err(|error| {
         format!("PROCESS_START_FAILED: create log relay pipe: {error}")
     })?;
     // std::io::pipe 以 O_CLOEXEC 创建，避免写端泄漏到中继自身、另一中继或 Harness。
-    let read_fd: OwnedFd = reader.into();
-    let write_fd: OwnedFd = writer.into();
+    Ok((reader.into(), writer.into()))
+}
+
+#[cfg(unix)]
+fn harness_process_start_time(pid: u32) -> Result<String, String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|error| {
+        format!("PROCESS_START_FAILED: read Harness process identity for {pid}: {error}")
+    })?;
+    let (_, tail) = stat.rsplit_once(')').ok_or_else(|| {
+        format!("PROCESS_START_FAILED: malformed Harness process identity for {pid}")
+    })?;
+    tail.split_whitespace()
+        .nth(19)
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!("PROCESS_START_FAILED: malformed Harness process start time for {pid}")
+        })
+}
+
+#[cfg(unix)]
+fn spawn_log_relay(
+    node: &Path,
+    log_path: &Path,
+    expected_port: Option<u16>,
+    read_fd: std::os::fd::OwnedFd,
+    owner_pid: u32,
+    owner_start: &str,
+) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+
     let mut relay = Command::new(node);
     relay
         .arg("-e")
@@ -69,6 +95,8 @@ fn spawn_log_relay(node: &Path, log_path: &Path, expected_port: Option<u16>) -> 
             "DSH_LOG_RELAY_BACKUPS",
             super::utils::DSH_MAX_BACKUPS.to_string(),
         )
+        .env("DSH_LOG_RELAY_HARNESS_PID", owner_pid.to_string())
+        .env("DSH_LOG_RELAY_HARNESS_START", owner_start)
         .env("ELECTRON_RUN_AS_NODE", "1")
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
@@ -100,7 +128,7 @@ fn spawn_log_relay(node: &Path, log_path: &Path, expected_port: Option<u16>) -> 
         .spawn(move || {
             let _ = child.wait();
         });
-    Ok(Stdio::from(write_fd))
+    Ok(())
 }
 
 fn skip_existing_launch(app_handle: &crate::AppHandle) -> bool {
@@ -240,9 +268,11 @@ fn spawn_unix_harness(
         }
         let start_offset = fs::metadata(log_path).map_or(0, |meta| meta.len());
         let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
+        let (stdout_reader, stdout_writer) = log_relay_pipe()?;
+        let (stderr_reader, stderr_writer) = log_relay_pipe()?;
         command
-            .stdout(spawn_log_relay(node_abs, log_path, Some(port))?)
-            .stderr(spawn_log_relay(node_abs, &stderr_log_path, None)?);
+            .stdout(Stdio::from(stdout_writer))
+            .stderr(Stdio::from(stderr_writer));
         // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
         // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
         unsafe {
@@ -258,6 +288,24 @@ fn spawn_unix_harness(
             .spawn()
             .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
         let pid = child.id();
+        let owner_start = match harness_process_start_time(pid) {
+            Ok(start) => start,
+            Err(error) => {
+                let _ = cleanup_spawned_harness_group(pid, &mut child);
+                return Err(error);
+            }
+        };
+        for (relay_log, relay_port, reader) in [
+            (log_path, Some(port), stdout_reader),
+            (stderr_log_path.as_path(), None, stderr_reader),
+        ] {
+            if let Err(error) =
+                spawn_log_relay(node_abs, relay_log, relay_port, reader, pid, &owner_start)
+            {
+                let _ = cleanup_spawned_harness_group(pid, &mut child);
+                return Err(error);
+            }
+        }
         let marker = super::daemon::HarnessMarker {
             pid,
             port,

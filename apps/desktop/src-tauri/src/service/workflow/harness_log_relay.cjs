@@ -15,6 +15,14 @@ const expectedPort = (() => {
   const value = Number(process.env.DSH_LOG_RELAY_PORT)
   return Number.isInteger(value) && value > 0 && value <= 65535 ? value : null
 })()
+const ownerPidValue = process.env.DSH_LOG_RELAY_HARNESS_PID
+const ownerStart = process.env.DSH_LOG_RELAY_HARNESS_START
+const ownerPid = Number(ownerPidValue)
+const ownerTracked = ownerPidValue !== undefined || ownerStart !== undefined
+if (ownerTracked && (!Number.isSafeInteger(ownerPid) || ownerPid <= 0
+  || !/^\d+$/.test(ownerStart || ''))) {
+  process.exit(2)
+}
 const controlLineLimit = Math.min(maxBytes, 64 * 1024)
 const pendingLimit = maxBytes * 2 + controlLineLimit * 2
 const DUPLICATE_MARKER = Buffer.from('duplicate loader entry')
@@ -291,11 +299,29 @@ function cancelRetry() {
   }
 }
 
+function ownerAlive() {
+  if (!ownerTracked)
+    return true
+  try {
+    const stat = fs.readFileSync(`/proc/${ownerPid}/stat`, 'utf8')
+    const fields = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)
+    return fields[19] === ownerStart && fields[0] !== 'Z' && fields[0] !== 'X'
+  }
+  catch {
+    return false
+  }
+}
+
 function scheduleRetry() {
   if (retryTimer !== null)
     return
   retryTimer = setTimeout(() => {
     retryTimer = null
+    if (!ownerAlive()) {
+      // 所属 Harness 代已退出：不再重试写盘，避免停服后泄漏或污染下一代日志。
+      stop()
+      return
+    }
     try {
       flush(stopping)
       if (pending.length === 0) {

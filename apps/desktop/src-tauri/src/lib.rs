@@ -129,10 +129,8 @@ pub fn run() -> Result<(), String> {
                     pending_installer
                 );
                 if setting.installed
-                    && service::workflow::should_stop_on_exit(
-                        EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst),
-                        pending_installer,
-                    )
+                    && service::workflow::should_stop_on_exit(EXIT_REQUESTED
+                        .load(std::sync::atomic::Ordering::SeqCst))
                 {
                     service::workflow::stop_on_exit(app_handle);
                 } else if setting.installed {
@@ -146,6 +144,10 @@ pub fn run() -> Result<(), String> {
                 // 必须在回收 Harness 之后：安装器交付前要先释放配置端口
                 //（见 workflow::stop_for_installer）。
                 service::update::launch_pending_installer(app_handle);
+            }
+            #[cfg(target_os = "linux")]
+            tauri::RunEvent::MainEventsCleared => {
+                desktop::builder::clear_pending_window_closes();
             }
             _ => {}
         });

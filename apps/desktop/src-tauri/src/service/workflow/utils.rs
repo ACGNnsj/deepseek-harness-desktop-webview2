@@ -1046,16 +1046,25 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
-        let mut child = std::process::Command::new(node)
+        let mut command = std::process::Command::new(node);
+        command
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
             .env("DSH_LOG_RELAY_BACKUPS", "2")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(std::process::Stdio::piped());
+        #[cfg(target_os = "linux")]
+        {
+            let stat = fs::read_to_string("/proc/self/stat").unwrap();
+            let (_, tail) = stat.rsplit_once(')').unwrap();
+            let start = tail.split_whitespace().nth(19).unwrap();
+            command
+                .env("DSH_LOG_RELAY_HARNESS_PID", std::process::id().to_string())
+                .env("DSH_LOG_RELAY_HARNESS_START", start);
+        }
+        let mut child = command.spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let expected = "dsh web: http://127.0.0.1:41234/?token=retry\n";
         stdin.write_all(expected.as_bytes()).unwrap();
@@ -1083,6 +1092,51 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(fs::read_to_string(&log).unwrap(), expected);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_log_relay_stops_retrying_after_owner_generation_exits() {
+        let Some(node) = crate::service::workflow::test_runtime_executable() else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        fs::create_dir(&log).unwrap();
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .env("DSH_LOG_RELAY_HARNESS_PID", u32::MAX.to_string())
+            .env("DSH_LOG_RELAY_HARNESS_START", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(b"dsh web: http://127.0.0.1:41234/?token=orphaned\n")
+            .unwrap();
+        stdin.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "orphaned relay kept retrying");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "orphaned relay exited with {status}");
+        assert!(fs::symlink_metadata(&log).unwrap().is_dir());
+        fs::remove_dir(&log).unwrap();
+        thread::sleep(Duration::from_millis(250));
+        assert!(
+            !log.exists(),
+            "orphaned relay recreated the log after its owner generation exited"
+        );
+        drop(stdin);
     }
 
     #[test]
