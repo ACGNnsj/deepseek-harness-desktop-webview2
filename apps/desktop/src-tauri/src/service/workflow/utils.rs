@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
@@ -169,7 +169,6 @@ struct HarnessOutputTail {
     pid: u32,
     port: u16,
     pid_path: PathBuf,
-    host: Option<IpAddr>,
     generation: super::instances::LaunchUrl,
     signature: mpsc::Sender<bool>,
 }
@@ -188,11 +187,6 @@ pub(super) fn spawn_detached_output_reader(
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
-    let host = instance
-        .host
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .flatten();
     let (signature, receiver) = mpsc::channel();
     let liveness_pid = pid;
     thread::Builder::new()
@@ -205,7 +199,6 @@ pub(super) fn spawn_detached_output_reader(
                     pid,
                     port,
                     pid_path,
-                    host,
                     generation,
                     signature,
                 },
@@ -223,7 +216,6 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pid,
         port,
         pid_path,
-        host,
         generation,
         signature,
     } = tail;
@@ -247,7 +239,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
             let _ = signature.send(true);
         }
         if !recorded_url
-            && let Some(url) = super::auth::launch_url_in(line, host, port)
+            && let Some(url) = super::auth::launch_url_in(line, port)
         {
             let mut output = generation
                 .lock()
@@ -761,7 +753,6 @@ mod tests {
                     pid,
                     port,
                     pid_path: marker_for_thread,
-                    host: None,
                     generation: generation_for_thread,
                     signature,
                 },

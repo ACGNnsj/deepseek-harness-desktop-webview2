@@ -147,16 +147,12 @@ pub(super) fn remove_marker_for_pid(path: &Path, pid: u32) {
     }
 }
 
-fn marker_launch_url<'a>(
-    marker: &'a HarnessMarker,
-    host: Option<std::net::IpAddr>,
-    port: u16,
-) -> Option<&'a str> {
+fn marker_launch_url<'a>(marker: &'a HarnessMarker, port: u16) -> Option<&'a str> {
     if marker.port != port {
         return None;
     }
     let url = marker.launch_url.as_deref()?;
-    super::auth::launch_url_in(&format!("dsh web: {url}\n"), host, port).map(|_| url)
+    super::auth::launch_url_in(&format!("dsh web: {url}\n"), port).map(|_| url)
 }
 
 #[cfg(unix)]
@@ -213,8 +209,7 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
         return false;
     }
     let port = marker.port;
-    let host = super::instances::host(app_handle);
-    let Some(launch_url) = marker_launch_url(&marker, host, port) else {
+    let Some(launch_url) = marker_launch_url(&marker, port) else {
         return false;
     };
     if !pid_alive(marker.pid) {
@@ -225,7 +220,7 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
         );
         return false;
     }
-    if !super::utils::is_port_in_use(host, marker.port) {
+    if !super::utils::is_port_in_use(marker.port) {
         return false;
     }
     let profile = super::instances::current_profile()
@@ -260,7 +255,6 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
             Some((marker.port, launch_url.to_string()));
     }
     super::instances::set_port(marker.port);
-    super::instances::set_host(host);
     status::set_status(status::Status::Running);
     status::emit_status(app_handle);
     log::info!(
@@ -367,16 +361,16 @@ mod tests {
     fn adopted_url_must_match_the_configured_host_and_port() {
         let marker = parse_marker("9\n3080\nhttp://127.0.0.1:3080/?token=fresh\n").unwrap();
         assert_eq!(
-            marker_launch_url(&marker, None, 3080),
+            marker_launch_url(&marker, 3080),
             Some("http://127.0.0.1:3080/?token=fresh")
         );
-        assert_eq!(marker_launch_url(&marker, None, 3081), None);
+        assert_eq!(marker_launch_url(&marker, 3081), None);
         let wrong_host = parse_marker("9\n3080\nhttp://192.168.1.2:3080/?token=fresh\n").unwrap();
-        assert_eq!(marker_launch_url(&wrong_host, None, 3080), None);
+        assert_eq!(marker_launch_url(&wrong_host, 3080), None);
         let tokenless = parse_marker("9\n3080\nhttp://127.0.0.1:3080/\n").unwrap();
-        assert_eq!(marker_launch_url(&tokenless, None, 3080), None);
+        assert_eq!(marker_launch_url(&tokenless, 3080), None);
         let old = parse_marker("9\n3080\n").unwrap();
-        assert_eq!(marker_launch_url(&old, None, 3080), None);
+        assert_eq!(marker_launch_url(&old, 3080), None);
     }
 
     #[test]
