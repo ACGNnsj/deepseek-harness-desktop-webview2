@@ -513,7 +513,7 @@ describe('skillsTab', () => {
   })
 
   it('ignores a stale initial roots response that resolves after a newer refresh', async () => {
-    let resolveInitial: (value: { roots: RootRowView[] }) => void = () => {}
+    let resolveInitial: ((value: { roots: RootRowView[] }) => void) | undefined
     const initialRoots = new Promise<{ roots: RootRowView[] }>((resolve) => {
       resolveInitial = resolve
     })
@@ -528,12 +528,46 @@ describe('skillsTab', () => {
     expect(await screen.findByText('org/latest-repo')).toBeInstanceOf(HTMLElement)
 
     await act(async () => {
-      resolveInitial({ roots: [] })
+      resolveInitial?.({ roots: [] })
       await Promise.resolve()
     })
 
     expect(screen.getByText('org/latest-repo')).toBeInstanceOf(HTMLElement)
     expect(screen.getByRole('status').textContent).toBe('1/1')
+  })
+
+  it('ignores a stale initial skills response that resolves after a repository deletion refresh', async () => {
+    let resolveInitial: ((value: { skills: SkillRowView[] }) => void) | undefined
+    const initialSkills = new Promise<{ skills: SkillRowView[] }>((resolve) => {
+      resolveInitial = resolve
+    })
+    const keptSkill = makeSkill({ name: 'kept-skill', source: 'user-dsh', removable: true, editable: true })
+    const remainingRoot = makeRoot({ id: 'repo-2', label: 'org/empty-repo', live: false })
+    mocks.getSkills.mockReturnValueOnce(initialSkills)
+    mocks.postSkillsRefresh.mockResolvedValue({ skills: [keptSkill] })
+    mocks.getRoots.mockResolvedValueOnce({ roots: sampleRoots }).mockResolvedValueOnce({ roots: [remainingRoot] })
+    render(createElement(SkillsTab, { t, createSkill }))
+
+    await waitFor(() => expect(mocks.getRoots).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    expect(await screen.findByText('org/repo-one')).toBeInstanceOf(HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'org/repo-one' }))
+    fireEvent.click(screen.getByRole('button', { name: zh.delete }))
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+    await waitFor(() => expect(mocks.postSkillsRefresh).toHaveBeenCalled())
+    await waitFor(() => expect(screen.queryByText('org/repo-one')).toBeNull())
+
+    await act(async () => {
+      resolveInitial?.({ skills: sampleSkills })
+      await Promise.resolve()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.filterAll }))
+    expect(screen.getByText('kept-skill')).toBeInstanceOf(HTMLElement)
+    expect(screen.queryByText('user-alpha')).toBeNull()
+    expect(screen.queryByText('user-beta')).toBeNull()
   })
 
   it('removes a deleted repository immediately when the follow-up roots refresh fails', async () => {

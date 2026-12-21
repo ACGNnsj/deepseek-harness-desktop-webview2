@@ -56,13 +56,15 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
   const [importOpen, setImportOpen] = useState(false)
   const [repositoryUrl, setRepositoryUrl] = useState('')
   const rootsRequestSeqRef = useRef(0)
+  const skillsRequestSeqRef = useRef(0)
   const { mounted, later } = useTimers()
 
   useEffect(() => {
     let current = true
+    const skillsSeq = ++skillsRequestSeqRef.current
     getSkills().then(
       (body) => {
-        if (current) {
+        if (current && skillsSeq === skillsRequestSeqRef.current) {
           if ('error' in body) {
             setSkills([])
             setToast({ text: failText(t, new Error(body.error)), seq: Date.now() })
@@ -72,7 +74,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         }
       },
       (error: unknown) => {
-        if (current) {
+        if (current && skillsSeq === skillsRequestSeqRef.current) {
           setSkills([])
           setToast({ text: failText(t, error), seq: Date.now() })
         }
@@ -119,19 +121,21 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
   }
 
   const refreshSkillsNow = async (): Promise<SkillRowView[] | null> => {
+    const seq = ++skillsRequestSeqRef.current
     try {
       const body = await postSkillsRefresh()
       if ('error' in body)
         throw new Error(body.error)
-      if (mounted.current)
+      if (mounted.current && seq === skillsRequestSeqRef.current)
         setSkills(body.skills)
       return body.skills
     }
     catch {
+      const fallbackSeq = ++skillsRequestSeqRef.current
       const body = await getSkills()
       if ('error' in body)
         throw new Error(body.error)
-      if (mounted.current)
+      if (mounted.current && fallbackSeq === skillsRequestSeqRef.current)
         setSkills(body.skills)
       return body.skills
     }
@@ -139,12 +143,13 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
 
   const doRefresh = async (): Promise<void> => {
     setBusy(true)
+    const skillsSeq = ++skillsRequestSeqRef.current
     try {
       await Promise.all([
         postSkillsRefresh().then((body) => {
           if ('error' in body)
             throw new Error(body.error)
-          if (mounted.current)
+          if (mounted.current && skillsSeq === skillsRequestSeqRef.current)
             setSkills(body.skills)
         }).catch(() => {
           if (mounted.current)
@@ -164,9 +169,10 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
     const tick = (): void => {
       if (Date.now() > deadline)
         return
+      const seq = ++skillsRequestSeqRef.current
       later(() => {
         getSkills().then((body) => {
-          if (!mounted.current)
+          if (!mounted.current || seq !== skillsRequestSeqRef.current)
             return
           if ('error' in body) {
             tick()
@@ -175,7 +181,10 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           setSkills(body.skills)
           if (!predicate(body.skills))
             tick()
-        }, tick)
+        }, () => {
+          if (mounted.current && seq === skillsRequestSeqRef.current)
+            tick()
+        })
       }, SKILL_REFRESH_INTERVAL_MS)
     }
     tick()
@@ -341,10 +350,12 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         await new Promise<void>(resolve => later(resolve, delay))
         if (!mounted.current)
           return
+        const seq = ++skillsRequestSeqRef.current
         const body = await getSkills()
         if ('error' in body)
           throw new Error(body.error)
-        setSkills(body.skills)
+        if (mounted.current && seq === skillsRequestSeqRef.current)
+          setSkills(body.skills)
       }
     }
     catch (error) { setFormError(error instanceof Error ? error.message : String(error)) }
