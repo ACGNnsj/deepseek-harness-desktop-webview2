@@ -17,8 +17,8 @@ fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
         .map(|line| String::from_utf8_lossy(line).trim().to_string())
         .filter(|line| !line.is_empty())
         .collect();
-    if lines.len() > 12 {
-        lines = lines.split_off(lines.len() - 12);
+    if lines.len() > 60 {
+        lines = lines.split_off(lines.len() - 60);
     }
     lines.join(" | ")
 }
@@ -193,10 +193,9 @@ pub(crate) async fn install_into_with_registry(
     let output = std::fs::read(&log_path).unwrap_or_default();
     let _ = std::fs::remove_file(&log_path);
     if !status.success() {
-        return Err(format!(
-            "CORE_INSTALL_FAILED: {}",
-            output_tail(&output, b"")
-        ));
+        let tail = output_tail(&output, b"");
+        log::warn!("CORE_INSTALL_PNPM_LOG:\n{tail}");
+        return Err(format!("CORE_INSTALL_FAILED: {tail}"));
     }
 
     tracker.update(90.0, format!("Core {version} installed"), String::new());
