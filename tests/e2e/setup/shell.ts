@@ -217,7 +217,9 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
   const home = await mkdtemp(path.join(tmpdir(), 'dsh-e2e-desktop-'))
   const appData = path.join(home, 'app-data')
   const coreRoot = process.env.DSH_E2E_CORE_ROOT
-  const downloadCacheDir = options.downloadCacheDir ?? (coreRoot ? path.join(home, 'download-cache') : path.join(ROOT, 'node_modules/.cache/dsh-e2e', process.platform, process.arch))
+  // 放系统临时目录：仓库内 node_modules/.cache 叠上平台/版本/虚拟 store 后，
+  // Windows 上的包目录会逼近 MAX_PATH，spawn 生命周期脚本时直接失败。
+  const downloadCacheDir = options.downloadCacheDir ?? (coreRoot ? path.join(home, 'download-cache') : path.join(tmpdir(), 'dsh-e2e-cache', process.platform, process.arch))
   let child: ChildProcess | undefined
   let browser: Browser | undefined
   let output = ''
