@@ -74,9 +74,9 @@ fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
             "DSH_LOG_RELAY_BACKUPS",
             super::utils::DSH_MAX_BACKUPS.to_string(),
         )
+        .env("ELECTRON_RUN_AS_NODE", "1")
         .env_remove("NODE_OPTIONS")
         .env_remove("NODE_PATH")
-        .env_remove("ELECTRON_RUN_AS_NODE")
         .stdin(Stdio::from(read_fd))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
