@@ -184,13 +184,24 @@ for (const preference of ['light'] as const) {
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
       expectThemeCanvas(bootFrames, background, '原生启动至DSH首屏')
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
-      if (!await accountMenu.isVisible())
-        await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
-      await accountMenu.click()
-      await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: /设置|Settings/, exact: true })
-      await dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).waitFor({ timeout: WINDOW_TIMEOUT_MS })
-      await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '设置面板必须完成持久主题水合' }).toBe('true')
+      const preferenceButton = dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true })
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          if (!await accountMenu.isVisible())
+            await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
+          await accountMenu.click({ timeout: WINDOW_TIMEOUT_MS })
+          await page.getByRole('menuitem', { name: /设置|Settings/u, exact: true }).click({ timeout: WINDOW_TIMEOUT_MS })
+          await preferenceButton.waitFor({ timeout: 15_000 })
+          break
+        }
+        catch (error) {
+          if (attempt >= 2)
+            throw error
+          await page.keyboard.press('Escape')
+        }
+      }
+      await expect.poll(() => preferenceButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '设置面板必须完成持久主题水合' }).toBe('true')
       const frames = await page.evaluate(() => window.__dshThemeFrames)
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
       expectThemeCanvas(frames, background, '启动全链路')

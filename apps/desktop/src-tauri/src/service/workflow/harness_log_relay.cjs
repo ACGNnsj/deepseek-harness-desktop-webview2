@@ -13,6 +13,7 @@ if (!target || !Number.isSafeInteger(maxBytes) || maxBytes <= 0
 let fd = -1
 let size = 0
 let pending = Buffer.alloc(0)
+let rotateRetryAt = 0
 
 function backupPath(index) {
   return `${target}.${index}`
@@ -32,7 +33,19 @@ function closeFd() {
 
 function reopen() {
   const next = fs.openSync(target, 'a')
-  const nextSize = fs.fstatSync(next).size
+  let nextSize
+  try {
+    nextSize = fs.fstatSync(next).size
+  }
+  catch (error) {
+    try {
+      fs.closeSync(next)
+    }
+    catch {
+      // 关闭失败不能覆盖 fstat 的原始错误。
+    }
+    throw error
+  }
   fd = next
   size = nextSize
 }
@@ -44,6 +57,10 @@ catch {
   // 初始打开失败留待首个数据块重试，保持管道读端存活以避免 Harness 收到 EPIPE。
   fd = -1
   size = 0
+}
+
+function rotationDue(additionalBytes) {
+  return size > 0 && size + additionalBytes > maxBytes && size >= rotateRetryAt
 }
 
 function rotate() {
@@ -67,9 +84,11 @@ function rotate() {
     else {
       fs.rmSync(target, { force: true })
     }
+    rotateRetryAt = 0
   }
   catch {
-    // 轮转失败保留当前目标文件，重新打开后继续追加，避免中继退出导致 Harness EPIPE。
+    // 轮转失败后至少再增长一个上限才重试，避免逐行重跑破坏性备份移位。
+    rotateRetryAt = size + maxBytes
   }
   try {
     reopen()
@@ -100,13 +119,13 @@ function flush(final) {
     if (newline < 0)
       break
     const line = pending.subarray(0, newline + 1)
-    if (size > 0 && size + line.length > maxBytes)
+    if (rotationDue(line.length))
       rotate()
     writeBytes(line)
     pending = pending.subarray(newline + 1)
   }
   if (pending.length > maxBytes || (final && pending.length > 0)) {
-    if (size > 0 && size + pending.length > maxBytes)
+    if (rotationDue(pending.length))
       rotate()
     writeBytes(pending)
     pending = Buffer.alloc(0)

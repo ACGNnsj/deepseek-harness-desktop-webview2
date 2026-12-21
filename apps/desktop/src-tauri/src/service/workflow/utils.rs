@@ -256,6 +256,54 @@ pub(super) fn spawn_detached_output_reader(
     Ok(receiver)
 }
 
+struct TailLineHandler {
+    progress: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    source: TailSource,
+    generation: super::instances::LaunchUrl,
+    pid_path: PathBuf,
+    pid: u32,
+    port: u16,
+    signature: Option<mpsc::Sender<bool>>,
+    reported_duplicate: bool,
+    recorded_url: bool,
+}
+
+impl TailLineHandler {
+    fn send_signature(&self, value: bool) {
+        if let Some(signature) = &self.signature {
+            let _ = signature.send(value);
+        }
+    }
+
+    fn handle(&mut self, line: &str) {
+        self.progress
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if self.source == TailSource::Stderr
+            && !self.reported_duplicate
+            && line.contains("duplicate loader entry")
+        {
+            self.reported_duplicate = true;
+            self.send_signature(true);
+        }
+        if self.source == TailSource::Stdout
+            && !self.recorded_url
+            && let Some(url) = super::auth::launch_url_in(line, self.port)
+        {
+            let mut output = self
+                .generation
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if output.is_none() {
+                *output = Some((self.port, url.clone()));
+                drop(output);
+                super::daemon::record_launch_url(&self.pid_path, self.pid, self.port, &url);
+                self.recorded_url = true;
+            }
+        }
+        log::info!(target: "dsh", "{line}");
+    }
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let HarnessOutputTail {
@@ -274,71 +322,37 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         file.seek(SeekFrom::Start(offset))?;
         Ok(file)
     };
+    let mut handler = TailLineHandler {
+        progress,
+        source,
+        generation,
+        pid_path,
+        pid,
+        port,
+        signature,
+        reported_duplicate: false,
+        recorded_url: false,
+    };
     let Ok(mut file) = open_at(start_offset) else {
-        if let Some(signature) = &signature {
-            let _ = signature.send(false);
-        }
+        handler.send_signature(false);
         return;
     };
     let mut offset = start_offset;
     let mut pending = Vec::new();
-    let mut reported_duplicate = false;
-    let mut recorded_url = false;
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
-    #[cfg(unix)]
-    let mut recovered_identity = None;
-    let mut process_line = |line: &str| {
-        progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if source == TailSource::Stderr
-            && !reported_duplicate
-            && line.contains("duplicate loader entry")
-        {
-            reported_duplicate = true;
-            if let Some(signature) = &signature {
-                let _ = signature.send(true);
-            }
-        }
-        if source == TailSource::Stdout
-            && !recorded_url
-            && let Some(url) = super::auth::launch_url_in(line, port)
-        {
-            let mut output = generation
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if output.is_none() {
-                *output = Some((port, url.clone()));
-                drop(output);
-                super::daemon::record_launch_url(&pid_path, pid, port, &url);
-                recorded_url = true;
-            }
-        }
-        log::info!(target: "dsh", "{line}");
-    };
+    let mut process_line = |line: &str| handler.handle(line);
     loop {
         if !same_log_file(&file, &log_path) {
             drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
+            let Ok(fresh) = open_at(0) else {
+                thread::sleep(Duration::from_millis(20));
+                continue;
+            };
+            flush_tail_pending(&mut pending, &mut process_line);
             #[cfg(unix)]
-            {
-                let identity = log_file_identity(&file);
-                if identity.is_some() && recovered_identity != identity {
-                    recover_intermediate_backups(
-                        &log_path,
-                        &file,
-                        &mut offset,
-                        &mut pending,
-                        &mut process_line,
-                    );
-                    recovered_identity = identity;
-                }
-            }
-            if let Ok(fresh) = open_at(0) {
-                file = fresh;
-                offset = 0;
-                #[cfg(unix)]
-                {
-                    recovered_identity = None;
-                }
-            }
+            recover_intermediate_backups(&log_path, &file, &fresh, &mut process_line);
+            file = fresh;
+            offset = 0;
         }
         if drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line) {
             continue;
@@ -363,12 +377,16 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
         thread::sleep(Duration::from_millis(20));
     }
+    flush_tail_pending(&mut pending, &mut process_line);
+    handler.send_signature(false);
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn flush_tail_pending(pending: &mut Vec<u8>, process_line: &mut impl FnMut(&str)) {
     if !pending.is_empty() {
-        let line = crate::utils::decode_process_line(&pending);
+        let line = crate::utils::decode_process_line(pending);
+        pending.clear();
         process_line(&line);
-    }
-    if let Some(signature) = &signature {
-        let _ = signature.send(false);
     }
 }
 
@@ -438,8 +456,7 @@ fn same_log_file(file: &std::fs::File, path: &Path) -> bool {
 fn recover_intermediate_backups(
     log_path: &Path,
     open_file: &std::fs::File,
-    offset: &mut u64,
-    pending: &mut Vec<u8>,
+    active_file: &std::fs::File,
     process_line: &mut impl FnMut(&str),
 ) {
     let Some(open_identity) = log_file_identity(open_file) else {
@@ -447,6 +464,9 @@ fn recover_intermediate_backups(
     };
     let mut seen = std::collections::HashSet::new();
     seen.insert(open_identity);
+    if let Some(active_identity) = log_file_identity(active_file) {
+        seen.insert(active_identity);
+    }
     let open_backup = (1..=DSH_MAX_BACKUPS)
         .find(|index| path_identity(&indexed_log_path(log_path, *index)) == Some(open_identity));
     let newest_index = match open_backup {
@@ -464,7 +484,15 @@ fn recover_intermediate_backups(
         if !seen.insert(identity) {
             continue;
         }
-        drain_tail_file(&mut backup, offset, pending, process_line);
+        let mut backup_offset = 0;
+        let mut backup_pending = Vec::new();
+        drain_tail_file(
+            &mut backup,
+            &mut backup_offset,
+            &mut backup_pending,
+            process_line,
+        );
+        flush_tail_pending(&mut backup_pending, process_line);
     }
 }
 

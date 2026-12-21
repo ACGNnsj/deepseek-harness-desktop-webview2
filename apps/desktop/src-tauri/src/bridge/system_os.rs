@@ -249,7 +249,7 @@ fn detached_stderr_log_path(log_path: &std::path::Path) -> std::path::PathBuf {
 
 fn merge_service_log_tails(main: &str, stderr: &str, max_bytes: usize) -> String {
     if max_bytes == 0 {
-        return String::new();
+        return String::default();
     }
     if stderr.trim().is_empty() {
         return tail_bytes(main, max_bytes).to_owned();
