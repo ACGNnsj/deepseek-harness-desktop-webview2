@@ -169,11 +169,17 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
     const tick = (): void => {
       if (Date.now() > deadline)
         return
-      const seq = ++skillsRequestSeqRef.current
       later(() => {
+        if (!mounted.current)
+          return
+        const seq = ++skillsRequestSeqRef.current
         getSkills().then((body) => {
-          if (!mounted.current || seq !== skillsRequestSeqRef.current)
+          if (!mounted.current)
             return
+          if (seq !== skillsRequestSeqRef.current) {
+            tick()
+            return
+          }
           if ('error' in body) {
             tick()
             return
@@ -182,7 +188,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           if (!predicate(body.skills))
             tick()
         }, () => {
-          if (mounted.current && seq === skillsRequestSeqRef.current)
+          if (mounted.current)
             tick()
         })
       }, SKILL_REFRESH_INTERVAL_MS)
