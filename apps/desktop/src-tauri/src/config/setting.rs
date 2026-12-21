@@ -723,10 +723,11 @@ pub fn get_dsh_core_version<R: Runtime>(app_handle: &AppHandle<R>) -> Option<Str
         .and_then(|value| normalize_core_version(&value))
 }
 
-pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
-    update_store_dat_setting(app_handle, |setting| {
+pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) -> Result<(), String> {
+    try_update_store_dat_setting(app_handle, |setting| {
         setting.dsh_core_version = Some(version.to_string());
-    });
+    })?;
+    Ok(())
 }
 
 pub fn normalize_core_version(value: &str) -> Option<String> {

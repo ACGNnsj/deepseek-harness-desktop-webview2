@@ -298,11 +298,18 @@ pub(super) fn run(
         match retire_old_root(source) {
             Ok(moved) => moved,
             Err(error) => {
-                if let Some(moved_npm) = moved_npm {
-                    restore_retired_root(&npm_source, &moved_npm);
-                }
-                let mapping_rollback = rollback_mapping();
-                let setting_rollback = if mapping_rollback.is_some() {
+                let restore_error = match &moved_npm {
+                    Some(moved_npm) => restore_retired_root(&npm_source, moved_npm).err(),
+                    None => None,
+                };
+                // 恢复失败时旧 npm 路径不存在：保留指向新根的持久状态，
+                // 不回滚映射与设置，错误里带备份位置供定位。
+                let mapping_rollback = if restore_error.is_none() {
+                    rollback_mapping()
+                } else {
+                    None
+                };
+                let setting_rollback = if restore_error.is_some() || mapping_rollback.is_some() {
                     None
                 } else {
                     crate::config::try_update_store_dat_setting(app_handle, |setting| {
@@ -311,6 +318,9 @@ pub(super) fn run(
                     .err()
                 };
                 let mut message = error;
+                if let Some(restore) = &restore_error {
+                    message.push_str(&format!("; NPM_RESTORE_FAILED: {restore}"));
+                }
                 if let Some(rollback) = mapping_rollback {
                     message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
                 }
@@ -343,11 +353,19 @@ pub(super) fn run(
     })
 }
 
-fn restore_retired_root(original: &Path, moved: &Option<PathBuf>) {
+fn restore_retired_root(original: &Path, moved: &Option<PathBuf>) -> Result<(), String> {
     if let Some(backup) = moved {
-        let _ = std::fs::rename(backup, original);
+        std::fs::rename(backup, original).map_err(|error| {
+            format!(
+                "DEPS_ROOT_RESTORE_RENAME: {} -> {}: {error}",
+                backup.display(),
+                original.display()
+            )
+        })
     } else {
-        let _ = std::fs::create_dir_all(original);
+        std::fs::create_dir_all(original).map_err(|error| {
+            format!("DEPS_ROOT_RESTORE_CREATE: {}: {error}", original.display())
+        })
     }
 }
 

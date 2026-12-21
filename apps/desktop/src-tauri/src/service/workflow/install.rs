@@ -208,7 +208,8 @@ pub async fn install(
                 Some(dest),
             )
             .map_err(|error| format!("CORE_INSTALL_FAILED: {error}"))?;
-            config::set_dsh_core_version(app_handle, &version);
+            config::set_dsh_core_version(app_handle, &version)
+                .map_err(|error| format!("CORE_INSTALL_FAILED: {error}"))?;
             dsh_updated = true;
             continue;
         }
