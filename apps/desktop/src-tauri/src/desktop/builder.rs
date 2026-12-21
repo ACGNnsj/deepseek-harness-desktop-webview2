@@ -1851,6 +1851,29 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
+fn stop_harness_after_window_destroyed(app: crate::AppHandle, profile: String) {
+    let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(
+        crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst),
+    );
+    if keep_running {
+        log::warn!(
+            "WINDOW_DESTROYED: keeping detached Harness alive after unexpected UI loss (profile={profile})"
+        );
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
+            && !crate::service::workflow::instances::is_attached(&profile)
+        {
+            let _ = crate::service::workflow::instances::scope(
+                profile,
+                crate::service::workflow::stop(app),
+            )
+            .await;
+        }
+    });
+}
+
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::new()
         ;
@@ -1988,28 +2011,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
                 if let Some(profile) =
                     crate::service::workflow::instances::release_window(window.label())
                 {
-                    let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(
-                        crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst),
-                    );
-                    if keep_running {
-                        log::warn!(
-                            "WINDOW_DESTROYED: keeping detached Harness alive after unexpected UI loss (profile={profile})"
-                        );
-                        return;
-                    }
-                    let app = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Ok(_transition) =
-                            crate::service::workflow::acquire_core_transition().await
-                            && !crate::service::workflow::instances::is_attached(&profile)
-                        {
-                            let _ = crate::service::workflow::instances::scope(
-                                profile,
-                                crate::service::workflow::stop(app),
-                            )
-                            .await;
-                        }
-                    });
+                    stop_harness_after_window_destroyed(window.app_handle().clone(), profile);
                 }
             }
             tauri::WindowEvent::Resized(_) => {

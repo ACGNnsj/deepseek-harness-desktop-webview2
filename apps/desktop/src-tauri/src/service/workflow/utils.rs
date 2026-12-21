@@ -997,9 +997,8 @@ mod tests {
 
     #[test]
     fn detached_log_relay_retries_temporary_write_failure_without_losing_lines() {
-        let Some(node) = crate::service::workflow::test_runtime_executable() else {
-            return;
-        };
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay regression test requires a Node runtime");
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();

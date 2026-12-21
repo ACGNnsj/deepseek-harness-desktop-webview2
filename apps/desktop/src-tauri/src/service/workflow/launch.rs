@@ -100,6 +100,153 @@ fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
     Ok(Stdio::from(write_fd))
 }
 
+fn skip_existing_launch(app_handle: &crate::AppHandle) -> bool {
+    if has_owned_process() {
+        log::info!("Owned Harness process is already running, skipping launch");
+        return true;
+    }
+    if super::daemon::adopt_existing(app_handle) {
+        log::info!("Adopted detached Harness process, skipping launch");
+        return true;
+    }
+    false
+}
+
+fn rotate_prelaunch_service_logs(log_path: &PathBuf) {
+    rotate_service_log(log_path, 3);
+    #[cfg(unix)]
+    if super::daemon::isolated_harness_enabled() {
+        rotate_service_log(&super::utils::detached_stderr_log_path(log_path), 3);
+    }
+}
+
+fn remove_marker_after_release(pid_path: &Path, pid: u32, released: bool) {
+    if released {
+        super::daemon::remove_marker_for_pid(pid_path, pid);
+    }
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Unix harness spawn needs the command inputs, log targets, and requested port"
+)]
+fn spawn_unix_harness(
+    node_abs: &Path,
+    args: Vec<OsString>,
+    envs: &HashMap<String, String>,
+    core_dir: &Path,
+    removed_env: &[&str],
+    appimage_library_path: Option<&Path>,
+    log_path: &Path,
+    pid_path: &Path,
+    port: u16,
+    requested_port: u16,
+) -> Result<
+    (
+        OwnedProcess,
+        HarnessChild,
+        std::io::Result<std::sync::mpsc::Receiver<bool>>,
+    ),
+    String,
+> {
+    use std::os::unix::process::CommandExt;
+    #[cfg(not(target_os = "linux"))]
+    let _ = appimage_library_path;
+    let mut command = Command::new(node_abs);
+    command
+        .args(args)
+        .envs(envs)
+        .current_dir(core_dir)
+        .stdin(Stdio::null());
+    #[cfg(target_os = "linux")]
+    if let Some(path) = appimage_library_path {
+        command.env("LD_LIBRARY_PATH", path);
+    }
+    for name in removed_env {
+        command.env_remove(name);
+    }
+    if super::daemon::isolated_harness_enabled() {
+        let stderr_log_path = super::utils::detached_stderr_log_path(log_path);
+        for path in [log_path, stderr_log_path.as_path()] {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|error| {
+                    format!(
+                        "PROCESS_START_FAILED: open Harness log {}: {error}",
+                        path.display()
+                    )
+                })?;
+        }
+        let start_offset = fs::metadata(log_path).map_or(0, |meta| meta.len());
+        let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
+        command
+            .stdout(spawn_log_relay(node_abs, log_path)?)
+            .stderr(spawn_log_relay(node_abs, &stderr_log_path)?);
+        // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
+        // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    Err(std::io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+        let pid = child.id();
+        let marker = super::daemon::HarnessMarker {
+            pid,
+            port,
+            requested_port: Some(requested_port),
+            launch_url: None,
+        };
+        if let Err(error) = super::daemon::write_marker(pid_path, &marker) {
+            let cleanup = cleanup_spawned_harness_group(pid, &mut child);
+            return Err(match cleanup {
+                Ok(()) => format!(
+                    "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
+                    pid_path.display()
+                ),
+                Err(cleanup) => format!(
+                    "HARNESS_MARKER_WRITE_FAILED: {}: {error}; HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}",
+                    pid_path.display()
+                ),
+            });
+        }
+        let signature = super::utils::spawn_detached_output_reader(
+            log_path.to_path_buf(),
+            start_offset,
+            stderr_log_path,
+            stderr_start_offset,
+            pid,
+            port,
+            pid_path.to_path_buf(),
+        );
+        Ok((OwnedProcess { pid }, child, signature))
+    } else {
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+        let pid = child.id();
+        let signature = spawn_output_readers(
+            child.stdout.take(),
+            child.stderr.take(),
+            log_path.to_path_buf(),
+        );
+        Ok((OwnedProcess { pid }, child, signature))
+    }
+}
+
 pub(super) struct LaunchPlan {
     pub(super) setting: config::Setting,
     pub(super) profile: String,
@@ -702,12 +849,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 及新进程登记必须处于同一临界区，避免切换在检查后插入。
 
     // 避免重复启动（配合启动守卫，确保并发调用只拉起一个进程）
-    if has_owned_process() {
-        log::info!("Owned Harness process is already running, skipping launch");
-        return Ok(());
-    }
-    if super::daemon::adopt_existing(&app_handle) {
-        log::info!("Adopted detached Harness process, skipping launch");
+    if skip_existing_launch(&app_handle) {
         return Ok(());
     }
     if launch_guard()
@@ -1136,6 +1278,8 @@ pub(super) async fn launch_prepared(
         std::env::var_os("APPDIR").as_deref(),
         std::env::var_os("LD_LIBRARY_PATH").as_deref(),
     );
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let appimage_library_path: Option<PathBuf> = None;
     // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
     let mut removed_env: Vec<&str> = Vec::new();
     let appdir = std::env::var_os("APPDIR");
@@ -1156,11 +1300,7 @@ pub(super) async fn launch_prepared(
     let log_path = config::service_log_path_from(&base, Some(&active_profile));
     fs::create_dir_all(log_path.parent().unwrap_or(std::path::Path::new(".")))
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
-    rotate_service_log(&log_path, 3);
-    #[cfg(unix)]
-    if super::daemon::isolated_harness_enabled() {
-        rotate_service_log(&super::utils::detached_stderr_log_path(&log_path), 3);
-    }
+    rotate_prelaunch_service_logs(&log_path);
 
     // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
     // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
@@ -1300,9 +1440,7 @@ pub(super) async fn launch_prepared(
                                 }
                             },
                         );
-                        if released.is_some() {
-                            super::daemon::remove_marker_for_pid(&exit_pid_path, pid);
-                        }
+                        remove_marker_after_release(&exit_pid_path, pid, released.is_some());
                     },
                     &log_path,
                     &mut started,
@@ -1367,103 +1505,18 @@ pub(super) async fn launch_prepared(
                         }
                         #[cfg(unix)]
                         {
-                            use std::os::unix::process::CommandExt;
-                            let mut command = Command::new(&node_abs);
-                            command
-                                .args(args)
-                                .envs(&envs)
-                                .current_dir(&core_dir)
-                                .stdin(Stdio::null());
-                            #[cfg(target_os = "linux")]
-                            if let Some(path) = &appimage_library_path {
-                                command.env("LD_LIBRARY_PATH", path);
-                            }
-                            for name in &removed_env {
-                                command.env_remove(name);
-                            }
-                            if super::daemon::isolated_harness_enabled() {
-                                let stderr_log_path =
-                                    super::utils::detached_stderr_log_path(&log_path);
-                                for path in [&log_path, &stderr_log_path] {
-                                    fs::OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(path)
-                                        .map_err(|error| {
-                                            format!(
-                                                "PROCESS_START_FAILED: open Harness log {}: {error}",
-                                                path.display()
-                                            )
-                                        })?;
-                                }
-                                let start_offset =
-                                    fs::metadata(&log_path).map_or(0, |meta| meta.len());
-                                let stderr_start_offset = fs::metadata(&stderr_log_path)
-                                    .map_or(0, |meta| meta.len());
-                                command
-                                    .stdout(spawn_log_relay(&node_abs, &log_path)?)
-                                    .stderr(spawn_log_relay(&node_abs, &stderr_log_path)?);
-                                // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
-                                // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
-                                unsafe {
-                                    command.pre_exec(|| {
-                                        if libc::setsid() == -1 {
-                                            Err(std::io::Error::last_os_error())
-                                        } else {
-                                            Ok(())
-                                        }
-                                    });
-                                }
-                                let mut child = command
-                                    .spawn()
-                                    .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
-                                let pid = child.id();
-                                let marker = super::daemon::HarnessMarker {
-                                    pid,
-                                    port,
-                                    requested_port: Some(requested_port),
-                                    launch_url: None,
-                                };
-                                if let Err(error) = super::daemon::write_marker(&pid_path, &marker)
-                                {
-                                    let cleanup = cleanup_spawned_harness_group(pid, &mut child);
-                                    return Err(match cleanup {
-                                        Ok(()) => format!(
-                                            "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
-                                            pid_path.display()
-                                        ),
-                                        Err(cleanup) => format!(
-                                            "HARNESS_MARKER_WRITE_FAILED: {}: {error}; HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}",
-                                            pid_path.display()
-                                        ),
-                                    });
-                                }
-                                let signature = super::utils::spawn_detached_output_reader(
-                                    log_path.clone(),
-                                    start_offset,
-                                    stderr_log_path,
-                                    stderr_start_offset,
-                                    pid,
-                                    port,
-                                    pid_path.clone(),
-                                );
-                                Ok((OwnedProcess { pid }, child, signature))
-                            } else {
-                                command
-                                    .stdout(Stdio::piped())
-                                    .stderr(Stdio::piped())
-                                    .process_group(0);
-                                let mut child = command
-                                    .spawn()
-                                    .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
-                                let pid = child.id();
-                                let signature = spawn_output_readers(
-                                    child.stdout.take(),
-                                    child.stderr.take(),
-                                    log_path.clone(),
-                                );
-                                Ok((OwnedProcess { pid }, child, signature))
-                            }
+                            spawn_unix_harness(
+                                &node_abs,
+                                args,
+                                &envs,
+                                &core_dir,
+                                &removed_env,
+                                appimage_library_path.as_deref(),
+                                &log_path,
+                                &pid_path,
+                                port,
+                                requested_port,
+                            )
                         }
                     },
                     || reset_active_profile_root(&profile_root),
