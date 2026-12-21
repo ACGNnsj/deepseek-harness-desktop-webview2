@@ -27,12 +27,15 @@ export const MCP_RESTART_POLL_INTERVAL_MS = 1_500
 export const MCP_RESTART_TIMEOUT_MS = 60_000
 export const GITHUB_REPOSITORY_PATTERN = /^(?:https?:\/\/github\.com\/)?[\w.-]+\/[\w.-]+\/?$/i
 
-export const SOURCE_LOCALE_KEYS: Readonly<Record<string, LocaleKey>> = {
-  'project-dsh': 'sourceProjectDsh',
-  'project-agents': 'sourceProjectAgents',
-  'user-dsh': 'sourceUserDsh',
-  'user-agents': 'sourceUserAgents',
-  'runtime': 'sourceRuntime',
-  'bundled': 'sourceBundled',
-  'custom': 'sourceCustom',
+export function sourceLocaleKey(source: string): LocaleKey {
+  switch (source) {
+    case 'project-dsh': return 'sourceProjectDsh'
+    case 'project-agents': return 'sourceProjectAgents'
+    case 'user-dsh': return 'sourceUserDsh'
+    case 'user-agents': return 'sourceUserAgents'
+    case 'runtime': return 'sourceRuntime'
+    case 'bundled': return 'sourceBundled'
+    case 'custom': return 'sourceCustom'
+    default: return 'sourceCustom'
+  }
 }
