@@ -137,7 +137,7 @@ fn spawn_unix_harness(
     envs: &HashMap<String, String>,
     core_dir: &Path,
     removed_env: &[&str],
-    appimage_library_path: Option<&Path>,
+    appimage_library_path: Option<&std::ffi::OsStr>,
     log_path: &Path,
     pid_path: &Path,
     port: u16,
@@ -1279,7 +1279,7 @@ pub(super) async fn launch_prepared(
         std::env::var_os("LD_LIBRARY_PATH").as_deref(),
     );
     #[cfg(all(unix, not(target_os = "linux")))]
-    let appimage_library_path: Option<PathBuf> = None;
+    let appimage_library_path: Option<OsString> = None;
     // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
     let mut removed_env: Vec<&str> = Vec::new();
     let appdir = std::env::var_os("APPDIR");

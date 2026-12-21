@@ -1874,6 +1874,88 @@ fn stop_harness_after_window_destroyed(app: crate::AppHandle, profile: String) {
     });
 }
 
+fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::menu::MenuEvent) {
+    match event.id().as_ref() {
+        "desktop-toggle-sidebar"
+        | "desktop-toggle-right-panel"
+        | "desktop-open-terminal"
+        | "desktop-search-chats"
+        | "desktop-zoom-in"
+        | "desktop-zoom-out"
+        | "desktop-zoom-reset"
+        | "desktop-reload-page"
+        | "desktop-task-manager" => {
+            if let Some(window) = app
+                .windows()
+                .into_values()
+                .find(|window| window.is_focused().unwrap_or(false))
+                && let Err(error) =
+                    app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
+            {
+                log::warn!("[menu] failed to emit View action: {error}");
+            }
+        }
+        "desktop-documentation" | "desktop-feedback" | "desktop-harness-feedback" => {
+            let windows = app.windows();
+            let target = help_menu_window_label(
+                windows
+                    .values()
+                    .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
+            );
+            if let Some(label) = target {
+                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                    log::warn!("[menu] failed to emit Help action: {error}");
+                }
+            } else {
+                log::warn!("[menu] HELP_WINDOW_NOT_FOUND");
+            }
+        }
+        #[cfg(target_os = "macos")]
+        "desktop-fullscreen" => {
+            if let Some(window) = app
+                .windows()
+                .into_values()
+                .find(|window| window.is_focused().unwrap_or(false))
+            {
+                if let Err(error) = window
+                    .is_fullscreen()
+                    .and_then(|is_fullscreen| window.set_fullscreen(!is_fullscreen))
+                {
+                    log::warn!("[menu] FULLSCREEN_TOGGLE_FAILED: {error}");
+                }
+            }
+        }
+        "desktop-config"
+        | "desktop-profiles"
+        | "desktop-plugins"
+        | "desktop-harness"
+        | "desktop-about"
+        | "desktop-copy-run-logs"
+        | "desktop-toggle-devtools"
+        | "desktop-check-update"
+        | "desktop-restart"
+        | "desktop-keyboard-shortcuts"
+        | "desktop-new-window"
+        | "desktop-new-chat"
+        | "desktop-open-folder" => {
+            let windows = app.windows();
+            let target = menu_action_window_label(
+                windows
+                    .values()
+                    .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
+            );
+            if let Some(label) = target {
+                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                    log::warn!("[menu] failed to emit macOS menu action: {error}");
+                }
+            } else {
+                log::warn!("[menu] MENU_WINDOW_NOT_FOUND: {}", event.id().as_ref());
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::new()
         ;
@@ -1895,87 +1977,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             setup(app_handle.clone());
             Ok(())
         })
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "desktop-toggle-sidebar"
-            | "desktop-toggle-right-panel"
-            | "desktop-open-terminal"
-            | "desktop-search-chats"
-            | "desktop-zoom-in"
-            | "desktop-zoom-out"
-            | "desktop-zoom-reset"
-            | "desktop-reload-page"
-            | "desktop-task-manager" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                    && let Err(error) =
-                        app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
-                {
-                    log::warn!("[menu] failed to emit View action: {error}");
-                }
-            }
-            "desktop-documentation" | "desktop-feedback" | "desktop-harness-feedback" => {
-                let windows = app.windows();
-                let target = help_menu_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit Help action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] HELP_WINDOW_NOT_FOUND");
-                }
-            }
-            #[cfg(target_os = "macos")]
-            "desktop-fullscreen" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                {
-                    if let Err(error) = window
-                        .is_fullscreen()
-                        .and_then(|is_fullscreen| window.set_fullscreen(!is_fullscreen))
-                    {
-                        log::warn!("[menu] FULLSCREEN_TOGGLE_FAILED: {error}");
-                    }
-                }
-            }
-            "desktop-config"
-            | "desktop-profiles"
-            | "desktop-plugins"
-            | "desktop-harness"
-            | "desktop-about"
-            | "desktop-copy-run-logs"
-            | "desktop-toggle-devtools"
-            | "desktop-check-update"
-            | "desktop-restart"
-            | "desktop-keyboard-shortcuts"
-            | "desktop-new-window"
-            | "desktop-new-chat"
-            | "desktop-open-folder" => {
-                let windows = app.windows();
-                let target = menu_action_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit macOS menu action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] MENU_WINDOW_NOT_FOUND: {}", event.id().as_ref());
-                }
-            }
-            _ => {}
-        })
+        .on_menu_event(|app, event| handle_shell_menu_event(app, &event))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() != MAIN_WINDOW_LABEL {
