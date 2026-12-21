@@ -145,7 +145,6 @@ pub fn run() -> Result<(), String> {
                 //（见 workflow::stop_for_installer）。
                 service::update::launch_pending_installer(app_handle);
             }
-            #[cfg(target_os = "linux")]
             tauri::RunEvent::MainEventsCleared => {
                 desktop::builder::clear_pending_window_closes();
             }

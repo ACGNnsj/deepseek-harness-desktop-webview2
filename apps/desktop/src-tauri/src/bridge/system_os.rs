@@ -744,10 +744,10 @@ mod tests {
             let stderr = super::detached_stderr_log_path(&log);
             let failing = if fail_stderr {
                 std::fs::write(&log, "main").unwrap();
-                std::fs::create_dir(&stderr).unwrap();
+                std::fs::create_dir_all(&stderr).unwrap();
                 &stderr
             } else {
-                std::fs::create_dir(&log).unwrap();
+                std::fs::create_dir_all(&log).unwrap();
                 &log
             };
             let read_cause = std::fs::read(failing).unwrap_err().to_string();
