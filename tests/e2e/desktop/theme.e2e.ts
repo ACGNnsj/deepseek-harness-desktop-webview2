@@ -208,6 +208,14 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => page.evaluate(readCanvas), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
+      // 偏好落盘会触发 Harness 配置重载，设置弹窗被重挂为关闭状态，先按用户路径重开。
+      if (!await oppositeButton.isVisible()) {
+        if (!await accountMenu.isVisible())
+          await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
+        await accountMenu.click()
+        await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
+      }
+      await oppositeButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
       await oppositeButton.click()
       await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
       await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题后系统主题按钮必须取消选中' }).toBe('false')
