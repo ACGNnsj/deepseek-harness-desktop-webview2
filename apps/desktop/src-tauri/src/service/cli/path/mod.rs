@@ -26,7 +26,6 @@ use rc::{has_complete_rc_block, inject_shell_rc, strip_shell_rc, RC_FILES, RC_MA
 #[cfg(windows)]
 use registry::{path_contains_token, read_user_path, remove_path_token, write_user_path};
 
-#[cfg(windows)]
 mod node;
 mod pnpm;
 mod rc;
