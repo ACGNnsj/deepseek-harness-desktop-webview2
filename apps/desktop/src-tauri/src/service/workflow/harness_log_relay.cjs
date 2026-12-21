@@ -33,7 +33,7 @@ function closeFd() {
 
 function reopen() {
   const next = fs.openSync(target, 'a')
-  let nextSize
+  let nextSize = 0
   try {
     nextSize = fs.fstatSync(next).size
   }

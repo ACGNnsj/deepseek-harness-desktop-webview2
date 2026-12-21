@@ -345,6 +345,12 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         if !same_log_file(&file, &log_path) {
             drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
             let Ok(fresh) = open_at(0) else {
+                if Instant::now() >= next_liveness {
+                    next_liveness = Instant::now() + Duration::from_millis(500);
+                    if !alive() {
+                        break;
+                    }
+                }
                 thread::sleep(Duration::from_millis(20));
                 continue;
             };
@@ -365,7 +371,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
             }
         }
         if same_log_file(&file, &log_path)
-            && let Ok(meta) = std::fs::metadata(&log_path)
+            && let Ok(meta) = file.metadata()
             && meta.len() < offset
         {
             offset = 0;

@@ -185,7 +185,7 @@ for (const preference of ['light'] as const) {
       expectThemeCanvas(bootFrames, background, '原生启动至DSH首屏')
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
       const dialog = page.getByRole('dialog', { name: /设置|Settings/, exact: true })
-      const preferenceButton = dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true })
+      const preferenceButton = dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/u : /深色|Dark/u, exact: true })
       for (let attempt = 0; ; attempt += 1) {
         try {
           if (!await accountMenu.isVisible())
