@@ -337,7 +337,7 @@ mod tests {
         let relative_install = Path::new(install.path().file_name().unwrap());
         let root = node_shim_root(relative_install).unwrap();
 
-        assert_eq!(root, std::env::current_dir().unwrap());
+        assert_eq!(root, std::env::current_dir().unwrap().canonicalize().unwrap());
         assert_ne!(root, relative_install.canonicalize().unwrap());
     }
 }

@@ -88,13 +88,12 @@ it('仅 npm 渠道下载时显示 NPM 源选择，不显示下方说明文字，
   mocks.setting.__state.core_asar = false
   await renderSetup()
 
-  const registrySelect = screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement
-  expect(registrySelect.value).toBe('auto')
-  expect(registrySelect.closest('label')?.parentElement?.children.length).toBe(1)
+  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value).toBe('auto')
+  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).closest('label')?.parentElement?.children.length).toBe(1)
   expect(screen.queryByText(/Choosing an NPM source|installs the core with pnpm/i)).toBeNull()
   expect(screen.queryByRole('option', { name: /GitHub/i })).toBeNull()
 
-  fireEvent.change(registrySelect, { target: { value: 'https://registry.npmmirror.com/' } })
+  fireEvent.change(screen.getByTestId('dsh-setup-npm-registry'), { target: { value: 'https://registry.npmmirror.com/' } })
 
   await waitFor(() => expect(mocks.settingUpdate).toHaveBeenCalledWith({
     coreNpmRegistry: 'https://registry.npmmirror.com/',
@@ -111,12 +110,11 @@ it('npm 渠道安装错误时仍可切换 NPM 源后重试', async () => {
   mocks.harness.__state.errorMsg = 'CORE_DOWNLOAD_FAILED: timeout'
   await renderSetup()
 
-  const select = screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement
-  expect(select.value).toBe('https://registry.npmmirror.com/')
+  expect((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value).toBe('https://registry.npmmirror.com/')
   expect(screen.getByRole('option', { name: 'npmmirror mirror' })).toBeTruthy()
   expect(screen.getByRole('option', { name: 'npmjs official' })).toBeTruthy()
 
-  fireEvent.change(select, { target: { value: 'https://registry.npmjs.org/' } })
+  fireEvent.change(screen.getByTestId('dsh-setup-npm-registry'), { target: { value: 'https://registry.npmjs.org/' } })
 
   await waitFor(() => expect(mocks.settingUpdate).toHaveBeenCalledWith({
     coreNpmRegistry: 'https://registry.npmjs.org/',
