@@ -265,13 +265,37 @@ struct TailLineHandler {
     port: u16,
     signature: Option<mpsc::Sender<bool>>,
     reported_duplicate: bool,
-    recorded_url: bool,
+    url_captured: bool,
+    pending_launch_url: Option<String>,
+    next_url_retry: Instant,
 }
 
 impl TailLineHandler {
     fn send_signature(&self, value: bool) {
         if let Some(signature) = &self.signature {
             let _ = signature.send(value);
+        }
+    }
+
+    fn retry_pending_launch_url(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force && now < self.next_url_retry {
+            return;
+        }
+        let outcome = {
+            let Some(url) = self.pending_launch_url.as_deref() else {
+                return;
+            };
+            super::daemon::record_launch_url(&self.pid_path, self.pid, self.port, url)
+        };
+        match outcome {
+            super::daemon::LaunchUrlRecord::Recorded
+            | super::daemon::LaunchUrlRecord::MarkerGone => {
+                self.pending_launch_url = None;
+            }
+            super::daemon::LaunchUrlRecord::Retryable => {
+                self.next_url_retry = Instant::now() + Duration::from_millis(500);
+            }
         }
     }
 
@@ -286,22 +310,61 @@ impl TailLineHandler {
             self.send_signature(true);
         }
         if self.source == TailSource::Stdout
-            && !self.recorded_url
+            && !self.url_captured
             && let Some(url) = super::auth::launch_url_in(line, self.port)
         {
-            let mut output = self
-                .generation
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if output.is_none() {
-                *output = Some((self.port, url.clone()));
-                drop(output);
-                super::daemon::record_launch_url(&self.pid_path, self.pid, self.port, &url);
-                self.recorded_url = true;
+            let mut captured = false;
+            {
+                let mut output = self
+                    .generation
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if output.is_none() {
+                    *output = Some((self.port, url.clone()));
+                    captured = true;
+                }
             }
+            self.url_captured = true;
+            if captured {
+                self.pending_launch_url = Some(url);
+            }
+        }
+        if self.source == TailSource::Stdout {
+            self.retry_pending_launch_url(false);
         }
         log::info!(target: "dsh", "{line}");
     }
+}
+
+fn drain_tail_handler(
+    file: &mut std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    handler: &mut TailLineHandler,
+) -> bool {
+    let mut process_line = |line: &str| handler.handle(line);
+    drain_tail_file(file, offset, pending, &mut process_line)
+}
+
+fn flush_tail_handler(pending: &mut Vec<u8>, handler: &mut TailLineHandler) {
+    let mut process_line = |line: &str| handler.handle(line);
+    flush_tail_pending(pending, &mut process_line);
+}
+
+fn switch_tail_to_active_log(
+    log_path: &Path,
+    file: &mut std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    handler: &mut TailLineHandler,
+    open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
+) -> Option<std::fs::File> {
+    drain_tail_handler(file, offset, pending, handler);
+    let fresh = open_at(0).ok()?;
+    flush_tail_handler(pending, handler);
+    #[cfg(unix)]
+    recover_intermediate_backups(log_path, file, &fresh, handler);
+    Some(fresh)
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -331,7 +394,9 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         port,
         signature,
         reported_duplicate: false,
-        recorded_url: false,
+        url_captured: false,
+        pending_launch_url: None,
+        next_url_retry: Instant::now(),
     };
     let Ok(mut file) = open_at(start_offset) else {
         handler.send_signature(false);
@@ -340,11 +405,17 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let mut offset = start_offset;
     let mut pending = Vec::new();
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
-    let mut process_line = |line: &str| handler.handle(line);
     loop {
+        handler.retry_pending_launch_url(false);
         if !same_log_file(&file, &log_path) {
-            drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
-            let Ok(fresh) = open_at(0) else {
+            let Some(fresh) = switch_tail_to_active_log(
+                &log_path,
+                &mut file,
+                &mut offset,
+                &mut pending,
+                &mut handler,
+                &open_at,
+            ) else {
                 if Instant::now() >= next_liveness {
                     next_liveness = Instant::now() + Duration::from_millis(500);
                     if !alive() {
@@ -354,19 +425,31 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
                 thread::sleep(Duration::from_millis(20));
                 continue;
             };
-            flush_tail_pending(&mut pending, &mut process_line);
-            #[cfg(unix)]
-            recover_intermediate_backups(&log_path, &file, &fresh, &mut process_line);
             file = fresh;
             offset = 0;
         }
-        if drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line) {
+        if drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler) {
             continue;
         }
         if Instant::now() >= next_liveness {
             next_liveness = Instant::now() + Duration::from_millis(500);
             if !alive() {
-                drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
+                drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
+                while !same_log_file(&file, &log_path) {
+                    let Some(fresh) = switch_tail_to_active_log(
+                        &log_path,
+                        &mut file,
+                        &mut offset,
+                        &mut pending,
+                        &mut handler,
+                        &open_at,
+                    ) else {
+                        break;
+                    };
+                    file = fresh;
+                    offset = 0;
+                    drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
+                }
                 break;
             }
         }
@@ -383,7 +466,8 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    flush_tail_pending(&mut pending, &mut process_line);
+    flush_tail_handler(&mut pending, &mut handler);
+    handler.retry_pending_launch_url(true);
     handler.send_signature(false);
 }
 
@@ -463,7 +547,7 @@ fn recover_intermediate_backups(
     log_path: &Path,
     open_file: &std::fs::File,
     active_file: &std::fs::File,
-    process_line: &mut impl FnMut(&str),
+    handler: &mut TailLineHandler,
 ) {
     let Some(open_identity) = log_file_identity(open_file) else {
         return;
@@ -492,13 +576,8 @@ fn recover_intermediate_backups(
         }
         let mut backup_offset = 0;
         let mut backup_pending = Vec::new();
-        drain_tail_file(
-            &mut backup,
-            &mut backup_offset,
-            &mut backup_pending,
-            process_line,
-        );
-        flush_tail_pending(&mut backup_pending, process_line);
+        drain_tail_handler(&mut backup, &mut backup_offset, &mut backup_pending, handler);
+        flush_tail_handler(&mut backup_pending, handler);
     }
 }
 
@@ -914,6 +993,53 @@ mod tests {
             fs::read_to_string(root.path().join("dsh-web.log.2")).unwrap(),
             "line1\nline2\n"
         );
+    }
+
+    #[test]
+    fn detached_log_relay_retries_temporary_write_failure_without_losing_lines() {
+        let Some(node) = crate::service::workflow::test_runtime_executable() else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        fs::create_dir(&log).unwrap();
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let expected = "dsh web: http://127.0.0.1:41234/?token=retry\n";
+        stdin.write_all(expected.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(fs::symlink_metadata(&log).unwrap().is_dir());
+        fs::remove_dir(&log).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if fs::read_to_string(&log).is_ok_and(|content| content == expected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "relay did not retry the buffered launch URL after the path recovered"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), expected);
     }
 
     #[test]

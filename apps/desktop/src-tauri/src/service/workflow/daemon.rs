@@ -158,24 +158,52 @@ pub(super) fn persist_marker(path: &Path, pid: u32, port: u16, requested_port: u
     }
 }
 
-pub(super) fn record_launch_url(path: &Path, pid: u32, port: u16, launch_url: &str) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LaunchUrlRecord {
+    Recorded,
+    MarkerGone,
+    Retryable,
+}
+
+pub(super) fn record_launch_url(
+    path: &Path,
+    pid: u32,
+    port: u16,
+    launch_url: &str,
+) -> LaunchUrlRecord {
     let _guard = MARKER_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let Some(existing) = read_marker(path) else {
-        return;
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return LaunchUrlRecord::MarkerGone,
+        Err(error) => {
+            log::warn!("HARNESS_MARKER_READ_FAILED: {}: {error}", path.display());
+            return LaunchUrlRecord::Retryable;
+        }
+    };
+    let Some(existing) = parse_marker(&text) else {
+        return LaunchUrlRecord::MarkerGone;
     };
     if existing.pid != pid || existing.port != port {
-        return;
+        return LaunchUrlRecord::MarkerGone;
+    }
+    let launch_url = Some(launch_url.to_string());
+    if existing.launch_url == launch_url {
+        return LaunchUrlRecord::Recorded;
     }
     let marker = HarnessMarker {
         pid,
         port,
         requested_port: existing.requested_port,
-        launch_url: Some(launch_url.to_string()),
+        launch_url,
     };
-    if let Err(error) = write_marker_unlocked(path, &marker) {
-        log::warn!("HARNESS_MARKER_WRITE_FAILED: {}: {error}", path.display());
+    match write_marker_unlocked(path, &marker) {
+        Ok(()) => LaunchUrlRecord::Recorded,
+        Err(error) => {
+            log::warn!("HARNESS_MARKER_WRITE_FAILED: {}: {error}", path.display());
+            LaunchUrlRecord::Retryable
+        }
     }
 }
 
@@ -378,7 +406,7 @@ pub(crate) fn should_stop_on_exit(explicit_requested: bool, pending_installer: b
     !isolated_harness_enabled() || explicit_requested || pending_installer
 }
 
-/// 主窗口被销毁时，Linux 上只有壳自己发起的退出才回收 Harness；Electron/图形层
+/// 窗口被销毁时，Linux 上只有壳自己发起的退出才回收 Harness；Electron/图形层
 /// 意外丢失窗口时把 Harness 留给下一次启动认领。
 pub(crate) fn should_stop_on_window_destroyed(explicit_requested: bool) -> bool {
     !isolated_harness_enabled() || explicit_requested
@@ -516,7 +544,10 @@ mod tests {
         .unwrap();
         persist_marker(&path, 77, 3080, 3080);
         assert_eq!(read_marker(&path).unwrap().launch_url, None);
-        record_launch_url(&path, 77, 3080, "http://127.0.0.1:3080/?token=abc");
+        assert_eq!(
+            record_launch_url(&path, 77, 3080, "http://127.0.0.1:3080/?token=abc"),
+            LaunchUrlRecord::Recorded
+        );
         let recorded = read_marker(&path).unwrap();
         assert_eq!(recorded.requested_port, Some(3080));
         assert_eq!(
@@ -528,7 +559,10 @@ mod tests {
             read_marker(&path).unwrap().launch_url.is_some(),
             "persisting the same pid/port must keep the captured launch URL"
         );
-        record_launch_url(&path, 78, 3080, "http://127.0.0.1:3080/?token=other");
+        assert_eq!(
+            record_launch_url(&path, 78, 3080, "http://127.0.0.1:3080/?token=other"),
+            LaunchUrlRecord::MarkerGone
+        );
         assert_eq!(
             read_marker(&path).unwrap().pid,
             77,
@@ -538,7 +572,10 @@ mod tests {
         assert!(path.exists());
         remove_marker_for_pid(&path, 77);
         assert!(!path.exists());
-        record_launch_url(&path, 77, 3080, "http://127.0.0.1:3080/?token=abc");
+        assert_eq!(
+            record_launch_url(&path, 77, 3080, "http://127.0.0.1:3080/?token=abc"),
+            LaunchUrlRecord::MarkerGone
+        );
         assert!(
             !path.exists(),
             "a late output line must not recreate a stopped marker"

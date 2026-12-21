@@ -444,27 +444,28 @@ fn read_tail(path: &std::path::Path, max_lines: usize, filter_frontend: bool) ->
         };
         let mut reader = BufReader::new(cloned);
         if start > 0 {
-            let mut sink = String::new();
-            if reader.read_line(&mut sink).is_err() {
+            let mut sink = Vec::new();
+            if reader.read_until(b'\n', &mut sink).is_err() {
                 return String::new();
             }
         }
-        let mut line = String::new();
+        let mut line = Vec::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(_) => {
-                    if line.ends_with('\n') {
+                    if line.last() == Some(&b'\n') {
                         line.pop();
-                        if line.ends_with('\r') {
+                        if line.last() == Some(&b'\r') {
                             line.pop();
                         }
                     }
-                    if filter_frontend && is_frontend_log_line(&line) {
+                    let decoded = crate::utils::decode_process_line(&line);
+                    if filter_frontend && is_frontend_log_line(&decoded) {
                         continue;
                     }
-                    picked.push(line.clone());
+                    picked.push(decoded);
                 }
                 Err(_) => return String::new(),
             }
@@ -537,8 +538,11 @@ mod tests {
         assert_eq!(super::read_tail(&path, 0, true), "");
         assert_eq!(super::read_tail(&root.join("missing"), 100, false), "");
         assert_eq!(super::read_tail(&root, 100, true), "");
-        std::fs::write(&path, [0xff]).unwrap();
-        assert_eq!(super::read_tail(&path, 100, false), "");
+        std::fs::write(&path, [b'b', b'o', b'o', b't', b'\n', 0xff, b'\n', b'r', b'e', b'a', b'd', b'y', b'\n']).unwrap();
+        let tolerant = super::read_tail(&path, 100, false);
+        assert!(tolerant.contains("boot"));
+        assert!(tolerant.contains("ready"));
+        assert_eq!(tolerant.lines().count(), 3);
         let mut big = String::new();
         for i in 0..5000 {
             big.push_str(&format!("INFO dsh: line-{i}\n"));

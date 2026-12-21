@@ -14,6 +14,8 @@ let fd = -1
 let size = 0
 let pending = Buffer.alloc(0)
 let rotateRetryAt = 0
+let retryTimer = null
+let stopping = false
 
 function backupPath(index) {
   return `${target}.${index}`
@@ -102,14 +104,34 @@ function rotate() {
 
 function writeBytes(buffer) {
   let offset = 0
-  while (offset < buffer.length) {
-    if (fd < 0)
-      reopen()
-    const written = fs.writeSync(fd, buffer, offset, buffer.length - offset)
-    if (written <= 0)
-      throw new Error('log relay write made no progress')
-    offset += written
-    size += written
+  try {
+    while (offset < buffer.length) {
+      if (fd < 0)
+        reopen()
+      const written = fs.writeSync(fd, buffer, offset, buffer.length - offset)
+      if (written <= 0)
+        throw new Error('log relay write made no progress')
+      offset += written
+      size += written
+    }
+  }
+  catch (error) {
+    if (error && typeof error === 'object')
+      error.logRelayPartialBytes = offset
+    throw error
+  }
+}
+
+function writePendingSlice(slice) {
+  try {
+    writeBytes(slice)
+  }
+  catch (error) {
+    const written = error && typeof error === 'object' && Number.isInteger(error.logRelayPartialBytes)
+      ? error.logRelayPartialBytes
+      : 0
+    pending = pending.subarray(written)
+    throw error
   }
 }
 
@@ -121,47 +143,77 @@ function flush(final) {
     const line = pending.subarray(0, newline + 1)
     if (rotationDue(line.length))
       rotate()
-    writeBytes(line)
+    writePendingSlice(line)
     pending = pending.subarray(newline + 1)
   }
   if (pending.length > maxBytes || (final && pending.length > 0)) {
     if (rotationDue(pending.length))
       rotate()
-    writeBytes(pending)
+    writePendingSlice(pending)
     pending = Buffer.alloc(0)
   }
 }
 
+function cancelRetry() {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer)
+    retryTimer = null
+  }
+}
+
+function scheduleRetry() {
+  if (retryTimer !== null)
+    return
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    try {
+      flush(stopping)
+      if (pending.length === 0) {
+        if (stopping)
+          stop()
+      }
+      else if (stopping) {
+        scheduleRetry()
+      }
+    }
+    catch {
+      // 周期重试仍失败时保留未写数据，等待下一个重试窗口。
+      closeFd()
+      scheduleRetry()
+    }
+  }, 100)
+}
+
 function stop() {
+  cancelRetry()
   closeFd()
   process.exit(0)
+}
+
+function finishInput() {
+  stopping = true
+  try {
+    flush(true)
+    stop()
+  }
+  catch {
+    // 输入已结束但磁盘暂时不可写：保留剩余字节按周期重试，不打断当前批次。
+    closeFd()
+    scheduleRetry()
+  }
 }
 
 process.stdin.on('data', (chunk) => {
   try {
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
     flush(false)
+    cancelRetry()
   }
   catch {
-    // 日志写入失败时丢弃本批数据但保持管道读端存活，避免 Harness 收到 EPIPE。
-    pending = Buffer.alloc(0)
+    // 日志写入失败时保留未写字节并按周期重试，同时继续消费 stdin 避免 Harness 收到 EPIPE。
+    closeFd()
+    scheduleRetry()
   }
 })
-process.stdin.on('end', () => {
-  try {
-    flush(true)
-  }
-  catch {
-    // 进程退出前最后一批输出写失败时仅丢弃，不让中继异常退出。
-  }
-  stop()
-})
-process.stdin.on('error', () => {
-  try {
-    flush(true)
-  }
-  catch {
-    // 管道异常结束时停止写入；无需把日志错误升级为进程错误。
-  }
-  stop()
-})
+process.stdin.on('end', finishInput)
+process.stdin.on('error', finishInput)
