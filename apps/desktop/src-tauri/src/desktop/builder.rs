@@ -1851,10 +1851,32 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
-fn stop_harness_after_window_destroyed(app: crate::AppHandle, profile: String) {
-    let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(
-        crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst),
-    );
+static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+fn mark_window_closing(label: &str) {
+    INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(label.to_string());
+}
+
+fn take_window_closing(label: &str) -> bool {
+    INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(label)
+}
+
+fn stop_harness_after_window_destroyed(
+    app: crate::AppHandle,
+    profile: String,
+    intentional_close: bool,
+) {
+    let explicit_exit = intentional_close
+        || crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst);
+    let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(explicit_exit);
     if keep_running {
         log::warn!(
             "WINDOW_DESTROYED: keeping detached Harness alive after unexpected UI loss (profile={profile})"
@@ -1960,6 +1982,7 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             if window.label() != MAIN_WINDOW_LABEL {
+                mark_window_closing(window.label());
                 return;
             }
             let close_action =
@@ -1981,12 +2004,17 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
             let _ = window.hide();
         }
         tauri::WindowEvent::Destroyed => {
+            let intentional_close = take_window_closing(window.label());
             crate::desktop::window::forget_window_browser_guests(window.app_handle(), window.label());
             crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
             if let Some(profile) =
                 crate::service::workflow::instances::release_window(window.label())
             {
-                stop_harness_after_window_destroyed(window.app_handle().clone(), profile);
+                stop_harness_after_window_destroyed(
+                    window.app_handle().clone(),
+                    profile,
+                    intentional_close,
+                );
             }
         }
         tauri::WindowEvent::Resized(_) => {

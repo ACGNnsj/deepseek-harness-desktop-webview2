@@ -10,9 +10,14 @@ if (!target || !Number.isSafeInteger(maxBytes) || maxBytes <= 0
   process.exit(2)
 }
 
+const controlLineLimit = Math.min(maxBytes, 64 * 1024)
+const pendingLimit = maxBytes * 2 + controlLineLimit * 2
+const CONTROL_MARKERS = [Buffer.from('dsh web: '), Buffer.from('duplicate loader entry')]
+
 let fd = -1
 let size = 0
 let pending = Buffer.alloc(0)
+let pendingHeadPartial = false
 let rotateRetryAt = 0
 let retryTimer = null
 let stopping = false
@@ -125,14 +130,84 @@ function writeBytes(buffer) {
 function writePendingSlice(slice) {
   try {
     writeBytes(slice)
+    pendingHeadPartial = false
   }
   catch (error) {
     const written = error && typeof error === 'object' && Number.isInteger(error.logRelayPartialBytes)
       ? error.logRelayPartialBytes
       : 0
+    if (written > 0)
+      pendingHeadPartial = pending[written - 1] !== 0x0a
     pending = pending.subarray(written)
+    if (pending.length === 0)
+      pendingHeadPartial = false
     throw error
   }
+}
+
+function trimPending() {
+  if (pending.length <= pendingLimit)
+    return
+  const completeEnd = pending.lastIndexOf(0x0a) + 1
+  const firstNewline = pending.indexOf(0x0a)
+  const headEnd = pendingHeadPartial ? firstNewline + 1 : 0
+  const headActive = pendingHeadPartial && headEnd > 0
+  const headStart = headActive ? Math.max(0, headEnd - maxBytes) : 0
+  let used = headActive ? headEnd - headStart : 0
+  const controls = []
+  const found = new Array(CONTROL_MARKERS.length).fill(false)
+  for (let pos = headEnd; pos < completeEnd;) {
+    const nl = pending.indexOf(0x0a, pos) + 1
+    const len = nl - pos
+    let matched = false
+    if (len <= controlLineLimit) {
+      for (let index = 0; index < CONTROL_MARKERS.length; index += 1) {
+        if (found[index])
+          continue
+        const markerAt = pending.indexOf(CONTROL_MARKERS[index], pos)
+        if (markerAt >= 0 && markerAt < nl) {
+          found[index] = true
+          matched = true
+        }
+      }
+    }
+    if (matched) {
+      controls.push([pos, nl])
+      used += len
+    }
+    pos = nl
+  }
+  const tailStart = completeEnd < pending.length
+    ? Math.max(completeEnd, pending.length - maxBytes)
+    : pending.length
+  used += pending.length - tailStart
+  let budget = pendingLimit - used
+  const diagnostics = []
+  let end = completeEnd
+  while (end > headEnd && diagnostics.length < 1024 && budget > 0) {
+    const previousNewline = end >= 2 ? pending.lastIndexOf(0x0a, end - 2) : -1
+    const start = previousNewline + 1
+    if (start < headEnd)
+      break
+    const len = end - start
+    if (len > budget)
+      break
+    diagnostics.push([start, end])
+    budget -= len
+    end = start
+  }
+  diagnostics.reverse()
+  const pieces = []
+  if (headActive)
+    pieces.push(pending.subarray(headStart, headEnd))
+  for (const [start, end] of diagnostics)
+    pieces.push(pending.subarray(start, end))
+  for (const [start, end] of controls)
+    pieces.push(pending.subarray(start, end))
+  if (tailStart < pending.length)
+    pieces.push(pending.subarray(tailStart))
+  pending = Buffer.concat(pieces)
+  pendingHeadPartial = headActive
 }
 
 function flush(final) {
@@ -179,6 +254,7 @@ function scheduleRetry() {
     catch {
       // 周期重试仍失败时保留未写数据，等待下一个重试窗口。
       closeFd()
+      trimPending()
       scheduleRetry()
     }
   }, 100)
@@ -199,12 +275,15 @@ function finishInput() {
   catch {
     // 输入已结束但磁盘暂时不可写：保留剩余字节按周期重试，不打断当前批次。
     closeFd()
+    trimPending()
     scheduleRetry()
   }
 }
 
 process.stdin.on('data', (chunk) => {
   try {
+    if (pending.length === 0)
+      pendingHeadPartial = false
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
     flush(false)
     cancelRetry()
@@ -212,6 +291,7 @@ process.stdin.on('data', (chunk) => {
   catch {
     // 日志写入失败时保留未写字节并按周期重试，同时继续消费 stdin 避免 Harness 收到 EPIPE。
     closeFd()
+    trimPending()
     scheduleRetry()
   }
 })

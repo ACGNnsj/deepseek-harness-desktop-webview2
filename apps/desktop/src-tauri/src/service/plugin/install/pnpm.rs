@@ -1501,8 +1501,9 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_millis(50), acquire_process_lock())
                 .await;
         std::fs::write(release, "done").unwrap();
+        // Windows CI 并行跑 E2E 时 PowerShell 启动可能超过 5 秒；等子进程退出后锁必须归还。
         let released =
-            tokio::time::timeout(std::time::Duration::from_secs(5), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_secs(20), acquire_process_lock())
                 .await
                 .unwrap()
                 .unwrap();

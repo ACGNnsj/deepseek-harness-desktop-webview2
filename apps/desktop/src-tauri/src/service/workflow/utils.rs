@@ -398,11 +398,31 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pending_launch_url: None,
         next_url_retry: Instant::now(),
     };
-    let Ok(mut file) = open_at(start_offset) else {
-        handler.send_signature(false);
-        return;
-    };
     let mut offset = start_offset;
+    let mut file = match open_at(offset) {
+        Ok(file) => file,
+        Err(_) => {
+            #[cfg(unix)]
+            if offset > 0 {
+                drain_backup_from_offset(&log_path, 1, offset, &mut handler);
+            }
+            offset = 0;
+            let mut next_liveness = Instant::now() + Duration::from_millis(500);
+            loop {
+                if let Ok(fresh) = open_at(0) {
+                    break fresh;
+                }
+                if Instant::now() >= next_liveness {
+                    next_liveness = Instant::now() + Duration::from_millis(500);
+                    if !alive() {
+                        handler.send_signature(false);
+                        return;
+                    }
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
     let mut pending = Vec::new();
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
@@ -579,6 +599,30 @@ fn recover_intermediate_backups(
         drain_tail_handler(&mut backup, &mut backup_offset, &mut backup_pending, handler);
         flush_tail_handler(&mut backup_pending, handler);
     }
+}
+
+#[cfg(unix)]
+fn drain_backup_from_offset(
+    log_path: &Path,
+    backup_index: usize,
+    start_offset: u64,
+    handler: &mut TailLineHandler,
+) {
+    let Ok(mut backup) = std::fs::File::open(indexed_log_path(log_path, backup_index)) else {
+        return;
+    };
+    if backup.seek(SeekFrom::Start(start_offset)).is_err() {
+        return;
+    }
+    let mut backup_offset = start_offset;
+    let mut backup_pending = Vec::new();
+    drain_tail_handler(
+        &mut backup,
+        &mut backup_offset,
+        &mut backup_pending,
+        handler,
+    );
+    flush_tail_handler(&mut backup_pending, handler);
 }
 
 #[cfg(not(unix))]
@@ -1042,6 +1086,62 @@ mod tests {
     }
 
     #[test]
+    fn detached_log_relay_bounds_diagnostic_backlog_and_keeps_launch_url() {
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay bounded-buffer test requires a Node runtime");
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        fs::create_dir(&log).unwrap();
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "1024")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let url = "dsh web: http://127.0.0.1:41234/?token=bounded\n";
+        let mut payload = String::from(url);
+        for index in 0..2000 {
+            payload.push_str(&format!(
+                "diagnostic-{index:04}: padding padding padding padding\n"
+            ));
+        }
+        stdin.write_all(payload.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        thread::sleep(Duration::from_millis(400));
+        assert!(fs::symlink_metadata(&log).unwrap().is_dir());
+        fs::remove_dir(&log).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut persisted = String::new();
+        for suffix in ["", ".1", ".2"] {
+            let path = root.path().join(format!("dsh-web.log{suffix}"));
+            if let Ok(content) = fs::read_to_string(path) {
+                persisted.push_str(&content);
+            }
+        }
+        assert!(
+            persisted.contains(url.trim_end()),
+            "bounded backlog lost launch URL; persisted tail: {:?}",
+            &persisted[persisted.len().saturating_sub(300)..]
+        );
+        assert!(
+            persisted.len() < 8 * 1024,
+            "relay persisted {} bytes instead of bounding its backlog",
+            persisted.len()
+        );
+    }
+
+    #[test]
     fn detached_output_tail_reads_stdout_url_and_stderr_signature_separately() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
@@ -1188,6 +1288,62 @@ mod tests {
         stderr_handle.join().unwrap();
         assert!(progress.load(Ordering::Relaxed) >= 4);
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
+    }
+
+    #[test]
+    fn detached_output_tail_retries_missing_log_from_the_recreated_file_start() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let root = tempfile::tempdir().unwrap();
+        let log_path = root.path().join("dsh-web.log");
+        let pid = 424242;
+        let port = 41234;
+        let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let alive = Arc::new(AtomicBool::new(true));
+        let tail_alive = alive.clone();
+        let tail_generation = generation.clone();
+        let tail_progress = progress.clone();
+        let tail_log = log_path.clone();
+        let handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: tail_log,
+                    start_offset: 4096,
+                    pid,
+                    port,
+                    pid_path: root.path().join(".harness.pid"),
+                    generation: tail_generation,
+                    progress: tail_progress,
+                    source: TailSource::Stdout,
+                    signature: None,
+                },
+                || tail_alive.load(Ordering::SeqCst),
+            );
+        });
+        thread::sleep(Duration::from_millis(80));
+        let url = "http://127.0.0.1:41234/?token=recreated";
+        fs::write(&log_path, format!("dsh web: {url}\n")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if generation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, captured)| captured == url)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tail gave up while the rotated log was being recreated"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        alive.store(false, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert!(progress.load(Ordering::Relaxed) >= 1);
     }
 
     #[cfg(unix)]
