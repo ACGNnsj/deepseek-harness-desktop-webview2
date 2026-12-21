@@ -411,12 +411,42 @@ fn signal_process(target: &str, signal: &str) -> bool {
 ///
 /// 输出形如 `   12345 node /path/to/bin.js --profile web ...`（PID 前可能有
 /// 前导空格、行尾有换行）。PID 缺失或不可解析的行返回 None（跳过该行）。
-#[cfg_attr(windows, allow(dead_code))] // 仅 Unix 清场分支与测试使用
+#[cfg(test)]
 fn parse_ps_line(line: &str) -> Option<(u32, &str)> {
     let trimmed = line.trim_start();
     let split = trimmed.find(|c: char| c.is_whitespace())?;
     let pid = trimmed[..split].trim().parse::<u32>().ok()?;
     Some((pid, trimmed[split..].trim_start()))
+}
+#[cfg_attr(windows, allow(dead_code))]
+fn parse_ps_line_with_parent(line: &str) -> Option<(u32, u32, &str)> {
+    let trimmed = line.trim_start();
+    let split = trimmed.find(|c: char| c.is_whitespace())?;
+    let pid = trimmed[..split].trim().parse::<u32>().ok()?;
+    let rest = trimmed[split..].trim_start();
+    let parent_split = rest.find(|c: char| c.is_whitespace())?;
+    let parent = rest[..parent_split].trim().parse::<u32>().ok()?;
+    Some((pid, parent, rest[parent_split..].trim_start()))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn excluded_pid_trees(
+    processes: &[(u32, u32, &str)],
+    owned_pids: &[u32],
+) -> std::collections::HashSet<u32> {
+    let mut excluded: std::collections::HashSet<u32> = owned_pids.iter().copied().collect();
+    loop {
+        let mut changed = false;
+        for &(pid, parent, _) in processes {
+            if excluded.contains(&parent) && excluded.insert(pid) {
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    excluded
 }
 
 /// 判断命令行中是否包含一个完整参数。
@@ -1284,7 +1314,7 @@ pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Resul
         // Unix 同样需要按路径清扫：打开中的文件允许重命名确实不阻塞更新切换，
         // 但崩溃/强杀残留的孤儿 dsh 实例会持续监听端口，下一次启动只能一路
         // 漂移端口（3080→3081→…）并被持久化，表现为「更新后端口递增」
-        // （issue #91）。用 `ps -ww -axo pid=,command=` 枚举完整命令行（`-ww`
+        // （issue #91）。用 `ps -ww -axo pid=,ppid=,command=` 枚举完整命令行（`-ww`
         // 防止 macOS 按终端宽度截断长路径），按参数边界匹配本应用 dsh 入口与
         // 服务参数，不会误杀用户其它 node/dsh 命令，因此可安全地全部结束。
         let dsh_bin = config::get_dsh_binary_path(app_handle);
@@ -1292,16 +1322,19 @@ pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Resul
             return Err("HARNESS_SWEEP_FAILED: invalid entry path".to_string());
         };
         let output = Command::new(super::utils::resolve_system_tool("ps"))
-            .args(["-ww", "-axo", "pid=,command="])
+            .args(["-ww", "-axo", "pid=,ppid=,command="])
             .output()
             .map_err(|error| {
                 format!("HARNESS_SWEEP_FAILED: cannot enumerate service processes: {error}")
             })?;
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let Some((pid, cmdline)) = parse_ps_line(line) else {
-                continue;
-            };
-            if owned_pids.contains(&pid) || !is_harness_command_line(cmdline, dsh_bin_str) {
+        let text = String::from_utf8_lossy(&output.stdout);
+        let processes: Vec<(u32, u32, &str)> = text
+            .lines()
+            .filter_map(parse_ps_line_with_parent)
+            .collect();
+        let excluded = excluded_pid_trees(&processes, &owned_pids);
+        for (pid, _, cmdline) in processes {
+            if excluded.contains(&pid) || !is_harness_command_line(cmdline, dsh_bin_str) {
                 continue;
             }
             log::warn!("Terminating stale Harness service process {pid} (from dsh install dir)");
@@ -2303,6 +2336,30 @@ mod tests {
         assert!(parse_ps_line("PID COMMAND").is_none());
         // 空行 → 跳过
         assert!(parse_ps_line("").is_none());
+    }
+
+    #[test]
+    fn parse_ps_line_with_parent_and_exclude_owned_descendants() {
+        assert_eq!(
+            parse_ps_line_with_parent("  101   55  node /x --profile web --port 3080"),
+            Some((101, 55, "node /x --profile web --port 3080"))
+        );
+        assert!(parse_ps_line_with_parent("101 55").is_none());
+        assert!(parse_ps_line_with_parent("101 x node").is_none());
+        let rows = [
+            (101, 55, "node /x --profile web --port 3080"),
+            (102, 101, "sh -c node /x --profile web --port 3080"),
+            (103, 102, "node /x --profile web --port 3080"),
+            (200, 55, "node /x --profile web --port 3081"),
+            (201, 200, "node /x --profile web --port 3081"),
+        ];
+        let excluded = excluded_pid_trees(&rows, &[101]);
+        for pid in [101, 102, 103] {
+            assert!(excluded.contains(&pid), "owned tree pid {pid} must be excluded");
+        }
+        for pid in [200, 201] {
+            assert!(!excluded.contains(&pid), "orphan pid {pid} must stay sweepable");
+        }
     }
 
     /// 命令行匹配：argv 整词精确等于 dsh 入口路径才算本应用服务实例。

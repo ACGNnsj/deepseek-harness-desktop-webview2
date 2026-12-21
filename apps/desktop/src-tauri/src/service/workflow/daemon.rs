@@ -198,7 +198,7 @@ fn process_is_harness(_pid: u32, _entry: &Path, _profile: &str, _port: u16) -> b
 pub(super) fn pid_alive(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        // SAFETY: signal 0 only checks whether the process exists and sends no signal.
+        // SAFETY: 信号 0 仅检查进程是否存在，不会发送任何信号。
         if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
             return true;
         }
@@ -287,9 +287,13 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     );
     let log_path = config::get_service_log_path(app_handle);
     let start_offset = fs::metadata(&log_path).map_or(0, |meta| meta.len());
+    let stderr_log_path = super::utils::detached_stderr_log_path(&log_path);
+    let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
     let _ = super::utils::spawn_detached_output_reader(
         log_path,
         start_offset,
+        stderr_log_path,
+        stderr_start_offset,
         marker.pid,
         marker.port,
         pid_path.clone(),

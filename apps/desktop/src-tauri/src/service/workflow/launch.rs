@@ -30,6 +30,81 @@ type HarnessChild = std::sync::Arc<std::os::windows::io::OwnedHandle>;
 #[cfg(unix)]
 type HarnessChild = std::process::Child;
 
+#[cfg(unix)]
+fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> std::io::Result<()> {
+    if child.try_wait()?.is_none() {
+        // SAFETY: 独立启动的 Harness 以 setsid 建立独立进程组；向负 PID 发送 SIGKILL
+        // 只回收该新建进程组，不触碰其它进程，且不会解引用指针。
+        unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+        if let Err(kill) = child.kill()
+            && child.try_wait()?.is_none()
+        {
+            return Err(kill);
+        }
+    }
+    child.wait().map(|_| ())
+}
+
+#[cfg(unix)]
+fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let mut fds = [0; 2];
+    // SAFETY: fds 指向两个有效 int 槽位；libc::pipe 成功时写入两个新的自有文件描述符。
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(format!(
+            "PROCESS_START_FAILED: create log relay pipe: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    // SAFETY: 管道创建成功，两个 fd 均为新建且只在此处包装一次。
+    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    let mut relay = Command::new(node);
+    relay
+        .arg("-e")
+        .arg(super::utils::HARNESS_LOG_RELAY_SCRIPT)
+        .env("DSH_LOG_RELAY_PATH", log_path)
+        .env(
+            "DSH_LOG_RELAY_MAX_BYTES",
+            super::utils::DSH_MAX_LOG_BYTES.to_string(),
+        )
+        .env(
+            "DSH_LOG_RELAY_BACKUPS",
+            super::utils::DSH_MAX_BACKUPS.to_string(),
+        )
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .stdin(Stdio::from(read_fd))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后 exec；
+    // 错误通过 std::io::Error 返回，不执行非异步信号安全操作。
+    unsafe {
+        relay.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = relay.spawn().map_err(|error| {
+        format!(
+            "PROCESS_START_FAILED: spawn log relay for {}: {error}",
+            log_path.display()
+        )
+    })?;
+    let _ = std::thread::Builder::new()
+        .name("harness-log-relay".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(Stdio::from(write_fd))
+}
+
 pub(super) struct LaunchPlan {
     pub(super) setting: config::Setting,
     pub(super) profile: String,
@@ -479,18 +554,10 @@ fn supervise_harness(
                         )
                     };
                     #[cfg(unix)]
-                    let cleanup = (|| {
-                        if child.try_wait()?.is_none() {
-                            // 线程耗尽时不依赖再创建外部 kill 进程；未 reap 的 PID 不会复用。
-                            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                            if let Err(kill) = child.kill() {
-                                if child.try_wait()?.is_none() {
-                                    return Err(kill);
-                                }
-                            }
-                        }
-                        child.wait().map(|_| ())
-                    })()
+                    let cleanup = {
+                        // 线程耗尽时不依赖再创建外部 kill 进程；未 reap 的 PID 不会复用。
+                        cleanup_spawned_harness_group(pid, &mut child)
+                    }
                     .map_err(|cleanup: std::io::Error| {
                         format!("HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}")
                     });
@@ -1090,6 +1157,10 @@ pub(super) async fn launch_prepared(
     fs::create_dir_all(log_path.parent().unwrap_or(std::path::Path::new(".")))
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
     rotate_service_log(&log_path, 3);
+    #[cfg(unix)]
+    if super::daemon::isolated_harness_enabled() {
+        rotate_service_log(&super::utils::detached_stderr_log_path(&log_path), 3);
+    }
 
     // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
     // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
@@ -1311,25 +1382,29 @@ pub(super) async fn launch_prepared(
                                 command.env_remove(name);
                             }
                             if super::daemon::isolated_harness_enabled() {
-                                let log = fs::OpenOptions::new()
-                                    .create(true)
-                                    .append(true)
-                                    .open(&log_path)
-                                    .map_err(|error| {
-                                        format!("PROCESS_START_FAILED: open Harness log: {error}")
-                                    })?;
-                                let stderr_log = log.try_clone().map_err(|error| {
-                                    format!(
-                                        "PROCESS_START_FAILED: duplicate Harness log handle: {error}"
-                                    )
-                                })?;
+                                let stderr_log_path =
+                                    super::utils::detached_stderr_log_path(&log_path);
+                                for path in [&log_path, &stderr_log_path] {
+                                    fs::OpenOptions::new()
+                                        .create(true)
+                                        .append(true)
+                                        .open(path)
+                                        .map_err(|error| {
+                                            format!(
+                                                "PROCESS_START_FAILED: open Harness log {}: {error}",
+                                                path.display()
+                                            )
+                                        })?;
+                                }
                                 let start_offset =
-                                    log.metadata().map(|meta| meta.len()).unwrap_or(0);
+                                    fs::metadata(&log_path).map_or(0, |meta| meta.len());
+                                let stderr_start_offset = fs::metadata(&stderr_log_path)
+                                    .map_or(0, |meta| meta.len());
                                 command
-                                    .stdout(Stdio::from(log))
-                                    .stderr(Stdio::from(stderr_log));
-                                // SAFETY: the pre-exec hook only calls async-signal-safe libc::setsid
-                                // before exec; an error is returned through std::io::Error.
+                                    .stdout(spawn_log_relay(&node_abs, &log_path)?)
+                                    .stderr(spawn_log_relay(&node_abs, &stderr_log_path)?);
+                                // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
+                                // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
                                 unsafe {
                                     command.pre_exec(|| {
                                         if libc::setsid() == -1 {
@@ -1350,16 +1425,23 @@ pub(super) async fn launch_prepared(
                                 };
                                 if let Err(error) = super::daemon::write_marker(&pid_path, &marker)
                                 {
-                                    let _ = child.kill();
-                                    let _ = child.wait();
-                                    return Err(format!(
-                                        "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
-                                        pid_path.display()
-                                    ));
+                                    let cleanup = cleanup_spawned_harness_group(pid, &mut child);
+                                    return Err(match cleanup {
+                                        Ok(()) => format!(
+                                            "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
+                                            pid_path.display()
+                                        ),
+                                        Err(cleanup) => format!(
+                                            "HARNESS_MARKER_WRITE_FAILED: {}: {error}; HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}",
+                                            pid_path.display()
+                                        ),
+                                    });
                                 }
                                 let signature = super::utils::spawn_detached_output_reader(
                                     log_path.clone(),
                                     start_offset,
+                                    stderr_log_path,
+                                    stderr_start_offset,
                                     pid,
                                     port,
                                     pid_path.clone(),

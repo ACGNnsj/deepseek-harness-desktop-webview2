@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 use crate::utils::decode_process_line;
 
-const DSH_MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+pub(super) const DSH_MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 pub(super) const DSH_MAX_BACKUPS: usize = 3;
+#[cfg_attr(windows, allow(dead_code))]
+pub(super) const HARNESS_LOG_RELAY_SCRIPT: &str = include_str!("harness_log_relay.cjs");
 static DSH_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 fn dsh_log_lock() -> &'static Mutex<()> {
     DSH_LOG_LOCK.get_or_init(|| Mutex::new(()))
@@ -163,6 +165,13 @@ where
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TailSource {
+    Stdout,
+    Stderr,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
 struct HarnessOutputTail {
     log_path: PathBuf,
     start_offset: u64,
@@ -171,13 +180,23 @@ struct HarnessOutputTail {
     pid_path: PathBuf,
     generation: super::instances::LaunchUrl,
     progress: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    signature: mpsc::Sender<bool>,
+    source: TailSource,
+    signature: Option<mpsc::Sender<bool>>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn detached_stderr_log_path(log_path: &Path) -> PathBuf {
+    let mut name = log_path.file_name().unwrap_or_default().to_os_string();
+    name.push(".stderr");
+    log_path.with_file_name(name)
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn spawn_detached_output_reader(
     log_path: PathBuf,
     start_offset: u64,
+    stderr_log_path: PathBuf,
+    stderr_start_offset: u64,
     pid: u32,
     port: u16,
     pid_path: PathBuf,
@@ -194,6 +213,9 @@ pub(super) fn spawn_detached_output_reader(
         .unwrap_or_else(|error| error.into_inner())
         .clone();
     let (signature, receiver) = mpsc::channel();
+    let generation_for_stdout = generation.clone();
+    let progress_for_stdout = progress.clone();
+    let pid_path_for_stdout = pid_path.clone();
     let liveness_pid = pid;
     thread::Builder::new()
         .name("harness-output-tail".into())
@@ -204,10 +226,29 @@ pub(super) fn spawn_detached_output_reader(
                     start_offset,
                     pid,
                     port,
+                    pid_path: pid_path_for_stdout,
+                    generation: generation_for_stdout,
+                    progress: progress_for_stdout,
+                    source: TailSource::Stdout,
+                    signature: None,
+                },
+                || super::daemon::pid_alive(liveness_pid),
+            );
+        })?;
+    thread::Builder::new()
+        .name("harness-stderr-tail".into())
+        .spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: stderr_log_path,
+                    start_offset: stderr_start_offset,
+                    pid,
+                    port,
                     pid_path,
                     generation,
                     progress,
-                    signature,
+                    source: TailSource::Stderr,
+                    signature: Some(signature),
                 },
                 || super::daemon::pid_alive(liveness_pid),
             );
@@ -225,6 +266,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pid_path,
         generation,
         progress,
+        source,
         signature,
     } = tail;
     let open_at = |offset: u64| -> io::Result<std::fs::File> {
@@ -233,7 +275,9 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         Ok(file)
     };
     let Ok(mut file) = open_at(start_offset) else {
-        let _ = signature.send(false);
+        if let Some(signature) = &signature {
+            let _ = signature.send(false);
+        }
         return;
     };
     let mut offset = start_offset;
@@ -243,11 +287,17 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     let mut process_line = |line: &str| {
         progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if !reported_duplicate && line.contains("duplicate loader entry") {
+        if source == TailSource::Stderr
+            && !reported_duplicate
+            && line.contains("duplicate loader entry")
+        {
             reported_duplicate = true;
-            let _ = signature.send(true);
+            if let Some(signature) = &signature {
+                let _ = signature.send(true);
+            }
         }
-        if !recorded_url
+        if source == TailSource::Stdout
+            && !recorded_url
             && let Some(url) = super::auth::launch_url_in(line, port)
         {
             let mut output = generation
@@ -263,55 +313,20 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         log::info!(target: "dsh", "{line}");
     };
     loop {
-        let mut progressed = false;
-        let mut chunk = [0u8; 8192];
-        loop {
-            match file.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => {
-                    progressed = true;
-                    offset += read as u64;
-                    pending.extend_from_slice(&chunk[..read]);
-                    drain_pending_lines(&mut pending, &mut process_line);
-                }
-                Err(_) => break,
+        if !same_log_file(&file, &log_path) {
+            drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
+            if let Ok(fresh) = open_at(0) {
+                file = fresh;
+                offset = 0;
             }
         }
-        if progressed {
-            if log_rotation_due(&log_path) {
-                let rotated = rotate_live_log(&log_path, || {
-                    let mut tail = [0u8; 8192];
-                    loop {
-                        match file.read(&mut tail) {
-                            Ok(0) | Err(_) => break,
-                            Ok(read) => {
-                                offset += read as u64;
-                                pending.extend_from_slice(&tail[..read]);
-                                drain_pending_lines(&mut pending, &mut process_line);
-                            }
-                        }
-                    }
-                });
-                if rotated {
-                    offset = 0;
-                    let _ = file.rewind();
-                }
-            }
+        if drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line) {
             continue;
         }
         if Instant::now() >= next_liveness {
             next_liveness = Instant::now() + Duration::from_millis(500);
             if !alive() {
-                loop {
-                    match file.read(&mut chunk) {
-                        Ok(0) => break,
-                        Ok(read) => {
-                            pending.extend_from_slice(&chunk[..read]);
-                            drain_pending_lines(&mut pending, &mut process_line);
-                        }
-                        Err(_) => break,
-                    }
-                }
+                drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
                 break;
             }
         }
@@ -331,7 +346,32 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         let line = crate::utils::decode_process_line(&pending);
         process_line(&line);
     }
-    let _ = signature.send(false);
+    if let Some(signature) = &signature {
+        let _ = signature.send(false);
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn drain_tail_file(
+    file: &mut std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    process_line: &mut impl FnMut(&str),
+) -> bool {
+    let mut progressed = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                progressed = true;
+                *offset += read as u64;
+                pending.extend_from_slice(&chunk[..read]);
+                drain_pending_lines(pending, process_line);
+            }
+        }
+    }
+    progressed
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -347,30 +387,18 @@ fn drain_pending_lines(pending: &mut Vec<u8>, process: &mut impl FnMut(&str)) {
     }
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
-fn log_rotation_due(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.len() > DSH_MAX_LOG_BYTES)
+#[cfg(unix)]
+fn same_log_file(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(open), Ok(current)) => open.dev() == current.dev() && open.ino() == current.ino(),
+        _ => false,
+    }
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
-fn rotate_live_log(path: &Path, drain: impl FnOnce()) -> bool {
-    let _guard = dsh_log_lock().lock().unwrap_or_else(|error| error.into_inner());
-    let _ = std::fs::remove_file(indexed_log_path(path, DSH_MAX_BACKUPS));
-    for index in (1..DSH_MAX_BACKUPS).rev() {
-        let from = indexed_log_path(path, index);
-        let to = indexed_log_path(path, index + 1);
-        if from.exists() {
-            let _ = std::fs::rename(&from, &to);
-        }
-    }
-    if std::fs::copy(path, indexed_log_path(path, 1)).is_err() {
-        return false;
-    }
-    drain();
-    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
-        return false;
-    };
-    file.set_len(0).is_ok()
+#[cfg(not(unix))]
+fn same_log_file(_file: &std::fs::File, _path: &Path) -> bool {
+    true
 }
 
 /// 逐行读取子进程输出并写入日志。
@@ -743,14 +771,56 @@ mod tests {
     }
 
     #[test]
-    fn detached_output_tail_captures_split_launch_url_and_reports_duplicate_loader() {
+    fn detached_log_relay_rotates_complete_lines_without_loss() {
+        let Some(node) = crate::service::workflow::test_runtime_executable() else {
+            return;
+        };
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "12")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"line1\nline2\nline3\nline4\nline5\nline6\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), "line5\nline6\n");
+        assert_eq!(
+            fs::read_to_string(root.path().join("dsh-web.log.1")).unwrap(),
+            "line3\nline4\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("dsh-web.log.2")).unwrap(),
+            "line1\nline2\n"
+        );
+    }
+
+    #[test]
+    fn detached_output_tail_reads_stdout_url_and_stderr_signature_separately() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
         let root = tempfile::tempdir().unwrap();
         let log_path = root.path().join("dsh-web.log");
+        let stderr_log_path = super::detached_stderr_log_path(&log_path);
         let pid_path = root.path().join(".harness.pid");
         fs::write(&log_path, "").unwrap();
+        fs::write(&stderr_log_path, "").unwrap();
         let pid = 424242;
         let port = 41234;
         super::super::daemon::write_marker(
@@ -764,28 +834,75 @@ mod tests {
         .unwrap();
         let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let (signature, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
         let alive = Arc::new(AtomicBool::new(true));
-        let alive_for_thread = alive.clone();
-        let generation_for_thread = generation.clone();
-        let progress_for_thread = progress.clone();
-        let log_for_thread = log_path.clone();
-        let marker_for_thread = pid_path.clone();
-        let handle = thread::spawn(move || {
+
+        let stdout_alive = alive.clone();
+        let stdout_generation = generation.clone();
+        let stdout_progress = progress.clone();
+        let stdout_log = log_path.clone();
+        let stdout_marker = pid_path.clone();
+        let stdout_handle = thread::spawn(move || {
             tail_harness_output(
                 HarnessOutputTail {
-                    log_path: log_for_thread,
+                    log_path: stdout_log,
                     start_offset: 0,
                     pid,
                     port,
-                    pid_path: marker_for_thread,
-                    generation: generation_for_thread,
-                    progress: progress_for_thread,
-                    signature,
+                    pid_path: stdout_marker,
+                    generation: stdout_generation,
+                    progress: stdout_progress,
+                    source: TailSource::Stdout,
+                    signature: None,
                 },
-                || alive_for_thread.load(Ordering::SeqCst),
+                || stdout_alive.load(Ordering::SeqCst),
             );
         });
+
+        let stderr_alive = alive.clone();
+        let stderr_generation = generation.clone();
+        let stderr_progress = progress.clone();
+        let stderr_log = stderr_log_path.clone();
+        let stderr_marker = pid_path.clone();
+        let stderr_handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: stderr_log,
+                    start_offset: 0,
+                    pid,
+                    port,
+                    pid_path: stderr_marker,
+                    generation: stderr_generation,
+                    progress: stderr_progress,
+                    source: TailSource::Stderr,
+                    signature: Some(sender),
+                },
+                || stderr_alive.load(Ordering::SeqCst),
+            );
+        });
+
+        let mut append_err = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&stderr_log_path)
+            .unwrap();
+        append_err
+            .write_all(b"dsh web: http://127.0.0.1:41234/?token=stderr\n")
+            .unwrap();
+        append_err.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while progress.load(Ordering::Relaxed) < 1 {
+            assert!(Instant::now() < deadline, "stderr line was not processed");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            generation.lock().unwrap().is_none(),
+            "stderr must not define the launch URL"
+        );
+        assert!(
+            super::super::daemon::read_marker(&pid_path)
+                .and_then(|marker| marker.launch_url)
+                .is_none()
+        );
 
         let mut append = std::fs::OpenOptions::new()
             .append(true)
@@ -829,14 +946,15 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
 
-        append
+        append_err
             .write_all(b"duplicate loader entry id: fixture\n")
             .unwrap();
-        append.flush().unwrap();
+        append_err.flush().unwrap();
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
         alive.store(false, Ordering::SeqCst);
-        handle.join().unwrap();
-        assert!(progress.load(Ordering::Relaxed) >= 3);
+        stdout_handle.join().unwrap();
+        stderr_handle.join().unwrap();
+        assert!(progress.load(Ordering::Relaxed) >= 4);
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
     }
 }

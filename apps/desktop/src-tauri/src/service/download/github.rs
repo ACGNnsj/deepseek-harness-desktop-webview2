@@ -539,13 +539,14 @@ pub(crate) fn promoted_preview_versions() -> &'static [String] {
 /// rc（如 `0.1.1-rc.2`）不算预览版：pkg 仓库的 rc 发布会正常推送用户更新。
 /// 已提升的版本（[`promoted_preview_versions`]）即使命名含 alpha 也按稳定版处理。
 pub fn is_preview_tag(tag: &str) -> bool {
+    is_preview_tag_with_promoted(tag, promoted_preview_versions())
+}
+
+fn is_preview_tag_with_promoted(tag: &str, promoted_versions: &[String]) -> bool {
     let Some(version) = parse_version_from_tag(tag) else {
         return false;
     };
-    if promoted_preview_versions()
-        .iter()
-        .any(|promoted| promoted == &version)
-    {
+    if promoted_versions.iter().any(|promoted| promoted == &version) {
         return false;
     }
     let Ok(parsed) = semver::Version::parse(&version) else {
@@ -1104,6 +1105,12 @@ mod tests {
             .first()
             .expect("manifest declares the promoted baseline");
         assert!(!is_preview_tag(&format!("dsh-{promoted}-41838008646")));
+        let synthetic = ["0.3.0-alpha.4".to_string()];
+        assert!(is_preview_tag("dsh-0.3.0-alpha.4-47535103983"));
+        assert!(!is_preview_tag_with_promoted(
+            "dsh-0.3.0-alpha.4-47535103983",
+            &synthetic
+        ));
         assert!(is_preview_tag("dsh-0.2.3-alpha.4-47535103983"));
         assert!(is_preview_tag("dsh-0.2.3-alpha.3-46155976809"));
         // rc 不算预览版：pkg 仓库的 rc 发布会正常推送用户更新

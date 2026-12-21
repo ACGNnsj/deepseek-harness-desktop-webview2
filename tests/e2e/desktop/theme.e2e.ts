@@ -199,7 +199,20 @@ for (const preference of ['light'] as const) {
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
       await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
-      await systemButton.click()
+      try {
+        await systemButton.click()
+      }
+      catch (error) {
+        // 水合或配置重载可能异步重挂并短暂关闭设置弹窗；确认已关闭则重开后重试一次。
+        if (await systemButton.isVisible())
+          throw error
+        if (!await accountMenu.isVisible())
+          await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
+        await accountMenu.click()
+        await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
+        await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
+        await systemButton.click()
+      }
       await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-system')
       await expect.poll(() => readFile(patchFile, 'utf8'), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')

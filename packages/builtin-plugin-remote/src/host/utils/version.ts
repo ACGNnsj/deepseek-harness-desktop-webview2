@@ -98,11 +98,11 @@ const PREVIEW_MARKERS = ['preview', 'beta', 'alpha', 'canary', 'next'] as const
  */
 const PROMOTED_PREVIEW_VERSIONS = new Set([MINIMUM_DSH_VERSION])
 
-export function isPreviewTag(tag: string): boolean {
+export function isPreviewTag(tag: string, promotedVersions: ReadonlySet<string> = PROMOTED_PREVIEW_VERSIONS): boolean {
   const version = parseVersionFromTag(tag)
   if (version === undefined)
     return false
-  if (PROMOTED_PREVIEW_VERSIONS.has(version))
+  if (promotedVersions.has(version))
     return false
   const pre = version.split('-').slice(1).join('-')
   if (pre === '')
