@@ -46,7 +46,7 @@ fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> s
 }
 
 #[cfg(unix)]
-fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
+fn spawn_log_relay(node: &Path, log_path: &Path, expected_port: Option<u16>) -> Result<Stdio, String> {
     use std::os::fd::OwnedFd;
     use std::os::unix::process::CommandExt;
 
@@ -75,6 +75,9 @@ fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
         .stdin(Stdio::from(read_fd))
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(port) = expected_port {
+        relay.env("DSH_LOG_RELAY_PORT", port.to_string());
+    }
     // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后 exec；
     // 错误通过 std::io::Error 返回，不执行非异步信号安全操作。
     unsafe {
@@ -149,7 +152,8 @@ async fn configure_harness_heap(
     // 摘掉——只删堆相关项，`--require` 等其余选项原样保留；否则「已设置 16384」
     // 仍可能是一句谎话。
     if super::heap::heap_option_arg(heap_mb).is_some()
-        && let Ok(node_options) = std::env::var("NODE_OPTIONS")
+        && let Some(node_options) = std::env::var_os("NODE_OPTIONS")
+            .and_then(|value| value.into_string().ok())
         && super::heap::node_options_has_heap_flags(&node_options)
     {
         let stripped = super::heap::node_options_without_heap_flags(&node_options);
@@ -237,8 +241,8 @@ fn spawn_unix_harness(
         let start_offset = fs::metadata(log_path).map_or(0, |meta| meta.len());
         let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
         command
-            .stdout(spawn_log_relay(node_abs, log_path)?)
-            .stderr(spawn_log_relay(node_abs, &stderr_log_path)?);
+            .stdout(spawn_log_relay(node_abs, log_path, Some(port))?)
+            .stderr(spawn_log_relay(node_abs, &stderr_log_path, None)?);
         // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
         // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
         unsafe {
@@ -1136,6 +1140,188 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
+)]
+async fn configure_launch_environment(
+    node_abs: &Path,
+    bin_dir: PathBuf,
+    git_dir: Option<PathBuf>,
+    user_pnpm: Option<PathBuf>,
+    active_profile: &str,
+    profile_root: &Path,
+    pnpm_root: PathBuf,
+    pnpm_binary: PathBuf,
+    core_version: Option<String>,
+    proxy_url: &str,
+    notifications: &Arc<OnceLock<crate::AppHandle>>,
+    envs: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
+    // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
+    // profile 脚本、PATH
+    // 完全继承服务进程，若不含 Git 的 usr/bin，ls/sed/find 等 coreutils 全会
+    // `command not found`（MSYS 运行时在部分环境下不会自动补 /usr/bin）。
+    // 前置应用自身的 shim 目录，使市场（dsh-market）及其子进程通过名字解析的
+    // `pnpm`/`dsh` 都命中桌面端 shim，从而受桌面端 pnpm 选版策略管辖
+    // （轻量缓解，issue #69 系列）。
+    if let Some(node_dir) = node_abs.parent()
+        && let Some(existing_path) = std::env::var_os("PATH")
+    {
+        let git_dirs = win_inspector::git_bash_bin_dirs();
+        // 只打印注入的前缀目录，完整 PATH 太长会刷屏
+        for dir in &git_dirs {
+            log::debug!("harness service PATH prepend: {}", dir.to_string_lossy());
+        }
+        let mut paths = vec![bin_dir.clone()];
+        paths.push(node_dir.to_path_buf());
+        if let Some(git_dir) = git_dir {
+            log::debug!(
+                "harness service Git PATH prepend: {}",
+                git_dir.to_string_lossy()
+            );
+            paths.push(git_dir);
+        }
+        paths.extend(git_dirs);
+        paths.extend(std::env::split_paths(&existing_path));
+        if let Ok(new_path) = std::env::join_paths(paths) {
+            envs.insert("PATH".to_string(), new_path.to_string_lossy().into_owned());
+        }
+    }
+
+    // GUI 进程可能启动在 pnpm 安装之前，继承的 PATH 因而没有 npm 全局目录。
+    // 直接注入探测到的绝对路径，避免 dsh-market 的 pnpm --version 落到自身 shim
+    // 后又因 PATH 看不到真正的 pnpm（issue #139）。
+    if let Some(user_pnpm) = user_pnpm.as_deref() {
+        // Unix mise shim 依赖调用路径中的 argv[0]；只做字面绝对化，不能解析
+        // `pnpm -> mise` 链接。Windows 仍由同一辅助函数处理连接点与 `\\?\`。
+        if let Some(pnpm_value) = crate::service::cli::pnpm_env_value(user_pnpm, &bin_dir) {
+            envs.insert("DSH_PNPM".to_string(), pnpm_value);
+        }
+    }
+    if let Some(handle) = notifications.get() {
+        crate::service::toolchain::apply_to_env(handle, Some(active_profile), envs);
+    }
+
+    // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
+    // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
+    // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
+    // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
+    match crate::service::plugin::harness_prefer_bundled_pnpm_from(
+        profile_root,
+        &pnpm_root,
+        &pnpm_binary,
+        user_pnpm.as_deref(),
+        node_abs,
+        &bin_dir,
+    )
+    .await
+    {
+        Ok(true) => {
+            envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
+            // apply_to_env 可能把用户 pnpm 包装器目录排到应用 bin 之前；按名启动的
+            // pnpm 必须先命中读取该标记的内部 shim，才能执行与 store 检查一致的捆绑版。
+            if let Some(handle) = notifications.get() {
+                match crate::service::cli::ensure_internal_pnpm_shims(handle) {
+                    Ok(dir) => prepend_env_path(envs, &dir)?,
+                    Err(error) => {
+                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
+                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
+                    }
+                }
+            }
+        }
+        Ok(false) => {}
+        Err(e) if crate::service::plugin::is_process_cleanup_failure(&e) => {
+            log::error!("prefer bundled pnpm blocked by unconfirmed process cleanup: {e}");
+            return Err(e);
+        }
+        Err(e) => log::warn!("prefer bundled pnpm probe failed, keeping user pnpm: {e}"),
+    }
+
+    // 桌面端代理设置（issue #110）：核心（dsh-http-proxy）在启动时读
+    // `http_proxy` / `https_proxy` / `no_proxy` 发布代理策略，再给**它自己** spawn
+    // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
+    // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
+    // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
+    envs.extend(config::proxy::proxy_child_env(proxy_url));
+
+    envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
+    envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
+    if let Some(version) = core_version.as_deref() {
+        envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
+    }
+    Ok(())
+}
+
+fn configure_appimage_environment(
+    envs: &mut HashMap<String, String>,
+) -> (Option<OsString>, Vec<&'static str>) {
+    // issue #1064 / #1531：AppImage 注入的旧库与 Python 运行时不能泄漏给核心进程及其
+    // 拉起的外部应用。Python 两项是覆盖式环境表表达不了的「移除」，只能在 spawn 边界
+    // 用 env_remove / 环境块剔除落地，两侧（Unix Command、Windows CreateProcessW）都要覆盖。
+    #[cfg(target_os = "linux")]
+    let appimage_library_path = crate::utils::child_library_path(
+        std::env::var_os("APPDIR").as_deref(),
+        std::env::var_os("LD_LIBRARY_PATH").as_deref(),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let appimage_library_path: Option<OsString> = None;
+    // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
+    let mut removed_env: Vec<&'static str> = Vec::new();
+    let appdir = std::env::var_os("APPDIR");
+    for name in ["PYTHONHOME", "PYTHONPATH"] {
+        let value = std::env::var_os(name);
+        match crate::utils::appimage_python_env(appdir.as_deref(), name, value.as_deref()) {
+            Some(Some(kept)) => {
+                envs.insert(name.to_string(), kept.to_string_lossy().into_owned());
+            }
+            Some(None) => removed_env.push(name),
+            None => {}
+        }
+    }
+    (appimage_library_path, removed_env)
+}
+
+async fn reconcile_and_preflight_plugins(
+    profile_root: &Path,
+    dsh_home: &Path,
+    dsh_binary_path: &Path,
+) -> Result<(), String> {
+    // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
+    // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
+    // `link:` 源被删后仍留在补丁层里，loader 会在 import 时抛 ERR_MODULE_NOT_FOUND，
+    // 让整棵插件树加载失败——应用彻底起不来，用户只看到一坨 Node 堆栈。上游契约
+    // 是「补丁文件存在却应用不了就大声失败」，这里不改变契约，只把同一结果提前成
+    // 一条可操作的错误（哪个文件、哪一行、哪个包），错误页据此给出「移除悬空条目」
+    // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
+    // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
+    // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
+    let reconciliation = async {
+        let _operation = crate::service::plugin::acquire_operation_lock().await?;
+        let _process = crate::service::plugin::acquire_process_lock().await?;
+        crate::service::plugin::disable::reconcile_disabled_bundles(profile_root)
+    }
+    .await;
+    match reconciliation {
+        Ok(repaired) if !repaired.is_empty() => {
+            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
+    }
+    if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
+        profile_root,
+        dsh_home,
+        Some(dsh_binary_path),
+    ) {
+        log::error!("patch layer entry preflight failed: {e}");
+        return Err(e);
+    }
+    Ok(())
+}
+
 pub(super) async fn launch_prepared(
     plan: LaunchPlan,
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
@@ -1229,124 +1415,22 @@ pub(super) async fn launch_prepared(
     // 派生 zygote/gpu/renderer 子进程而根本不执行 dsh（前端只看到端口没人监听）。
     envs.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
 
-    // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
-    // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
-    // profile 脚本、PATH
-    // 完全继承服务进程，若不含 Git 的 usr/bin，ls/sed/find 等 coreutils 全会
-    // `command not found`（MSYS 运行时在部分环境下不会自动补 /usr/bin）。
-    // 前置应用自身的 shim 目录，使市场（dsh-market）及其子进程通过名字解析的
-    // `pnpm`/`dsh` 都命中桌面端 shim，从而受桌面端 pnpm 选版策略管辖
-    // （轻量缓解，issue #69 系列）。
-    if let Some(node_dir) = node_abs.parent()
-        && let Some(existing_path) = std::env::var_os("PATH")
-    {
-        let git_dirs = win_inspector::git_bash_bin_dirs();
-        // 只打印注入的前缀目录，完整 PATH 太长会刷屏
-        for dir in &git_dirs {
-            log::debug!("harness service PATH prepend: {}", dir.to_string_lossy());
-        }
-        let mut paths = vec![bin_dir.clone()];
-        paths.push(node_dir.to_path_buf());
-        if let Some(git_dir) = git_dir {
-            log::debug!(
-                "harness service Git PATH prepend: {}",
-                git_dir.to_string_lossy()
-            );
-            paths.push(git_dir);
-        }
-        paths.extend(git_dirs);
-        paths.extend(std::env::split_paths(&existing_path));
-        if let Ok(new_path) = std::env::join_paths(paths) {
-            envs.insert("PATH".to_string(), new_path.to_string_lossy().into_owned());
-        }
-    }
-
-    // GUI 进程可能启动在 pnpm 安装之前，继承的 PATH 因而没有 npm 全局目录。
-    // 直接注入探测到的绝对路径，避免 dsh-market 的 pnpm --version 落到自身 shim
-    // 后又因 PATH 看不到真正的 pnpm（issue #139）。
-    if let Some(user_pnpm) = user_pnpm.as_deref() {
-        // Unix mise shim 依赖调用路径中的 argv[0]；只做字面绝对化，不能解析
-        // `pnpm -> mise` 链接。Windows 仍由同一辅助函数处理连接点与 `\\?\`。
-        if let Some(pnpm_value) = crate::service::cli::pnpm_env_value(user_pnpm, &bin_dir) {
-            envs.insert("DSH_PNPM".to_string(), pnpm_value);
-        }
-    }
-    if let Some(handle) = notifications.get() {
-        crate::service::toolchain::apply_to_env(handle, Some(&active_profile), &mut envs);
-    }
-
-    // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
-    // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
-    // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
-    // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
-    match crate::service::plugin::harness_prefer_bundled_pnpm_from(
-        &profile_root,
-        &pnpm_root,
-        &pnpm_binary,
-        user_pnpm.as_deref(),
+    configure_launch_environment(
         &node_abs,
-        &bin_dir,
+        bin_dir,
+        git_dir,
+        user_pnpm,
+        &active_profile,
+        &profile_root,
+        pnpm_root,
+        pnpm_binary,
+        core_version,
+        &setting.proxy_url,
+        &notifications,
+        &mut envs,
     )
-    .await
-    {
-        Ok(true) => {
-            envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
-            // apply_to_env 可能把用户 pnpm 包装器目录排到应用 bin 之前；按名启动的
-            // pnpm 必须先命中读取该标记的内部 shim，才能执行与 store 检查一致的捆绑版。
-            if let Some(handle) = notifications.get() {
-                match crate::service::cli::ensure_internal_pnpm_shims(handle) {
-                    Ok(dir) => prepend_env_path(&mut envs, &dir)?,
-                    Err(error) => {
-                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
-                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
-                    }
-                }
-            }
-        }
-        Ok(false) => {}
-        Err(e) if crate::service::plugin::is_process_cleanup_failure(&e) => {
-            log::error!("prefer bundled pnpm blocked by unconfirmed process cleanup: {e}");
-            return Err(e);
-        }
-        Err(e) => log::warn!("prefer bundled pnpm probe failed, keeping user pnpm: {e}"),
-    }
-
-    // 桌面端代理设置（issue #110）：核心（dsh-http-proxy）在启动时读
-    // `http_proxy` / `https_proxy` / `no_proxy` 发布代理策略，再给**它自己** spawn
-    // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
-    // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
-    // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
-    envs.extend(config::proxy::proxy_child_env(&setting.proxy_url));
-
-    envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
-    envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
-    if let Some(version) = core_version.as_deref() {
-        envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
-    }
-
-    // issue #1064 / #1531：AppImage 注入的旧库与 Python 运行时不能泄漏给核心进程及其
-    // 拉起的外部应用。Python 两项是覆盖式环境表表达不了的「移除」，只能在 spawn 边界
-    // 用 env_remove / 环境块剔除落地，两侧（Unix Command、Windows CreateProcessW）都要覆盖。
-    #[cfg(target_os = "linux")]
-    let appimage_library_path = crate::utils::child_library_path(
-        std::env::var_os("APPDIR").as_deref(),
-        std::env::var_os("LD_LIBRARY_PATH").as_deref(),
-    );
-    #[cfg(all(unix, not(target_os = "linux")))]
-    let appimage_library_path: Option<OsString> = None;
-    // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
-    let mut removed_env: Vec<&str> = Vec::new();
-    let appdir = std::env::var_os("APPDIR");
-    for name in ["PYTHONHOME", "PYTHONPATH"] {
-        let value = std::env::var_os(name);
-        match crate::utils::appimage_python_env(appdir.as_deref(), name, value.as_deref()) {
-            Some(Some(kept)) => {
-                envs.insert(name.to_string(), kept.to_string_lossy().into_owned());
-            }
-            Some(None) => removed_env.push(name),
-            None => {}
-        }
-    }
+    .await?;
+    let (_appimage_library_path, removed_env) = configure_appimage_environment(&mut envs);
 
     // 日志文件（前端日志面板读取）。
     // 每次真实启动前轮转：只保留最近 3 次启动的日志，旧文件后退为
@@ -1356,36 +1440,7 @@ pub(super) async fn launch_prepared(
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
     rotate_prelaunch_service_logs(&log_path);
 
-    // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
-    // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
-    // `link:` 源被删后仍留在补丁层里，loader 会在 import 时抛 ERR_MODULE_NOT_FOUND，
-    // 让整棵插件树加载失败——应用彻底起不来，用户只看到一坨 Node 堆栈。上游契约
-    // 是「补丁文件存在却应用不了就大声失败」，这里不改变契约，只把同一结果提前成
-    // 一条可操作的错误（哪个文件、哪一行、哪个包），错误页据此给出「移除悬空条目」
-    // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
-    // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
-    // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
-    let reconciliation = async {
-        let _operation = crate::service::plugin::acquire_operation_lock().await?;
-        let _process = crate::service::plugin::acquire_process_lock().await?;
-        crate::service::plugin::disable::reconcile_disabled_bundles(&profile_root)
-    }
-    .await;
-    match reconciliation {
-        Ok(repaired) if !repaired.is_empty() => {
-            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
-        }
-        Ok(_) => {}
-        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
-    }
-    if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
-        &profile_root,
-        &dsh_home,
-        Some(&dsh_binary_path),
-    ) {
-        log::error!("patch layer entry preflight failed: {e}");
-        return Err(e);
-    }
+    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path).await?;
     mark_phase("patch_entry_preflight", &mut phase_started);
 
     let heap_mb =
@@ -1519,7 +1574,7 @@ pub(super) async fn launch_prepared(
                                 &envs,
                                 &core_dir,
                                 &removed_env,
-                                appimage_library_path.as_deref(),
+                                _appimage_library_path.as_deref(),
                                 &log_path,
                                 &pid_path,
                                 port,

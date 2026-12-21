@@ -1097,14 +1097,17 @@ mod tests {
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "1024")
             .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .env("DSH_LOG_RELAY_PORT", "41234")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
+        let mut payload =
+            String::from("dsh web: http://127.0.0.1:9999/?token=stale\n");
         let url = "dsh web: http://127.0.0.1:41234/?token=bounded\n";
-        let mut payload = String::from(url);
+        payload.push_str(url);
         for index in 0..2000 {
             payload.push_str(&format!(
                 "diagnostic-{index:04}: padding padding padding padding\n"
@@ -1122,7 +1125,7 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let mut persisted = String::new();
+        let mut persisted = String::default();
         for suffix in ["", ".1", ".2"] {
             let path = root.path().join(format!("dsh-web.log{suffix}"));
             if let Ok(content) = fs::read_to_string(path) {
@@ -1133,6 +1136,10 @@ mod tests {
             persisted.contains(url.trim_end()),
             "bounded backlog lost launch URL; persisted tail: {:?}",
             &persisted[persisted.len().saturating_sub(300)..]
+        );
+        assert!(
+            !persisted.contains("token=stale"),
+            "relay kept an invalid-port launch URL instead of the valid one"
         );
         assert!(
             persisted.len() < 8 * 1024,

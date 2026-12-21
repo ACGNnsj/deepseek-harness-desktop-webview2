@@ -1,6 +1,7 @@
 'use strict'
 
 const fs = require('node:fs')
+const { URL } = require('node:url')
 
 const target = process.env.DSH_LOG_RELAY_PATH
 const maxBytes = Number(process.env.DSH_LOG_RELAY_MAX_BYTES)
@@ -10,9 +11,34 @@ if (!target || !Number.isSafeInteger(maxBytes) || maxBytes <= 0
   process.exit(2)
 }
 
+const expectedPort = (() => {
+  const value = Number(process.env.DSH_LOG_RELAY_PORT)
+  return Number.isInteger(value) && value > 0 && value <= 65535 ? value : null
+})()
 const controlLineLimit = Math.min(maxBytes, 64 * 1024)
 const pendingLimit = maxBytes * 2 + controlLineLimit * 2
-const CONTROL_MARKERS = [Buffer.from('dsh web: '), Buffer.from('duplicate loader entry')]
+const DUPLICATE_MARKER = Buffer.from('duplicate loader entry')
+
+function isLaunchUrlLine(line) {
+  const text = line.toString('utf8').trim()
+  const prefix = 'dsh web: '
+  if (!text.startsWith(prefix))
+    return false
+  if (expectedPort === null)
+    return true
+  try {
+    const url = new URL(text.slice(prefix.length).trim())
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1'
+      || url.port !== String(expectedPort) || url.pathname !== '/'
+      || url.username !== '' || url.password !== '' || url.hash !== '')
+      return false
+    const keys = [...url.searchParams.keys()]
+    return keys.length === 1 && keys[0] === 'token' && Boolean(url.searchParams.get('token'))
+  }
+  catch {
+    return false
+  }
+}
 
 let fd = -1
 let size = 0
@@ -155,20 +181,21 @@ function trimPending() {
   const headStart = headActive ? Math.max(0, headEnd - maxBytes) : 0
   let used = headActive ? headEnd - headStart : 0
   const controls = []
-  const found = new Array(CONTROL_MARKERS.length).fill(false)
+  let foundLaunchUrl = false
+  let foundDuplicate = false
   for (let pos = headEnd; pos < completeEnd;) {
     const nl = pending.indexOf(0x0a, pos) + 1
     const len = nl - pos
     let matched = false
     if (len <= controlLineLimit) {
-      for (let index = 0; index < CONTROL_MARKERS.length; index += 1) {
-        if (found[index])
-          continue
-        const markerAt = pending.indexOf(CONTROL_MARKERS[index], pos)
-        if (markerAt >= 0 && markerAt < nl) {
-          found[index] = true
-          matched = true
-        }
+      const line = pending.subarray(pos, nl)
+      if (!foundLaunchUrl && isLaunchUrlLine(line)) {
+        foundLaunchUrl = true
+        matched = true
+      }
+      if (!foundDuplicate && line.indexOf(DUPLICATE_MARKER) >= 0) {
+        foundDuplicate = true
+        matched = true
       }
     }
     if (matched) {
@@ -183,31 +210,35 @@ function trimPending() {
   used += pending.length - tailStart
   let budget = pendingLimit - used
   const diagnostics = []
-  let end = completeEnd
-  while (end > headEnd && diagnostics.length < 1024 && budget > 0) {
-    const previousNewline = end >= 2 ? pending.lastIndexOf(0x0a, end - 2) : -1
-    const start = previousNewline + 1
-    if (start < headEnd)
+  let scanEnd = completeEnd
+  const controlStarts = new Set(controls.map(([rangeStart]) => rangeStart))
+  while (scanEnd > headEnd && diagnostics.length < 1024 && budget > 0) {
+    const previousNewline = scanEnd >= 2 ? pending.lastIndexOf(0x0a, scanEnd - 2) : -1
+    const scanStart = previousNewline + 1
+    if (scanStart < headEnd)
       break
-    const len = end - start
+    if (controlStarts.has(scanStart)) {
+      scanEnd = scanStart
+      continue
+    }
+    const len = scanEnd - scanStart
     if (len > budget)
       break
-    diagnostics.push([start, end])
+    diagnostics.push([scanStart, scanEnd])
     budget -= len
-    end = start
+    scanEnd = scanStart
   }
   diagnostics.reverse()
   const pieces = []
   if (headActive)
     pieces.push(pending.subarray(headStart, headEnd))
-  for (const [start, end] of diagnostics)
-    pieces.push(pending.subarray(start, end))
-  for (const [start, end] of controls)
-    pieces.push(pending.subarray(start, end))
+  for (const [rangeStart, rangeEnd] of diagnostics)
+    pieces.push(pending.subarray(rangeStart, rangeEnd))
+  for (const [rangeStart, rangeEnd] of controls)
+    pieces.push(pending.subarray(rangeStart, rangeEnd))
   if (tailStart < pending.length)
     pieces.push(pending.subarray(tailStart))
   pending = Buffer.concat(pieces)
-  pendingHeadPartial = headActive
 }
 
 function flush(final) {
