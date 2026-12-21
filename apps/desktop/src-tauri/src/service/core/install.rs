@@ -89,7 +89,10 @@ pub(crate) async fn install_into_with_registry(
             dir.display()
         ));
     }
-    let node = crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app))
+    let compatible_node =
+        crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app));
+    let node = compatible_node
+        .clone()
         .or_else(|| crate::service::workflow::node_executable(app).ok())
         .ok_or_else(|| "NODE_EXECUTABLE_MISSING: node runtime was not found".to_string())?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
@@ -153,10 +156,19 @@ pub(crate) async fn install_into_with_registry(
     let log_err = log_file
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let shim = create_node_shim(&node, &node_shim_root(dir)?)?;
+    let shim = match node_shim_root(dir).and_then(|root| create_node_shim(&node, &root)) {
+        Ok(shim) => Some(shim),
+        Err(error) if compatible_node.is_some() => {
+            log::warn!("core install node shim unavailable, using system node directly: {error}");
+            None
+        }
+        Err(error) => return Err(error),
+    };
     if let Some(path) = std::env::var_os("PATH") {
         let mut entries = Vec::new();
-        entries.push(shim.path().to_path_buf());
+        if let Some(shim) = &shim {
+            entries.push(shim.path().to_path_buf());
+        }
         if let Some(parent) = program.parent() {
             entries.push(parent.to_path_buf());
         }
@@ -201,7 +213,9 @@ pub(crate) async fn install_into_with_registry(
         child.wait().await
     }
     .await;
-    if let Err(error) = shim.close() {
+    if let Some(shim) = shim
+        && let Err(error) = shim.close()
+    {
         log::warn!("CORE_INSTALL_NODE_SHIM_CLEANUP_FAILED: {error}");
     }
     let status = match status_result {
@@ -233,7 +247,7 @@ pub(crate) async fn install_into_with_registry(
         ));
     }
 
-    tracker.update(90.0, format!("Core {version} installed"), String::new());
+    tracker.update(90.0, format!("Core {version} installed"), String::default());
     if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
         return Err(format!(
             "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
@@ -300,7 +314,7 @@ mod tests {
 
     #[test]
     fn output_tail_keeps_the_last_twelve_lines() {
-        let mut stdout = String::new();
+        let mut stdout = String::default();
         for index in 0..20 {
             stdout.push_str(&format!("line-{index}\n"));
         }

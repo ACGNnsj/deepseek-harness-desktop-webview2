@@ -203,7 +203,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             .as_ref()
             .map(|c| c.version.clone())
             .unwrap_or_default(),
-        tag: String::new(),
+        tag: String::default(),
         path: local_bin.clone().unwrap_or_default(),
         dir: local
             .as_ref()
@@ -235,7 +235,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
                 id: BUNDLED_CORE_ID.to_string(),
                 source: CoreSource::App,
                 version,
-                tag: String::new(),
+                tag: String::default(),
                 path: dir_str.clone(),
                 dir: dir_str,
                 present: config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)),
@@ -336,7 +336,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             let s = slot.to_string_lossy().into_owned();
             (true, s.clone(), s)
         } else {
-            (false, String::new(), String::new())
+            (false, String::default(), String::default())
         };
         rows.push(HarnessCore {
             id: format!("app-{tag}"),
@@ -367,7 +367,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             id: "app".to_string(),
             source: CoreSource::App,
             version: manifest_version.clone().unwrap_or_default(),
-            tag: String::new(),
+            tag: String::default(),
             path: active_dir.to_string_lossy().into_owned(),
             dir: active_dir.to_string_lossy().into_owned(),
             present: true,
@@ -487,7 +487,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             .as_ref()
             .map(|core| core.version.clone())
             .unwrap_or_default(),
-        tag: String::new(),
+        tag: String::default(),
         path: local_bin.clone().unwrap_or_default(),
         dir: local
             .as_ref()
@@ -513,7 +513,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
                 id: BUNDLED_CORE_ID.to_string(),
                 source: CoreSource::App,
                 version,
-                tag: String::new(),
+                tag: String::default(),
                 path: dir_str.clone(),
                 dir: dir_str,
                 present: config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)),
@@ -549,13 +549,13 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             let slot = slot.to_string_lossy().into_owned();
             (true, slot.clone(), slot)
         } else {
-            (false, String::new(), String::new())
+            (false, String::default(), String::default())
         };
         rows.push(HarnessCore {
             id: format!("app-{version}"),
             source: CoreSource::App,
             version: version.clone(),
-            tag: String::new(),
+            tag: String::default(),
             path,
             dir,
             present,
@@ -576,7 +576,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             id: "app".to_string(),
             source: CoreSource::App,
             version: recorded.clone().unwrap_or_default(),
-            tag: String::new(),
+            tag: String::default(),
             path: dir.to_string_lossy().into_owned(),
             dir: dir.to_string_lossy().into_owned(),
             present: true,
@@ -651,7 +651,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
                 id: format!("app-{slot}"),
                 source: CoreSource::App,
                 version: version.clone(),
-                tag: String::new(),
+                tag: String::default(),
                 path: dir_str.clone(),
                 dir: dir_str,
                 present,
@@ -847,28 +847,47 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
         return Ok(());
     }
-    stop_harness_for_core_switch(app_handle).await?;
+    let old_entry = super::active_dsh_binary(app_handle);
+    let was_running = workflow::has_owned_process();
     let previous_root =
         config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
-    config::dependencies::try_record(
-        app_handle,
-        config::dependencies::DEP_DSH,
-        Some(target_dir),
-    )
-    .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
-    if let Err(error) = config::try_update_store_dat_setting(app_handle, |setting| {
-        setting.active_core = Some(CoreSource::App.as_str().to_string());
-        setting.dsh_core_version = Some(target_version);
-    }) {
+    let result = async {
+        stop_harness_for_core_switch(app_handle).await?;
+        config::dependencies::try_record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(target_dir),
+        )
+        .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
+        config::try_update_store_dat_setting(app_handle, |setting| {
+            setting.active_core = Some(CoreSource::App.as_str().to_string());
+            setting.dsh_core_version = Some(target_version.clone());
+        })
+        .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))
+    }
+    .await;
+    if let Err(error) = result {
         let rollback = config::dependencies::try_record(
             app_handle,
             config::dependencies::DEP_DSH,
             Some(previous_root),
         )
         .map_err(|rollback_error| format!("CORE_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
+        if was_running
+            && !workflow::has_owned_process()
+            && config::core_entry_exists(&old_entry)
+            && let Err(restart) = workflow::start(app_handle.clone()).await
+        {
+            return Err(match rollback {
+                Ok(()) => format!("{error}; restarting the previous core failed: {restart}"),
+                Err(rollback_error) => {
+                    format!("{error}; {rollback_error}; restarting the previous core failed: {restart}")
+                }
+            });
+        }
         return Err(match rollback {
-            Ok(()) => format!("CORE_SWITCH_FAILED: {error}"),
-            Err(rollback_error) => format!("CORE_SWITCH_FAILED: {error}; {rollback_error}"),
+            Ok(()) => error,
+            Err(rollback_error) => format!("{error}; {rollback_error}"),
         });
     }
     Ok(())
@@ -1211,9 +1230,12 @@ pub(crate) async fn switch_format_to(
             && config::core_entry_exists(&old_entry)
             && let Err(restart) = workflow::start(app_handle.clone()).await
         {
-            return Err(format!(
-                "{error}; restarting the previous core failed: {restart}"
-            ));
+            return Err(match rollback {
+                Ok(()) => format!("{error}; restarting the previous core failed: {restart}"),
+                Err(rollback_error) => {
+                    format!("{error}; {rollback_error}; restarting the previous core failed: {restart}")
+                }
+            });
         }
         return Err(match rollback {
             Ok(()) => error,
@@ -1507,7 +1529,7 @@ fn row_for_npm_version(app_handle: &AppHandle, version: &str, dir: &Path) -> Har
         id: format!("app-{version}"),
         source: CoreSource::App,
         version: version.to_string(),
-        tag: String::new(),
+        tag: String::default(),
         path: dir_str.clone(),
         dir: dir_str,
         present: true,

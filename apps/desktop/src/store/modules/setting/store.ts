@@ -41,17 +41,17 @@ export const setting = defineStore({
     },
     refresh(): Promise<void> {
       const revision = ++refreshRevision
-      let task: Promise<void>
-      task = invoke<typeof setting.$state>('get_app_config').then(async (value) => {
+      const task: { current?: Promise<void> } = {}
+      task.current = invoke<typeof setting.$state>('get_app_config').then(async (value) => {
         if (revision !== refreshRevision) {
-          if (latestRefresh !== task)
-            await latestRefresh
+          if (latestRefresh !== task.current)
+            await latestRefresh.catch(() => {})
           return
         }
         setting.$patch({ ...value, hydrated: true })
       })
-      latestRefresh = task
-      return task
+      latestRefresh = task.current
+      return task.current
     },
     zoom(action: ZoomAction): Promise<void> {
       const pending = zoomQueue.then(async () => {

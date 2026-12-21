@@ -33,7 +33,6 @@ mod rc;
 #[cfg(windows)]
 mod registry;
 
-#[cfg(windows)]
 pub(crate) use node::find_user_node;
 #[cfg(windows)]
 pub(crate) use pnpm::find_user_pnpm_executable;

@@ -43,7 +43,7 @@ vi.mock('@/store', () => ({ store: { harness: mocks.harness, setting: mocks.sett
 
 let translations = createInstance()
 
-async function renderSetup() {
+function renderSetup() {
   return render(
     <I18nextProvider i18n={translations}>
       <Setup />
@@ -85,7 +85,7 @@ it('默认 ASAR 下载中不显示 NPM 源切换，也不修改 ASAR 勾选', as
 })
 
 function registrySelectValue(): string {
-  return (screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value
+  return String((screen.getByTestId('dsh-setup-npm-registry') as HTMLSelectElement).value)
 }
 
 function registryLabelChildCount(): number | undefined {

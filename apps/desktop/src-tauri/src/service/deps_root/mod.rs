@@ -258,7 +258,7 @@ pub(super) fn run(
                     None
                 } else {
                     crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                        setting.dependencies_root = previous.clone();
+                        setting.dependencies_root.clone_from(&previous);
                     })
                     .err()
                 };
@@ -287,7 +287,7 @@ pub(super) fn run(
                 let mapping_rollback = rollback_mapping();
                 let setting_rollback = if mapping_rollback.is_none() {
                     crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                        setting.dependencies_root = previous.clone();
+                        setting.dependencies_root.clone_from(&previous);
                     })
                     .err()
                 } else {
@@ -325,7 +325,7 @@ pub(super) fn run(
                     None
                 } else {
                     crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                        setting.dependencies_root = previous.clone();
+                        setting.dependencies_root.clone_from(&previous);
                     })
                     .err()
                 };
