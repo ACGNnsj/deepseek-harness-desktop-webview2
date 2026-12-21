@@ -53,8 +53,23 @@ it('selects a 0.2.2 release with every supported asar asset instead of newer inc
 })
 
 it('accepts the promoted packaged release', async () => {
-  const tag = `dsh-${CORE_BASELINE}-41838008646`
-  await expect(resolveLatestStableDshTag(() => [release(tag)])).resolves.toBe(tag)
+  const repo = mkdtempSync(path.join(tmpdir(), 'bundle-metadata-promoted-'))
+  const baseline = '0.2.2-beta.1'
+  const tag = `dsh-${baseline}-41838008646`
+  try {
+    const resources = path.join(repo, 'apps/desktop/src-tauri/resources')
+    mkdirSync(resources, { recursive: true })
+    writeFileSync(path.join(resources, 'manifest.jsonc'), JSON.stringify({
+      engines: { dsh: { minimum: baseline } },
+    }))
+    await expect(resolveLatestStableDshTag(() => [release(`dsh-0.2.2-beta.2-41838008647`)], repo))
+      .rejects
+      .toThrow(/no stable 0\.2\.2/)
+    await expect(resolveLatestStableDshTag(() => [release(tag)], repo)).resolves.toBe(tag)
+  }
+  finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
 })
 
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {

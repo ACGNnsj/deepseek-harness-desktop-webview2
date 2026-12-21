@@ -171,24 +171,25 @@ function writePendingSlice(slice) {
   }
 }
 
-function trimPending() {
-  if (pending.length <= pendingLimit)
-    return
-  const completeEnd = pending.lastIndexOf(0x0a) + 1
-  const firstNewline = pending.indexOf(0x0a)
+function pendingHeadRange(buffer) {
+  const firstNewline = buffer.indexOf(0x0a)
   const headEnd = pendingHeadPartial ? firstNewline + 1 : 0
   const headActive = pendingHeadPartial && headEnd > 0
   const headStart = headActive ? Math.max(0, headEnd - maxBytes) : 0
-  let used = headActive ? headEnd - headStart : 0
+  return { headActive, headEnd, headStart }
+}
+
+function collectPendingControls(buffer, headEnd, completeEnd) {
   const controls = []
+  let used = 0
   let foundLaunchUrl = false
   let foundDuplicate = false
   for (let pos = headEnd; pos < completeEnd;) {
-    const nl = pending.indexOf(0x0a, pos) + 1
+    const nl = buffer.indexOf(0x0a, pos) + 1
     const len = nl - pos
     let matched = false
     if (len <= controlLineLimit) {
-      const line = pending.subarray(pos, nl)
+      const line = buffer.subarray(pos, nl)
       if (!foundLaunchUrl && isLaunchUrlLine(line)) {
         foundLaunchUrl = true
         matched = true
@@ -204,16 +205,16 @@ function trimPending() {
     }
     pos = nl
   }
-  const tailStart = completeEnd < pending.length
-    ? Math.max(completeEnd, pending.length - maxBytes)
-    : pending.length
-  used += pending.length - tailStart
-  let budget = pendingLimit - used
+  return { controls, used }
+}
+
+function collectPendingDiagnostics(buffer, headEnd, completeEnd, budget, controls) {
   const diagnostics = []
+  let remaining = budget
   let scanEnd = completeEnd
   const controlStarts = new Set(controls.map(([rangeStart]) => rangeStart))
-  while (scanEnd > headEnd && diagnostics.length < 1024 && budget > 0) {
-    const previousNewline = scanEnd >= 2 ? pending.lastIndexOf(0x0a, scanEnd - 2) : -1
+  while (scanEnd > headEnd && diagnostics.length < 1024 && remaining > 0) {
+    const previousNewline = scanEnd >= 2 ? buffer.lastIndexOf(0x0a, scanEnd - 2) : -1
     const scanStart = previousNewline + 1
     if (scanStart < headEnd)
       break
@@ -222,20 +223,42 @@ function trimPending() {
       continue
     }
     const len = scanEnd - scanStart
-    if (len > budget)
+    if (len > remaining)
       break
     diagnostics.push([scanStart, scanEnd])
-    budget -= len
+    remaining -= len
     scanEnd = scanStart
   }
-  diagnostics.reverse()
+  return diagnostics.reverse()
+}
+
+function appendPendingRanges(pieces, buffer, ranges) {
+  for (const [rangeStart, rangeEnd] of ranges)
+    pieces.push(buffer.subarray(rangeStart, rangeEnd))
+}
+
+function trimPending() {
+  if (pending.length <= pendingLimit)
+    return
+  const completeEnd = pending.lastIndexOf(0x0a) + 1
+  const { headActive, headEnd, headStart } = pendingHeadRange(pending)
+  const { controls, used: controlBytes } = collectPendingControls(pending, headEnd, completeEnd)
+  const tailStart = completeEnd < pending.length
+    ? Math.max(completeEnd, pending.length - maxBytes)
+    : pending.length
+  const used = (headActive ? headEnd - headStart : 0) + controlBytes + pending.length - tailStart
+  const diagnostics = collectPendingDiagnostics(
+    pending,
+    headEnd,
+    completeEnd,
+    pendingLimit - used,
+    controls,
+  )
   const pieces = []
   if (headActive)
     pieces.push(pending.subarray(headStart, headEnd))
-  for (const [rangeStart, rangeEnd] of diagnostics)
-    pieces.push(pending.subarray(rangeStart, rangeEnd))
-  for (const [rangeStart, rangeEnd] of controls)
-    pieces.push(pending.subarray(rangeStart, rangeEnd))
+  appendPendingRanges(pieces, pending, diagnostics)
+  appendPendingRanges(pieces, pending, controls)
   if (tailStart < pending.length)
     pieces.push(pending.subarray(tailStart))
   pending = Buffer.concat(pieces)

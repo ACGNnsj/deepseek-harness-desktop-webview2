@@ -1851,15 +1851,19 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
-static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashSet<String>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+static INTENTIONAL_WINDOW_CLOSE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn mark_window_closing(label: &str) {
+static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn mark_window_closing(label: &str) -> u64 {
+    let token = INTENTIONAL_WINDOW_CLOSE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
     INTENTIONAL_WINDOW_CLOSES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(label.to_string());
+        .insert(label.to_string(), token);
+    token
 }
 
 fn take_window_closing(label: &str) -> bool {
@@ -1867,6 +1871,24 @@ fn take_window_closing(label: &str) -> bool {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(label)
+        .is_some()
+}
+
+fn clear_window_closing(label: &str, token: u64) {
+    let mut closes = INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if closes.get(label) == Some(&token) {
+        closes.remove(label);
+    }
+}
+
+fn clear_window_closing_after_delay(label: String, token: u64) {
+    // 关闭请求可能被其他监听器取消；稍后按标记序号清理，不误删同标签新窗口的关闭标记。
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        clear_window_closing(&label, token);
+    });
 }
 
 fn stop_harness_after_window_destroyed(
@@ -1982,7 +2004,8 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             if window.label() != MAIN_WINDOW_LABEL {
-                mark_window_closing(window.label());
+                let token = mark_window_closing(window.label());
+                clear_window_closing_after_delay(window.label().to_string(), token);
                 return;
             }
             let close_action =
