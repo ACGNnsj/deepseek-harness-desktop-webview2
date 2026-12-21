@@ -1956,6 +1956,90 @@ fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::menu::MenuEven
     }
 }
 
+fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent) {
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if window.label() != MAIN_WINDOW_LABEL {
+                return;
+            }
+            let close_action =
+                crate::config::get_store_dat_setting(window.app_handle()).close_action;
+            if close_action == crate::config::CLOSE_ACTION_QUIT {
+                window.app_handle().exit(0);
+                return;
+            }
+            api.prevent_close();
+            #[cfg(target_os = "macos")]
+            {
+                crate::desktop::activation::on_window_hidden(window, &close_action);
+                if let Err(error) = window.app_handle().hide() {
+                    crate::desktop::activation::set_regular_policy(window.app_handle());
+                    log::error!("[activation] APP_HIDE_FAILED: {error}");
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = window.hide();
+        }
+        tauri::WindowEvent::Destroyed => {
+            crate::desktop::window::forget_window_browser_guests(window.app_handle(), window.label());
+            crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
+            if let Some(profile) =
+                crate::service::workflow::instances::release_window(window.label())
+            {
+                stop_harness_after_window_destroyed(window.app_handle().clone(), profile);
+            }
+        }
+        tauri::WindowEvent::Resized(_) => {
+            #[cfg(target_os = "macos")]
+            {
+                sync_macos_fullscreen_menu(window);
+                if window.label() == MAIN_WINDOW_LABEL {
+                    crate::desktop::activation::on_window_resized(window);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        tauri::WindowEvent::Focused(true) => sync_macos_fullscreen_menu(window),
+        _ => {}
+    }
+}
+
+fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEvent) {
+    let tauri::WebviewEvent::DragDrop(event) = event else {
+        return;
+    };
+    let tauri::DragDropEvent::Drop { paths, .. } = event else {
+        return;
+    };
+    let loopback = webview
+        .url()
+        .map(|url| match url.host_str() {
+            Some("127.0.0.1") | Some("[::1]") | Some("localhost") => true,
+            _ => false,
+        })
+        .unwrap_or(false);
+    if !loopback {
+        return;
+    }
+    log::warn!("[drop] shell drop: {} paths", paths.len());
+    let items: Vec<serde_json::Value> = paths
+        .iter()
+        .map(|path| {
+            serde_json::json!({
+                "path": path.to_string_lossy(),
+                "isDir": path.is_dir(),
+            })
+        })
+        .collect();
+    let script = format!(
+        "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
+        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+    );
+    if let Err(error) = webview.eval(script) {
+        log::warn!("[drop] announce failed: {error}");
+    }
+}
+
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::new()
         ;
@@ -1978,92 +2062,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             Ok(())
         })
         .on_menu_event(|app, event| handle_shell_menu_event(app, &event))
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                if window.label() != MAIN_WINDOW_LABEL {
-                    return;
-                }
-                let close_action =
-                    crate::config::get_store_dat_setting(window.app_handle()).close_action;
-                if close_action == crate::config::CLOSE_ACTION_QUIT {
-                    window.app_handle().exit(0);
-                    return;
-                }
-                api.prevent_close();
-                #[cfg(target_os = "macos")]
-                {
-                    crate::desktop::activation::on_window_hidden(window, &close_action);
-                    if let Err(error) = window.app_handle().hide() {
-                        crate::desktop::activation::set_regular_policy(window.app_handle());
-                        log::error!("[activation] APP_HIDE_FAILED: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = window.hide();
-            }
-            tauri::WindowEvent::Destroyed => {
-                crate::desktop::window::forget_window_browser_guests(
-                    window.app_handle(),
-                    window.label(),
-                );
-                crate::desktop::window::forget_harness_documents(
-                    window.app_handle(),
-                    window.label(),
-                );
-                if let Some(profile) =
-                    crate::service::workflow::instances::release_window(window.label())
-                {
-                    stop_harness_after_window_destroyed(window.app_handle().clone(), profile);
-                }
-            }
-            tauri::WindowEvent::Resized(_) => {
-                #[cfg(target_os = "macos")]
-                {
-                    sync_macos_fullscreen_menu(window);
-                    if window.label() == MAIN_WINDOW_LABEL {
-                        crate::desktop::activation::on_window_resized(window);
-                    }
-                }
-            }
-            #[cfg(target_os = "macos")]
-            tauri::WindowEvent::Focused(true) => sync_macos_fullscreen_menu(window),
-            _ => {}
-        })
-        .on_webview_event(|webview, event| {
-            let tauri::WebviewEvent::DragDrop(event) = event else {
-                return;
-            };
-            let tauri::DragDropEvent::Drop { paths, .. } = event else {
-                return;
-            };
-            let loopback = webview
-                .url()
-                .map(|url| match url.host_str() {
-                    Some("127.0.0.1") | Some("[::1]") | Some("localhost") => true,
-                    _ => false,
-                })
-                .unwrap_or(false);
-            if !loopback {
-                return;
-            }
-            log::warn!("[drop] shell drop: {} paths", paths.len());
-            let items: Vec<serde_json::Value> = paths
-                .iter()
-                .map(|path| {
-                    serde_json::json!({
-                        "path": path.to_string_lossy(),
-                        "isDir": path.is_dir(),
-                    })
-                })
-                .collect();
-            let script = format!(
-                "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
-                serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
-            );
-            if let Err(error) = webview.eval(script) {
-                log::warn!("[drop] announce failed: {error}");
-            }
-        });
+        .on_window_event(|window, event| handle_shell_window_event(window, event))
+        .on_webview_event(|webview, event| handle_shell_webview_event(webview, event));
 
     #[cfg(all(not(windows), not(debug_assertions)))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
