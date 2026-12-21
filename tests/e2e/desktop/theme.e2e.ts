@@ -209,7 +209,7 @@ for (const preference of ['light'] as const) {
         if (!await accountMenu.isVisible())
           await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
         await accountMenu.click()
-        await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
+        await page.getByRole('menuitem', { name: /设置|Settings/u, exact: true }).click()
         await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
         await systemButton.click()
       }

@@ -185,7 +185,7 @@ struct HarnessOutputTail {
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(super) fn detached_stderr_log_path(log_path: &Path) -> PathBuf {
+pub(crate) fn detached_stderr_log_path(log_path: &Path) -> PathBuf {
     let mut name = log_path.file_name().unwrap_or_default().to_os_string();
     name.push(".stderr");
     log_path.with_file_name(name)
@@ -285,6 +285,8 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let mut reported_duplicate = false;
     let mut recorded_url = false;
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
+    #[cfg(unix)]
+    let mut recovered_identity = None;
     let mut process_line = |line: &str| {
         progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if source == TailSource::Stderr
@@ -315,9 +317,27 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     loop {
         if !same_log_file(&file, &log_path) {
             drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line);
+            #[cfg(unix)]
+            {
+                let identity = log_file_identity(&file);
+                if identity.is_some() && recovered_identity != identity {
+                    recover_intermediate_backups(
+                        &log_path,
+                        &file,
+                        &mut offset,
+                        &mut pending,
+                        &mut process_line,
+                    );
+                    recovered_identity = identity;
+                }
+            }
             if let Ok(fresh) = open_at(0) {
                 file = fresh;
                 offset = 0;
+                #[cfg(unix)]
+                {
+                    recovered_identity = None;
+                }
             }
         }
         if drain_tail_file(&mut file, &mut offset, &mut pending, &mut process_line) {
@@ -330,7 +350,8 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
                 break;
             }
         }
-        if let Ok(meta) = std::fs::metadata(&log_path)
+        if same_log_file(&file, &log_path)
+            && let Ok(meta) = std::fs::metadata(&log_path)
             && meta.len() < offset
         {
             offset = 0;
@@ -388,11 +409,62 @@ fn drain_pending_lines(pending: &mut Vec<u8>, process: &mut impl FnMut(&str)) {
 }
 
 #[cfg(unix)]
-fn same_log_file(file: &std::fs::File, path: &Path) -> bool {
+fn log_file_identity(file: &std::fs::File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    match (file.metadata(), std::fs::metadata(path)) {
-        (Ok(open), Ok(current)) => open.dev() == current.dev() && open.ino() == current.ino(),
+    file.metadata()
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
+fn path_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
+fn same_log_file(file: &std::fs::File, path: &Path) -> bool {
+    match (log_file_identity(file), path_identity(path)) {
+        (Some(open), Some(current)) => open == current,
         _ => false,
+    }
+}
+
+/// 尾随线程落后多轮轮转时，旧 fd 可能已位于 `.2`/`.3`；按从旧到新的顺序补读
+/// 它之后的中间备份，再打开当前活动日志，避免只跳到活动文件而跳过中间启动 URL。
+#[cfg(unix)]
+fn recover_intermediate_backups(
+    log_path: &Path,
+    open_file: &std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    process_line: &mut impl FnMut(&str),
+) {
+    let Some(open_identity) = log_file_identity(open_file) else {
+        return;
+    };
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(open_identity);
+    let open_backup = (1..=DSH_MAX_BACKUPS)
+        .find(|index| path_identity(&indexed_log_path(log_path, *index)) == Some(open_identity));
+    let newest_index = match open_backup {
+        Some(index) => index.saturating_sub(1),
+        None => DSH_MAX_BACKUPS,
+    };
+    for index in (1..=newest_index).rev() {
+        let path = indexed_log_path(log_path, index);
+        let Ok(mut backup) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let Some(identity) = log_file_identity(&backup) else {
+            continue;
+        };
+        if !seen.insert(identity) {
+            continue;
+        }
+        drain_tail_file(&mut backup, offset, pending, process_line);
     }
 }
 
@@ -828,6 +900,7 @@ mod tests {
             &super::super::daemon::HarnessMarker {
                 pid,
                 port,
+                requested_port: Some(port),
                 launch_url: None,
             },
         )
@@ -956,5 +1029,86 @@ mod tests {
         stderr_handle.join().unwrap();
         assert!(progress.load(Ordering::Relaxed) >= 4);
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detached_output_tail_recovers_intermediate_backups_across_multiple_rotations() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let root = tempfile::tempdir().unwrap();
+        let log_path = root.path().join("dsh-web.log");
+        fs::write(&log_path, "boot generation 0\n").unwrap();
+        let pid = 424242;
+        let port = 41234;
+        let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let running = Arc::new(AtomicBool::new(true));
+        let first_alive = Arc::new(AtomicBool::new(true));
+        let (paused_tx, paused_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel::<()>();
+        let (signature, _receiver) = mpsc::channel();
+        let tail_log = log_path.clone();
+        let tail_marker = root.path().join(".harness.pid");
+        let tail_generation = generation.clone();
+        let tail_progress = progress.clone();
+        let tail_running = running.clone();
+        let tail_first_alive = first_alive.clone();
+        let handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: tail_log,
+                    start_offset: 0,
+                    pid,
+                    port,
+                    pid_path: tail_marker,
+                    generation: tail_generation,
+                    progress: tail_progress,
+                    source: TailSource::Stdout,
+                    signature: Some(signature),
+                },
+                || {
+                    if tail_first_alive.swap(false, Ordering::SeqCst) {
+                        let _ = paused_tx.send(());
+                        let _ = resume_rx.recv_timeout(Duration::from_secs(10));
+                    }
+                    tail_running.load(Ordering::SeqCst)
+                },
+            );
+        });
+
+        paused_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("tail should pause after draining generation 0");
+        let backup1 = root.path().join("dsh-web.log.1");
+        let backup2 = root.path().join("dsh-web.log.2");
+        fs::rename(&log_path, &backup1).unwrap();
+        let expected = format!("http://127.0.0.1:{port}/?token=rotated");
+        fs::write(&log_path, format!("booting\ndsh web: {expected}\n")).unwrap();
+        fs::rename(&backup1, &backup2).unwrap();
+        fs::rename(&log_path, &backup1).unwrap();
+        fs::write(&log_path, "booting generation 2\n").unwrap();
+        resume_tx.send(()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if generation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, url)| url == &expected)
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "launch URL in the intermediate backup was skipped"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        running.store(false, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert!(progress.load(Ordering::Relaxed) >= 4);
     }
 }

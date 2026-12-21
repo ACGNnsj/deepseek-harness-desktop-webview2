@@ -20,11 +20,12 @@ pub(crate) fn isolated_harness_enabled() -> bool {
     cfg!(target_os = "linux")
 }
 
-/// 读回持久化标记里的 `pid / port / 可选 launch URL`。
+/// 读回持久化标记里的 `pid / 实际端口 / 可选 launch URL / 可选请求端口`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HarnessMarker {
     pub(super) pid: u32,
     pub(super) port: u16,
+    pub(super) requested_port: Option<u16>,
     pub(super) launch_url: Option<String>,
 }
 
@@ -47,14 +48,33 @@ pub(super) fn parse_marker(text: &str) -> Option<HarnessMarker> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(ToOwned::to_owned);
+    let requested_port = match lines.next().map(str::trim) {
+        Some(line) if !line.is_empty() => {
+            let value = line.strip_prefix("requested=")?;
+            Some(value.parse::<u16>().ok().filter(|port| *port != 0)?)
+        }
+        _ => None,
+    };
     Some(HarnessMarker {
         pid,
         port,
+        requested_port,
         launch_url,
     })
 }
 
 pub(super) fn format_marker(marker: &HarnessMarker) -> String {
+    if let Some(requested_port) = marker.requested_port {
+        let launch_url = marker
+            .launch_url
+            .as_deref()
+            .filter(|url| !url.is_empty())
+            .unwrap_or("");
+        return format!(
+            "{}\n{}\n{}\nrequested={}\n",
+            marker.pid, marker.port, launch_url, requested_port
+        );
+    }
     match marker.launch_url.as_deref() {
         Some(url) if !url.is_empty() => format!("{}\n{}\n{}\n", marker.pid, marker.port, url),
         _ => format!("{}\n{}\n", marker.pid, marker.port),
@@ -115,19 +135,22 @@ fn write_marker_unlocked(path: &Path, marker: &HarnessMarker) -> io::Result<()> 
     Ok(())
 }
 
-pub(super) fn persist_marker(path: &Path, pid: u32, port: u16) {
+pub(super) fn persist_marker(path: &Path, pid: u32, port: u16, requested_port: u16) {
     let _guard = MARKER_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+    let requested_port = Some(requested_port);
     if let Some(existing) = read_marker(path)
         && existing.pid == pid
         && existing.port == port
+        && existing.requested_port == requested_port
     {
         return;
     }
     let marker = HarnessMarker {
         pid,
         port,
+        requested_port,
         launch_url: None,
     };
     if let Err(error) = write_marker_unlocked(path, &marker) {
@@ -148,6 +171,7 @@ pub(super) fn record_launch_url(path: &Path, pid: u32, port: u16, launch_url: &s
     let marker = HarnessMarker {
         pid,
         port,
+        requested_port: existing.requested_port,
         launch_url: Some(launch_url.to_string()),
     };
     if let Err(error) = write_marker_unlocked(path, &marker) {
@@ -170,6 +194,13 @@ fn marker_launch_url<'a>(marker: &'a HarnessMarker, port: u16) -> Option<&'a str
     }
     let url = marker.launch_url.as_deref()?;
     super::auth::launch_url_in(&format!("dsh web: {url}\n"), port).map(|_| url)
+}
+
+fn marker_matches_configured_port(marker: &HarnessMarker, manual_port: Option<u16>) -> bool {
+    if let Some(requested_port) = marker.requested_port {
+        return manual_port.unwrap_or_else(config::default_port) == requested_port;
+    }
+    manual_port.is_none_or(|manual_port| manual_port == marker.port)
 }
 
 #[cfg(unix)]
@@ -225,9 +256,10 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     let Some(marker) = read_marker(&pid_path) else {
         return false;
     };
-    if let Some(manual_port) = config::get_store_dat_setting(app_handle).manual_port
-        && manual_port != marker.port
-    {
+    if !marker_matches_configured_port(
+        &marker,
+        config::get_store_dat_setting(app_handle).manual_port,
+    ) {
         return false;
     }
     let port = marker.port;
@@ -364,24 +396,92 @@ mod tests {
             HarnessMarker {
                 pid: 1234,
                 port: 3080,
+                requested_port: None,
                 launch_url: None,
             }
         );
-        let new = parse_marker("4321\n3081\nhttp://127.0.0.1:3081/?token=tid\n").unwrap();
-        assert_eq!(new.pid, 4321);
-        assert_eq!(new.port, 3081);
+        let previous = parse_marker("4321\n3081\nhttp://127.0.0.1:3081/?token=tid\n").unwrap();
+        assert_eq!(previous.pid, 4321);
+        assert_eq!(previous.port, 3081);
+        assert_eq!(previous.requested_port, None);
         assert_eq!(
-            new.launch_url.as_deref(),
+            previous.launch_url.as_deref(),
             Some("http://127.0.0.1:3081/?token=tid")
         );
         assert_eq!(
-            format_marker(&new),
+            format_marker(&previous),
             "4321\n3081\nhttp://127.0.0.1:3081/?token=tid\n"
         );
         assert_eq!(format_marker(&old), "1234\n3080\n");
+
+        let requested = HarnessMarker {
+            pid: 4321,
+            port: 3082,
+            requested_port: Some(3081),
+            launch_url: Some("http://127.0.0.1:3082/?token=tid".to_string()),
+        };
+        let serialized = "4321\n3082\nhttp://127.0.0.1:3082/?token=tid\nrequested=3081\n";
+        assert_eq!(format_marker(&requested), serialized);
+        assert_eq!(parse_marker(serialized), Some(requested));
+        let without_url = HarnessMarker {
+            pid: 4321,
+            port: 3082,
+            requested_port: Some(3081),
+            launch_url: None,
+        };
+        assert_eq!(
+            format_marker(&without_url),
+            "4321\n3082\n\nrequested=3081\n"
+        );
+        assert_eq!(
+            parse_marker("4321\n3082\n\nrequested=3081\n"),
+            Some(without_url)
+        );
+        assert!(parse_marker("4321\n3082\n\nrequested=0\n").is_none());
+        assert!(parse_marker("4321\n3082\n\nrequested=bad\n").is_none());
         assert!(parse_marker("not-a-pid\n3080\n").is_none());
         assert!(parse_marker("0\n3080\n").is_none());
         assert!(parse_marker("1234\n").is_none());
+    }
+
+    #[test]
+    fn adoption_compares_requested_port_instead_of_auto_avoided_actual_port() {
+        let default = config::default_port();
+        let detached = HarnessMarker {
+            pid: 9,
+            port: default + 1,
+            requested_port: Some(default),
+            launch_url: Some(format!("http://127.0.0.1:{}/?token=fresh", default + 1)),
+        };
+        assert!(marker_matches_configured_port(&detached, None));
+        assert!(marker_matches_configured_port(&detached, Some(default)));
+        assert!(!marker_matches_configured_port(
+            &detached,
+            Some(default + 1)
+        ));
+
+        let manual = HarnessMarker {
+            pid: 9,
+            port: default + 2,
+            requested_port: Some(default + 1),
+            launch_url: None,
+        };
+        assert!(marker_matches_configured_port(&manual, Some(default + 1)));
+        assert!(!marker_matches_configured_port(&manual, Some(default + 2)));
+        assert!(!marker_matches_configured_port(&manual, None));
+
+        let legacy = HarnessMarker {
+            pid: 9,
+            port: default + 2,
+            requested_port: None,
+            launch_url: None,
+        };
+        assert!(marker_matches_configured_port(&legacy, None));
+        assert!(marker_matches_configured_port(&legacy, Some(default + 2)));
+        assert!(!marker_matches_configured_port(
+            &legacy,
+            Some(default + 1)
+        ));
     }
 
     #[test]
@@ -409,18 +509,21 @@ mod tests {
             &HarnessMarker {
                 pid: 77,
                 port: 3080,
+                requested_port: Some(3080),
                 launch_url: None,
             },
         )
         .unwrap();
-        persist_marker(&path, 77, 3080);
+        persist_marker(&path, 77, 3080, 3080);
         assert_eq!(read_marker(&path).unwrap().launch_url, None);
         record_launch_url(&path, 77, 3080, "http://127.0.0.1:3080/?token=abc");
+        let recorded = read_marker(&path).unwrap();
+        assert_eq!(recorded.requested_port, Some(3080));
         assert_eq!(
-            read_marker(&path).unwrap().launch_url.as_deref(),
+            recorded.launch_url.as_deref(),
             Some("http://127.0.0.1:3080/?token=abc")
         );
-        persist_marker(&path, 77, 3080);
+        persist_marker(&path, 77, 3080, 3080);
         assert!(
             read_marker(&path).unwrap().launch_url.is_some(),
             "persisting the same pid/port must keep the captured launch URL"

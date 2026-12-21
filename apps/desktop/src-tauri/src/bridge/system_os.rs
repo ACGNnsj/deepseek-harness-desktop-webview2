@@ -207,7 +207,6 @@ pub fn log_frontend_batch(entries: Vec<FrontendLogEntry>) {
 /// 日志必然包含中文/ANSI 等多字节字符，直接用
 /// `&s[s.len() - max_bytes..]` 在起点落在字符中间时会 panic
 /// （`byte index ... is not a char boundary`），此实现保证安全。
-#[cfg(test)]
 fn tail_bytes(s: &str, max_bytes: usize) -> &str {
     let start = s.len().saturating_sub(max_bytes);
     let mut i = start;
@@ -242,6 +241,61 @@ fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<Stri
     Ok(String::from_utf8_lossy(&buf[start..]).into_owned())
 }
 
+const STDERR_LOG_HEADER: &str = "[Harness stderr]";
+
+fn detached_stderr_log_path(log_path: &std::path::Path) -> std::path::PathBuf {
+    crate::service::workflow::utils::detached_stderr_log_path(log_path)
+}
+
+fn merge_service_log_tails(main: &str, stderr: &str, max_bytes: usize) -> String {
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if stderr.trim().is_empty() {
+        return tail_bytes(main, max_bytes).to_owned();
+    }
+    let header_len = STDERR_LOG_HEADER.len() + 1;
+    if max_bytes <= header_len {
+        return tail_bytes(stderr, max_bytes).to_owned();
+    }
+    let main = if main.trim().is_empty() { "" } else { main };
+    if main.is_empty() {
+        let budget = max_bytes - header_len;
+        return format!("{STDERR_LOG_HEADER}\n{}", tail_bytes(stderr, budget));
+    }
+    let content_budget = max_bytes - header_len - 1;
+    let main_tail = tail_bytes(main, content_budget / 2);
+    let stderr_budget = content_budget.saturating_sub(main_tail.len());
+    let stderr_tail = tail_bytes(stderr, stderr_budget);
+    format!("{main_tail}\n{STDERR_LOG_HEADER}\n{stderr_tail}")
+}
+
+fn read_service_log_tail(
+    log_path: &std::path::Path,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let main = read_file_tail_bytes(log_path, max_bytes)?;
+    let stderr = read_file_tail_bytes(&detached_stderr_log_path(log_path), max_bytes)?;
+    Ok(merge_service_log_tails(&main, &stderr, max_bytes))
+}
+
+fn read_service_log_lines(log_path: &std::path::Path, max_lines: usize) -> String {
+    let main = read_tail(log_path, max_lines, false);
+    let stderr = read_tail(&detached_stderr_log_path(log_path), max_lines, false);
+    if stderr.trim().is_empty() {
+        main
+    } else if main.trim().is_empty() {
+        format!("{STDERR_LOG_HEADER}\n{stderr}")
+    } else {
+        format!("{main}\n{STDERR_LOG_HEADER}\n{stderr}")
+    }
+}
+
+fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
+    std::fs::write(log_path, "").map_err(|error| error.to_string())?;
+    std::fs::write(detached_stderr_log_path(log_path), "").map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub async fn read_service_logs(
     window: crate::Window,
@@ -254,7 +308,7 @@ pub async fn read_service_logs(
     })
     .await;
     let max_bytes = max_bytes.unwrap_or(64 * 1024);
-    tauri::async_runtime::spawn_blocking(move || read_file_tail_bytes(&log_path, max_bytes))
+    tauri::async_runtime::spawn_blocking(move || read_service_log_tail(&log_path, max_bytes))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -269,9 +323,7 @@ pub async fn clear_service_logs(
         config::get_service_log_path(&app_handle)
     })
     .await;
-    tauri::async_runtime::spawn_blocking(move || {
-        std::fs::write(&log_path, "").map_err(|e| e.to_string())
-    })
+    tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path))
     .await
     .map_err(|e| e.to_string())?
 }
@@ -353,7 +405,7 @@ pub async fn read_run_logs(
         &plugin_lines,
     );
 
-    let service_text = read_tail(&service, MAX_LINES, false);
+    let service_text = read_service_log_lines(&service, MAX_LINES);
     let frontend_text = read_tail(&frontend, FRONTEND_MAX_LINES, false);
     let backend_text = read_tail(&desktop, MAX_LINES, true);
 
@@ -623,6 +675,57 @@ mod tests {
     fn tail_bytes_shorter_than_limit_returns_whole() {
         assert_eq!(tail_bytes("中文", 10), "中文");
         assert_eq!(tail_bytes("", 10), "");
+    }
+
+    #[test]
+    fn service_log_tail_includes_main_and_stderr_within_byte_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        std::fs::write(&log, "INFO dsh: boot\nERROR dsh: main failure\n").unwrap();
+        std::fs::write(&stderr, "WARN dsh: stderr detail\n").unwrap();
+
+        let full = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(full.contains("INFO dsh: boot"));
+        assert!(full.contains("ERROR dsh: main failure"));
+        assert!(full.contains(super::STDERR_LOG_HEADER));
+        assert!(full.contains("WARN dsh: stderr detail"));
+
+        let limited = super::read_service_log_tail(&log, 64).unwrap();
+        assert!(limited.len() <= 64);
+        assert!(limited.contains(super::STDERR_LOG_HEADER));
+        assert!(limited.contains("main failure"));
+        assert!(limited.contains("stderr detail"));
+
+        std::fs::remove_file(&stderr).unwrap();
+        let main_only = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(main_only.contains("main failure"));
+        assert!(!main_only.contains(super::STDERR_LOG_HEADER));
+
+        std::fs::write(&log, "").unwrap();
+        std::fs::write(&stderr, "ERROR dsh: only stderr\n").unwrap();
+        let stderr_only = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(stderr_only.starts_with(super::STDERR_LOG_HEADER));
+        assert!(stderr_only.contains("ERROR dsh: only stderr"));
+        assert_eq!(super::read_service_log_tail(&log, 0).unwrap(), "");
+    }
+
+    #[test]
+    fn copied_service_logs_include_both_sources_and_clear_empties_both() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        std::fs::write(&log, "INFO dsh: main line\n").unwrap();
+        std::fs::write(&stderr, "ERROR dsh: stderr line\n").unwrap();
+
+        let copied = super::read_service_log_lines(&log, 100);
+        assert!(copied.contains("INFO dsh: main line"));
+        assert!(copied.contains(super::STDERR_LOG_HEADER));
+        assert!(copied.contains("ERROR dsh: stderr line"));
+
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), "");
     }
 
     #[test]

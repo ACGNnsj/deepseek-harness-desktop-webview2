@@ -10,18 +10,46 @@ if (!target || !Number.isSafeInteger(maxBytes) || maxBytes <= 0
   process.exit(2)
 }
 
-let fd = fs.openSync(target, 'a')
-let size = fs.fstatSync(fd).size
+let fd = -1
+let size = 0
 let pending = Buffer.alloc(0)
 
 function backupPath(index) {
   return `${target}.${index}`
 }
 
+function closeFd() {
+  if (fd < 0)
+    return
+  try {
+    fs.closeSync(fd)
+  }
+  catch {
+    // 关闭失败不阻断后续重新打开与持续读取。
+  }
+  fd = -1
+}
+
+function reopen() {
+  const next = fs.openSync(target, 'a')
+  const nextSize = fs.fstatSync(next).size
+  fd = next
+  size = nextSize
+}
+
+try {
+  reopen()
+}
+catch {
+  // 初始打开失败留待首个数据块重试，保持管道读端存活以避免 Harness 收到 EPIPE。
+  fd = -1
+  size = 0
+}
+
 function rotate() {
   if (size === 0)
     return
-  fs.closeSync(fd)
+  closeFd()
   try {
     if (backups > 0) {
       fs.rmSync(backupPath(backups), { force: true })
@@ -40,21 +68,24 @@ function rotate() {
       fs.rmSync(target, { force: true })
     }
   }
-  catch (error) {
-    try {
-      fd = fs.openSync(target, 'a')
-      size = fs.fstatSync(fd).size
-    }
-    catch {}
-    throw error
+  catch {
+    // 轮转失败保留当前目标文件，重新打开后继续追加，避免中继退出导致 Harness EPIPE。
   }
-  fd = fs.openSync(target, 'a')
-  size = 0
+  try {
+    reopen()
+  }
+  catch {
+    // 重新打开失败时由下一次写入重试恢复，期间继续消费 stdin。
+    fd = -1
+    size = 0
+  }
 }
 
 function writeBytes(buffer) {
   let offset = 0
   while (offset < buffer.length) {
+    if (fd < 0)
+      reopen()
     const written = fs.writeSync(fd, buffer, offset, buffer.length - offset)
     if (written <= 0)
       throw new Error('log relay write made no progress')
@@ -82,12 +113,9 @@ function flush(final) {
   }
 }
 
-function stop(code) {
-  try {
-    fs.closeSync(fd)
-  }
-  catch {}
-  process.exit(code)
+function stop() {
+  closeFd()
+  process.exit(0)
 }
 
 process.stdin.on('data', (chunk) => {
@@ -96,22 +124,25 @@ process.stdin.on('data', (chunk) => {
     flush(false)
   }
   catch {
-    stop(1)
+    // 日志写入失败时丢弃本批数据但保持管道读端存活，避免 Harness 收到 EPIPE。
+    pending = Buffer.alloc(0)
   }
 })
 process.stdin.on('end', () => {
   try {
     flush(true)
-    stop(0)
   }
   catch {
-    stop(1)
+    // 进程退出前最后一批输出写失败时仅丢弃，不让中继异常退出。
   }
+  stop()
 })
 process.stdin.on('error', () => {
   try {
     flush(true)
   }
-  catch {}
-  stop(0)
+  catch {
+    // 管道异常结束时停止写入；无需把日志错误升级为进程错误。
+  }
+  stop()
 })

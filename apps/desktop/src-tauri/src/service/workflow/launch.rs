@@ -47,20 +47,15 @@ fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> s
 
 #[cfg(unix)]
 fn spawn_log_relay(node: &Path, log_path: &Path) -> Result<Stdio, String> {
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::OwnedFd;
     use std::os::unix::process::CommandExt;
 
-    let mut fds = [0; 2];
-    // SAFETY: fds 指向两个有效 int 槽位；libc::pipe 成功时写入两个新的自有文件描述符。
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(format!(
-            "PROCESS_START_FAILED: create log relay pipe: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    // SAFETY: 管道创建成功，两个 fd 均为新建且只在此处包装一次。
-    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+    let (reader, writer) = std::io::pipe().map_err(|error| {
+        format!("PROCESS_START_FAILED: create log relay pipe: {error}")
+    })?;
+    // std::io::pipe 以 O_CLOEXEC 创建，避免写端泄漏到中继自身、另一中继或 Harness。
+    let read_fd: OwnedFd = reader.into();
+    let write_fd: OwnedFd = writer.into();
     let mut relay = Command::new(node);
     relay
         .arg("-e")
@@ -122,6 +117,8 @@ pub(super) struct LaunchPlan {
     pub(super) user_pnpm: Option<PathBuf>,
     /// 本次启动的活动核心版本；内置插件补丁层按它决定默认启停。
     pub(super) core_version: Option<String>,
+    /// 用户配置期望监听的端口；实际端口可能因占用而自动避让，认领时仍按此值比较配置。
+    pub(super) requested_port: u16,
 }
 
 /// 端口释放等待上限：刚结束/清扫过上个会话的残留 dsh 进程后，TCP 端口释放
@@ -759,6 +756,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 端口只增不减、一路从 3080 漂到 3084+（issue #91）。先于
     // wait_for_port_release 探测：既然放弃旧端口，就无需等它释放。
     let heal_target = setting.manual_port.unwrap_or(config::default_port());
+    let requested_port = heal_target;
     let entry = dsh_binary_path.clone();
     let profile = crate::service::profile::active_profile(&app_handle);
     let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
@@ -915,6 +913,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         git_dir: config::get_git_cmd_dir(&app_handle),
         user_pnpm: crate::service::cli::find_user_pnpm(&app_handle),
         core_version: crate::service::core::active_version(&app_handle),
+        requested_port,
     };
     let notifications = Arc::new(OnceLock::new());
     let _ = notifications.set(app_handle);
@@ -974,6 +973,7 @@ pub(super) async fn launch_prepared(
         git_dir,
         user_pnpm,
         core_version,
+        requested_port,
     } = plan;
     let native_bridge = if needs_native_bridge(&dsh_binary_path) {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
@@ -1421,6 +1421,7 @@ pub(super) async fn launch_prepared(
                                 let marker = super::daemon::HarnessMarker {
                                     pid,
                                     port,
+                                    requested_port: Some(requested_port),
                                     launch_url: None,
                                 };
                                 if let Err(error) = super::daemon::write_marker(&pid_path, &marker)
@@ -1467,7 +1468,7 @@ pub(super) async fn launch_prepared(
                     },
                     || reset_active_profile_root(&profile_root),
                     |pid| {
-                        super::daemon::persist_marker(&pid_path, pid, port);
+                        super::daemon::persist_marker(&pid_path, pid, port, requested_port);
                     },
                     wait_harness,
                 );
