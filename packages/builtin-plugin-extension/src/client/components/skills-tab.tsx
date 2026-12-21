@@ -3,10 +3,10 @@ import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
 import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, PathValue, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
 import { MarkdownPreview } from '../components/markdown'
-import { IMPORT_REFRESH_DELAYS_MS, SKILL_REFRESH_INTERVAL_MS, SKILL_REFRESH_TIMEOUT_MS, SOURCE_LOCALE_KEYS } from '../constants'
+import { IMPORT_REFRESH_DELAYS_MS, SKILL_REFRESH_INTERVAL_MS, SKILL_REFRESH_TIMEOUT_MS, sourceLocaleKey } from '../constants'
 import { useTimers } from '../hooks/use-timers'
 import { failText } from './outcome.utils'
 import { isInteractiveTarget, matchesRootQuery, matchesSkillQuery, normalizeRepository, policyTag, skillKey } from './skills-tab.utils'
@@ -55,11 +55,12 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
   const [sourceFilter, setSourceFilter] = useState('all')
   const [importOpen, setImportOpen] = useState(false)
   const [repositoryUrl, setRepositoryUrl] = useState('')
+  const rootsRequestSeqRef = useRef(0)
   const { mounted, later } = useTimers()
 
   useEffect(() => {
     let current = true
-    void getSkills().then(
+    getSkills().then(
       (body) => {
         if (current) {
           if ('error' in body) {
@@ -77,9 +78,10 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         }
       },
     )
-    void getRoots().then(
+    const rootsSeq = ++rootsRequestSeqRef.current
+    getRoots().then(
       (body) => {
-        if (current) {
+        if (current && rootsSeq === rootsRequestSeqRef.current) {
           if ('error' in body && typeof body.error === 'string') {
             setRoots([])
             setToast({ text: failText(t, new Error(body.error)), seq: Date.now() })
@@ -89,7 +91,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         }
       },
       (error: unknown) => {
-        if (current) {
+        if (current && rootsSeq === rootsRequestSeqRef.current) {
           setRoots([])
           setToast({ text: failText(t, error), seq: Date.now() })
         }
@@ -101,16 +103,17 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
   }, [reload, t])
 
   const loadRoots = async (): Promise<void> => {
+    const seq = ++rootsRequestSeqRef.current
     try {
       const body = await getRoots()
-      if (!mounted.current)
+      if (!mounted.current || seq !== rootsRequestSeqRef.current)
         return
       if ('error' in body && typeof body.error === 'string')
         throw new Error(body.error)
       setRoots(Array.isArray(body.roots) ? body.roots : [])
     }
     catch (error) {
-      if (mounted.current)
+      if (mounted.current && seq === rootsRequestSeqRef.current)
         setToast({ text: failText(t, error), seq: Date.now() })
     }
   }
@@ -161,17 +164,19 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
     const tick = (): void => {
       if (Date.now() > deadline)
         return
-      later(() => void getSkills().then((body) => {
-        if (!mounted.current)
-          return
-        if ('error' in body) {
-          tick()
-          return
-        }
-        setSkills(body.skills)
-        if (!predicate(body.skills))
-          tick()
-      }, tick), SKILL_REFRESH_INTERVAL_MS)
+      later(() => {
+        getSkills().then((body) => {
+          if (!mounted.current)
+            return
+          if ('error' in body) {
+            tick()
+            return
+          }
+          setSkills(body.skills)
+          if (!predicate(body.skills))
+            tick()
+        }, tick)
+      }, SKILL_REFRESH_INTERVAL_MS)
     }
     tick()
   }
@@ -261,6 +266,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         }
         if (deletedIds.length > 0) {
           const deletedIdSet = new Set(deletedIds)
+          setRoots(current => current === null ? current : current.filter(root => !deletedIdSet.has(root.id)))
           setSelectedRootIds(ids => ids.filter(id => !deletedIdSet.has(id)))
           await Promise.all([
             loadRoots(),
@@ -376,7 +382,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
   const visibleCount = isReposView ? filteredRoots.length : filtered.length
   const filterChips = [
     { id: 'all', label: t('filterAll') },
-    ...(sources.length > 1 ? sources.map(source => ({ id: source, label: t(SOURCE_LOCALE_KEYS[source] ?? 'sourceCustom') })) : []),
+    ...(sources.length > 1 ? sources.map(source => ({ id: source, label: t(sourceLocaleKey(source)) })) : []),
     { id: REPOS_FILTER, label: t('filterRepositories') },
   ]
   const readOnly = editor?.mode === 'view'
@@ -458,7 +464,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           >
             {t('importRepository')}
           </Button>
-          <Button variant="primary" className={headerButton} icon={<Icon as={Plus} size={13} />} disabled={busy} onClick={() => void doCreate()}>{t('newSkill')}</Button>
+          <Button variant="primary" className={headerButton} icon={<Icon as={Plus} size={13} />} disabled={busy} onClick={() => { doCreate() }}>{t('newSkill')}</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-[8px]">
@@ -484,14 +490,14 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           placeholder={isReposView ? t('searchRepositories') : t('searchSkills')}
           aria-label={isReposView ? t('searchRepositories') : t('searchSkills')}
           value={query}
-          onChange={event => setQuery(event.target.value)}
+          onChange={(event) => { setQuery(event.target.value) }}
         />
-        <Action variant="toolbar" icon={<Icon as={ArrowRotateRight} />} aria-label={t('refresh')} title={t('refresh')} disabled={busy} onClick={() => void doRefresh()} />
-        <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openUserSkills')} title={t('openUserSkills')} onClick={() => void doOpen({ target: 'user-skills' })} />
+        <Action variant="toolbar" icon={<Icon as={ArrowRotateRight} />} aria-label={t('refresh')} title={t('refresh')} disabled={busy} onClick={() => { doRefresh() }} />
+        <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openUserSkills')} title={t('openUserSkills')} onClick={() => { doOpen({ target: 'user-skills' }) }} />
       </div>
       <div className="flex items-center gap-[8px] flex-wrap">
         <div className="flex items-center gap-[6px] flex-wrap" role="group" aria-label={t('source')}>
-          {filterChips.map(chip => <Pill key={chip.id} active={sourceFilter === chip.id} onClick={() => selectFilter(chip.id)}>{chip.label}</Pill>)}
+          {filterChips.map(chip => <Pill key={chip.id} active={sourceFilter === chip.id} onClick={() => { selectFilter(chip.id) }}>{chip.label}</Pill>)}
         </div>
         <div className="ml-auto flex items-center gap-[8px] flex-wrap">
           {selectionMode
@@ -512,7 +518,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
                 </>
               )
             : (
-                <Button variant="link" className="text-[12px] leading-[18px]" disabled={busy || visibleCount === 0} onClick={() => setSelectionMode(true)}>
+                <Button variant="link" className="text-[12px] leading-[18px]" disabled={busy || visibleCount === 0} onClick={() => { setSelectionMode(true) }}>
                   {t('select')}
                 </Button>
               )}
@@ -542,6 +548,15 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
                           : undefined}
                       >
                         <div className="flex items-center gap-[6px] flex-wrap">
+                          {selectionMode && (
+                            <Checkbox
+                              checked={selected}
+                              disabled={busy}
+                              onChange={() => toggleRootSelection(root.id)}
+                              aria-label={root.label}
+                              size="xs"
+                            />
+                          )}
                           <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
                           {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
                           {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
@@ -560,7 +575,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
                             )
                           : <Card.Description className={`${cardBodyClass} line-clamp-2 min-h-[36px]`} title={subtitle}>{subtitle}</Card.Description>}
                         <div className="flex items-center gap-[6px] flex-wrap">
-                          {root.live && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'root', id: root.id })}>{t('openFolder')}</Button>}
+                          {root.live && <Button variant="ghost" size="sm" onClick={() => { doOpen({ target: 'root', id: root.id }) }}>{t('openFolder')}</Button>}
                           <span className="flex-1" />
                           {root.kind === 'git' && root.url !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(root.url, '_blank', 'noopener,noreferrer')} />}
                         </div>
@@ -594,8 +609,17 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
                           : undefined}
                       >
                         <div className="flex items-center gap-[6px] flex-wrap">
+                          {selectionMode && (
+                            <Checkbox
+                              checked={selected}
+                              disabled={busy || !skill.removable}
+                              onChange={() => toggleSkillSelection(key)}
+                              aria-label={skill.name}
+                              size="xs"
+                            />
+                          )}
                           <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
-                          {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
+                          {skill.source === 'bundled' && <Tag tone="info">{t(sourceLocaleKey(skill.source))}</Tag>}
                           {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
                           {selected && (
                             <span className="pointer-events-none ml-2 inline-flex size-[12px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
@@ -605,11 +629,11 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
                         </div>
                         <Card.Description className={`${cardBodyClass} line-clamp-2 min-h-[36px]`} title={skill.description}>{skill.description}</Card.Description>
                         <div className="flex items-center gap-[6px] flex-wrap">
-                          {!selectionMode && skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
-                          {skill.dir && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'skill', name: skill.name })}>{t('openFolder')}</Button>}
+                          {!selectionMode && skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => { doToggle(skill) }} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
+                          {skill.dir && <Button variant="ghost" size="sm" onClick={() => { doOpen({ target: 'skill', name: skill.name }) }}>{t('openFolder')}</Button>}
                           <span className="flex-1" />
                           {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
-                          {!selectionMode && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>}
+                          {!selectionMode && <Button variant="ghost" size="sm" disabled={busy} onClick={() => { openExisting(skill) }}>{skill.editable ? t('edit') : t('view')}</Button>}
                         </div>
                       </Card>
                     )
@@ -658,8 +682,8 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
             {formError && <Text tone="error">{formError}</Text>}
             <div className="flex items-center gap-[6px] flex-wrap">
               <span className="flex-1" />
-              <Button variant="ghost" onClick={() => setEditor(null)}>{readOnly ? t('close') : t('cancel')}</Button>
-              {!readOnly && <Button variant="primary" disabled={busy} onClick={() => void doSave()}>{t('save')}</Button>}
+              <Button variant="ghost" onClick={() => { setEditor(null) }}>{readOnly ? t('close') : t('cancel')}</Button>
+              {!readOnly && <Button variant="primary" disabled={busy} onClick={() => { doSave() }}>{t('save')}</Button>}
             </div>
           </div>
         )}
@@ -672,8 +696,8 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
         description={confirmDescription}
         footer={(
           <>
-            <Button variant="ghost" disabled={busy} onClick={() => setConfirm(null)}>{t('cancel')}</Button>
-            <Button variant="danger" disabled={busy} onClick={() => void doConfirmDelete()}>{t('delete')}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => { setConfirm(null) }}>{t('cancel')}</Button>
+            <Button variant="danger" disabled={busy} onClick={() => { doConfirmDelete() }}>{t('delete')}</Button>
           </>
         )}
       >
@@ -690,15 +714,15 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
               onChange={event => setRepositoryUrl(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter')
-                  void doImport()
+                  doImport()
               }}
             />
           </Field>
           {formError && <Text tone="error">{formError}</Text>}
           <div className="flex items-center gap-[6px] flex-wrap">
             <span className="flex-1" />
-            <Button variant="ghost" disabled={busy} onClick={() => setImportOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={busy || repositoryUrl.trim() === ''} onClick={() => void doImport()}>{t('importRepository')}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => { setImportOpen(false) }}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={busy || repositoryUrl.trim() === ''} onClick={() => { doImport() }}>{t('importRepository')}</Button>
           </div>
         </div>
       </Modal>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { LocaleKey } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zh } from '../locales'
@@ -76,6 +76,10 @@ function t(key: LocaleKey, params?: Record<string, unknown>): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => name in params ? String(params[name]) : match)
 }
 
+function createSkill(): Promise<void> {
+  return Promise.resolve()
+}
+
 function makeSkill(overrides: Partial<SkillRowView> & { name: string, source: string }): SkillRowView {
   return {
     description: `${overrides.name} description`,
@@ -126,7 +130,7 @@ beforeEach(() => {
   mocks.deleteSkill.mockResolvedValue({ ok: true })
   mocks.deleteRoots.mockResolvedValue({ ok: true })
   mocks.postOpenDir.mockResolvedValue({ ok: true })
-  mocks.clipboard.mockResolvedValue(undefined)
+  mocks.clipboard.mockReturnValue(Promise.resolve())
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mocks.clipboard } })
 })
 
@@ -137,7 +141,7 @@ afterEach(() => {
 
 describe('skillsTab', () => {
   it('renders legacy skill cards with description clamp, bundled-only source tags and no default delete controls', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => {
       expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -163,9 +167,11 @@ describe('skillsTab', () => {
   })
 
   it('removes a single removable skill only through selection mode', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
     await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
-    expect(screen.getByText('user-alpha').closest('li')!.querySelector('.pointer-events-none')).toBeNull()
+    const initialAlphaCard = screen.getByText('user-alpha').closest('li')
+    expect(initialAlphaCard).not.toBeNull()
+    expect(initialAlphaCard?.querySelector('.pointer-events-none')).toBeNull()
 
     const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: afterDelete })
@@ -190,8 +196,8 @@ describe('skillsTab', () => {
     })
   })
 
-  it('supports whole-card selection with gray background and no border or checkbox, preserving batch actions', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+  it('supports whole-card selection and keyboard-operable checkboxes, preserving batch actions', async () => {
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => {
       expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -199,7 +205,9 @@ describe('skillsTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
     expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
-    expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
+    const alphaCheckbox = screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement
+    expect(alphaCheckbox.checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: 'builtin-skill' }) as HTMLInputElement).disabled).toBe(true)
     const initialBatchDelete = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
     expect(initialBatchDelete.disabled).toBe(true)
     expect(initialBatchDelete.className).toContain('text-error')
@@ -213,6 +221,7 @@ describe('skillsTab', () => {
 
     fireEvent.click(alphaCard)
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect((screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement).checked).toBe(true)
     expect(alphaCard.className).not.toContain('bg-hover')
     expect(alphaCard.className).not.toContain('border-transparent')
     expect(alphaCard.className).not.toContain('border-business')
@@ -273,7 +282,7 @@ describe('skillsTab', () => {
   })
 
   it('places repositories tab after bundled, lists all roots from getRoots in a two-column grid, and supports batch deletion via deleteRoots', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => {
       expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -297,13 +306,15 @@ describe('skillsTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
     const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
-    expect(screen.queryByRole('checkbox', { name: 'org/repo-one' })).toBeNull()
+    const repoCheckbox = screen.getByRole('checkbox', { name: 'org/repo-one' }) as HTMLInputElement
+    expect(repoCheckbox.checked).toBe(false)
     expect(within(repoCard).queryByRole('button', { name: zh.delete })).toBeNull()
     expect(repoCard.className).not.toContain('border-business')
     expect(repoCard.className).not.toContain('bg-hover')
     expect(repoCard.className).toContain('cursor-pointer')
     fireEvent.click(repoCard)
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect((screen.getByRole('checkbox', { name: 'org/repo-one' }) as HTMLInputElement).checked).toBe(true)
     expect(repoCard.className).not.toContain('bg-hover')
     expect(repoCard.className).not.toContain('border-transparent')
     expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
@@ -349,7 +360,7 @@ describe('skillsTab', () => {
         localRoot,
       ],
     })
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
     fireEvent.click(within(screen.getByRole('group', { name: zh.source })).getByRole('button', { name: zh.filterRepositories }))
@@ -379,7 +390,7 @@ describe('skillsTab', () => {
   })
 
   it('keeps failed repository selected and surfaces an error toast when deleteRoots returns an error', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => {
       expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -412,10 +423,12 @@ describe('skillsTab', () => {
       editable: true,
       repository: { id: 'repo-1', label: 'org/repo-one', kind: 'git', githubUrl: 'https://github.com/org/repo-one' },
     })
-    const bundled = sampleSkills.find(skill => skill.name === 'builtin-skill')!
+    const bundled = sampleSkills.find(skill => skill.name === 'builtin-skill')
+    if (bundled === undefined)
+      throw new Error('missing builtin skill fixture')
     mocks.getSkills.mockResolvedValue({ skills: [customSkill, bundled] })
     mocks.postSkillsRefresh.mockResolvedValue({ skills: [bundled] })
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => expect(screen.getByText('custom-toolkit')).toBeInstanceOf(HTMLElement))
     expect(screen.queryAllByRole('button', { name: zh.delete })).toHaveLength(0)
@@ -440,7 +453,7 @@ describe('skillsTab', () => {
   })
 
   it('exits selection mode when switching between skills and repositories and supports single repository deletion', async () => {
-    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    render(createElement(SkillsTab, { t, createSkill }))
 
     await waitFor(() => {
       expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -475,6 +488,71 @@ describe('skillsTab', () => {
     await waitFor(() => {
       expect(screen.queryByText('org/repo-one')).toBeNull()
     })
+    expect(screen.getByText('org/empty-repo')).toBeInstanceOf(HTMLElement)
+  })
+
+  it('toggles skill and repository selection through native checkbox controls', async () => {
+    render(createElement(SkillsTab, { t, createSkill }))
+    await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    const alphaCheckbox = screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement
+    expect(alphaCheckbox.disabled).toBe(false)
+    fireEvent.click(alphaCheckbox)
+    expect((screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'user-alpha' }))
+    expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'org/repo-one' }))
+    expect((screen.getByRole('checkbox', { name: 'org/repo-one' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+  })
+
+  it('ignores a stale initial roots response that resolves after a newer refresh', async () => {
+    let resolveInitial: (value: { roots: RootRowView[] }) => void = () => {}
+    const initialRoots = new Promise<{ roots: RootRowView[] }>((resolve) => {
+      resolveInitial = resolve
+    })
+    const latestRoot = makeRoot({ id: 'repo-latest', label: 'org/latest-repo' })
+    mocks.getRoots.mockReturnValueOnce(initialRoots).mockResolvedValueOnce({ roots: [latestRoot] })
+    render(createElement(SkillsTab, { t, createSkill }))
+    await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+
+    fireEvent.click(screen.getByRole('button', { name: zh.refresh }))
+    await waitFor(() => expect(mocks.getRoots).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    expect(await screen.findByText('org/latest-repo')).toBeInstanceOf(HTMLElement)
+
+    await act(async () => {
+      resolveInitial({ roots: [] })
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText('org/latest-repo')).toBeInstanceOf(HTMLElement)
+    expect(screen.getByRole('status').textContent).toBe('1/1')
+  })
+
+  it('removes a deleted repository immediately when the follow-up roots refresh fails', async () => {
+    render(createElement(SkillsTab, { t, createSkill }))
+    await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    expect(await screen.findByText('org/repo-one')).toBeInstanceOf(HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'org/repo-one' }))
+    mocks.getRoots.mockRejectedValueOnce(new Error('refresh failed'))
+
+    fireEvent.click(screen.getByRole('button', { name: zh.delete }))
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => expect(mocks.deleteRoots).toHaveBeenCalledExactlyOnceWith({ id: 'repo-1' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('refresh failed'))
+    expect(screen.queryByText('org/repo-one')).toBeNull()
     expect(screen.getByText('org/empty-repo')).toBeInstanceOf(HTMLElement)
   })
 })

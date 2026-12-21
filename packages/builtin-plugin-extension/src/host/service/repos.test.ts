@@ -41,7 +41,7 @@ beforeEach(() => {
   fixture.fetch.mockReset().mockResolvedValue({ description: '  Skills for agents\n and teams  ' })
   fixture.raw.mockReset().mockResolvedValue({ _data: new ArrayBuffer(0) })
   fixture.getSource.mockReset().mockResolvedValue(null)
-  fixture.saveSource.mockReset().mockImplementation(async (entry: Omit<SkillSourceEntry, 'addedAt'>) => ({ ...entry, addedAt: 1 }))
+  fixture.saveSource.mockReset().mockImplementation((entry: Omit<SkillSourceEntry, 'addedAt'>) => Promise.resolve({ ...entry, addedAt: 1 }))
   fixture.detectSkillRoots.mockReset().mockReturnValue({ roots: [join(fixture.root, 'skills')], single: false })
   fixture.tarSave.mockReset().mockReturnValue(0)
 })
