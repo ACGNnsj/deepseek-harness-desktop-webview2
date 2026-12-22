@@ -83,9 +83,18 @@ describe('opencode 会话请求头适配', () => {
     })
   })
 
-  it('不写入含换行、控制字符、header 分隔符或超长的非法会话 ID', () => {
+  it('编码可见 ASCII 会话 ID 中的保留字符而不丢弃请求头', () => {
     const flow = registered()
-    for (const sessionId of ['session-123\r\nX-Injected: yes', 'session-123\r\n', 'session id', 'session:123', '会话', '', 'x'.repeat(513)]) {
+    const sessionId = 'session:abc/def+v=1@host?q'
+    expect(flow.prepare({ ...openCodeGo, sessionId }, { 'X-Organization': 'team-a' })).toEqual({
+      'x-organization': 'team-a',
+      [OPENCODE_SESSION_HEADER]: 'session%3Aabc%2Fdef%2Bv%3D1%40host%3Fq',
+    })
+  })
+
+  it('不写入含换行、空白、控制字符、非 ASCII 或超长的非法会话 ID', () => {
+    const flow = registered()
+    for (const sessionId of ['session-123\r\nX-Injected: yes', 'session-123\r\n', 'session id', 'session\t123', 'session\u007F123', '会话', '', 'x'.repeat(513)]) {
       expect(flow.prepare({ ...openCodeGo, sessionId }, { 'X-Organization': 'team-a' })).toEqual({
         'x-organization': 'team-a',
       })

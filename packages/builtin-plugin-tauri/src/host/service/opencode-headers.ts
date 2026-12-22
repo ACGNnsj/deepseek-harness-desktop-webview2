@@ -2,8 +2,8 @@ import type { HostContext, PiAiRequestHeaderContext } from '../types'
 
 export const OPENCODE_SESSION_HEADER = 'x-deepseek-harness-session-id'
 
-/** 会话 ID 只允许有界 URL-safe 字符，编码后与原文一致，杜绝控制字符/换行进入 HTTP 请求头。 */
-const SAFE_SESSION_ID = /^[\w.~-]{1,512}$/u
+/** 会话 ID 只允许有界可见 ASCII，保留 `: / + =` 等合法字符，并对保留字符做 URI 编码。 */
+const SAFE_SESSION_ID = /^[\x21-\x7E]{1,512}$/u
 
 export function isOpenCodeRoute(provider?: unknown, baseURL?: unknown): boolean {
   if (typeof provider === 'string' && provider.toLowerCase().startsWith('opencode'))
