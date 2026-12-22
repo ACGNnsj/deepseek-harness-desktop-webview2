@@ -64,7 +64,9 @@ fn handle_identity(file: &std::fs::File) -> Option<GrantIdentity> {
     let mut info = FILE_ID_INFO::default();
     // SAFETY: file 是调用方持有的有效文件句柄，其生命周期覆盖本次调用；
     // info 指向栈上可变缓冲区，大小与 FILE_ID_INFO 一致，调用期间不会被移动。
+    // 该 FFI 是读取 Windows 128 位 FileId 的唯一途径，std 无安全替代，故保留 unsafe。
     let ok = unsafe {
+        // nosemgrep
         GetFileInformationByHandleEx(
             file.as_raw_handle() as HANDLE,
             FileIdInfo,
