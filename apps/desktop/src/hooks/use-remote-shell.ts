@@ -47,7 +47,10 @@ export function useRemoteShellMachine(): string | null | undefined {
           apply(null)
       }
     }
-    subscribeAndLoad().catch(() => {})
+    subscribeAndLoad().catch((error: unknown) => {
+      // 两个 try 已兜住预期失败；这里只防御 apply/setState 等意外异常。
+      console.error('[remote-shell] failed to subscribe or load shell state:', error)
+    })
     return () => {
       alive = false
       stop?.()
