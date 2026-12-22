@@ -1477,6 +1477,7 @@ mod tests {
         // 剩余 partial 仍带失败积压标记；owner 退出时 watchdog 不得把它重写到已停服日志。
         owner.kill().unwrap();
         owner.wait().unwrap();
+        deadline = Instant::now() + Duration::from_secs(5);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
@@ -1529,9 +1530,16 @@ mod tests {
             },
         )
         .unwrap();
+        struct StopTailOnDrop(Arc<AtomicBool>);
+        impl Drop for StopTailOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
         let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let alive = Arc::new(AtomicBool::new(true));
+        let stop_tail = StopTailOnDrop(alive.clone());
         let stdout_alive = alive.clone();
         let stdout_generation = generation.clone();
         let stdout_progress = progress.clone();
@@ -1573,7 +1581,7 @@ mod tests {
             Some(expected)
         );
         assert!(progress.load(Ordering::Relaxed) >= 1);
-        alive.store(false, Ordering::SeqCst);
+        drop(stop_tail);
         handle.join().unwrap();
     }
 
