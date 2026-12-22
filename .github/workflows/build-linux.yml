@@ -11,6 +11,11 @@ on:
         required: false
         type: string
         default: ''
+      bundle_dsh_tag:
+        description: 非空时进入离线包模式：只构建 x64 deb、包内注入该 tag 的 dsh 内核，产物名为 release-bundle-linux
+        required: false
+        type: string
+        default: ''
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -36,49 +41,96 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
-    timeout-minutes: 60
+    # 离线包要下载并压缩数百 MB 资源，远慢于普通构建，给足超时。
+    timeout-minutes: ${{ inputs.bundle_dsh_tag != '' && 180 || 60 }}
     steps:
+      # 离线包只出 x64（单架构 deb）：bundle 模式下 arm64 腿直接跳过，
+      # 免得多打一份 deb 混进 release-bundle-linux 产物名下。
+      - name: Filter target architecture
+        id: check
+        shell: bash
+        env:
+          BUNDLE_DSH_TAG: ${{ inputs.bundle_dsh_tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          should_run=true
+          if [ -n "$BUNDLE_DSH_TAG" ] && [ "$ARCH" != "x64" ]; then
+            should_run=false
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: steps.check.outputs.should_run == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref }}
           persist-credentials: false
 
       - name: Setup Node.js and pnpm
+        if: steps.check.outputs.should_run == 'true'
         uses: ./.github/actions/setup-node-pnpm
 
       - name: Install Rust stable
+        if: steps.check.outputs.should_run == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
 
       - name: Cache Rust build
+        if: steps.check.outputs.should_run == 'true'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
-          key: release-linux-${{ matrix.arch }}
+          key: ${{ inputs.bundle_dsh_tag != '' && 'release-bundle-linux-x64' || format('release-linux-{0}', matrix.arch) }}
 
       - name: Install system dependencies
+        if: steps.check.outputs.should_run == 'true'
         uses: ./.github/actions/install-linux-deps
         with:
-          packages: libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools libsoup-3.0-dev libwebkit2gtk-4.1-dev
+          packages: ${{ inputs.bundle_dsh_tag != '' && 'libappindicator3-dev librsvg2-dev patchelf unzip libsoup-3.0-dev libwebkit2gtk-4.1-dev' || 'libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools libsoup-3.0-dev libwebkit2gtk-4.1-dev' }}
 
       - name: Install frontend dependencies
+        if: steps.check.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare bundled resources
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: linux
+          arch: x64
+          dsh-tag: ${{ inputs.bundle_dsh_tag }}
+
       - name: Stamp injected version
-        if: inputs.version != ''
+        if: steps.check.outputs.should_run == 'true' && inputs.version != '' && inputs.bundle_dsh_tag == ''
         env:
           STAMP_VERSION: ${{ inputs.version }}
         run: node scripts/stamp-version.mjs "$STAMP_VERSION"
 
       - name: Build packages
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --bundles appimage,deb ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }}
 
+      # 只出 deb：AppImage 由 linuxdeploy 打包，而离线包往 AppDir 里塞了 300 MiB /
+      # 一万余文件，linuxdeploy 在这种规模的 AppDir 上直接失败（普通安装包没有这份
+      # 资源所以不受影响）。内网离线部署本来也以 deb 为主；AppImage 留作后续单独排查。
+      #
+      # 已知限制：deb 把资源装到 /usr/lib/<product>/（root 所有），随包 dsh 内核因此
+      # 只读。桌面端每次启动会往内核目录写插件入口链接与 JS 补丁（见
+      # `service::core::runtime::link_required_plugins`），非 root 用户运行时会失败。
+      # 需要 root 安装后补齐目录权限，或改用 Windows/macOS 产物。
+      - name: Build offline packages
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --bundles deb
+
       - name: Drop over-bundled host-interface libs from the AppImage
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         shell: bash
         run: |
           python3 -B scripts/test_fix_appimage_host_libs.py
@@ -101,9 +153,11 @@ jobs:
           fi
 
       - name: Normalize release asset names
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/release/bundle/appimage apps/desktop/src-tauri/target/release/bundle/deb
 
       - name: Verify host ABI and ELF dependency closure
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         shell: bash
         run: |
           mapfile -d '' artifacts < <(find apps/desktop/src-tauri/target/release/bundle/appimage apps/desktop/src-tauri/target/release/bundle/deb -type f \( -name '*.AppImage' -o -name '*.deb' \) -print0)
@@ -111,11 +165,21 @@ jobs:
           bash scripts/check-linux-glibc-abi.sh --max 2.35 "${artifacts[@]}"
 
       - name: Upload build outputs
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         uses: actions/upload-artifact@v6
         with:
           name: release-linux-${{ matrix.arch }}
           path: |
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload offline bundle outputs
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-bundle-linux
+          path: apps/desktop/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 7

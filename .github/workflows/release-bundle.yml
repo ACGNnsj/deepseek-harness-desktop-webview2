@@ -214,11 +214,11 @@ jobs:
       (github.event_name != 'workflow_dispatch' ||
        inputs.platform_filter == 'all' ||
        startsWith(inputs.platform_filter, 'macos-'))
-    uses: ./.github/workflows/build-bundle-macos.yml
+    uses: ./.github/workflows/build-macos.yml
     with:
       platform_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      bundle_dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -237,10 +237,10 @@ jobs:
       (github.event_name != 'workflow_dispatch' ||
        inputs.platform_filter == 'all' ||
        inputs.platform_filter == 'windows')
-    uses: ./.github/workflows/build-bundle-windows.yml
+    uses: ./.github/workflows/build-windows.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      bundle_dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
       bundle_git: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_git || false }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -255,10 +255,10 @@ jobs:
       (github.event_name != 'workflow_dispatch' ||
        inputs.platform_filter == 'all' ||
        inputs.platform_filter == 'linux')
-    uses: ./.github/workflows/build-bundle-linux.yml
+    uses: ./.github/workflows/build-linux.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      bundle_dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -286,6 +286,14 @@ jobs:
         with:
           pattern: release-bundle-*
           path: release-assets
+
+      # ARM64 竞速去重：主池（macos-15）与 alt 池（macos-26）产物同名，
+      # 两池都跑完时只留主池一份，避免改名步骤里后拷贝覆盖、来源不确定。
+      - name: Dedupe ARM64 dmg (prefer primary pool)
+        run: |
+          primary=$(find release-assets/release-bundle-macos-aarch64 -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          alt=$(find release-assets/release-bundle-macos-aarch64-alt -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          if [ -n "$primary" ] && [ -n "$alt" ]; then rm -f "$alt"; fi
 
       # 统一命名为 Deepseek.Harness.Desktop_Bundle_<version>.<ext>：与普通安装包
       # （Tauri 默认名）区分，且同一 release 内不会重名。macOS 两个架构的产物
