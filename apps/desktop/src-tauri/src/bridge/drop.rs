@@ -78,12 +78,15 @@ fn handle_identity(file: &std::fs::File) -> Option<GrantIdentity> {
 
 #[derive(Default)]
 struct DropGrantStore {
-    entries: HashMap<(String, PathBuf), (Instant, Option<GrantIdentity>)>,
+    // 值：(过期时间, 文件身份, 剩余可消费次数)。默认 1 次；同一文件被重复拖放时累加，
+    // 避免先发起的拖放 announce 在处理完慢速前置文件后因授权被第二次拖放覆盖而误拒。
+    entries: HashMap<(String, PathBuf), (Instant, Option<GrantIdentity>, u32)>,
 }
 
 impl DropGrantStore {
     fn prune_expired(&mut self, now: Instant) {
-        self.entries.retain(|_, (expires_at, _)| *expires_at > now);
+        self.entries
+            .retain(|_, (expires_at, _, _)| *expires_at > now);
     }
 
     fn grant_at(&mut self, webview_label: &str, paths: &[PathBuf], now: Instant) {
@@ -104,19 +107,31 @@ impl DropGrantStore {
                 continue;
             }
             let key = (webview_label.to_string(), canonical);
-            // 复签已有 key 只会覆盖不增长，不必为此淘汰其他有效授权
-            if !self.entries.contains_key(&key) && self.entries.len() >= DROP_GRANT_MAX_ENTRIES {
-                // 超过上限时淘汰最早过期的一条，避免无界增长
-                if let Some(oldest) = self
+            // 复签已有 key 只会覆盖不增长，不必为此淘汰其他有效授权；改为累加消费次数
+            // 并刷新过期时间与文件身份，让每次拖放的 announce 都能各读取一次。
+            if let Some(existing) = self.entries.get_mut(&key) {
+                existing.0 = expires_at;
+                existing.1 = identity;
+                existing.2 = existing.2.saturating_add(1);
+                continue;
+            }
+            if self.entries.len() >= DROP_GRANT_MAX_ENTRIES {
+                // 只淘汰过期时间严格早于本次授权的条目；没有候选时停止签发，
+                // 避免一次拖放内签发过多文件时误淘汰本批刚签发的授权。
+                let oldest = self
                     .entries
                     .iter()
-                    .min_by_key(|(_, (exp, _))| *exp)
-                    .map(|(k, _)| k.clone())
-                {
-                    self.entries.remove(&oldest);
+                    .filter(|(_, (exp, _, _))| *exp < expires_at)
+                    .min_by_key(|(_, (exp, _, _))| *exp)
+                    .map(|(k, _)| k.clone());
+                match oldest {
+                    Some(oldest) => {
+                        self.entries.remove(&oldest);
+                    }
+                    None => continue,
                 }
             }
-            self.entries.insert(key, (expires_at, identity));
+            self.entries.insert(key, (expires_at, identity, 1));
         }
     }
 
@@ -127,9 +142,23 @@ impl DropGrantStore {
         now: Instant,
     ) -> Option<Option<GrantIdentity>> {
         self.prune_expired(now);
-        self.entries
-            .remove(&(webview_label.to_string(), canonical.to_path_buf()))
-            .map(|(_, identity)| identity)
+        let key = (webview_label.to_string(), canonical.to_path_buf());
+        let (identity, remove) = {
+            let Some((_, identity, uses)) = self.entries.get_mut(&key) else {
+                return None;
+            };
+            let identity = *identity;
+            if *uses > 1 {
+                *uses -= 1;
+                (identity, false)
+            } else {
+                (identity, true)
+            }
+        };
+        if remove {
+            self.entries.remove(&key);
+        }
+        Some(identity)
     }
 }
 
@@ -213,7 +242,18 @@ pub async fn read_dropped_file_bytes(
                 .open(&canonical)
                 .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
         };
-        #[cfg(not(windows))]
+        // Unix 以 O_NONBLOCK 打开：路径被换成无写端的 FIFO 时打开立即返回，
+        // 后续基于同一句柄的类型/身份检查随即拒绝，不会无限等待写端连接。
+        #[cfg(unix)]
+        let file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK as _)
+                .open(&canonical)
+                .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
+        };
+        #[cfg(not(any(windows, unix)))]
         let file =
             std::fs::File::open(&canonical).map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
         let metadata = file
@@ -302,6 +342,24 @@ mod tests {
         assert!(store.consume_at("main", &second, t0).is_some());
     }
 
+    #[test]
+    fn repeated_drop_of_same_file_allows_one_read_per_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sample.png");
+        std::fs::write(&file, b"png").unwrap();
+        let canonical = dunce::canonicalize(&file).unwrap();
+
+        let mut store = DropGrantStore::default();
+        let t0 = Instant::now();
+        store.grant_at("main", &[file.clone()], t0);
+        // 慢速前置文件处理期间同一图片被再次拖放，不应让先发起的那次读取被误拒
+        store.grant_at("main", &[file], t0);
+
+        assert!(store.consume_at("main", &canonical, t0).is_some());
+        assert!(store.consume_at("main", &canonical, t0).is_some());
+        assert!(store.consume_at("main", &canonical, t0).is_none());
+    }
+
     #[cfg(windows)]
     #[test]
     fn file_identity_differs_through_parent_junction_swap() {
@@ -321,7 +379,9 @@ mod tests {
         // 父目录被 junction 指向另一目录后，打开的是同名但不同的文件，
         // 已打开句柄的身份必须与签发时不同（消费读取时据此拒绝）。
         let junction = dir.path().join("link");
-        let status = std::process::Command::new("cmd")
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new("cmd");
+        command
             .args([
                 "/C",
                 "mklink",
@@ -329,8 +389,8 @@ mod tests {
                 junction.to_str().unwrap(),
                 other_dir.to_str().unwrap(),
             ])
-            .status()
-            .unwrap();
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW，避免无控制台测试机弹窗口
+        let status = command.status().unwrap();
         assert!(status.success());
         let swapped = std::fs::File::open(junction.join("sample.png")).unwrap();
         assert_ne!(opened_identity(&swapped), Some(granted));
