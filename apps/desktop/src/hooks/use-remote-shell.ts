@@ -21,7 +21,7 @@ export function useRemoteShellMachine(): string | null | undefined {
       if (isAlive())
         setMachineId(state?.machineId ?? null)
     }
-    void (async () => {
+    const subscribeAndLoad = async (): Promise<void> => {
       try {
         // 先完成事件订阅再拉初值：订阅建立期间发生的变更不会漏，初值也不会覆盖更新的推送。
         const unlisten = await listen<RemoteShellState>(REMOTE_SHELL_STATE_EVENT, (event) => {
@@ -46,7 +46,8 @@ export function useRemoteShellMachine(): string | null | undefined {
         if (!wasPushed())
           apply(null)
       }
-    })()
+    }
+    subscribeAndLoad().catch(() => {})
     return () => {
       alive = false
       stop?.()

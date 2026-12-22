@@ -22,9 +22,9 @@ describe('useRemoteShellMachine', () => {
     pushed = undefined
     invoke.mockReset().mockResolvedValue({ machineId: 'm1' })
     unlisten.mockReset()
-    listen.mockReset().mockImplementation(async (_event: string, listener: ShellStateListener) => {
+    listen.mockReset().mockImplementation((_event: string, listener: ShellStateListener) => {
       pushed = listener
-      return unlisten
+      return Promise.resolve(unlisten)
     })
   })
 

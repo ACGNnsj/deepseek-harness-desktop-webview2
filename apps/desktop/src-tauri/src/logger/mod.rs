@@ -137,7 +137,7 @@ impl SizeRotatingWriter {
             .append(true)
             .open(&self.path)?;
         // 只有打开（或轮转后重开）文件时读一次长度：进程启动前已有的日志也要计入上限。
-        state.written_bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        state.written_bytes = f.metadata().map_or(0, |m| m.len());
         state.file = Some(f);
         Ok(())
     }
