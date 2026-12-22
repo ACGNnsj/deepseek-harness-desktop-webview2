@@ -51,13 +51,18 @@ jobs:
           # 另一条继续排队等队列取消或白跑完（GitHub 没有「胜者取消兄弟」
           # 机制，fail-fast 只在失败时取消）。两变体产物同名，发布时按
           # merge-multiple 以文件名覆盖合一，内容一致不冲突。
+          # alt 变体 optional：只做补充，失败/取消不连坐聚合结果。
           - id: macos-aarch64-alt
             target: aarch64-apple-darwin
             runner: macos-26
+            optional: true
           - id: macos-x86_64
             target: x86_64-apple-darwin
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    # 竞速 alt 变体失败不连坐聚合结果；队列取消是否被 continue-on-error
+    # 覆盖不确定，release-nightly 的 finalize 另有产物存在性校验兜底。
+    continue-on-error: ${{ matrix.optional == true }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
     # 60 分钟在冷 Rust 缓存下不够：intel runner 编译依赖树单步就要 45 分钟以上，
