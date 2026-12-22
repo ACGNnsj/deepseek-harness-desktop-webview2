@@ -294,10 +294,12 @@ fn read_service_log_lines(log_path: &std::path::Path, max_lines: usize) -> Strin
 }
 
 fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
-    std::fs::write(log_path, "")
-        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
-    std::fs::write(detached_stderr_log_path(log_path), "")
-        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
+    crate::service::workflow::utils::with_exclusive_service_log_clear(|| {
+        std::fs::write(log_path, "")
+            .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+        std::fs::write(detached_stderr_log_path(log_path), "")
+            .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
+    })
 }
 
 #[tauri::command]

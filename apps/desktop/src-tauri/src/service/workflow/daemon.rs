@@ -269,6 +269,41 @@ pub(super) fn pid_alive(pid: u32) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn process_start_identity(pid: u32) -> Option<String> {
+    super::launch::harness_process_start_time(pid).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_start_identity(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_identity_alive(pid: u32, expected_start: &str) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some((_, tail)) = stat.rsplit_once(')') else {
+        return false;
+    };
+    let mut fields = tail.split_whitespace();
+    let Some(state) = fields.next() else {
+        return false;
+    };
+    state != "Z" && state != "X" && fields.nth(18) == Some(expected_start)
+}
+
+/// 带启动时间的所有权检查：Linux 上 PID 被复用或目标已成僵尸时视为已退出。
+pub(super) fn owned_process_alive(pid: u32, expected_start: Option<&str>) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(expected_start) = expected_start {
+        return linux_process_identity_alive(pid, expected_start);
+    }
+    let _ = expected_start;
+    pid_alive(pid)
+}
+
 /// 认领上一次桌面壳留下的独立 Harness。只有进程命令行确属本应用同一档案与
 /// 端口的服务、端口仍在监听、标记里的 launch URL 合法时才认领；其余一律拒绝，
 /// 交给原有清扫/启动路径处理。
@@ -311,7 +346,8 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     if !process_is_harness(marker.pid, &entry, &profile, marker.port) {
         return false;
     }
-    let Some(owned) = OwnedProcess::adopted(marker.pid) else {
+    let start_time = process_start_identity(marker.pid);
+    let Some(owned) = OwnedProcess::adopted(marker.pid, start_time.clone()) else {
         return false;
     };
     {
@@ -357,8 +393,15 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
         marker.pid,
         marker.port,
         pid_path.clone(),
+        start_time.clone(),
     );
-    spawn_adopted_monitor(app_handle.clone(), profile, pid_path, marker.pid);
+    spawn_adopted_monitor(
+        app_handle.clone(),
+        profile,
+        pid_path,
+        marker.pid,
+        start_time,
+    );
     true
 }
 
@@ -367,12 +410,14 @@ fn spawn_adopted_monitor(
     profile: String,
     pid_path: std::path::PathBuf,
     pid: u32,
+    start_time: Option<String>,
 ) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let still_owned = super::instances::scope_sync(profile.clone(), || {
-                owned_process_pid() == Some(pid) && pid_alive(pid)
+                owned_process_pid() == Some(pid)
+                    && owned_process_alive(pid, start_time.as_deref())
             });
             if !still_owned {
                 break;

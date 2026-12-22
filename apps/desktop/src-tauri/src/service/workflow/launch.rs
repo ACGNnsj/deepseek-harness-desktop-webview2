@@ -55,7 +55,7 @@ fn log_relay_pipe() -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd), Stri
 }
 
 #[cfg(unix)]
-fn harness_process_start_time(pid: u32) -> Result<String, String> {
+pub(super) fn harness_process_start_time(pid: u32) -> Result<String, String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|error| {
         format!("PROCESS_START_FAILED: read Harness process identity for {pid}: {error}")
     })?;
@@ -333,8 +333,17 @@ fn spawn_unix_harness(
             pid,
             port,
             pid_path.to_path_buf(),
+            Some(owner_start.clone()),
         );
-        Ok((OwnedProcess { pid }, child, signature))
+        Ok((
+            OwnedProcess {
+                pid,
+                #[cfg(target_os = "linux")]
+                start_time: Some(owner_start),
+            },
+            child,
+            signature,
+        ))
     } else {
         command
             .stdout(Stdio::piped())
@@ -349,7 +358,15 @@ fn spawn_unix_harness(
             child.stderr.take(),
             log_path.to_path_buf(),
         );
-        Ok((OwnedProcess { pid }, child, signature))
+        Ok((
+            OwnedProcess {
+                pid,
+                #[cfg(target_os = "linux")]
+                start_time: None,
+            },
+            child,
+            signature,
+        ))
     }
 }
 
@@ -2051,13 +2068,18 @@ mod tests {
                                             format!("PROCESS_START_FAILED: {error}")
                                         })?;
                                     let pid = child.id();
-                                    *spawned_process.lock().unwrap() = Some(OwnedProcess { pid });
+                                    let owned = OwnedProcess {
+                                        pid,
+                                        #[cfg(target_os = "linux")]
+                                        start_time: None,
+                                    };
+                                    *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
                                         child.stdout.take(),
                                         child.stderr.take(),
                                         log.clone(),
                                     );
-                                    Ok((OwnedProcess { pid }, child, signature))
+                                    Ok((owned, child, signature))
                                 }
                             },
                             || {

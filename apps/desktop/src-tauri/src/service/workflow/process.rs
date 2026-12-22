@@ -48,21 +48,31 @@ pub(crate) fn launch_guard() -> Arc<AtomicBool> {
 #[derive(Clone)]
 pub(super) struct OwnedProcess {
     pub(super) pid: u32,
+    #[cfg(target_os = "linux")]
+    pub(super) start_time: Option<String>,
     #[cfg(windows)]
     pub(super) handle: Arc<OwnedHandle>,
 }
 
 impl OwnedProcess {
     /// 认领一个已脱离本进程的 Harness（Unix 只有 PID；Windows 需要进程句柄，
-    /// 不在此路径认领）。
-    pub(super) fn adopted(pid: u32) -> Option<Self> {
+    /// 不在此路径认领）。Linux 还保存启动时间，防止 PID 复用后误认或误杀。
+    pub(super) fn adopted(pid: u32, start_time: Option<String>) -> Option<Self> {
         #[cfg(windows)]
         {
-            let _ = pid;
+            let _ = (pid, start_time);
             None
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
+            Some(Self {
+                pid,
+                start_time: Some(start_time?),
+            })
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            let _ = start_time;
             Some(Self { pid })
         }
     }
@@ -349,6 +359,15 @@ fn terminate_owned_process() -> Result<bool, ()> {
             }
             return Err(());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    if !super::daemon::owned_process_alive(owned.pid, owned.start_time.as_deref()) {
+        log::warn!(
+            "Owned Harness process {} no longer matches its recorded start time; skipping termination",
+            owned.pid
+        );
+        return Ok(true);
     }
 
     #[cfg(unix)]
@@ -1537,6 +1556,8 @@ mod tests {
         config::update_store_dat_setting(app, |setting| setting.port = port);
         let owned = OwnedProcess {
             pid: std::process::id(),
+            #[cfg(target_os = "linux")]
+            start_time: None,
             #[cfg(windows)]
             handle: {
                 use std::os::windows::io::FromRawHandle;
@@ -1697,7 +1718,11 @@ mod tests {
     }
     #[cfg(not(windows))]
     fn test_owned(pid: u32) -> OwnedProcess {
-        OwnedProcess { pid }
+        OwnedProcess {
+            pid,
+            #[cfg(target_os = "linux")]
+            start_time: None,
+        }
     }
 
     #[test]

@@ -55,6 +55,7 @@ let pendingHeadPartial = false
 let rotateRetryAt = 0
 let retryTimer = null
 let stopping = false
+let backlogAfterFailure = false
 
 function backupPath(index) {
   return `${target}.${index}`
@@ -324,6 +325,7 @@ function scheduleRetry() {
     }
     try {
       flush(stopping)
+      backlogAfterFailure = false
       if (pending.length === 0) {
         if (stopping)
           stop()
@@ -348,13 +350,19 @@ function stop() {
 }
 
 function finishInput() {
+  if (backlogAfterFailure && !ownerAlive()) {
+    stop()
+    return
+  }
   stopping = true
   try {
     flush(true)
+    backlogAfterFailure = false
     stop()
   }
   catch {
     // 输入已结束但磁盘暂时不可写：保留剩余字节按周期重试，不打断当前批次。
+    backlogAfterFailure = true
     closeFd()
     trimPending()
     scheduleRetry()
@@ -362,15 +370,21 @@ function finishInput() {
 }
 
 process.stdin.on('data', (chunk) => {
+  if (backlogAfterFailure && !ownerAlive()) {
+    stop()
+    return
+  }
   try {
     if (pending.length === 0)
       pendingHeadPartial = false
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
     flush(false)
+    backlogAfterFailure = false
     cancelRetry()
   }
   catch {
     // 日志写入失败时保留未写字节并按周期重试，同时继续消费 stdin 避免 Harness 收到 EPIPE。
+    backlogAfterFailure = true
     closeFd()
     trimPending()
     scheduleRetry()

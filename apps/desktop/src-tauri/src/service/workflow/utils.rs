@@ -17,6 +17,32 @@ fn dsh_log_lock() -> &'static Mutex<()> {
     DSH_LOG_LOCK.get_or_init(|| Mutex::new(()))
 }
 
+static SERVICE_LOG_CLEAR_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+static SERVICE_LOG_CLEAR_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn lock_service_log_tail() -> std::sync::RwLockReadGuard<'static, ()> {
+    SERVICE_LOG_CLEAR_GATE
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn service_log_clear_epoch() -> u64 {
+    SERVICE_LOG_CLEAR_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// 日志清空与尾随器读取互斥：先让尾随器消费已写出的控制行，再截断并递增代次，
+/// 使持有旧偏移的尾随器在恢复读取前重置到新文件起点。
+pub(crate) fn with_exclusive_service_log_clear<T>(
+    clear: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = SERVICE_LOG_CLEAR_GATE
+        .write()
+        .unwrap_or_else(|error| error.into_inner());
+    SERVICE_LOG_CLEAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    clear()
+}
+
 pub async fn is_dsh_running(port: u16) -> bool {
     super::auth::launch_url(port).is_ok()
 }
@@ -200,6 +226,7 @@ pub(super) fn spawn_detached_output_reader(
     pid: u32,
     port: u16,
     pid_path: PathBuf,
+    start_time: Option<String>,
 ) -> io::Result<mpsc::Receiver<bool>> {
     let instance = super::instances::instance();
     let generation = instance
@@ -217,6 +244,7 @@ pub(super) fn spawn_detached_output_reader(
     let progress_for_stdout = progress.clone();
     let pid_path_for_stdout = pid_path.clone();
     let liveness_pid = pid;
+    let stdout_start_time = start_time.clone();
     thread::Builder::new()
         .name("harness-output-tail".into())
         .spawn(move || {
@@ -232,7 +260,9 @@ pub(super) fn spawn_detached_output_reader(
                     source: TailSource::Stdout,
                     signature: None,
                 },
-                || super::daemon::pid_alive(liveness_pid),
+                || {
+                    super::daemon::owned_process_alive(liveness_pid, stdout_start_time.as_deref())
+                },
             );
         })?;
     thread::Builder::new()
@@ -250,7 +280,7 @@ pub(super) fn spawn_detached_output_reader(
                     source: TailSource::Stderr,
                     signature: Some(signature),
                 },
-                || super::daemon::pid_alive(liveness_pid),
+                || super::daemon::owned_process_alive(liveness_pid, start_time.as_deref()),
             );
         })?;
     Ok(receiver)
@@ -424,8 +454,20 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
     };
     let mut pending = Vec::new();
+    let mut clear_epoch = service_log_clear_epoch();
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
+        let _clear_guard = lock_service_log_tail();
+        let observed_clear_epoch = service_log_clear_epoch();
+        if observed_clear_epoch != clear_epoch {
+            clear_epoch = observed_clear_epoch;
+            offset = 0;
+            pending.clear();
+            if let Ok(fresh) = open_at(0) {
+                file = fresh;
+            }
+            continue;
+        }
         handler.retry_pending_launch_url(false);
         if !same_log_file(&file, &log_path) {
             let Some(fresh) = switch_tail_to_active_log(
@@ -1001,9 +1043,8 @@ mod tests {
 
     #[test]
     fn detached_log_relay_rotates_complete_lines_without_loss() {
-        let Some(node) = crate::service::workflow::test_runtime_executable() else {
-            return;
-        };
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay rotation test requires a Node runtime");
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         let mut child = std::process::Command::new(node)
@@ -1097,9 +1138,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn detached_log_relay_stops_retrying_after_owner_generation_exits() {
-        let Some(node) = crate::service::workflow::test_runtime_executable() else {
-            return;
-        };
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay owner-exit test requires a Node runtime");
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
