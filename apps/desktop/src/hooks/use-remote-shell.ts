@@ -13,9 +13,12 @@ export function useRemoteShellMachine(): string | null | undefined {
   useEffect(() => {
     let alive = true
     let pushed = false
+    // 两个标志会被回调与清理函数异步改写；经函数读取可避免类型收窄误判条件恒真/恒假。
+    const isAlive = (): boolean => alive
+    const wasPushed = (): boolean => pushed
     let stop: UnlistenFn | undefined
     const apply = (state: RemoteShellState): void => {
-      if (alive)
+      if (isAlive())
         setMachineId(state?.machineId ?? null)
     }
     void (async () => {
@@ -25,7 +28,7 @@ export function useRemoteShellMachine(): string | null | undefined {
           pushed = true
           apply(event.payload)
         })
-        if (!alive) {
+        if (!isAlive()) {
           unlisten()
           return
         }
@@ -36,11 +39,11 @@ export function useRemoteShellMachine(): string | null | undefined {
       }
       try {
         const state = await invoke<RemoteShellState>('get_remote_shell_state')
-        if (!pushed)
+        if (!wasPushed())
           apply(state)
       }
       catch {
-        if (!pushed)
+        if (!wasPushed())
           apply(null)
       }
     })()
