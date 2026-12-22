@@ -1893,7 +1893,9 @@ fn stop_harness_after_window_destroyed(
         return;
     }
     // 记下这次停服请求：主动关窗走到 Exit 时 code 为 None，必须靠此标记
-    // 让同步停服兜底执行；意外销毁走上面的 return，行为不变。
+    // 让同步停服兜底执行；意外销毁走上面的 return，行为不变。异步任务无论
+    // 执行停服还是跳过（获取状态转换失败、档案仍有窗口）都必须清掉标记，
+    // 避免残留标记让应用存续期间的后续非显式退出误停 Harness。
     crate::WINDOW_DESTROYED_STOP_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
@@ -1905,6 +1907,7 @@ fn stop_harness_after_window_destroyed(
             )
             .await;
         }
+        crate::WINDOW_DESTROYED_STOP_REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
