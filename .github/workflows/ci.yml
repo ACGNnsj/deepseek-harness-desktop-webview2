@@ -402,7 +402,14 @@ jobs:
     # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
     # 贴 bug 标签后 mergeStateStatus 由 BLOCKED 变 UNSTABLE）。故这类事件把 job
     # 改名为 CI Gate (noop)，skipped 写到别的检查名下，必需的 CI Gate 不受污染。
-    name: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && 'CI Gate (noop)' || 'CI Gate' }}
+    # 名字走矩阵值而不是 name 表达式：实测被跳过 job 的 name 表达式不求值、
+    # 原文即检查名；矩阵展开必然求值。
+    name: ${{ matrix.gate_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        gate_name:
+          - ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && 'CI Gate (noop)' || 'CI Gate' }}
     needs: [preflight, native, guards, unit, rust-e2e]
     if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
