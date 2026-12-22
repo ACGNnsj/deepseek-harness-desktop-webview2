@@ -318,7 +318,7 @@ mod tests {
                 en: "English".into(),
                 cn: "中文".into(),
             },
-            repo_url: String::new(),
+            repo_url: String::default(),
             recommended: true,
             fix: false,
             new: true,
@@ -332,6 +332,6 @@ mod tests {
             json["description"],
             serde_json::json!({ "en": "English", "cn": "中文" })
         );
-        assert_eq!(json["new"], true);
+        assert!(json["new"].as_bool().expect("new is boolean"));
     }
 }

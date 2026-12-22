@@ -653,7 +653,7 @@ mod tests {
             problem: None,
         };
         let json = serde_json::to_value(&inspect).unwrap();
-        assert_eq!(json["compatible"], false);
+        assert!(!json["compatible"].as_bool().expect("compatible is boolean"));
         assert_eq!(json["runtimeVersion"], "0.3.0-rc.4");
         assert_eq!(json["requirements"]["engines.dsh"], "^0.4.0");
         assert!(json.get("runtime_version").is_none());

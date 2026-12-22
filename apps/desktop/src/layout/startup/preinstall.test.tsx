@@ -75,8 +75,11 @@ function plugin(overrides: Partial<PreinstallPlugin> = {}): PreinstallPlugin {
   }
 }
 
-function chipOf(name: string): Element | null {
-  return screen.getByText(name).closest('[data-color]')
+function chipOf(name: string): Element {
+  const chip = screen.getByText(name).closest('[data-color]')
+  if (!chip)
+    throw new Error(`chip missing: ${name}`)
+  return chip
 }
 
 let i18n: ReturnType<typeof createInstance>
@@ -225,7 +228,9 @@ describe('preinstall 推荐卡片', () => {
     const { preset } = readManifest().plugins as {
       preset: { id: string, description: { en: string, cn: string } }[]
     }
-    const office = preset.find(entry => entry.id === 'dsh-office-kit')!
+    const office = preset.find(entry => entry.id === 'dsh-office-kit')
+    if (!office)
+      throw new Error('dsh-office-kit preset missing')
     expect(office.description.cn).toContain('Office')
     expect(office.description.en).toContain('Office documents')
   })
@@ -267,9 +272,9 @@ describe('preinstall 推荐卡片', () => {
       new: true,
     })]
     renderSetup()
-    const recommend = chipOf('preinstall.recommend')!
-    const fix = chipOf('preinstall.fix')!
-    const fresh = chipOf('preinstall.new')!
+    const recommend = chipOf('preinstall.recommend')
+    const fix = chipOf('preinstall.fix')
+    const fresh = chipOf('preinstall.new')
     expect(recommend.compareDocumentPosition(fix)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(fix.compareDocumentPosition(fresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(fresh.getAttribute('data-color')).toBe('accent')

@@ -401,10 +401,10 @@ it('the real restart hook waits for the DSH frame rather than accepting bootstra
 })
 
 it('reports a browser-open failure instead of swallowing it', async () => {
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation((command) => {
     if (command === 'open_in_browser')
-      throw new Error('HARNESS_NOT_READY: waiting for this Harness process launch URL')
-    throw new Error(`Unexpected command: ${command}`)
+      return Promise.reject(new Error('HARNESS_NOT_READY: waiting for this Harness process launch URL'))
+    return Promise.reject(new Error(`Unexpected command: ${command}`))
   })
   await harness.openBrowser()
   expect(toast).toHaveBeenCalledWith('messages.open_link_failed', { variant: 'danger' })

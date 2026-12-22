@@ -91,4 +91,13 @@ describe('settingsSidebar 导航图标', () => {
     expect(svg).not.toBeNull()
     expect(svg?.getAttribute('width')).toBe('16')
   })
+
+  it('保留 macOS 原生窗口控制条带的插件侧顶距回退类', () => {
+    render(createElement(SettingsSidebar, { useSessions: sessionsSelector }))
+    const rail = document.querySelector('[data-slot-sidebar="dsh-tauri-ui"][data-shortcut-modal="settings"]')?.firstElementChild
+    expect(rail?.tagName).toBe('DIV')
+    // 新壳/旧插件都需避让红绿灯：壳层规则由 shell.startup.test.ts 验证，插件类留给旧壳回退。
+    expect(rail?.className).toContain('[html[data-platform=darwin]_&]:pt-[calc(var(--dsh-frame-top-clearance,48px)_+_6px)]')
+    expect(rail?.querySelector('button')?.textContent).toMatch(/返回应用|Back to app/)
+  })
 })

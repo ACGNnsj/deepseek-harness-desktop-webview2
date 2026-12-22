@@ -20,7 +20,9 @@ function registered() {
       for (const [name, value] of Object.entries(configured))
         headers.set(name, value)
       let nextCalls = 0
-      const result = listener!(Object.freeze({ ...request }), headers, () => {
+      if (!listener)
+        throw new Error('request header listener not registered')
+      const result = listener(Object.freeze({ ...request }), headers, () => {
         nextCalls += 1
         return headers
       })
@@ -42,13 +44,13 @@ const openCodeGo: PiAiRequestHeaderContext = {
 describe('opencode 会话请求头适配', () => {
   it('仅将 provider 前缀或主机为 opencode.ai 的路由识别为 OpenCode', () => {
     expect(isOpenCodeRoute('opencode-go', 'https://example.com')).toBe(true)
-    expect(isOpenCodeRoute('OpenCode', undefined)).toBe(true)
+    expect(isOpenCodeRoute('OpenCode')).toBe(true)
     expect(isOpenCodeRoute('custom', 'https://opencode.ai/zen/go/v1')).toBe(true)
     expect(isOpenCodeRoute('custom', 'https://api.opencode.ai/v1')).toBe(true)
     expect(isOpenCodeRoute('deepseek', 'https://api.deepseek.com')).toBe(false)
     expect(isOpenCodeRoute('custom', 'https://opencode.ai.evil.com/v1')).toBe(false)
     expect(isOpenCodeRoute('custom', 'not a url')).toBe(false)
-    expect(isOpenCodeRoute(undefined, undefined)).toBe(false)
+    expect(isOpenCodeRoute()).toBe(false)
   })
 
   it('相同 OpenCode 配置下注入稳定的会话头并保留配置头', () => {
@@ -79,6 +81,15 @@ describe('opencode 会话请求头适配', () => {
     expect(flow.prepare({ ...openCodeGo, sessionId: undefined }, { 'X-Organization': 'team-a' })).toEqual({
       'x-organization': 'team-a',
     })
+  })
+
+  it('不写入含换行、控制字符或非 ASCII 的非法会话 ID', () => {
+    const flow = registered()
+    for (const sessionId of ['session-123\r\nX-Injected: yes', 'session id', '会话', '', 'x'.repeat(513)]) {
+      expect(flow.prepare({ ...openCodeGo, sessionId }, { 'X-Organization': 'team-a' })).toEqual({
+        'x-organization': 'team-a',
+      })
+    }
   })
 
   it('卸载插件时移除监听', () => {

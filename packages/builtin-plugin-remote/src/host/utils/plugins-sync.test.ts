@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { remotePidfile } from '../config/constants'
@@ -535,7 +535,8 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     })
     writePackage(join(profile, 'node_modules', 'dsh-tauri-ui'), { name: 'dsh-tauri-ui', version: '0.7.0', dsh: {} })
     mkdirSync(join(profile, 'node_modules'), { recursive: true })
-    symlinkSync(customDir, join(profile, 'node_modules', 'dsh-tauri-archive'), 'dir')
+    // 与 pnpm 一致使用相对链接目标；判定托管与否必须相对链接所在目录解析。
+    symlinkSync(relative(join(profile, 'node_modules'), customDir), join(profile, 'node_modules', 'dsh-tauri-archive'), 'dir')
 
     const result = runWireScript({
       base,

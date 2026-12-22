@@ -407,7 +407,7 @@ describe('配置面板代理连通性测试', () => {
   })
 
   it('复制登录链接失败时提示错误且不报成功', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     mocks.invoke.mockImplementation((command: string) => {
       if (command === 'copy_login_link')
         return Promise.reject(new Error('HARNESS_NOT_READY: waiting for this Harness process launch URL'))

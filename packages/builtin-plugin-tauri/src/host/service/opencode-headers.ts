@@ -2,7 +2,10 @@ import type { HostContext, PiAiRequestHeaderContext } from '../types'
 
 export const OPENCODE_SESSION_HEADER = 'x-deepseek-harness-session-id'
 
-export function isOpenCodeRoute(provider: unknown, baseURL: unknown): boolean {
+/** 会话 ID 只允许有界的可见 ASCII，避免控制字符/换行进入 HTTP 请求头。 */
+const SAFE_SESSION_ID = /^[\x21-\x7e]{1,512}$/
+
+export function isOpenCodeRoute(provider?: unknown, baseURL?: unknown): boolean {
   if (typeof provider === 'string' && provider.toLowerCase().startsWith('opencode'))
     return true
   if (typeof baseURL !== 'string')
@@ -17,9 +20,10 @@ export function isOpenCodeRoute(provider: unknown, baseURL: unknown): boolean {
 }
 
 export function applyOpenCodeSessionHeader(request: PiAiRequestHeaderContext, headers: Headers): void {
-  if (request.sessionId === undefined || !isOpenCodeRoute(request.provider, request.baseURL))
+  const sessionId = request.sessionId
+  if (typeof sessionId !== 'string' || !SAFE_SESSION_ID.test(sessionId) || !isOpenCodeRoute(request.provider, request.baseURL))
     return
-  headers.set(OPENCODE_SESSION_HEADER, String(request.sessionId))
+  headers.set(OPENCODE_SESSION_HEADER, sessionId)
 }
 
 export function registerOpenCodeSessionHeader(ctx: Pick<HostContext, 'on'>): () => void {

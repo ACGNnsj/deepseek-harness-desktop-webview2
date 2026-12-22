@@ -89,7 +89,7 @@ pub enum PluginDescription {
 
 impl Default for PluginDescription {
     fn default() -> Self {
-        Self::Text(String::new())
+        Self::Text(String::default())
     }
 }
 
@@ -116,7 +116,7 @@ impl PluginDescription {
         match self {
             Self::Text(text) => LocalizedDescription {
                 en: text.clone(),
-                cn: String::new(),
+                cn: String::default(),
             },
             Self::Localized(description) => description.clone(),
         }
@@ -748,7 +748,7 @@ mod tests {
         );
         assert_eq!(plain.fallback_text(), "Plain text");
         let localized = PluginDescription::Localized(LocalizedDescription {
-            en: String::new(),
+            en: String::default(),
             cn: "中文".into(),
         });
         assert_eq!(localized.fallback_text(), "中文");

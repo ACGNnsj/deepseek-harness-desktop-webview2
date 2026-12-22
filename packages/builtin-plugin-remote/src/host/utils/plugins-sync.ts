@@ -65,7 +65,7 @@ for (const name of names) {
     const stat = fs.lstatSync(link)
     entryExists = true
     if (stat.isSymbolicLink()) {
-      const target = path.resolve(profileModules, fs.readlinkSync(link))
+      const target = path.resolve(path.dirname(link), fs.readlinkSync(link))
       entryManaged = target.startsWith(managedPrefix)
     }
   }
