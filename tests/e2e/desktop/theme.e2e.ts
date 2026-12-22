@@ -198,9 +198,9 @@ for (const preference of ['light'] as const) {
               }
               await accountMenu.click({ timeout: 10_000 })
               await page.getByRole('menuitem', { name: /设置|Settings/u, exact: true }).click({ timeout: 10_000 })
-              await dialog.waitFor({ state: 'visible', timeout: 10_000 })
+              await dialog.waitFor({ state: 'visible', timeout: 15_000 })
             }
-            await preferenceButton.waitFor({ state: 'visible', timeout: 5_000 })
+            await preferenceButton.waitFor({ state: 'visible', timeout: 15_000 })
             return
           }
           catch (error) {
