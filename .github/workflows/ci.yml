@@ -31,7 +31,8 @@ jobs:
   preflight:
     name: Preflight (Skip, Scope & Submodules)
     # 非 ci:full-matrix 的打标签事件直接跳过整条流水线：下游因隐含 success() 一并跳过，
-    # ci-gate 也同条件跳过（否则会刷绿同 SHA 的必需检查），并发组隔离避免取消真实运行。
+    # ci-gate 改名为 CI Gate (noop) 并跳过（skipped 检查会被必需检查判为通过、覆盖真实结果），
+    # 并发组隔离避免取消真实运行。
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -397,10 +398,12 @@ jobs:
           exit "$status"
 
   ci-gate:
-    name: CI Gate
+    # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
+    # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
+    # 贴 bug 标签后 mergeStateStatus 由 BLOCKED 变 UNSTABLE）。故这类事件把 job
+    # 改名为 CI Gate (noop)，skipped 写到别的检查名下，必需的 CI Gate 不受污染。
+    name: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && 'CI Gate (noop)' || 'CI Gate' }}
     needs: [preflight, native, guards, unit, rust-e2e]
-    # 无关标签事件与 preflight 同条件跳过：不能在此写一枚绿色的 CI Gate，
-    # 否则同 SHA 上一次真实失败会被新的空跑结果洗成通过（CI Gate 是必需检查）。
     if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
