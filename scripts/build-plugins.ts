@@ -319,11 +319,11 @@ function requiredDependencies(manifest: PackageManifest): string[] {
 }
 
 /** package.json 中 Node 侧会命中的入口；跳过类型/浏览器条件与通配模式。 */
-function entryTargets(manifest: PackageManifest): string[] {
+function entryTargets(manifest: PackageManifest, includeSubpathExports = true): string[] {
   const targets: string[] = []
-  const walk = (value: unknown): void => {
+  const walk = (value: unknown, root = true): void => {
     if (typeof value === 'string') {
-      if (!value.includes('*')) {
+      if (!value.includes('*') && (includeSubpathExports || root)) {
         targets.push(value.replace(/^\.\//, ''))
       }
       return
@@ -334,8 +334,8 @@ function entryTargets(manifest: PackageManifest): string[] {
     const entries = Object.entries(value)
     if (entries.some(([key]) => key.startsWith('.'))) {
       for (const [key, child] of entries) {
-        if (key.startsWith('.')) {
-          walk(child)
+        if (key.startsWith('.') && (includeSubpathExports || key === '.')) {
+          walk(child, true)
         }
       }
       return
@@ -343,7 +343,7 @@ function entryTargets(manifest: PackageManifest): string[] {
     const runtime = entries.filter(([key]) => (RUNTIME_CONDITIONS as readonly string[]).includes(key))
     const selected = runtime.length > 0 ? runtime : entries.filter(([key]) => key === FALLBACK_CONDITION)
     for (const [, child] of selected) {
-      walk(child)
+      walk(child, root)
     }
   }
   for (const key of ['main', 'module'] as const) {
@@ -604,7 +604,7 @@ function verifyRelativeSpecifiers(root: string): number {
   return checked
 }
 
-function verifyDeployedClosure(root: string): void {
+function verifyDeployedClosure(root: string, pluginNames: readonly string[]): void {
   const index = deploymentIndex(root)
   for (const dir of index.dirs) {
     const manifest = index.manifests.get(dir) as PackageManifest
@@ -616,7 +616,9 @@ function verifyDeployedClosure(root: string): void {
         throw new Error(`PLUGIN_DEPLOY_DEPENDENCY_MISSING: ${relative(root, dir)} -> ${name}`)
       }
     }
-    for (const target of entryTargets(manifest)) {
+    // 第三方传递依赖可能保留指向已不存在文件的子路径 exports（例如 model-bank），
+    // 运行时只消费根入口；仅对随包插件本身严格校验全部 exports 子路径。
+    for (const target of entryTargets(manifest, pluginNames.includes(relative(root, dir)))) {
       if (relativeTarget(dir, `./${target}`) === null) {
         throw new Error(`PLUGIN_DEPLOY_ENTRY_MISSING: ${relative(root, join(dir, target))}`)
       }
@@ -676,7 +678,7 @@ export function pruneDeployment(root: string, pluginNames: readonly string[]): v
     rmSync(join(root, name), { recursive: true, force: true })
   }
   removeEmptyDirectories(root)
-  verifyDeployedClosure(root)
+  verifyDeployedClosure(root, pluginNames)
   const specifiers = verifyRelativeSpecifiers(root)
   console.log(`[build:plugins] pruned ${orphans.length} orphan packages and ${files} non-runtime files (${specifiers} relative specifiers verified)`)
 }
