@@ -7,7 +7,8 @@ on:
   pull_request:
     branches: [main, next]
     # labeled 使 ci:full-matrix 标签即时生效（默认类型不含 labeled，
-    # 打标签不触发运行，重跑也复用旧 payload）；代价是每次加标签重跑一次按范围裁剪的 CI。
+    # 打标签不触发运行，重跑也复用旧 payload）；无关标签在 preflight 的 job 级
+    # if 与 skip_check 的绕过条件处拦截，不白跑流水线。
     types: [opened, synchronize, reopened, labeled]
 
 permissions:
@@ -15,7 +16,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 无关标签事件不写任何检查结果、与真实运行同组会互相取消，故给其分配
+  # run_id 独占的并发组；贴 ci:full-matrix 时用正常组，取消在跑的轻量运行正合预期。
+  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && github.run_id || '' }}
   cancel-in-progress: true
 
 env:
@@ -27,6 +30,10 @@ env:
 jobs:
   preflight:
     name: Preflight (Skip, Scope & Submodules)
+    # 非 ci:full-matrix 的打标签事件直接跳过整条流水线：下游因隐含 success() 一并跳过，
+    # ci-gate 跳过且检查名隔离（skipped 检查会被必需检查判为通过、覆盖真实结果），
+    # 并发组隔离避免取消真实运行。
+    if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -40,7 +47,11 @@ jobs:
       reason: ${{ steps.scope.outputs.reason }}
       rust_matrix: ${{ steps.scope.outputs.rust_matrix }}
     steps:
+      # 贴 ci:full-matrix 标签是在同一代码树上强制全矩阵：绕过重复判定，
+      # 否则 skip_after_successful_duplicate 会因该内容已跑绿而跳过整个运行。
+      # 跳过本步时其输出为空字符串，下游 should_skip != 'true' 判断天然成立。
       - id: skip_check
+        if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-matrix') }}
         uses: fkirc/skip-duplicate-actions@v5.3.2
         with:
           concurrent_skipping: same_content
@@ -387,9 +398,19 @@ jobs:
           exit "$status"
 
   ci-gate:
-    name: CI Gate
+    # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
+    # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
+    # 贴 bug 标签后 mergeStateStatus 由 BLOCKED 变 UNSTABLE）。故这类事件换一个
+    # 检查名隔离：名字走矩阵值——job 真跑时求值为 CI Gate；被跳过时检查名落为
+    # 模板原文 matrix.gate_name ≠ CI Gate，必需检查不受污染（实测 BLOCKED 保持）。
+    name: ${{ matrix.gate_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        gate_name:
+          - ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && 'CI Gate (noop)' || 'CI Gate' }}
     needs: [preflight, native, guards, unit, rust-e2e]
-    if: always()
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
