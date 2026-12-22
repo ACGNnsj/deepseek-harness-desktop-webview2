@@ -2121,6 +2121,7 @@ fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEv
     if !loopback {
         return;
     }
+    crate::bridge::drop::grant_dropped_paths(webview.label(), paths);
     log::warn!("[drop] shell drop: {} paths", paths.len());
     let items: Vec<serde_json::Value> = paths
         .iter()
