@@ -6,6 +6,9 @@ on:
     branches: [main, next]
   pull_request:
     branches: [main, next]
+    # labeled 使 ci:full-matrix 标签即时生效（默认类型不含 labeled，
+    # 打标签不触发运行，重跑也复用旧 payload）；代价是每次加标签重跑一次按范围裁剪的 CI。
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
