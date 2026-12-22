@@ -79,10 +79,14 @@ fn spawn_log_relay(
     read_fd: std::os::fd::OwnedFd,
     owner_pid: u32,
     owner_start: &str,
+    appimage_library_path: Option<&std::ffi::OsStr>,
 ) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
 
     let mut relay = Command::new(node);
+    if let Some(path) = appimage_library_path {
+        relay.env("LD_LIBRARY_PATH", path);
+    }
     relay
         .arg("-e")
         .arg(super::utils::HARNESS_LOG_RELAY_SCRIPT)
@@ -246,7 +250,7 @@ fn spawn_unix_harness(
         .current_dir(core_dir)
         .stdin(Stdio::null());
     #[cfg(target_os = "linux")]
-    if let Some(path) = appimage_library_path {
+    if let Some(path) = appimage_library_path.as_deref() {
         command.env("LD_LIBRARY_PATH", path);
     }
     for name in removed_env {
@@ -310,9 +314,15 @@ fn spawn_unix_harness(
             (log_path, Some(port), stdout_reader),
             (stderr_log_path.as_path(), None, stderr_reader),
         ] {
-            if let Err(error) =
-                spawn_log_relay(node_abs, relay_log, relay_port, reader, pid, &owner_start)
-            {
+            if let Err(error) = spawn_log_relay(
+                node_abs,
+                relay_log,
+                relay_port,
+                reader,
+                pid,
+                &owner_start,
+                appimage_library_path.as_deref(),
+            ) {
                 let _ = cleanup_spawned_harness_group(pid, &mut child);
                 return Err(error);
             }

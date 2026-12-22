@@ -343,11 +343,15 @@ function ownerAlive() {
 }
 
 function releaseAfterOwnerExit() {
+  if (backlogAfterFailure) {
+    // 所属 Harness 已退出：写盘失败留下的积压不再重试，避免停服后回写旧日志。
+    stop()
+    return
+  }
   stopping = true
   cancelRetry()
   try {
     flush(true)
-    backlogAfterFailure = pending.length > 0
   }
   catch {
     closeFd()

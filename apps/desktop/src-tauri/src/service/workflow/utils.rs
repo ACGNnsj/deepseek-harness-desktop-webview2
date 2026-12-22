@@ -426,6 +426,15 @@ enum TailPoll {
     Idle,
 }
 
+/// relay 先写控制旁路；即使首次打开前活动日志已轮转，启动 URL / 重复加载标记仍可恢复。
+fn recover_relay_control_line(log_path: &Path, handler: &mut TailLineHandler) {
+    let Ok(contents) = std::fs::read(detached_control_log_path(log_path)) else {
+        return;
+    };
+    let mut pending = contents;
+    drain_pending_lines(&mut pending, &mut |line| handler.handle(line));
+}
+
 fn open_tail_file(
     log_path: &Path,
     start_offset: u64,
@@ -574,6 +583,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pending_launch_url: None,
         next_url_retry: Instant::now(),
     };
+    recover_relay_control_line(&log_path, &mut handler);
     let Some((mut file, mut offset)) =
         open_tail_file(&log_path, start_offset, &open_at, &mut handler, &alive)
     else {
@@ -1403,6 +1413,168 @@ mod tests {
         drop(stdin);
         assert!(status.success(), "relay exited with {status}");
         assert_eq!(fs::read_to_string(&log).unwrap(), expected);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_log_relay_discards_failed_backlog_after_owner_exits() {
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay failed-backlog owner-exit test requires a Node runtime");
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        fs::create_dir(&log).unwrap();
+        let mut owner = std::process::Command::new(&node)
+            .args(["-e", "setInterval(() => {}, 1000)"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let owner_stat = fs::read_to_string(format!("/proc/{}/stat", owner.id())).unwrap();
+        let owner_start = owner_stat
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .to_string();
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .env("DSH_LOG_RELAY_PORT", "41234")
+            .env("DSH_LOG_RELAY_HARNESS_PID", owner.id().to_string())
+            .env("DSH_LOG_RELAY_HARNESS_START", owner_start)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let expected = "dsh web: http://127.0.0.1:41234/?token=discard-backlog\n";
+        let partial_tail = "partial-tail-must-not-be-flushed-after-owner-exit";
+        stdin
+            .write_all(format!("{expected}{partial_tail}").as_bytes())
+            .unwrap();
+        stdin.flush().unwrap();
+        let control_path = super::detached_control_log_path(&log);
+        let mut deadline = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(&control_path).is_ok_and(|content| content == expected) {
+            assert!(Instant::now() < deadline, "relay did not record its control line");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // 主日志路径此时是目录，完整行写入失败并留下失败积压；恢复可写路径后重试只写完整行。
+        thread::sleep(Duration::from_millis(150));
+        assert!(fs::symlink_metadata(&log).unwrap().is_dir());
+        fs::remove_dir(&log).unwrap();
+        deadline = Instant::now() + Duration::from_secs(5);
+        while !fs::read_to_string(&log).is_ok_and(|content| content == expected) {
+            assert!(Instant::now() < deadline, "relay did not flush the complete line");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // 剩余 partial 仍带失败积压标记；owner 退出时 watchdog 不得把它重写到已停服日志。
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("relay did not exit after owner exited with a failed backlog");
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        drop(stdin);
+        assert!(status.success(), "relay exited with {status}");
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            expected,
+            "relay rewrote failed backlog after its owner exited"
+        );
+    }
+
+    #[test]
+    fn detached_output_tail_recovers_control_line_after_first_open_rotation() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let root = tempfile::tempdir().unwrap();
+        let log_path = root.path().join("dsh-web.log");
+        let pid_path = root.path().join(".harness.pid");
+        let pid = 424243;
+        let port = 41234;
+        let expected = "http://127.0.0.1:41234/?token=rotated-before-first-open";
+        let control_line = format!("dsh web: {expected}\n");
+        fs::write(
+            root.path().join("dsh-web.log.1"),
+            format!("booting\n{control_line}rotated diagnostics\n"),
+        )
+        .unwrap();
+        fs::write(super::detached_control_log_path(&log_path), &control_line).unwrap();
+        fs::write(
+            &log_path,
+            "active generation diagnostics longer than the pre-rotation offset\n",
+        )
+        .unwrap();
+        super::super::daemon::write_marker(
+            &pid_path,
+            &super::super::daemon::HarnessMarker {
+                pid,
+                port,
+                requested_port: Some(port),
+                launch_url: None,
+            },
+        )
+        .unwrap();
+        let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let alive = Arc::new(AtomicBool::new(true));
+        let stdout_alive = alive.clone();
+        let stdout_generation = generation.clone();
+        let stdout_progress = progress.clone();
+        let stdout_log = log_path.clone();
+        let stdout_marker = pid_path.clone();
+        let handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: stdout_log,
+                    start_offset: 16,
+                    pid,
+                    port,
+                    pid_path: stdout_marker,
+                    generation: stdout_generation,
+                    progress: stdout_progress,
+                    source: TailSource::Stdout,
+                    signature: None,
+                },
+                || stdout_alive.load(Ordering::SeqCst),
+            );
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !generation
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, url)| url == expected)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "first-open rotation lost the launch URL"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            super::super::daemon::read_marker(&pid_path)
+                .and_then(|marker| marker.launch_url)
+                .as_deref(),
+            Some(expected)
+        );
+        assert!(progress.load(Ordering::Relaxed) >= 1);
+        alive.store(false, Ordering::SeqCst);
+        handle.join().unwrap();
     }
 
     #[test]
