@@ -449,8 +449,6 @@ fn open_tail_file(
     handler: &mut TailLineHandler,
     alive: &impl Fn() -> bool,
 ) -> Option<(std::fs::File, u64)> {
-    #[cfg(not(unix))]
-    let _ = log_path;
     if let Ok(file) = open_at(start_offset) {
         return Some((file, start_offset));
     }
@@ -460,6 +458,11 @@ fn open_tail_file(
     }
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
+        // 活动日志重建期间也要消费控制旁路：relay 已写入启动 URL 时先恢复，
+        // 不能等文件能打开才读旁路，否则 Harness 迟迟得不到 URL 会一直未就绪。
+        if !handler.control_captured() {
+            recover_relay_control_line(log_path, handler);
+        }
         if let Ok(fresh) = open_at(0) {
             return Some((fresh, 0));
         }
@@ -593,7 +596,9 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let Some((mut file, mut offset)) =
         open_tail_file(&log_path, start_offset, &open_at, &mut handler, &alive)
     else {
-        recover_relay_control_line(&log_path, &mut handler);
+        if !handler.control_captured() {
+            recover_relay_control_line(&log_path, &mut handler);
+        }
         handler.retry_pending_launch_url(true);
         return;
     };
@@ -905,6 +910,19 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(windows)]
+    fn hidden_node_command(node: &Path) -> std::process::Command {
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new(node);
+        command.creation_flags(0x08000000);
+        command
+    }
+
+    #[cfg(not(windows))]
+    fn hidden_node_command(node: &Path) -> std::process::Command {
+        std::process::Command::new(node)
+    }
+
     fn write(path: &PathBuf, content: &str) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
@@ -1158,7 +1176,7 @@ mod tests {
             .expect("relay rotation test requires a Node runtime");
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
-        let mut child = std::process::Command::new(node)
+        let mut child = hidden_node_command(&node)
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "12")
@@ -1198,7 +1216,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
-        let mut command = std::process::Command::new(node);
+        let mut command = hidden_node_command(&node);
         command
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
@@ -1254,7 +1272,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
-        let mut child = std::process::Command::new(node)
+        let mut child = hidden_node_command(&node)
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
@@ -1297,7 +1315,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
-        let mut child = std::process::Command::new(node)
+        let mut child = hidden_node_command(&node)
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "1024")
@@ -1364,7 +1382,7 @@ mod tests {
             .expect("relay normal-owner-exit test requires a Node runtime");
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
-        let mut owner = std::process::Command::new(&node)
+        let mut owner = hidden_node_command(&node)
             .args(["-e", "setInterval(() => {}, 1000)"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1380,7 +1398,7 @@ mod tests {
             .nth(19)
             .unwrap()
             .to_string();
-        let mut child = std::process::Command::new(node)
+        let mut child = hidden_node_command(&node)
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
@@ -1434,7 +1452,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         fs::create_dir(&log).unwrap();
-        let mut owner = std::process::Command::new(&node)
+        let mut owner = hidden_node_command(&node)
             .args(["-e", "setInterval(() => {}, 1000)"])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1450,7 +1468,7 @@ mod tests {
             .nth(19)
             .unwrap()
             .to_string();
-        let mut child = std::process::Command::new(node)
+        let mut child = hidden_node_command(&node)
             .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
             .env("DSH_LOG_RELAY_PATH", &log)
             .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
@@ -1597,6 +1615,85 @@ mod tests {
             assert!(
                 Instant::now() < deadline,
                 "first-open rotation lost the launch URL: captured={captured}, marker={persisted:?}",
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(stop_tail);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn detached_output_tail_recovers_control_line_before_active_log_exists() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let root = tempfile::tempdir().unwrap();
+        let log_path = root.path().join("dsh-web.log");
+        let pid_path = root.path().join(".harness.pid");
+        let pid = 424244;
+        let port = 41234;
+        let expected = "http://127.0.0.1:41234/?token=sidecar-before-rebuild";
+        let control_line = format!("dsh web: {expected}\n");
+        super::super::daemon::write_marker(
+            &pid_path,
+            &super::super::daemon::HarnessMarker {
+                pid,
+                port,
+                requested_port: Some(port),
+                launch_url: None,
+            },
+        )
+        .unwrap();
+        struct StopTailOnDrop(Arc<AtomicBool>);
+        impl Drop for StopTailOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let alive = Arc::new(AtomicBool::new(true));
+        let stop_tail = StopTailOnDrop(alive.clone());
+        let stdout_alive = alive.clone();
+        let stdout_generation = generation.clone();
+        let stdout_progress = progress.clone();
+        let stdout_log = log_path.clone();
+        let stdout_marker = pid_path.clone();
+        let handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: stdout_log,
+                    start_offset: 0,
+                    pid,
+                    port,
+                    pid_path: stdout_marker,
+                    generation: stdout_generation,
+                    progress: stdout_progress,
+                    source: TailSource::Stdout,
+                    signature: None,
+                },
+                || stdout_alive.load(Ordering::SeqCst),
+            );
+        });
+        // 活动日志始终不存在：尾随器停留在首次打开重试中，此时旁路已发布 URL。
+        thread::sleep(Duration::from_millis(150));
+        assert!(generation.lock().unwrap().is_none());
+        fs::write(super::detached_control_log_path(&log_path), &control_line).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let captured = generation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, url)| url == expected);
+            let persisted = super::super::daemon::read_marker(&pid_path)
+                .and_then(|marker| marker.launch_url);
+            if captured && persisted.as_deref() == Some(expected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "sidecar-before-rebuild lost the launch URL: captured={captured}, marker={persisted:?}",
             );
             thread::sleep(Duration::from_millis(10));
         }
