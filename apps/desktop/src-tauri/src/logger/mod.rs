@@ -102,23 +102,31 @@ fn backup_path(base: &Path, n: usize) -> PathBuf {
 
 struct SizeRotatingWriter {
     path: PathBuf,
-    file: Mutex<Option<File>>,
+    state: Mutex<WriterState>,
     max_bytes: u64,
     max_backups: usize,
+}
+
+#[derive(Default)]
+struct WriterState {
+    file: Option<File>,
+    /// 当前文件已写入的字节数：打开文件时由 `metadata().len()` 初始化，轮转后归零。
+    /// 之后每次写入只做内存累加，正常写日志路径不再逐条 `fstat`。
+    written_bytes: u64,
 }
 
 impl SizeRotatingWriter {
     fn new(path: PathBuf, max_bytes: u64, max_backups: usize) -> Self {
         Self {
             path,
-            file: Mutex::new(None),
+            state: Mutex::new(WriterState::default()),
             max_bytes,
             max_backups,
         }
     }
     fn ensure_file(&self) -> io::Result<()> {
-        let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_some() {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.file.is_some() {
             return Ok(());
         }
         if let Some(parent) = self.path.parent() {
@@ -128,25 +136,16 @@ impl SizeRotatingWriter {
             .create(true)
             .append(true)
             .open(&self.path)?;
-        *guard = Some(f);
+        // 只有打开（或轮转后重开）文件时读一次长度：进程启动前已有的日志也要计入上限。
+        state.written_bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        state.file = Some(f);
         Ok(())
     }
-    fn rotate_if_needed(&self) {
-        let len = {
-            let guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-            guard
-                .as_ref()
-                .and_then(|f| f.metadata().ok())
-                .map(|m| m.len())
-                .unwrap_or(0)
-        };
-        if len <= self.max_bytes {
-            return;
-        }
-        {
-            let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-            *guard = None;
-        }
+    /// 关闭当前文件并把 `.1 ~ .max_backups` 依次后移。调用方必须已持有 `state` 锁，
+    /// 让「写满判定 → 关闭 → 改名」对并发写入保持原子。
+    fn rotate_locked(&self, state: &mut WriterState) {
+        state.file = None;
+        state.written_bytes = 0;
         let _ = std::fs::remove_file(backup_path(&self.path, self.max_backups));
         for i in (1..=self.max_backups).rev() {
             let src = backup_path(&self.path, i - 1);
@@ -160,34 +159,35 @@ impl SizeRotatingWriter {
     /// 供 `log_frontend` 以 `&self` 追加写入（带轮转），避免 `&mut` 约束
     fn append_bytes(&self, buf: &[u8]) -> io::Result<()> {
         let _ = self.ensure_file();
-        {
-            let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(f) = guard.as_mut() {
-                f.write_all(buf)?;
-                let _ = f.flush();
-            } else {
-                return Ok(());
-            }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(f) = state.file.as_mut() else {
+            return Ok(());
+        };
+        f.write_all(buf)?;
+        let _ = f.flush();
+        state.written_bytes = state.written_bytes.saturating_add(buf.len() as u64);
+        if state.written_bytes > self.max_bytes {
+            self.rotate_locked(&mut state);
         }
-        self.rotate_if_needed();
         Ok(())
     }
 
     fn write_and_rotate(&self, buf: &[u8]) -> io::Result<usize> {
-        let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(f) = guard.as_mut() {
-            let n = f.write(buf)?;
-            let _ = f.flush();
-            drop(guard);
-            self.rotate_if_needed();
-            Ok(n)
-        } else {
-            Ok(buf.len())
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(f) = state.file.as_mut() else {
+            return Ok(buf.len());
+        };
+        let n = f.write(buf)?;
+        let _ = f.flush();
+        state.written_bytes = state.written_bytes.saturating_add(n as u64);
+        if state.written_bytes > self.max_bytes {
+            self.rotate_locked(&mut state);
         }
+        Ok(n)
     }
     fn flush_file(&self) -> io::Result<()> {
-        let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(f) = guard.as_mut() {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = state.file.as_mut() {
             f.flush()
         } else {
             Ok(())
@@ -339,7 +339,7 @@ pub fn log_frontend(level: FrontendLevel, target: &str, message: &str) {
 /// 前端一次 flush 的批量落盘：一次加锁、一次 write、一次轮转判定。
 ///
 /// 前端 `console.*` 已按 120ms 窗口合并，逐条走 `log_frontend` 会把同一批
-/// 日志写成 N 次系统调用加 N 次 `metadata()`，批量入口把它们压成一次。
+/// 日志写成 N 次加锁、N 次写入与 N 次轮转判定，批量入口把它们压成一次。
 pub fn log_frontend_batch(entries: &[(FrontendLevel, String, String)]) {
     if entries.is_empty() {
         return;

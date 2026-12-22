@@ -66,10 +66,16 @@ tracing-subscriber = { version = "0.3", features = [
 tracing-appender = "0.2"
 tracing-log = "0.2"
 time = { version = "0.3", features = [ "formatting" ] }
-reqwest = { version = "0.12", features = [
+# 与 tauri-plugin-http 统一走 rustls（读系统根证书，兼容企业/代理自签根），不再默认
+# 拉入 native-tls/openssl；其余显式特性保持原先默认特性的行为不变。
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls-native-roots",
   "json",
   "stream",
-  "socks"
+  "socks",
+  "http2",
+  "charset",
+  "system-proxy"
 ] }
 zip = "0.6"
 futures-util = "0.3"
@@ -78,7 +84,8 @@ tar = "0.4"
 rayon = "1.10"
 zstd = { version = "0.13", features = [ "zstdmt" ] }
 async-trait = "0.1"
-tokio = { version = "1", features = [ "full" ] }
+# 只启用本 crate 实际用到的 API 对应特性，不再启用 full（未直接用 fs/signal/io-std/parking_lot）。
+tokio = { version = "1", features = [ "rt-multi-thread", "macros", "sync", "time", "process", "io-util", "net" ] }
 semver = "1"
 dunce = "1.0.5"
 sysinfo = { version = "0.39.6", default-features = false, features = [ "system" ] }
