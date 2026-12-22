@@ -229,7 +229,16 @@ jobs:
           # 放在 workspace 之外：下一步 actions/checkout 会清空 workspace 目录
           # （工作区还不是 git 仓库时会先「Deleting the contents of …」），产物会被删掉。
           path: ${{ runner.temp }}/release-assets
-          merge-multiple: true
+          merge-multiple: false
+      # ARM64 双池竞速可能产出同名 dmg 两份：优先主池，删除备选池那份。
+      - name: Dedupe ARM64 dmg (prefer primary pool)
+        run: |
+          primary=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
+          alt=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64-alt" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
+          if [ -n "$primary" ] && [ -n "$alt" ]; then
+            echo "Both ARM64 pools built; keeping primary $primary, dropping $alt"
+            rm -f "$alt"
+          fi
 
       - name: Verify downloaded assets
         run: |
@@ -240,6 +249,10 @@ jobs:
           }
           find "$RUNNER_TEMP/release-assets" -type f -name '*aarch64*.dmg' -print -quit | grep -q . || {
             echo '::error::No macOS ARM64 dmg among nightly assets; both runner pools produced nothing'
+            exit 1
+          }
+          find "$RUNNER_TEMP/release-assets" -type f -name '*x64*.dmg' -print -quit | grep -q . || {
+            echo '::error::No macOS Intel dmg among nightly assets; macos-x86_64 build did not produce an artifact'
             exit 1
           }
 
