@@ -8,19 +8,72 @@ const DROP_GRANT_TTL: Duration = Duration::from_secs(30);
 const DROP_GRANT_MAX_ENTRIES: usize = 256;
 const DROP_READ_LIMIT: u64 = 32 * 1024 * 1024;
 
-/// 签发时的文件身份（Unix 的 `dev` + `ino`）。非 Unix 平台恒为 `None`，
-/// Windows 改用打开重解析点并拒绝的方式防符号链接替换。
+/// 签发时绑定的文件身份：Unix 为 `(dev, ino)`，Windows 为
+/// `(卷序列号, 128 位 FileId)`；其他平台没有可比对的稳定身份，恒为 `()`。
+/// 路径的中间组件被符号链接/junction 替换后，打开的将是另一个文件，
+/// 其身份与签发时必然不同，从而在读取内容前拒绝。
+#[cfg(unix)]
 type GrantIdentity = (u64, u64);
+#[cfg(windows)]
+type GrantIdentity = (u64, [u8; 16]);
+#[cfg(not(any(unix, windows)))]
+type GrantIdentity = ();
 
 #[cfg(unix)]
-fn grant_identity(metadata: &std::fs::Metadata) -> Option<GrantIdentity> {
+fn grant_identity(canonical: &Path) -> Option<GrantIdentity> {
     use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::metadata(canonical).ok()?;
     Some((metadata.dev(), metadata.ino()))
 }
 
-#[cfg(not(unix))]
-fn grant_identity(_metadata: &std::fs::Metadata) -> Option<GrantIdentity> {
+#[cfg(windows)]
+fn grant_identity(canonical: &Path) -> Option<GrantIdentity> {
+    let file = std::fs::File::open(canonical).ok()?;
+    handle_identity(&file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn grant_identity(_canonical: &Path) -> Option<GrantIdentity> {
     None
+}
+
+#[cfg(unix)]
+fn opened_identity(file: &std::fs::File) -> Option<GrantIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn opened_identity(file: &std::fs::File) -> Option<GrantIdentity> {
+    handle_identity(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn opened_identity(_file: &std::fs::File) -> Option<GrantIdentity> {
+    None
+}
+
+#[cfg(windows)]
+fn handle_identity(file: &std::fs::File) -> Option<GrantIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = FILE_ID_INFO::default();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle() as HANDLE,
+            FileIdInfo,
+            std::ptr::addr_of_mut!(info) as *mut _,
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    Some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 #[derive(Default)]
@@ -44,9 +97,12 @@ impl DropGrantStore {
             if !canonical.is_file() {
                 continue;
             }
-            let identity = std::fs::metadata(&canonical)
-                .ok()
-                .and_then(|metadata| grant_identity(&metadata));
+            let identity = grant_identity(&canonical);
+            // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件）
+            #[cfg(any(unix, windows))]
+            if identity.is_none() {
+                continue;
+            }
             let key = (webview_label.to_string(), canonical);
             // 复签已有 key 只会覆盖不增长，不必为此淘汰其他有效授权
             if !self.entries.contains_key(&key) && self.entries.len() >= DROP_GRANT_MAX_ENTRIES {
@@ -146,7 +202,8 @@ pub async fn read_dropped_file_bytes(
         };
 
         // Windows 下以不跟随最终组件重解析点的方式打开，符号链接替换在句柄层即被拒绝；
-        // Unix 则用已打开句柄的 dev/ino 与签发时身份比对，路径被换成其他文件即拒绝。
+        // Unix/Windows 再用已打开句柄的文件身份与签发时比对，中间路径组件被
+        // junction/符号链接换成其他目录时打开的是另一个文件，身份必然不同而被拒绝。
         #[cfg(windows)]
         let file = {
             use std::os::windows::fs::OpenOptionsExt;
@@ -166,12 +223,9 @@ pub async fn read_dropped_file_bytes(
         if metadata.file_type().is_symlink() {
             return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         }
-        #[cfg(unix)]
-        if let Some((dev, ino)) = identity {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.dev() != dev || metadata.ino() != ino {
-                return Err("DROP_BYTES_UNAUTHORIZED".to_string());
-            }
+        #[cfg(any(unix, windows))]
+        if opened_identity(&file) != identity {
+            return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         }
         if !metadata.is_file() {
             return Err("DROP_BYTES_NOT_FILE".to_string());
@@ -246,5 +300,42 @@ mod tests {
         store.grant_at("main", &[files[0].clone()], t0);
         let second = dunce::canonicalize(&files[1]).unwrap();
         assert!(store.consume_at("main", &second, t0).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn file_identity_differs_through_parent_junction_swap() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let real_file = real_dir.join("sample.png");
+        let other_file = other_dir.join("sample.png");
+        std::fs::write(&real_file, b"real").unwrap();
+        std::fs::write(&other_file, b"other").unwrap();
+
+        let granted =
+            grant_identity(&dunce::canonicalize(&real_file).unwrap()).expect("real file identity");
+
+        // 父目录被 junction 指向另一目录后，打开的是同名但不同的文件，
+        // 已打开句柄的身份必须与签发时不同（消费读取时据此拒绝）。
+        let junction = dir.path().join("link");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                junction.to_str().unwrap(),
+                other_dir.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let swapped = std::fs::File::open(junction.join("sample.png")).unwrap();
+        assert_ne!(opened_identity(&swapped), Some(granted));
+
+        let same = std::fs::File::open(&real_file).unwrap();
+        assert_eq!(opened_identity(&same), Some(granted));
     }
 }
