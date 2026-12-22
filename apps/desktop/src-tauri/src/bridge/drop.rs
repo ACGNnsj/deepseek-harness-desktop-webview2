@@ -62,6 +62,8 @@ fn handle_identity(file: &std::fs::File) -> Option<GrantIdentity> {
         FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
     };
     let mut info = FILE_ID_INFO::default();
+    // SAFETY: file 是调用方持有的有效文件句柄，其生命周期覆盖本次调用；
+    // info 指向栈上可变缓冲区，大小与 FILE_ID_INFO 一致，调用期间不会被移动。
     let ok = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle() as HANDLE,
@@ -101,9 +103,14 @@ impl DropGrantStore {
                 continue;
             }
             let identity = grant_identity(&canonical);
-            // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件）
+            // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件），
+            // 并记录原因，避免后续读取失败时只剩笼统的未授权错误而无法诊断。
             #[cfg(any(unix, windows))]
             if identity.is_none() {
+                log::warn!(
+                    "[drop] grant skipped: cannot obtain file identity for {}",
+                    canonical.display()
+                );
                 continue;
             }
             let key = (webview_label.to_string(), canonical);
@@ -111,8 +118,12 @@ impl DropGrantStore {
             // 并刷新过期时间与文件身份，让每次拖放的 announce 都能各读取一次。
             if let Some(existing) = self.entries.get_mut(&key) {
                 existing.0 = expires_at;
-                existing.1 = identity;
-                existing.2 = existing.2.saturating_add(1);
+                // 已有身份时不被新一次（可能取不到的）身份覆盖；消费次数封顶 8，
+                // 避免重复拖放无限叠加读取次数削弱单次授权语义。
+                if identity.is_some() {
+                    existing.1 = identity;
+                }
+                existing.2 = (existing.2 + 1).min(8);
                 continue;
             }
             if self.entries.len() >= DROP_GRANT_MAX_ENTRIES {
@@ -128,7 +139,14 @@ impl DropGrantStore {
                     Some(oldest) => {
                         self.entries.remove(&oldest);
                     }
-                    None => continue,
+                    None => {
+                        log::warn!(
+                            "[drop] grant skipped: store full ({} entries) for {}",
+                            self.entries.len(),
+                            key.1.display()
+                        );
+                        continue;
+                    }
                 }
             }
             self.entries.insert(key, (expires_at, identity, 1));
@@ -214,6 +232,63 @@ pub async fn show_drop_error(window: crate::Window, message: String) -> Result<(
     Ok(())
 }
 
+/// 对已消费授权的规范化路径执行受控读取：打开后基于同一句柄校验类型、
+/// 文件身份与大小，再限长读取。抽出为独立函数以便测试「授权后路径被替换」场景。
+fn read_granted_file(canonical: &Path, identity: Option<GrantIdentity>) -> Result<Vec<u8>, String> {
+    // Windows 下以不跟随最终组件重解析点的方式打开，符号链接替换在句柄层即被拒绝；
+    // Unix/Windows 再用已打开句柄的文件身份与签发时比对，中间路径组件被
+    // junction/符号链接换成其他目录时打开的是另一个文件，身份必然不同而被拒绝。
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(canonical)
+            .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
+    };
+    // Unix 以 O_NONBLOCK 打开：路径被换成无写端的 FIFO 时打开立即返回，
+    // 后续基于同一句柄的类型/身份检查随即拒绝，不会无限等待写端连接。
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK as _)
+            .open(canonical)
+            .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
+    };
+    #[cfg(not(any(windows, unix)))]
+    let file =
+        std::fs::File::open(canonical).map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("DROP_BYTES_STAT: {error}"))?;
+    #[cfg(windows)]
+    if metadata.file_type().is_symlink() {
+        return Err("DROP_BYTES_UNAUTHORIZED".to_string());
+    }
+    #[cfg(any(unix, windows))]
+    if opened_identity(&file) != identity {
+        return Err("DROP_BYTES_UNAUTHORIZED".to_string());
+    }
+    if !metadata.is_file() {
+        return Err("DROP_BYTES_NOT_FILE".to_string());
+    }
+    if metadata.len() > DROP_READ_LIMIT {
+        return Err("DROP_BYTES_TOO_LARGE".to_string());
+    }
+
+    let mut bytes = Vec::with_capacity(metadata.len().min(DROP_READ_LIMIT) as usize);
+    file.take(DROP_READ_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
+    if bytes.len() as u64 > DROP_READ_LIMIT {
+        return Err("DROP_BYTES_TOO_LARGE".to_string());
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn read_dropped_file_bytes(
     webview: crate::Webview,
@@ -230,58 +305,7 @@ pub async fn read_dropped_file_bytes(
             return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         };
 
-        // Windows 下以不跟随最终组件重解析点的方式打开，符号链接替换在句柄层即被拒绝；
-        // Unix/Windows 再用已打开句柄的文件身份与签发时比对，中间路径组件被
-        // junction/符号链接换成其他目录时打开的是另一个文件，身份必然不同而被拒绝。
-        #[cfg(windows)]
-        let file = {
-            use std::os::windows::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&canonical)
-                .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
-        };
-        // Unix 以 O_NONBLOCK 打开：路径被换成无写端的 FIFO 时打开立即返回，
-        // 后续基于同一句柄的类型/身份检查随即拒绝，不会无限等待写端连接。
-        #[cfg(unix)]
-        let file = {
-            use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK as _)
-                .open(&canonical)
-                .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
-        };
-        #[cfg(not(any(windows, unix)))]
-        let file =
-            std::fs::File::open(&canonical).map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
-        let metadata = file
-            .metadata()
-            .map_err(|error| format!("DROP_BYTES_STAT: {error}"))?;
-        #[cfg(windows)]
-        if metadata.file_type().is_symlink() {
-            return Err("DROP_BYTES_UNAUTHORIZED".to_string());
-        }
-        #[cfg(any(unix, windows))]
-        if opened_identity(&file) != identity {
-            return Err("DROP_BYTES_UNAUTHORIZED".to_string());
-        }
-        if !metadata.is_file() {
-            return Err("DROP_BYTES_NOT_FILE".to_string());
-        }
-        if metadata.len() > DROP_READ_LIMIT {
-            return Err("DROP_BYTES_TOO_LARGE".to_string());
-        }
-
-        let mut bytes = Vec::with_capacity(metadata.len().min(DROP_READ_LIMIT) as usize);
-        file.take(DROP_READ_LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
-        if bytes.len() as u64 > DROP_READ_LIMIT {
-            return Err("DROP_BYTES_TOO_LARGE".to_string());
-        }
-        Ok(bytes)
+        read_granted_file(&canonical, identity)
     })
     .await
     .map_err(|error| format!("DROP_BYTES_TASK: {error}"))??;
@@ -397,5 +421,81 @@ mod tests {
 
         let same = std::fs::File::open(&real_file).unwrap();
         assert_eq!(opened_identity(&same), Some(granted));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_rejects_file_swapped_via_parent_junction_after_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let real_file = real_dir.join("sample.png");
+        std::fs::write(&real_file, b"real").unwrap();
+        std::fs::write(other_dir.join("sample.png"), b"other").unwrap();
+
+        let mut store = DropGrantStore::default();
+        let t0 = Instant::now();
+        store.grant_at("main", &[real_file.clone()], t0);
+        let canonical = dunce::canonicalize(&real_file).unwrap();
+        let identity = store
+            .consume_at("main", &canonical, t0)
+            .expect("grant issued");
+
+        // 授权消费后、打开文件前，把父目录整个换成指向 other/ 的 junction：
+        // 按原规范化路径打开得到的是同名他文件，必须在读取内容前被拒绝。
+        let hidden_dir = dir.path().join("real-hidden");
+        std::fs::rename(&real_dir, &hidden_dir).unwrap();
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new("cmd");
+        command
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                real_dir.to_str().unwrap(),
+                other_dir.to_str().unwrap(),
+            ])
+            .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        assert!(command.status().unwrap().success());
+
+        assert_eq!(
+            read_granted_file(&canonical, identity),
+            Err("DROP_BYTES_UNAUTHORIZED".to_string())
+        );
+        // 移除 junction 本身（不跟随到目标），便于临时目录清理
+        let _ = std::fs::remove_dir(&real_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_rejects_file_swapped_via_parent_symlink_after_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("real");
+        let other_dir = dir.path().join("other");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let real_file = real_dir.join("sample.png");
+        std::fs::write(&real_file, b"real").unwrap();
+        std::fs::write(other_dir.join("sample.png"), b"other").unwrap();
+
+        let mut store = DropGrantStore::default();
+        let t0 = Instant::now();
+        store.grant_at("main", &[real_file.clone()], t0);
+        let canonical = dunce::canonicalize(&real_file).unwrap();
+        let identity = store
+            .consume_at("main", &canonical, t0)
+            .expect("grant issued");
+
+        let hidden_dir = dir.path().join("real-hidden");
+        std::fs::rename(&real_dir, &hidden_dir).unwrap();
+        std::os::unix::fs::symlink(&other_dir, &real_dir).unwrap();
+
+        assert_eq!(
+            read_granted_file(&canonical, identity),
+            Err("DROP_BYTES_UNAUTHORIZED".to_string())
+        );
+        let _ = std::fs::remove_file(&real_dir);
     }
 }
