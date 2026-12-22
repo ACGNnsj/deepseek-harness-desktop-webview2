@@ -87,6 +87,35 @@ struct DropGrantStore {
     entries: HashMap<(String, PathBuf), (Instant, Option<GrantIdentity>, u32)>,
 }
 
+/// 锁外准备签发：逐文件 canonicalize、确认是真实文件、捕获文件身份。
+/// 这部分做真实文件系统 I/O（慢速共享/云占位符上耗时不可控），必须放在
+/// 全局锁外，否则签发期间占满锁，消费轮询拿不到授权会被误判未授权。
+fn prepare_grants(paths: &[PathBuf]) -> Vec<(PathBuf, Option<GrantIdentity>)> {
+    let mut prepared = Vec::with_capacity(paths.len());
+    for path in paths {
+        // 只为真实存在的非目录文件签发读取许可
+        let Ok(canonical) = dunce::canonicalize(path) else {
+            continue;
+        };
+        if !canonical.is_file() {
+            continue;
+        }
+        let identity = grant_identity(&canonical);
+        // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件），
+        // 并记录原因，避免后续读取失败时只剩笼统的未授权错误而无法诊断。
+        #[cfg(any(unix, windows))]
+        if identity.is_none() {
+            log::warn!(
+                "[drop] grant skipped: cannot obtain file identity for {}",
+                canonical.display()
+            );
+            continue;
+        }
+        prepared.push((canonical, identity));
+    }
+    prepared
+}
+
 impl DropGrantStore {
     fn prune_expired(&mut self, now: Instant) {
         self.entries
@@ -94,27 +123,19 @@ impl DropGrantStore {
     }
 
     fn grant_at(&mut self, webview_label: &str, paths: &[PathBuf], now: Instant) {
+        let prepared = prepare_grants(paths);
+        self.insert_grants(webview_label, prepared, now);
+    }
+
+    fn insert_grants(
+        &mut self,
+        webview_label: &str,
+        prepared: Vec<(PathBuf, Option<GrantIdentity>)>,
+        now: Instant,
+    ) {
         self.prune_expired(now);
         let expires_at = now + DROP_GRANT_TTL;
-        for path in paths {
-            // 只为真实存在的非目录文件签发读取许可
-            let Ok(canonical) = dunce::canonicalize(path) else {
-                continue;
-            };
-            if !canonical.is_file() {
-                continue;
-            }
-            let identity = grant_identity(&canonical);
-            // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件），
-            // 并记录原因，避免后续读取失败时只剩笼统的未授权错误而无法诊断。
-            #[cfg(any(unix, windows))]
-            if identity.is_none() {
-                log::warn!(
-                    "[drop] grant skipped: cannot obtain file identity for {}",
-                    canonical.display()
-                );
-                continue;
-            }
+        for (canonical, identity) in prepared {
             let key = (webview_label.to_string(), canonical);
             // 复签已有 key 只会覆盖不增长，不必为此淘汰其他有效授权；改为累加消费次数
             // 并刷新过期时间与文件身份，让每次拖放的 announce 都能各读取一次。
@@ -189,17 +210,67 @@ fn drop_grants() -> &'static Mutex<DropGrantStore> {
 
 /// 在系统级 `DragDropEvent::Drop` 触发时登记允许读取的拖放文件路径。
 pub(crate) fn grant_dropped_paths(webview_label: &str, paths: &[PathBuf]) {
+    // 先在锁外完成 canonicalize/open 等文件 I/O，再短暂持锁插入；
+    // 锁内不做 I/O，消费轮询不会被慢速签发饿死误判未授权。
+    let prepared = prepare_grants(paths);
     let mut store = drop_grants()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.grant_at(webview_label, paths, Instant::now());
+    store.insert_grants(webview_label, prepared, Instant::now());
 }
 
-fn consume_dropped_path(webview_label: &str, canonical: &Path) -> Option<Option<GrantIdentity>> {
-    let mut store = drop_grants()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.consume_at(webview_label, canonical, Instant::now())
+/// 一次消费尝试的结果：已消费（含身份） / 尚无授权 / 授权锁被占用。
+/// 锁被占用与尚无授权都计入等待期限：期限内继续轮询等锁与签发；期限到
+/// 仍未消费则放弃本次请求，授权条目保留原样不被动，后续合法读取在
+/// TTL 内仍可消费。
+enum ConsumeAttempt {
+    Consumed(Option<GrantIdentity>),
+    NotGranted,
+    Locked,
+}
+
+fn try_consume_dropped_path(webview_label: &str, canonical: &Path) -> ConsumeAttempt {
+    let mut store = match drop_grants().try_lock() {
+        Ok(store) => store,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return ConsumeAttempt::Locked,
+    };
+    match store.consume_at(webview_label, canonical, Instant::now()) {
+        Some(identity) => ConsumeAttempt::Consumed(identity),
+        None => ConsumeAttempt::NotGranted,
+    }
+}
+
+/// 签发已移出事件线程异步执行（见 `handle_shell_webview_event`），消费请求可能
+/// 先于签发落盘到达：在短时限内轮询等待签发出现；等锁同样计入时限（try_lock
+/// 而非阻塞 lock），超时仍无授权按未授权拒绝。
+/// 代价是无授权的探测请求最慢等满该时限才返回，本地回环 IPC 场景可接受。
+const GRANT_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
+const GRANT_WAIT_POLL: Duration = Duration::from_millis(50);
+
+fn consume_dropped_path_waiting(
+    webview_label: &str,
+    canonical: &Path,
+) -> Option<Option<GrantIdentity>> {
+    consume_dropped_path_waiting_until(webview_label, canonical, GRANT_WAIT_TIMEOUT)
+}
+
+fn consume_dropped_path_waiting_until(
+    webview_label: &str,
+    canonical: &Path,
+    timeout: Duration,
+) -> Option<Option<GrantIdentity>> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match try_consume_dropped_path(webview_label, canonical) {
+            ConsumeAttempt::Consumed(identity) => return Some(identity),
+            ConsumeAttempt::NotGranted | ConsumeAttempt::Locked => {}
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(GRANT_WAIT_POLL);
+    }
 }
 
 /// 与签发侧（`handle_shell_webview_event`）一致的 loopback 判定，消费时复核，
@@ -218,6 +289,25 @@ fn is_loopback_webview(webview: &crate::Webview) -> bool {
 
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// OneDrive Files On-Demand 云端占位符的回收属性：文件内容不在本地，
+/// 读时由系统水合。普通文件/符号链接不带这两个属性，可与重解析点区分。
+#[cfg(windows)]
+const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+#[cfg(windows)]
+fn is_cloud_recall_attributes(attributes: u32) -> bool {
+    attributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(windows)]
+fn has_cloud_recall_attributes(file: &std::fs::File) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    file.metadata()
+        .is_ok_and(|metadata| is_cloud_recall_attributes(metadata.file_attributes()))
+}
 
 #[tauri::command]
 pub async fn show_drop_error(window: crate::Window, message: String) -> Result<(), String> {
@@ -241,7 +331,7 @@ fn read_granted_file(canonical: &Path, identity: Option<GrantIdentity>) -> Resul
     // Unix/Windows 再用已打开句柄的文件身份与签发时比对，中间路径组件被
     // junction/符号链接换成其他目录时打开的是另一个文件，身份必然不同而被拒绝。
     #[cfg(windows)]
-    let file = {
+    let mut file = {
         use std::os::windows::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
             .read(true)
@@ -249,6 +339,15 @@ fn read_granted_file(canonical: &Path, identity: Option<GrantIdentity>) -> Resul
             .open(canonical)
             .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
     };
+    // OneDrive 云端占位符本身也是重解析点，用 FILE_FLAG_OPEN_REPARSE_POINT
+    // 打开只拿到占位符句柄，读出空数据。检测到回收属性时改走普通打开触发
+    // 系统水合；其后仍对最终句柄做 is_symlink、文件身份与类型/大小校验，
+    // 路径被换成其他文件（含符号链接、云占位符）时身份必然不同而被拒。
+    #[cfg(windows)]
+    if has_cloud_recall_attributes(&file) {
+        file =
+            std::fs::File::open(canonical).map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
+    }
     // Unix 以 O_NONBLOCK 打开：路径被换成无写端的 FIFO 时打开立即返回，
     // 后续基于同一句柄的类型/身份检查随即拒绝，不会无限等待写端连接。
     #[cfg(unix)]
@@ -303,7 +402,7 @@ pub async fn read_dropped_file_bytes(
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let canonical =
             dunce::canonicalize(&path).map_err(|error| format!("DROP_BYTES_STAT: {error}"))?;
-        let Some(identity) = consume_dropped_path(&label, &canonical) else {
+        let Some(identity) = consume_dropped_path_waiting(&label, &canonical) else {
             return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         };
 
@@ -499,5 +598,67 @@ mod tests {
             Err("DROP_BYTES_UNAUTHORIZED".to_string())
         );
         let _ = std::fs::remove_file(&real_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cloud_recall_attributes_detect_onedrive_placeholders() {
+        const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        assert!(is_cloud_recall_attributes(FILE_ATTRIBUTE_RECALL_ON_OPEN));
+        assert!(is_cloud_recall_attributes(
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(is_cloud_recall_attributes(
+            FILE_ATTRIBUTE_ARCHIVE
+                | FILE_ATTRIBUTE_REPARSE_POINT
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(!is_cloud_recall_attributes(FILE_ATTRIBUTE_ARCHIVE));
+        // 普通符号链接只有重解析点属性，不得被当成云占位符走普通打开。
+        assert!(!is_cloud_recall_attributes(FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+
+    #[test]
+    fn consume_waits_for_async_grant_to_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("async.png");
+        std::fs::write(&file, b"png").unwrap();
+        let canonical = dunce::canonicalize(&file).unwrap();
+        let late_file = file.clone();
+        let granter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            grant_dropped_paths("test-async-grant", &[late_file]);
+        });
+        let consumed = consume_dropped_path_waiting("test-async-grant", &canonical);
+        granter.join().unwrap();
+        assert!(consumed.is_some());
+    }
+
+    #[test]
+    fn consume_timeout_while_locked_preserves_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("locked.png");
+        std::fs::write(&file, b"png").unwrap();
+        let canonical = dunce::canonicalize(&file).unwrap();
+        grant_dropped_paths("test-locked-grant", &[file]);
+
+        // 占用全局锁模拟临界区被占用：等待期限内消费不了，超时放弃本次
+        // 请求，但授权条目本身不被消费掉，解锁后仍可正常读取。
+        let _guard = drop_grants().lock().unwrap();
+        let label = "test-locked-grant".to_string();
+        let waited_canonical = canonical.clone();
+        let blocked = std::thread::spawn(move || {
+            consume_dropped_path_waiting_until(
+                &label,
+                &waited_canonical,
+                Duration::from_millis(300),
+            )
+        });
+        assert!(blocked.join().unwrap().is_none());
+        drop(_guard);
+
+        let consumed = consume_dropped_path_waiting("test-locked-grant", &canonical);
+        assert!(consumed.is_some());
     }
 }
