@@ -7,7 +7,8 @@ on:
   pull_request:
     branches: [main, next]
     # labeled 使 ci:full-matrix 标签即时生效（默认类型不含 labeled，
-    # 打标签不触发运行，重跑也复用旧 payload）；代价是每次加标签重跑一次按范围裁剪的 CI。
+    # 打标签不触发运行，重跑也复用旧 payload）；无关标签在 preflight 的 job 级
+    # if 与 skip_check 的绕过条件处拦截，不白跑流水线。
     types: [opened, synchronize, reopened, labeled]
 
 permissions:
@@ -27,6 +28,9 @@ env:
 jobs:
   preflight:
     name: Preflight (Skip, Scope & Submodules)
+    # 非 ci:full-matrix 的打标签事件直接跳过整条流水线（下游因隐含 success() 一并跳过，
+    # 只有带 always() 的 ci-gate 会空跑报绿），避免给无关标签白拉起一次运行。
+    if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -40,7 +44,11 @@ jobs:
       reason: ${{ steps.scope.outputs.reason }}
       rust_matrix: ${{ steps.scope.outputs.rust_matrix }}
     steps:
+      # 贴 ci:full-matrix 标签是在同一代码树上强制全矩阵：绕过重复判定，
+      # 否则 skip_after_successful_duplicate 会因该内容已跑绿而跳过整个运行。
+      # 跳过本步时其输出为空字符串，下游 should_skip != 'true' 判断天然成立。
       - id: skip_check
+        if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-matrix') }}
         uses: fkirc/skip-duplicate-actions@v5.3.2
         with:
           concurrent_skipping: same_content
