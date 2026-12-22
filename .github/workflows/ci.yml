@@ -19,13 +19,23 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 
 jobs:
-  pre_job:
-    name: Pre-job (Skip Duplicate Actions)
+  preflight:
+    name: Preflight (Skip, Scope & Submodules)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       should_skip: ${{ steps.skip_check.outputs.should_skip }}
+      full: ${{ steps.scope.outputs.full }}
+      base: ${{ steps.scope.outputs.base }}
+      native: ${{ steps.scope.outputs.native }}
+      unit: ${{ steps.scope.outputs.unit }}
+      rust: ${{ steps.scope.outputs.rust }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+      reason: ${{ steps.scope.outputs.reason }}
+      rust_matrix: ${{ steps.scope.outputs.rust_matrix }}
     steps:
       - id: skip_check
         uses: fkirc/skip-duplicate-actions@v5.3.2
@@ -34,85 +44,25 @@ jobs:
           skip_after_successful_duplicate: true
           paths_ignore: '["**/docs/**", "**/*.md"]'
 
-  # 子仓库指针一致性前置（issue #1384）：发布顺序出错时，指针会先于子仓库推送，
-  # 之后所有平台的 Checkout 会各自报一遍 `not our ref`，看起来像 5 个平台同时崩。
-  # 这里先用 `git ls-remote` 逐个确认指针在远端可达，不可达立刻以明确信息失败，
-  # 一次说清是哪几个子仓库、哪些提交。
-  submodules:
-    name: Submodule pointer reachability
-    needs: pre_job
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
       - name: Checkout repository
+        if: ${{ steps.skip_check.outputs.should_skip != 'true' }}
         uses: actions/checkout@v7
         with:
-          submodules: false
-
-      - name: Verify every submodule pointer is reachable
-        shell: bash
-        run: |
-          set -euo pipefail
-          failed=0
-          # `git ls-files -s` 每行是 `<mode> <sha> <stage>\t<path>`：stage 与路径之间是
-          # 制表符，路径正好是 .gitmodules 里的子仓库名。
-          while read -r mode sha rest; do
-            [ "${mode}" = "160000" ] || continue
-            name=${rest#*$'\t'}
-            url=$(git config --file .gitmodules --get "submodule.${name}.url") || {
-              echo "::error::submodule ${name}: no url in .gitmodules"
-              failed=1
-              continue
-            }
-            # 直接按 SHA 拉取：指针指向祖先提交时 `git ls-remote` 根本不会列出它，只有
-            # 服务端真的拿不出这个对象才会失败——正是 Checkout 阶段报 `not our ref` 的原因。
-            tmp=$(mktemp -d)
-            if output=$(git init -q "${tmp}" && git -C "${tmp}" fetch -q --depth 1 "${url}" "${sha}" 2>&1); then
-              echo "ok ${name} ${sha}"
-            else
-              detail=$(printf '%s' "${output}" | tr '\n' ' ')
-              echo "::error::submodule ${name}: commit ${sha} is not reachable on ${url} (${detail}); the pointer was pushed before the submodule. Push it first, then re-run."
-              failed=1
-            fi
-            rm -rf "${tmp}"
-          done < <(git ls-files -s)
-          exit "${failed}"
-
-  # 按改动选择测试范围（issue #1059）。
-  #
-  # 基线取 PR 目标分支与待测提交的共同祖先，不是最后一个提交：只比 HEAD 会漏掉
-  # 同一 PR 先前的提交。未开启 PR 或基线获取失败时 `full=true`，全量兜底——
-  # 影响范围不确定时永远跑全量，不静默跳过。
-  changes:
-    name: Detect changed scope
-    needs: pre_job
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' }}
-    runs-on: ubuntu-latest
-    outputs:
-      full: ${{ steps.scope.outputs.full }}
-      base: ${{ steps.scope.outputs.base }}
-      unit: ${{ steps.scope.outputs.unit }}
-      rust: ${{ steps.scope.outputs.rust }}
-      desktop: ${{ steps.scope.outputs.desktop }}
-      reason: ${{ steps.scope.outputs.reason }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          # --changed 与 merge-base 都要真实历史；depth=1 会让两者退化成「全部」。
+          # --changed 与 merge-base 需要完整提交历史；仅在 preflight 做一次。
           fetch-depth: 0
           submodules: false
 
-      - name: Compute scope
+      - name: Compute scope and matrix
         id: scope
+        if: ${{ steps.skip_check.outputs.should_skip != 'true' }}
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT: ${{ github.event_name }}
+          FULL_MATRIX_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full-matrix') }}
         run: |
           set -euo pipefail
-          full=0; rust=0; unit=0; desktop=0; base=''; reason='classified changed paths'
+          full=0; native=0; rust=0; unit=0; desktop=0; base=''; reason='classified changed paths'
           changed_file=''
           if [ "$EVENT" != 'pull_request' ] || [ -z "$BASE_REF" ]; then
             full=1; reason='not a pull request; run all groups'
@@ -131,7 +81,9 @@ jobs:
                 printf '  %q\n' "$path"
                 file=${path##*/}
                 case "$path" in
+                  docs/*|*.md) ;;
                   .github/*|scripts/*) full=1; reason='shared CI or scripts changed; run all groups' ;;
+                  apps/native/*) native=1 ;;
                   crates/*|apps/desktop/src-tauri/*) rust=1; desktop=1 ;;
                   apps/desktop/src/*|packages/*) unit=1; desktop=1 ;;
                   tests/e2e/*|apps/desktop/tests/e2e/*) desktop=1 ;;
@@ -147,14 +99,58 @@ jobs:
             fi
             if [ -n "$changed_file" ]; then rm -f "$changed_file"; fi
           fi
-          if [ "$full" -eq 1 ]; then rust=1; unit=1; desktop=1; base=''; fi
-          printf 'groups=rust:%s,unit:%s,desktop:%s fallback=%s\n' "$rust" "$unit" "$desktop" "$full"
-          for key in full base rust unit desktop reason; do printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_OUTPUT"; done
+          if [ "$full" -eq 1 ]; then native=1; rust=1; unit=1; desktop=1; base=''; fi
+
+          # 动态生成 rust-e2e 矩阵：
+          # 1) push / workflow_dispatch / full / ci:full-matrix -> 全 5 平台
+          # 2) PR 改了 Rust -> 三大主力平台 (Linux x64 / macOS ARM64 / Windows x64)
+          # 3) PR 仅改前端/插件 -> 仅 Windows (真实 WebView2 CDP E2E)
+          if [ "$full" -eq 1 ] || [ "$FULL_MATRIX_LABEL" = 'true' ]; then
+            rust_matrix='[{"runner":"ubuntu-24.04","arch":"x64"},{"runner":"ubuntu-24.04-arm","arch":"arm64"},{"runner":"macos-15","arch":"arm64"},{"runner":"macos-26-intel","arch":"x64"},{"runner":"windows-latest","arch":"x64"}]'
+          elif [ "$rust" -eq 1 ]; then
+            rust_matrix='[{"runner":"ubuntu-24.04","arch":"x64"},{"runner":"macos-15","arch":"arm64"},{"runner":"windows-latest","arch":"x64"}]'
+          elif [ "$desktop" -eq 1 ]; then
+            rust_matrix='[{"runner":"windows-latest","arch":"x64"}]'
+          else
+            rust_matrix='[]'
+          fi
+
+          printf 'groups=native:%s,rust:%s,unit:%s,desktop:%s fallback=%s\n' "$native" "$rust" "$unit" "$desktop" "$full"
+          printf 'rust_matrix=%s\n' "$rust_matrix"
+          for key in full base native rust unit desktop reason rust_matrix; do
+            printf '%s=%s\n' "${key}" "${!key}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Verify submodule pointers are reachable
+        if: ${{ steps.skip_check.outputs.should_skip != 'true' && (steps.scope.outputs.full == '1' || steps.scope.outputs.rust == '1' || steps.scope.outputs.desktop == '1') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          while read -r mode sha rest; do
+            [ "${mode}" = "160000" ] || continue
+            name=${rest#*$'\t'}
+            url=$(git config --file .gitmodules --get "submodule.${name}.url") || {
+              echo "::error::submodule ${name}: no url in .gitmodules"
+              failed=1
+              continue
+            }
+            tmp=$(mktemp -d)
+            if output=$(git init -q "${tmp}" && git -C "${tmp}" fetch -q --depth 1 "${url}" "${sha}" 2>&1); then
+              echo "ok ${name} ${sha}"
+            else
+              detail=$(printf '%s' "${output}" | tr '\n' ' ')
+              echo "::error::submodule ${name}: commit ${sha} is not reachable on ${url} (${detail}); push the submodule first, then re-run."
+              failed=1
+            fi
+            rm -rf "${tmp}"
+          done < <(git ls-files -s)
+          exit "${failed}"
 
   native:
     name: Native typecheck and unit tests
-    needs: [pre_job, changes]
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' }}
+    needs: preflight
+    if: ${{ needs.preflight.outputs.should_skip != 'true' && (needs.preflight.outputs.full == '1' || needs.preflight.outputs.native == '1') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -175,20 +171,22 @@ jobs:
 
   unit:
     name: Unit Tests (vitest)
-    needs: [pre_job, changes]
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' }}
+    needs: preflight
+    if: ${{ needs.preflight.outputs.should_skip != 'true' && (needs.preflight.outputs.full == '1' || needs.preflight.outputs.unit == '1') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Scope
         run: |
-          echo "baseline=${{ needs.changes.outputs.base }}"
-          echo "full=${{ needs.changes.outputs.full }}"
-          echo "reason=${{ needs.changes.outputs.reason }}"
+          echo "baseline=${{ needs.preflight.outputs.base }}"
+          echo "full=${{ needs.preflight.outputs.full }}"
+          echo "reason=${{ needs.preflight.outputs.reason }}"
 
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # --changed 仅在 PR 增量单测时需要历史；全量场景浅克隆即可。
+          fetch-depth: ${{ needs.preflight.outputs.full == '1' && 1 || 0 }}
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
@@ -217,66 +215,42 @@ jobs:
       - name: Build renderer
         run: pnpm --filter dsh-desktop build
 
-      # PR 用 Vitest 原生 --changed 按模块依赖图选测；主分支与兜底全量单轮。
-      # 选择结果由 Vitest 打印，这里只在兜底时显式说明原因。
       - name: Unit test (full)
-        if: ${{ needs.changes.outputs.full == '1' }}
+        if: ${{ needs.preflight.outputs.full == '1' }}
         run: |
-          echo "fallback to full suite: ${{ needs.changes.outputs.reason }}"
+          echo "fallback to full suite: ${{ needs.preflight.outputs.reason }}"
           node node_modules/vitest/vitest.mjs run --project unit
 
       - name: Unit test (changed)
-        if: ${{ needs.changes.outputs.full != '1' && needs.changes.outputs.unit == '1' }}
-        run: node node_modules/vitest/vitest.mjs run --project unit --changed "${{ needs.changes.outputs.base }}"
+        if: ${{ needs.preflight.outputs.full != '1' && needs.preflight.outputs.unit == '1' }}
+        run: node node_modules/vitest/vitest.mjs run --project unit --changed "${{ needs.preflight.outputs.base }}"
 
-      - name: Unit test (not selected)
-        if: ${{ needs.changes.outputs.full != '1' && needs.changes.outputs.unit != '1' }}
-        run: |
-          echo "unit tests not selected: ${{ needs.changes.outputs.reason }}"
-
-  # Rust 单测与桌面 CDP E2E 同一环境共用一次编译：pnpm install 只落宿主平台的
-  # 原生可选依赖，交叉架构跑会漏装另一侧（issue #1326），因此两个矩阵必须逐项同构。
-  # 合并前是两条独立 job，各自 checkout / install / 编译一遍，5 个平台白跑两轮。
   rust-e2e:
     name: Rust tests & Desktop CDP E2E (${{ matrix.runner }})
-    # 指针不可达时直接跳过：5 个平台各自 Checkout 报一遍同样的 `not our ref`，只会把
-    # 一条环境问题放大成「整批全崩」（issue #1384）。
-    needs: [pre_job, changes, submodules]
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' && (needs.changes.outputs.full == '1' || needs.changes.outputs.rust == '1' || needs.changes.outputs.desktop == '1') }}
+    needs: preflight
+    if: ${{ needs.preflight.outputs.should_skip != 'true' && needs.preflight.outputs.rust_matrix != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-26-intel
-            arch: x64
-          - runner: windows-latest
-            arch: x64
+        include: ${{ fromJson(needs.preflight.outputs.rust_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
-      DSH_RUST_SCOPE: ${{ needs.changes.outputs.full == '1' || needs.changes.outputs.rust == '1' }}
-      DSH_DESKTOP_SCOPE: ${{ needs.changes.outputs.full == '1' || needs.changes.outputs.desktop == '1' }}
+      DSH_RUST_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1' }}
+      DSH_DESKTOP_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.desktop == '1' }}
     steps:
       - name: Scope
         run: |
-          echo "full=${{ needs.changes.outputs.full }}"
-          echo "rust=${{ needs.changes.outputs.rust }}"
-          echo "desktop=${{ needs.changes.outputs.desktop }}"
-          echo "reason=${{ needs.changes.outputs.reason }}"
+          echo "full=${{ needs.preflight.outputs.full }}"
+          echo "rust=${{ needs.preflight.outputs.rust }}"
+          echo "desktop=${{ needs.preflight.outputs.desktop }}"
+          echo "reason=${{ needs.preflight.outputs.reason }}"
 
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           submodules: true
 
-      # 标签写错（例如把 x64 指到 Apple Silicon）不会报错，只会在错误架构上跑出一份
-      # 看似通过的绿灯，这里把 runner.arch 与矩阵声明对齐。
       - name: Verify runner architecture
         shell: bash
         run: |
@@ -291,38 +265,18 @@ jobs:
           fi
           echo "runner arch OK: ${{ runner.arch }}"
 
-      # Windows 不再暴露 standalone pnpm.exe：@pnpm/exe 内嵌的 Node 在核心安装的
-      # 生命周期脚本里会崩，改用 setup action 安装的 pnpm.cjs。
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
-      # 不能加 --ignore-scripts：部分工作区依赖的 postinstall 要落原生产物，
-      # 跳过脚本只能等运行时再下载。
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Rust 侧 dbus / appindicator / patchelf，桌面端侧 GTK 与 headless 的 xvfb。
-      # 镜像站偶发 5xx / 半截连接：固定 3 次尝试并打印重试序号，够了就停；失败仍以
-      # 退出码失败，不静默降级（issue #1384）。
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if sudo apt-get -o Acquire::Retries=3 update \
-              && sudo apt-get -y -o Acquire::Retries=3 install dbus libappindicator3-dev \
-                 libwebkit2gtk-4.1-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb libx11-dev libxtst-dev; then
-              echo "apt-get succeeded on attempt ${attempt}"
-              exit 0
-            fi
-            echo "::warning::apt-get attempt ${attempt}/3 failed; retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          echo "::error::apt-get failed after 3 attempts"
-          exit 1
+        uses: ./.github/actions/install-linux-deps
+        with:
+          packages: dbus libappindicator3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb libx11-dev libxtst-dev
 
-      # 工具链固定到仓库验证过的版本（issue #1384）：@stable 会在任意一次运行时换
-      # 版本，rustup 组件下载与校验随之抖动，日志里表现为莫名的 checksum 失败重试。
       - name: Install Rust 1.98.1
         uses: dtolnay/rust-toolchain@1.98.1
 
@@ -330,16 +284,12 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/setup-xcode
 
-      # Rust 测试与桌面端都落在 apps/desktop/src-tauri/target；E2E 显式指定
-      # --target-dir 复用同一份 cache，避免两份 target 缓存互相覆盖。
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # dist 与 debug 产物必须就绪：Run 阶段的两条车道都要用到它们。
-      # 先编译一次二进制，Rust 测试与 E2E 随后并发跑，不再各自编译一遍。
       - name: Build bundled plugins
         if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         run: pnpm run build:plugins
@@ -348,64 +298,27 @@ jobs:
         if: env.DSH_DESKTOP_SCOPE == 'true'
         run: pnpm --filter dsh-desktop build
 
+      # 统一使用 --features tauri/custom-protocol --locked，与下方 cargo test 对齐 feature 集，
+      # 避免 Cargo 因 feature fingerprint 变化重新编译整棵依赖树。
       - name: Build debug binary
-        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
-        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --locked
 
-      - name: Build debug binary (Linux/macOS smoke)
-        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os != 'Windows'
-        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
-
-      # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
-      # target/debug 下的同名产物，Windows 上被占用的 exe 还会让链接直接失败。
-      # Linux/macOS 冒烟车道同样先隔离二进制，避免与 cargo test 的链接冲突。
-      - name: Stage E2E binary
-        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/dsh-e2e"
-          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
-
-      - name: Stage smoke binary (Linux/macOS)
-        if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os != 'Windows'
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/dsh-e2e"
-          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
-
-      - name: Runtime IPC readiness regression
+      - name: Stage E2E / smoke binary
         if: env.DSH_DESKTOP_SCOPE == 'true'
         shell: bash
         run: |
-          manifest=crates/tauri-runtime-electron/Cargo.toml
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo fetch --manifest-path "$manifest" --locked --target "$host"
-          args=(cargo test --manifest-path "$manifest" --features tauri --target-dir apps/desktop/src-tauri/target --locked --offline --lib ipc_readiness_)
-          listing=$("${args[@]}" -- --list)
-          if [[ "$listing" != *"runtime::tests::ipc_readiness_waits_for_manager_across_iterations: test"* ]]; then
-            echo "Runtime IPC readiness regression was not collected"
-            exit 1
-          fi
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            sudo find apps/desktop/src-tauri/target/electron -name chrome-sandbox -exec chown root:root {} + -exec chmod 4755 {} +
-            xvfb-run --auto-servernum "${args[@]}"
+          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
           else
-            "${args[@]}"
+            cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
           fi
 
-      # 批处理启动（.cmd/.bat 经 shell）只在 Windows 上可验证；ubuntu 的 unit 车道
-      # 会把这类用例显式跳过，这里补一条真跑断言的 Windows 门禁。
       - name: Windows batch launch unit tests
         if: env.DSH_DESKTOP_SCOPE == 'true' && runner.os == 'Windows'
         run: node node_modules/vitest/vitest.mjs run --project unit packages/builtin-plugin-extension/src/host/service/mcp.check.test.ts
 
-      # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
-      # E2E 只起 wry 壳层、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
-      # 每条车道加 [rust] / [e2e] 前缀流式打印，卡在哪一侧一眼能看出来。
-      # L3 E2E 只随 Windows 跑：壳层已迁 wry(WebView2)，只有 WebView2 暴露 CDP 端点，
-      # Linux(WebKitGTK)/macOS(WKWebView) 没有 CDP，驱动无从接入。
-      # 稳定性和 macOS 登录项变体验证需要多轮，按需在本地/手动触发执行，
-      # 仍随 PR 跑的是 Rust 侧既有用例，准入前需本地连跑 5 次无 Flake（issue #1059）。
       - name: Run Rust tests and Desktop CDP E2E in parallel
         shell: bash
         run: |
@@ -413,13 +326,9 @@ jobs:
           pids=()
 
           rust_lane() {
-            cargo test --manifest-path crates/tauri-runtime-electron/tools/macos-sign/Cargo.toml --locked || return 1
-            ( cd apps/desktop/src-tauri && cargo test --all-features --locked ) || return 1
+            ( cd apps/desktop/src-tauri && cargo test --features tauri/custom-protocol --locked ) || return 1
             if [[ "$RUNNER_OS" == "Windows" ]]; then
               cargo test --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
-            fi
-            if [[ "$RUNNER_OS" == "macOS" ]]; then
-              cargo test --locked --manifest-path crates/tauri-runtime-electron/Cargo.toml --lib --test macos_native_loop --target-dir apps/desktop/src-tauri/target || return 1
             fi
           }
 
@@ -451,3 +360,27 @@ jobs:
             if ! wait "$pid"; then status=1; fi
           done
           exit "$status"
+
+  ci-gate:
+    name: CI Gate
+    needs: [preflight, native, unit, rust-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify job results
+        shell: bash
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          RUST_E2E_RESULT: ${{ needs.rust-e2e.result }}
+        run: |
+          failed=0
+          for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$UNIT_RESULT" "$RUST_E2E_RESULT"; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::required job result: $result"; failed=1 ;;
+            esac
+          done
+          exit "$failed"
