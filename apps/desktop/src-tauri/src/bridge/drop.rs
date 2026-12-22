@@ -219,15 +219,31 @@ pub(crate) fn grant_dropped_paths(webview_label: &str, paths: &[PathBuf]) {
     store.insert_grants(webview_label, prepared, Instant::now());
 }
 
-fn consume_dropped_path(webview_label: &str, canonical: &Path) -> Option<Option<GrantIdentity>> {
-    let mut store = drop_grants()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.consume_at(webview_label, canonical, Instant::now())
+/// 一次消费尝试的结果：已消费（含身份） / 尚无授权 / 授权锁被占用。
+/// 锁被占用与尚无授权都计入等待期限：期限内继续轮询等锁与签发；期限到
+/// 仍未消费则放弃本次请求，授权条目保留原样不被动，后续合法读取在
+/// TTL 内仍可消费。
+enum ConsumeAttempt {
+    Consumed(Option<GrantIdentity>),
+    NotGranted,
+    Locked,
+}
+
+fn try_consume_dropped_path(webview_label: &str, canonical: &Path) -> ConsumeAttempt {
+    let mut store = match drop_grants().try_lock() {
+        Ok(store) => store,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return ConsumeAttempt::Locked,
+    };
+    match store.consume_at(webview_label, canonical, Instant::now()) {
+        Some(identity) => ConsumeAttempt::Consumed(identity),
+        None => ConsumeAttempt::NotGranted,
+    }
 }
 
 /// 签发已移出事件线程异步执行（见 `handle_shell_webview_event`），消费请求可能
-/// 先于签发落盘到达：在短时限内轮询等待签发出现，超时仍无授权按未授权拒绝。
+/// 先于签发落盘到达：在短时限内轮询等待签发出现；等锁同样计入时限（try_lock
+/// 而非阻塞 lock），超时仍无授权按未授权拒绝。
 /// 代价是无授权的探测请求最慢等满该时限才返回，本地回环 IPC 场景可接受。
 const GRANT_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 const GRANT_WAIT_POLL: Duration = Duration::from_millis(50);
@@ -236,10 +252,19 @@ fn consume_dropped_path_waiting(
     webview_label: &str,
     canonical: &Path,
 ) -> Option<Option<GrantIdentity>> {
-    let deadline = Instant::now() + GRANT_WAIT_TIMEOUT;
+    consume_dropped_path_waiting_until(webview_label, canonical, GRANT_WAIT_TIMEOUT)
+}
+
+fn consume_dropped_path_waiting_until(
+    webview_label: &str,
+    canonical: &Path,
+    timeout: Duration,
+) -> Option<Option<GrantIdentity>> {
+    let deadline = Instant::now() + timeout;
     loop {
-        if let Some(result) = consume_dropped_path(webview_label, canonical) {
-            return Some(result);
+        match try_consume_dropped_path(webview_label, canonical) {
+            ConsumeAttempt::Consumed(identity) => return Some(identity),
+            ConsumeAttempt::NotGranted | ConsumeAttempt::Locked => {}
         }
         if Instant::now() >= deadline {
             return None;
@@ -607,6 +632,33 @@ mod tests {
         });
         let consumed = consume_dropped_path_waiting("test-async-grant", &canonical);
         granter.join().unwrap();
+        assert!(consumed.is_some());
+    }
+
+    #[test]
+    fn consume_timeout_while_locked_preserves_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("locked.png");
+        std::fs::write(&file, b"png").unwrap();
+        let canonical = dunce::canonicalize(&file).unwrap();
+        grant_dropped_paths("test-locked-grant", &[file]);
+
+        // 占用全局锁模拟临界区被占用：等待期限内消费不了，超时放弃本次
+        // 请求，但授权条目本身不被消费掉，解锁后仍可正常读取。
+        let _guard = drop_grants().lock().unwrap();
+        let label = "test-locked-grant".to_string();
+        let waited_canonical = canonical.clone();
+        let blocked = std::thread::spawn(move || {
+            consume_dropped_path_waiting_until(
+                &label,
+                &waited_canonical,
+                Duration::from_millis(300),
+            )
+        });
+        assert!(blocked.join().unwrap().is_none());
+        drop(_guard);
+
+        let consumed = consume_dropped_path_waiting("test-locked-grant", &canonical);
         assert!(consumed.is_some());
     }
 }
