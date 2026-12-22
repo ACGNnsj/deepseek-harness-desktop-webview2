@@ -337,11 +337,9 @@ const PASTE_IMAGE_JPEG_QUALITY: u8 = 85;
 #[cfg(windows)]
 const PASTE_IMAGE_MAX_PIXELS: u64 = 3840 * 2160 * 2;
 
-/// 只有浏览器必须现场把位图转成 PNG 时才接管粘贴：
-/// 剪贴板已带 PNG 格式时浏览器直接读取原始字节，速度更快。
 #[cfg(windows)]
 fn native_image_state(has_dib: bool, has_png: bool) -> bool {
-    has_dib && !has_png
+    has_dib || has_png
 }
 
 #[cfg(windows)]
@@ -396,17 +394,20 @@ fn native_image_state_blocking() -> bool {
 }
 
 #[cfg(windows)]
-fn read_clipboard_dib() -> Result<Option<Vec<u8>>, String> {
+fn read_clipboard_image_bytes() -> Result<Option<Vec<u8>>, String> {
     use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard,
+    };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    let png = png_clipboard_format();
     unsafe {
         if OpenClipboard(std::ptr::null_mut()) == 0 {
             return Err(format!("CLIPBOARD_PASTE_OPEN: {}", GetLastError()));
         }
         let result = (|| {
             let mut handle = std::ptr::null_mut();
-            for format in [CLIPBOARD_CF_DIB, CLIPBOARD_CF_DIBV5] {
+            for format in [png, CLIPBOARD_CF_DIB, CLIPBOARD_CF_DIBV5] {
                 let candidate = GetClipboardData(format);
                 if !candidate.is_null() {
                     handle = candidate;
@@ -458,8 +459,14 @@ fn decode_paste_dib(dib: &[u8]) -> Result<image::RgbaImage, String> {
 }
 
 #[cfg(windows)]
+fn is_png_bytes(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+#[cfg(windows)]
 fn read_clipboard_paste_image_blocking() -> Result<tauri::ipc::Response, String> {
-    match read_clipboard_dib()? {
+    match read_clipboard_image_bytes()? {
+        Some(bytes) if is_png_bytes(&bytes) => Ok(tauri::ipc::Response::new(bytes)),
         Some(dib) => {
             let image = encode_paste_image(decode_paste_dib(&dib)?)?;
             Ok(tauri::ipc::Response::new(image.data))
@@ -514,11 +521,19 @@ fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, S
 mod tests {
     use super::*;
     #[test]
-    fn native_image_state_only_takes_over_dib_without_png() {
+    fn native_image_state_accepts_png_and_dib_clipboards() {
         assert!(native_image_state(true, false));
-        assert!(!native_image_state(true, true));
+        assert!(native_image_state(true, true));
         assert!(!native_image_state(false, false));
-        assert!(!native_image_state(false, true));
+        assert!(native_image_state(false, true));
+    }
+
+    #[test]
+    fn png_bytes_are_detected_by_signature() {
+        assert!(is_png_bytes(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0]));
+        assert!(!is_png_bytes(&[0x89, b'P', b'N', b'G']));
+        assert!(!is_png_bytes(&[0xff, 0xd8, 0xff]));
+        assert!(!is_png_bytes(&[]));
     }
 
     #[test]
