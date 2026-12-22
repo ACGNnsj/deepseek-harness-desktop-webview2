@@ -100,6 +100,9 @@ jobs:
             if [ -n "$changed_file" ]; then rm -f "$changed_file"; fi
           fi
           if [ "$full" -eq 1 ]; then native=1; rust=1; unit=1; desktop=1; base=''; fi
+          # ci:full-matrix 标签：扩容矩阵的同时打开 rust/desktop 车道，
+          # 否则五个平台只构建不跑测试、绿色空过。
+          if [ "$FULL_MATRIX_LABEL" = 'true' ]; then rust=1; desktop=1; fi
 
           # 动态生成 rust-e2e 矩阵：
           # 1) push / workflow_dispatch / full / ci:full-matrix -> 全 5 平台
@@ -169,6 +172,31 @@ jobs:
       - name: Native unit test
         run: pnpm run test:native
 
+  # 非 Vitest 的轻量门禁独立成 job：check-mobile-release 守 native 配置，
+  # node --test 守 src-tauri 侧 JS 桥/profile 模块，python unittest 守 iOS 签名脚本。
+  # 若放在 unit job 里，会被纯 native / 纯 Rust PR 的 scope 跳过而漏跑。
+  guards:
+    name: Static Guards (mobile release & native bridge)
+    needs: preflight
+    if: ${{ needs.preflight.outputs.should_skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Test workspace release versioning and immutable source guards
+        run: node .github/scripts/check-mobile-release.mjs
+
+      - name: Test archived core native bridge and profile module identity
+        run: node --test apps/desktop/src-tauri/src/service/core/asar-native.test.cjs apps/desktop/src-tauri/src/service/profile/carrier.test.cjs
+
+      - name: Test iOS signing and Beta review guards without credentials
+        run: python3 -m unittest discover -s .github/scripts -p 'test_ios_*.py' -v
+
   unit:
     name: Unit Tests (vitest)
     needs: preflight
@@ -193,15 +221,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Test workspace release versioning and immutable source guards
-        run: node .github/scripts/check-mobile-release.mjs
-
-      - name: Test archived core native bridge and profile module identity
-        run: node --test apps/desktop/src-tauri/src/service/core/asar-native.test.cjs apps/desktop/src-tauri/src/service/profile/carrier.test.cjs
-
-      - name: Test iOS signing and Beta review guards without credentials
-        run: python3 -m unittest discover -s .github/scripts -p 'test_ios_*.py' -v
 
       - name: Type check sources before generating declarations
         run: pnpm run typecheck
@@ -363,7 +382,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [preflight, native, unit, rust-e2e]
+    needs: [preflight, native, guards, unit, rust-e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -373,11 +392,12 @@ jobs:
         env:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
+          GUARDS_RESULT: ${{ needs.guards.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           RUST_E2E_RESULT: ${{ needs.rust-e2e.result }}
         run: |
           failed=0
-          for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$UNIT_RESULT" "$RUST_E2E_RESULT"; do
+          for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$GUARDS_RESULT" "$UNIT_RESULT" "$RUST_E2E_RESULT"; do
             case "$result" in
               success|skipped) ;;
               *) echo "::error::required job result: $result"; failed=1 ;;
