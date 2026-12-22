@@ -15,6 +15,11 @@ on:
         required: false
         type: string
         default: ''
+      bundle_dsh_tag:
+        description: 非空时进入离线包模式：包内注入该 tag 的 dsh 内核，产物名为 release-bundle-<id>
+        required: false
+        type: string
+        default: ''
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -46,6 +51,7 @@ jobs:
         include:
           - id: macos-aarch64
             target: aarch64-apple-darwin
+            arch: arm64
             runner: macos-15
           # ARM64 多池竞速：两个变体同时排队，任一池拿到机器即开工；
           # 另一条继续排队等队列取消或白跑完（GitHub 没有「胜者取消兄弟」
@@ -54,10 +60,12 @@ jobs:
           # alt 变体 optional：只做补充，失败/取消不连坐聚合结果。
           - id: macos-aarch64-alt
             target: aarch64-apple-darwin
+            arch: arm64
             runner: macos-26
             optional: true
           - id: macos-x86_64
             target: x86_64-apple-darwin
+            arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     # 竞速 alt 变体失败不连坐聚合结果；队列取消是否被 continue-on-error
@@ -67,7 +75,8 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=8192
     # 60 分钟在冷 Rust 缓存下不够：intel runner 编译依赖树单步就要 45 分钟以上，
     # 2026-12-11 的 beta.2 发布因此两次被 60 分钟上限截断（macos-x86_64 取消）。
-    timeout-minutes: 120
+    # 离线包还要下载并压缩数百 MB 资源，再放宽到 180。
+    timeout-minutes: ${{ inputs.bundle_dsh_tag != '' && 180 || 120 }}
     steps:
       - name: Filter target architecture
         id: check
@@ -120,8 +129,16 @@ jobs:
         if: steps.check.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare bundled resources
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: macos
+          arch: ${{ matrix.arch }}
+          dsh-tag: ${{ inputs.bundle_dsh_tag }}
+
       - name: Stamp injected version
-        if: steps.check.outputs.should_run == 'true' && inputs.version != ''
+        if: steps.check.outputs.should_run == 'true' && inputs.version != '' && inputs.bundle_dsh_tag == ''
         env:
           STAMP_VERSION: ${{ inputs.version }}
         run: node scripts/stamp-version.mjs "$STAMP_VERSION"
@@ -153,7 +170,8 @@ jobs:
         uses: ./.github/actions/setup-hdiutil-retry
 
       - name: Build package
-        if: steps.check.outputs.should_run == 'true'
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -174,7 +192,42 @@ jobs:
             if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
               exit 0
             fi
-            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
+              exit 1
+            fi
+            echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
+            sleep 30
+          done
+          exit 1
+
+      # 必须同时产出 app：只给 `--bundles dmg` 时 tauri 会把 .app 当中间产物，打完 dmg
+      # 就删掉它（日志里的 `Cleaning .../bundle/macos/<name>.app`），后面的签名/公证
+      # 校验步骤便找不到目标。普通安装包不带 --bundles、走 targets: all，两者都产出。
+      - name: Build offline package
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # 公证（notarize）走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain
+        # -1009 "offline" 直接让整次打包失败。代码签名与产物就绪都不是原因，重试即可
+        # 规避；只有非网络类失败才立刻放弃，避免把真实错误耗成多次重试。
+        run: |
+          if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+            export APPLE_SIGNING_IDENTITY="-"
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          fi
+          for attempt in 1 2 3; do
+            log="tauri-build-$attempt.log"
+            if pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
               exit 1
             fi
             echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
@@ -189,14 +242,26 @@ jobs:
           target: ${{ matrix.target }}
 
       - name: Normalize release asset names
-        if: steps.check.outputs.should_run == 'true'
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
 
       - name: Upload build output
-        if: steps.check.outputs.should_run == 'true'
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.id }}
+          path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+      # 已知限制：.app 若被拖进 /Applications 且不属于当前用户（或来自下载的只读卷），
+      # 随包 dsh 内核同样不可写，桌面端启动时的插件入口链接会失败。用户目录自持的
+      # .app 不受影响。
+      - name: Upload offline bundle output
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-bundle-${{ matrix.id }}
           path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 7

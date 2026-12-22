@@ -11,6 +11,16 @@ on:
         required: false
         type: string
         default: ''
+      bundle_dsh_tag:
+        description: 非空时进入离线包模式：只构建 x64、包内注入该 tag 的 dsh 内核，产物名为 release-bundle-windows
+        required: false
+        type: string
+        default: ''
+      bundle_git:
+        description: 随包 MinGit（默认关闭：启动 dsh 不需要 Git），仅离线包模式生效
+        required: false
+        type: boolean
+        default: false
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -41,35 +51,66 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
-    timeout-minutes: 60
+    # 离线包要下载 npm/dsh 并压缩数百 MB 资源，远慢于普通构建，给足超时。
+    timeout-minutes: ${{ inputs.bundle_dsh_tag != '' && 180 || 60 }}
     steps:
+      # 离线包只有 x64 一份：bundle 模式下 arm64 腿直接跳过。
+      - name: Filter target architecture
+        id: check
+        shell: bash
+        env:
+          BUNDLE_DSH_TAG: ${{ inputs.bundle_dsh_tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          should_run=true
+          if [ -n "$BUNDLE_DSH_TAG" ] && [ "$ARCH" != "x64" ]; then
+            should_run=false
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: steps.check.outputs.should_run == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref }}
           persist-credentials: false
 
       - name: Setup Node.js and pnpm
+        if: steps.check.outputs.should_run == 'true'
         uses: ./.github/actions/setup-node-pnpm
 
       - name: Install Rust stable
+        if: steps.check.outputs.should_run == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      # 离线包原本不走缓存：资源下载与压缩占大头，缓存命中不了多少，还会把普通构建的
+      # target 产物混进口径不一的 key 下；只在普通模式缓存。
       - name: Cache Rust build
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
           key: release-windows-${{ matrix.arch }}
 
       - name: Install frontend dependencies
+        if: steps.check.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
+
+      - name: Prepare bundled resources
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: windows
+          arch: x64
+          dsh-tag: ${{ inputs.bundle_dsh_tag }}
+          bundle-git: ${{ inputs.bundle_git }}
 
       # Windows runner 默认 PowerShell，$STAMP_VERSION 会被当成本地变量读成空串；显式用 bash。
       - name: Stamp injected version
-        if: inputs.version != ''
+        if: steps.check.outputs.should_run == 'true' && inputs.version != '' && inputs.bundle_dsh_tag == ''
         shell: bash
         env:
           STAMP_VERSION: ${{ inputs.version }}
@@ -77,6 +118,7 @@ jobs:
 
       # WiX 只接受纯数字版本；NSIS 仍使用完整 SemVer。
       - name: Prepare MSI version override
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         shell: bash
         run: |
           node -e "
@@ -88,14 +130,39 @@ jobs:
           "
 
       - name: Build packages
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
 
+      - name: Build offline application
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        run: pnpm tauri build --no-bundle
+
+      - name: Build offline installer
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if (Test-Path S:\) { throw "S: is already in use" }
+          subst S: "$env:GITHUB_WORKSPACE"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to map the build workspace" }
+          try {
+            Set-Location S:\apps\desktop
+            # NSIS cannot open long resource paths; pnpm --filter resolves the short drive back to the long path.
+            node ../../node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis
+            if ($LASTEXITCODE -ne 0) { throw "Offline installer build failed" }
+          } finally {
+            Set-Location "$env:GITHUB_WORKSPACE"
+            subst S: /D
+          }
+
       # 安装包里的 Electron 运行时由 bundler 从这里取；缺了它 arm64 安装包会装上却启动不了。
       - name: Verify arm64 Electron runtime
-        if: matrix.arch == 'arm64'
+        if: steps.check.outputs.should_run == 'true' && matrix.arch == 'arm64' && inputs.bundle_dsh_tag == ''
         shell: bash
         run: |
           runtime="apps/desktop/src-tauri/target/${{ matrix.target }}/release/runtime/win32-arm64"
@@ -124,14 +191,25 @@ jobs:
           fi
 
       - name: Normalize release asset names
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi
 
       - name: Upload build outputs
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         uses: actions/upload-artifact@v6
         with:
           name: release-windows-${{ matrix.arch }}
           path: |
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload offline bundle outputs
+        if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-bundle-windows
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 7
