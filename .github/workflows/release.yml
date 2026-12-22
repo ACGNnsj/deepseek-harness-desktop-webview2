@@ -214,8 +214,8 @@ jobs:
       # 删除备选池那份，保证发布产物确定性（两份均为同一提交的签名产物）。
       - name: Dedupe ARM64 dmg (prefer primary pool)
         run: |
-          primary=$(find release-assets/release-macos-aarch64 -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
-          alt=$(find release-assets/release-macos-aarch64-alt -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
+          primary=$(find release-assets/release-macos-aarch64 -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          alt=$(find release-assets/release-macos-aarch64-alt -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
           if [ -n "$primary" ] && [ -n "$alt" ]; then
             echo "Both ARM64 pools built; keeping primary $primary, dropping $alt"
             rm -f "$alt"

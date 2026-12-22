@@ -233,8 +233,8 @@ jobs:
       # ARM64 双池竞速可能产出同名 dmg 两份：优先主池，删除备选池那份。
       - name: Dedupe ARM64 dmg (prefer primary pool)
         run: |
-          primary=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
-          alt=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64-alt" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null)
+          primary=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          alt=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64-alt" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
           if [ -n "$primary" ] && [ -n "$alt" ]; then
             echo "Both ARM64 pools built; keeping primary $primary, dropping $alt"
             rm -f "$alt"
