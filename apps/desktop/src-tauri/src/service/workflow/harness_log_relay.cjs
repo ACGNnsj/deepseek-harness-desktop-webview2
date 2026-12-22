@@ -181,8 +181,13 @@ function recordControlLine(slice) {
   if (!control)
     return
   // 先于主日志落盘：清空与追加竞态时，清空方仍能从旁路恢复这条控制行。
-  fs.writeFileSync(controlPath, slice)
-  controlRecorded = true
+  try {
+    fs.writeFileSync(controlPath, slice)
+    controlRecorded = true
+  }
+  catch {
+    // 旁路写入失败不得阻断主日志写入。
+  }
 }
 
 function writePendingSlice(slice) {
