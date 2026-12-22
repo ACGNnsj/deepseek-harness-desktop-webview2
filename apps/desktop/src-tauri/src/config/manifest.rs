@@ -134,6 +134,7 @@ impl PluginDescription {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalizedDescription {
+    #[serde(default)]
     pub en: String,
     #[serde(default)]
     pub cn: String,
@@ -752,6 +753,23 @@ mod tests {
             cn: "中文".into(),
         });
         assert_eq!(localized.fallback_text(), "中文");
+    }
+
+    #[test]
+    fn localized_description_defaults_missing_english_and_falls_back_to_chinese() {
+        let manifest = parse(
+            r#"{"plugins":{"preset":[{"id":"cn-only","spec":"cn-only","name":"仅中文","description":{"cn":"中文描述"},"repo":"u"}]}}"#,
+        )
+        .expect("a missing en field should fall back instead of rejecting the manifest");
+        let description = &manifest.plugins.preset[0].description;
+        assert_eq!(
+            description,
+            &PluginDescription::Localized(LocalizedDescription {
+                en: String::default(),
+                cn: "中文描述".into(),
+            })
+        );
+        assert_eq!(description.fallback_text(), "中文描述");
     }
 
     #[test]

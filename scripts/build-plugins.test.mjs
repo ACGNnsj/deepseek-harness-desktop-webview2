@@ -136,6 +136,23 @@ it('tolerates stale subpath exports on a transitive dependency', () => {
   expect(existsSync(join(root, 'model-bank/dist/index.mjs'))).toBe(true)
 })
 
+it('strictly validates missing subpath exports of scoped bundled plugins', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  const dir = join(root, '@scope/plugin-alpha')
+  mkdirSync(join(dir, 'dist'), { recursive: true })
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name: '@scope/plugin-alpha',
+    exports: {
+      '.': './dist/index.mjs',
+      './client': './dist/missing.mjs',
+    },
+  }))
+  writeFileSync(join(dir, 'dist/index.mjs'), 'export const ready = true\n')
+
+  expect(() => pruneDeployment(root, ['@scope/plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+})
+
 it('preserves relative runtime targets under prunable directories', () => {
   const source = `${optionalWasi}
 require('./src/native.cjs')`

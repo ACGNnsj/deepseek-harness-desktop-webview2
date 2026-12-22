@@ -618,7 +618,9 @@ function verifyDeployedClosure(root: string, pluginNames: readonly string[]): vo
     }
     // 第三方传递依赖可能保留指向已不存在文件的子路径 exports（例如 model-bank），
     // 运行时只消费根入口；仅对随包插件本身严格校验全部 exports 子路径。
-    for (const target of entryTargets(manifest, pluginNames.includes(relative(root, dir)))) {
+    // 包名始终用 `/` 分隔，Windows 的 path.relative 返回反斜杠，比较前统一分隔符。
+    const packageName = relative(root, dir).split(sep).join('/')
+    for (const target of entryTargets(manifest, pluginNames.includes(packageName))) {
       if (relativeTarget(dir, `./${target}`) === null) {
         throw new Error(`PLUGIN_DEPLOY_ENTRY_MISSING: ${relative(root, join(dir, target))}`)
       }

@@ -203,15 +203,21 @@ fn read_clipboard_file_paths_blocking() -> Result<Vec<ClipboardFilePath>, String
 }
 
 fn write_text(text: String) -> Result<(), String> {
+    // Linux 一律交给长期存活的 owner 线程。即使设置了 WAYLAND_DISPLAY，arboard 在
+    // Wayland data-control 初始化失败时也会回退到 X11；只按环境变量判断会在短期
+    // Clipboard 释放时丢掉尚未被剪贴板管理器接管的 X11 内容。
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        return x11_owner::write(text);
+    {
+        x11_owner::write(text)
     }
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|error| format!("CLIPBOARD_TEXT_ACCESS: {error}"))?;
-    clipboard
-        .set_text(text)
-        .map_err(|error| format!("CLIPBOARD_TEXT_WRITE: {error}"))
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut clipboard = arboard::Clipboard::new()
+            .map_err(|error| format!("CLIPBOARD_TEXT_ACCESS: {error}"))?;
+        clipboard
+            .set_text(text)
+            .map_err(|error| format!("CLIPBOARD_TEXT_WRITE: {error}"))
+    }
 }
 
 #[tauri::command]
