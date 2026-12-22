@@ -20,8 +20,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::menu::Submenu;
 
 #[cfg(target_os = "macos")]
-static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<tauri::Wry>>>> =
-    OnceLock::new();
+static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<tauri::Wry>>>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
 const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
@@ -722,10 +721,7 @@ pub struct ViewMenuEntry {
 }
 
 #[tauri::command]
-pub fn sync_view_menu(
-    window: crate::Window,
-    entries: Vec<ViewMenuEntry>,
-) -> Result<(), String> {
+pub fn sync_view_menu(window: crate::Window, entries: Vec<ViewMenuEntry>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if !window.is_focused().unwrap_or(false) {
@@ -881,8 +877,8 @@ fn shell_window_transparent_for(transparency: bool, forced_opaque: bool) -> bool
 #[cfg(windows)]
 fn windows_supports_backdrop_material() -> bool {
     use std::sync::OnceLock;
-    use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
 
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
@@ -942,7 +938,9 @@ pub(super) fn native_notifications_script(app: &crate::AppHandle) -> String {
 /// `__DSH_LOCALE__` 是 dsh 客户端 `@deepseek-ai/dsh-client-locale` 约定的原生壳桥：
 /// `read()` 返回初始化数据，`onChange()` 接收页面切换后的语言，两条链路由此保持同步。
 pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
-    let explicit = setting.language_explicit.then_some(setting.language.as_str());
+    let explicit = setting
+        .language_explicit
+        .then_some(setting.language.as_str());
     let locale = crate::config::i18n::page_locale(explicit);
     let payload = serde_json::json!({
         "language": locale.language,
@@ -970,7 +968,11 @@ fn macos_double_click_script() -> String {
         .output()
         .ok()
         .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_lowercase())
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .to_lowercase()
+        })
         .unwrap_or_default();
     let action = match action.as_str() {
         "minimize" => "minimize",
@@ -1027,7 +1029,6 @@ fn with_shell_chrome<'a>(
         .inner_size(1280.0, 840.0)
         .min_inner_size(860.0, 620.0)
         .resizable(true);
-
 
     #[cfg(windows)]
     let builder = builder.icon(app.default_window_icon().unwrap().clone())?;
@@ -1094,9 +1095,7 @@ fn shell_injection(app: &crate::AppHandle) -> tauri::Result<crate::desktop::shel
         })
 }
 
-pub fn build_main_window(
-    app: &crate::AppHandle,
-) -> tauri::Result<crate::WebviewWindow> {
+pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
 
     let _geometry_restore = tauri_plugin_window_state::GeometryRestoreGuard::begin();
@@ -1115,7 +1114,6 @@ pub fn build_main_window(
         let injection = shell_injection(app)?;
         webview_builder = webview_builder.initialization_script(injection.source().to_owned());
     }
-
 
     #[cfg(windows)]
     let webview_builder = webview_builder.visible(false);
@@ -1168,10 +1166,7 @@ pub fn build_main_window(
     Ok(webview_window)
 }
 
-fn apply_window_background(
-    app: &crate::AppHandle,
-    window: &crate::WebviewWindow,
-) {
+fn apply_window_background(app: &crate::AppHandle, window: &crate::WebviewWindow) {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let background = if shell_window_transparent(&appearance) {
         Some(tauri::webview::Color(0, 0, 0, 0))
@@ -1188,10 +1183,7 @@ fn apply_window_background(
 
 /// 透明窗拿不到 DWM 外框；改用不透明窗加系统材质后，圆角、边框和阴影由系统绘制。
 #[cfg(windows)]
-fn apply_shell_window_material(
-    app: &crate::AppHandle,
-    window: &crate::WebviewWindow,
-) {
+fn apply_shell_window_material(app: &crate::AppHandle, window: &crate::WebviewWindow) {
     if !shell_window_material(&crate::config::get_store_dat_setting(app).appearance) {
         return;
     }
@@ -1215,10 +1207,7 @@ fn apply_shell_window_material(
 /// 只有真正开了透明 + 模糊才插：材质会把窗口改成非不透明 + behind-window 合成，
 /// 用户没要磨砂时白付这份合成代价（issue #1711）。
 #[cfg(target_os = "macos")]
-fn apply_shell_window_material(
-    app: &crate::AppHandle,
-    window: &crate::WebviewWindow,
-) {
+fn apply_shell_window_material(app: &crate::AppHandle, window: &crate::WebviewWindow) {
     // 材质跟随窗口外观：外观若停在系统亮色，暗色侧栏叠在亮色磨砂上会洗成一片灰。
     // 官方客户端让 nativeTheme 跟 DSH 主题同源，这里在建窗后显式对齐一次。
     let appearance = match crate::config::get_dsh_theme(app) {
@@ -1536,11 +1525,15 @@ mod security_tests {
         let urls = hosted["remote"]["urls"]
             .as_array()
             .expect("hosted-shell 必须声明 remote.urls");
-        assert!(!urls.is_empty(), "文档即 DSH 时壳层需要在本机 HTTP 源上调 IPC");
+        assert!(
+            !urls.is_empty(),
+            "文档即 DSH 时壳层需要在本机 HTTP 源上调 IPC"
+        );
         for url in urls {
             let pattern = url.as_str().expect("remote.urls 的元素必须是字符串");
             assert!(
-                pattern.starts_with("http://127.0.0.1:") || pattern.starts_with("http://localhost:"),
+                pattern.starts_with("http://127.0.0.1:")
+                    || pattern.starts_with("http://localhost:"),
                 "remote.urls 只允许本机回环，实际是 {pattern}"
             );
         }
@@ -1897,11 +1890,13 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     let accelerator = "Command+Alt+Shift+D";
     #[cfg(not(target_os = "macos"))]
     let accelerator = "Control+Alt+Shift+D";
-    let result = app.global_shortcut().on_shortcut(accelerator, |app, _shortcut, event| {
-        if event.state == ShortcutState::Pressed {
-            crate::utils::show_main_window(app);
-        }
-    });
+    let result = app
+        .global_shortcut()
+        .on_shortcut(accelerator, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                crate::utils::show_main_window(app);
+            }
+        });
     match result {
         Ok(()) => log::info!("[shortcut] global show registered: {accelerator}"),
         Err(error) => log::warn!("[shortcut] global show unavailable ({accelerator}): {error}"),
@@ -1940,8 +1935,8 @@ fn stop_harness_after_window_destroyed(
     profile: String,
     intentional_close: bool,
 ) {
-    let explicit_exit = intentional_close
-        || crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst);
+    let explicit_exit =
+        intentional_close || crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst);
     let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(explicit_exit);
     if keep_running {
         log::warn!(
@@ -2077,7 +2072,10 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
         }
         tauri::WindowEvent::Destroyed => {
             let intentional_close = take_window_closing(window.label());
-            crate::desktop::window::forget_window_browser_guests(window.app_handle(), window.label());
+            crate::desktop::window::forget_window_browser_guests(
+                window.app_handle(),
+                window.label(),
+            );
             crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
             if let Some(profile) =
                 crate::service::workflow::instances::release_window(window.label())
@@ -2121,7 +2119,13 @@ fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEv
     if !loopback {
         return;
     }
-    crate::bridge::drop::grant_dropped_paths(webview.label(), paths);
+    // 签发涉及逐文件 canonicalize/open，放事件线程会卡住 UI（慢速共享目录），
+    // 改到阻塞池异步执行；消费侧短时限等待签发落盘（consume_dropped_path_waiting）。
+    let grant_label = webview.label().to_string();
+    let grant_paths = paths.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::bridge::drop::grant_dropped_paths(&grant_label, &grant_paths);
+    });
     log::warn!("[drop] shell drop: {} paths", paths.len());
     let items: Vec<serde_json::Value> = paths
         .iter()
@@ -2142,8 +2146,7 @@ fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEv
 }
 
 pub fn builder() -> tauri::Builder<tauri::Wry> {
-    let builder = tauri::Builder::new()
-        ;
+    let builder = tauri::Builder::new();
 
     let builder = builder
         .setup(|app| {

@@ -202,6 +202,28 @@ fn consume_dropped_path(webview_label: &str, canonical: &Path) -> Option<Option<
     store.consume_at(webview_label, canonical, Instant::now())
 }
 
+/// 签发已移出事件线程异步执行（见 `handle_shell_webview_event`），消费请求可能
+/// 先于签发落盘到达：在短时限内轮询等待签发出现，超时仍无授权按未授权拒绝。
+/// 代价是无授权的探测请求最慢等满该时限才返回，本地回环 IPC 场景可接受。
+const GRANT_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
+const GRANT_WAIT_POLL: Duration = Duration::from_millis(50);
+
+fn consume_dropped_path_waiting(
+    webview_label: &str,
+    canonical: &Path,
+) -> Option<Option<GrantIdentity>> {
+    let deadline = Instant::now() + GRANT_WAIT_TIMEOUT;
+    loop {
+        if let Some(result) = consume_dropped_path(webview_label, canonical) {
+            return Some(result);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(GRANT_WAIT_POLL);
+    }
+}
+
 /// 与签发侧（`handle_shell_webview_event`）一致的 loopback 判定，消费时复核，
 /// 防止 webview 在授权 TTL 内被导航到非 loopback 页面后借同 label 消费授权。
 fn is_loopback_webview(webview: &crate::Webview) -> bool {
@@ -218,6 +240,25 @@ fn is_loopback_webview(webview: &crate::Webview) -> bool {
 
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// OneDrive Files On-Demand 云端占位符的回收属性：文件内容不在本地，
+/// 读时由系统水合。普通文件/符号链接不带这两个属性，可与重解析点区分。
+#[cfg(windows)]
+const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+#[cfg(windows)]
+fn is_cloud_recall_attributes(attributes: u32) -> bool {
+    attributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(windows)]
+fn has_cloud_recall_attributes(file: &std::fs::File) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    file.metadata()
+        .is_ok_and(|metadata| is_cloud_recall_attributes(metadata.file_attributes()))
+}
 
 #[tauri::command]
 pub async fn show_drop_error(window: crate::Window, message: String) -> Result<(), String> {
@@ -241,7 +282,7 @@ fn read_granted_file(canonical: &Path, identity: Option<GrantIdentity>) -> Resul
     // Unix/Windows 再用已打开句柄的文件身份与签发时比对，中间路径组件被
     // junction/符号链接换成其他目录时打开的是另一个文件，身份必然不同而被拒绝。
     #[cfg(windows)]
-    let file = {
+    let mut file = {
         use std::os::windows::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
             .read(true)
@@ -249,6 +290,15 @@ fn read_granted_file(canonical: &Path, identity: Option<GrantIdentity>) -> Resul
             .open(canonical)
             .map_err(|error| format!("DROP_BYTES_READ: {error}"))?
     };
+    // OneDrive 云端占位符本身也是重解析点，用 FILE_FLAG_OPEN_REPARSE_POINT
+    // 打开只拿到占位符句柄，读出空数据。检测到回收属性时改走普通打开触发
+    // 系统水合；其后仍对最终句柄做 is_symlink、文件身份与类型/大小校验，
+    // 路径被换成其他文件（含符号链接、云占位符）时身份必然不同而被拒。
+    #[cfg(windows)]
+    if has_cloud_recall_attributes(&file) {
+        file =
+            std::fs::File::open(canonical).map_err(|error| format!("DROP_BYTES_READ: {error}"))?;
+    }
     // Unix 以 O_NONBLOCK 打开：路径被换成无写端的 FIFO 时打开立即返回，
     // 后续基于同一句柄的类型/身份检查随即拒绝，不会无限等待写端连接。
     #[cfg(unix)]
@@ -303,7 +353,7 @@ pub async fn read_dropped_file_bytes(
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let canonical =
             dunce::canonicalize(&path).map_err(|error| format!("DROP_BYTES_STAT: {error}"))?;
-        let Some(identity) = consume_dropped_path(&label, &canonical) else {
+        let Some(identity) = consume_dropped_path_waiting(&label, &canonical) else {
             return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         };
 
@@ -499,5 +549,40 @@ mod tests {
             Err("DROP_BYTES_UNAUTHORIZED".to_string())
         );
         let _ = std::fs::remove_file(&real_dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cloud_recall_attributes_detect_onedrive_placeholders() {
+        const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        assert!(is_cloud_recall_attributes(FILE_ATTRIBUTE_RECALL_ON_OPEN));
+        assert!(is_cloud_recall_attributes(
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(is_cloud_recall_attributes(
+            FILE_ATTRIBUTE_ARCHIVE
+                | FILE_ATTRIBUTE_REPARSE_POINT
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(!is_cloud_recall_attributes(FILE_ATTRIBUTE_ARCHIVE));
+        // 普通符号链接只有重解析点属性，不得被当成云占位符走普通打开。
+        assert!(!is_cloud_recall_attributes(FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+
+    #[test]
+    fn consume_waits_for_async_grant_to_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("async.png");
+        std::fs::write(&file, b"png").unwrap();
+        let canonical = dunce::canonicalize(&file).unwrap();
+        let late_file = file.clone();
+        let granter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            grant_dropped_paths("test-async-grant", &[late_file]);
+        });
+        let consumed = consume_dropped_path_waiting("test-async-grant", &canonical);
+        granter.join().unwrap();
+        assert!(consumed.is_some());
     }
 }
