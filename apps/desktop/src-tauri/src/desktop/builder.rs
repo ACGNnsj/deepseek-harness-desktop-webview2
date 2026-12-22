@@ -1892,6 +1892,9 @@ fn stop_harness_after_window_destroyed(
         );
         return;
     }
+    // 记下这次停服请求：主动关窗走到 Exit 时 code 为 None，必须靠此标记
+    // 让同步停服兜底执行；意外销毁走上面的 return，行为不变。
+    crate::WINDOW_DESTROYED_STOP_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
         if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
             && !crate::service::workflow::instances::is_attached(&profile)

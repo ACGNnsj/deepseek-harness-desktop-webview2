@@ -6,6 +6,12 @@ pub type Window<R = tauri::Wry> = tauri::Window<R>;
 pub(crate) static EXIT_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// 主动关闭最后一个 Harness 窗口时经 Destroyed 发起的停服请求。该路径下
+/// ExitRequested 的 code 为 None，EXIT_REQUESTED 不会被置位，需靠此标记让
+/// Exit 回调同步执行停服兜底，避免未完成的异步停服任务在退出时被丢弃。
+pub(crate) static WINDOW_DESTROYED_STOP_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 mod bridge;
 mod config;
 pub mod desktop;
@@ -128,10 +134,11 @@ pub fn run() -> Result<(), String> {
                     setting.auto_update,
                     pending_installer
                 );
-                if setting.installed
-                    && service::workflow::should_stop_on_exit(EXIT_REQUESTED
-                        .load(std::sync::atomic::Ordering::SeqCst))
-                {
+                let explicit_stop = EXIT_REQUESTED
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    || WINDOW_DESTROYED_STOP_REQUESTED
+                        .load(std::sync::atomic::Ordering::SeqCst);
+                if setting.installed && service::workflow::should_stop_on_exit(explicit_stop) {
                     service::workflow::stop_on_exit(app_handle);
                 } else if setting.installed {
                     log::warn!(

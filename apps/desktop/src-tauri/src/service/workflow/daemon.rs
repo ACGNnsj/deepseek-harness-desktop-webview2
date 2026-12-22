@@ -374,10 +374,12 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     let profile = super::instances::current_profile()
         .unwrap_or_else(|| crate::service::profile::active_profile(app_handle));
     let entry = crate::service::core::active_dsh_binary(app_handle);
+    // 先固定进程身份再验命令行，提交所有权前复核：两次采样之间进程退出被
+    // 复用时拒绝认领，避免把旧 marker 的 URL 登记到无关新进程上。
+    let start_time = process_start_identity(marker.pid);
     if !process_is_harness(marker.pid, &entry, &profile, marker.port) {
         return false;
     }
-    let start_time = process_start_identity(marker.pid);
     let Some(owned) = OwnedProcess::adopted(marker.pid, start_time.clone()) else {
         return false;
     };
@@ -390,6 +392,13 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if *shutdown || guard.is_some() || instance.launching.load(Ordering::SeqCst) {
+            return false;
+        }
+        if process_start_identity(marker.pid) != start_time {
+            log::debug!(
+                "Detached Harness pid {} identity changed during adoption; refusing to adopt",
+                marker.pid
+            );
             return false;
         }
         *guard = Some(owned);

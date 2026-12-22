@@ -32,15 +32,16 @@ type HarnessChild = std::process::Child;
 
 #[cfg(unix)]
 fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> std::io::Result<()> {
-    if child.try_wait()?.is_none() {
-        // SAFETY: 独立启动的 Harness 以 setsid 建立独立进程组；向负 PID 发送 SIGKILL
-        // 只回收该新建进程组，不触碰其它进程，且不会解引用指针。
-        unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-        if let Err(kill) = child.kill()
-            && child.try_wait()?.is_none()
-        {
-            return Err(kill);
-        }
+    // 先向进程组发信号再回收组长：组长已退出但仍是僵尸时组号仍属本次启动，
+    // 后代才能被一并清理；先 try_wait 回收会让组内残留后代失联，且回收后
+    // PID 可能被复用，不能再向该组号补发信号。
+    // SAFETY: 独立启动的 Harness 以 setsid 建立独立进程组；向负 PID 发送 SIGKILL
+    // 只回收该新建进程组，不触碰其它进程，且不会解引用指针。
+    unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+    if let Err(kill) = child.kill()
+        && child.try_wait()?.is_none()
+    {
+        return Err(kill);
     }
     child.wait().map(|_| ())
 }
