@@ -615,6 +615,121 @@ jobs:
           done
           exit "$status"
 
+  # macOS ARM64 额外池（机会腿）：其余 macOS ARM runner 标签全部排队，哪台有空机哪台跑。
+  # 本 job 不进 ci-gate 的 needs：标签不存在/未开通更大 runner/被队列取消都不影响门禁；
+  # continue-on-error 保证其失败也不连坐。有机器时它就是一次完整的额外验证。
+  rust-e2e-macos-extra:
+    name: Rust tests & Desktop CDP E2E (${{ matrix.runner }})
+    needs: preflight
+    if: ${{ needs.preflight.outputs.should_skip != 'true' && (needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-large
+            arch: arm64
+          - runner: macos-15-xlarge
+            arch: arm64
+          - runner: macos-26-large
+            arch: arm64
+          - runner: macos-26-xlarge
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      DSH_RUST_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1' }}
+      DSH_DESKTOP_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.desktop == '1' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          if [ "${{ runner.arch }}" != "ARM64" ]; then
+            echo "::error::${{ matrix.runner }} is ${{ runner.arch }}, expected ARM64"
+            exit 1
+          fi
+          echo "runner arch OK: ${{ runner.arch }}"
+
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Xcode
+        uses: ./.github/actions/setup-xcode
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Install nextest
+        uses: taiki-e/install-action@43c8d7be833b07f6d7fd3db4af035ffd154242c4
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build renderer
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        run: pnpm --filter dsh-desktop build
+
+      - name: Build debug binary
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --locked
+
+      - name: Stage E2E / smoke binary
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
+
+      - name: Run Rust tests and Desktop CDP E2E in parallel
+        shell: bash
+        run: |
+          set -uo pipefail
+          pids=()
+
+          rust_lane() {
+            local status=0
+            ( cd apps/desktop/src-tauri && cargo nextest run --no-fail-fast --features tauri/custom-protocol --locked ) || status=1
+            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || status=1
+            return "$status"
+          }
+
+          e2e_lane() {
+            node .github/scripts/desktop-smoke-check.mjs "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
+          }
+
+          start_lane() {
+            local tag="$1"
+            shift
+            ( set -o pipefail; "$@" 2>&1 | sed "s/^/[$tag] /" ) &
+            pids+=("$!")
+          }
+
+          if [[ "$DSH_RUST_SCOPE" == 'true' ]]; then start_lane rust rust_lane; fi
+          if [[ "$DSH_DESKTOP_SCOPE" == 'true' ]]; then start_lane e2e e2e_lane; fi
+          if [[ ${#pids[@]} -eq 0 ]]; then
+            echo "no lane selected"
+            exit 0
+          fi
+
+          status=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then status=1; fi
+          done
+          exit "$status"
+
   ci-gate:
     # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
     # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
