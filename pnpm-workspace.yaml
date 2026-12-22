@@ -333,7 +333,7 @@ catalogs:
     qrcode: ^1.5.4
     schemastery: ^3.18.0
     smol-toml: ^1.9.1
-    ssh2: ^2.0.0
+    ssh2: ^1.17.0
     unstorage: ^1.17.5
 
     zod: ^4.6.7
