@@ -16,7 +16,9 @@ permissions:
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 无关标签事件不写任何检查结果、与真实运行同组会互相取消，故给其分配
+  # run_id 独占的并发组；贴 ci:full-matrix 时用正常组，取消在跑的轻量运行正合预期。
+  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && github.run_id || '' }}
   cancel-in-progress: true
 
 env:
@@ -28,8 +30,8 @@ env:
 jobs:
   preflight:
     name: Preflight (Skip, Scope & Submodules)
-    # 非 ci:full-matrix 的打标签事件直接跳过整条流水线（下游因隐含 success() 一并跳过，
-    # 只有带 always() 的 ci-gate 会空跑报绿），避免给无关标签白拉起一次运行。
+    # 非 ci:full-matrix 的打标签事件直接跳过整条流水线：下游因隐含 success() 一并跳过，
+    # ci-gate 也同条件跳过（否则会刷绿同 SHA 的必需检查），并发组隔离避免取消真实运行。
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -397,7 +399,9 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [preflight, native, guards, unit, rust-e2e]
-    if: always()
+    # 无关标签事件与 preflight 同条件跳过：不能在此写一枚绿色的 CI Gate，
+    # 否则同 SHA 上一次真实失败会被新的空跑结果洗成通过（CI Gate 是必需检查）。
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
