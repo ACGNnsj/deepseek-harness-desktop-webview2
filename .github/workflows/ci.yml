@@ -626,12 +626,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
-            arch: arm64
-          - runner: macos-14-large
-            arch: arm64
-          - runner: macos-14-xlarge
-            arch: arm64
+          # macos-14 系已退役摘除（实测进队即取消、零步骤），不再排队。
           - runner: macos-15-large
             arch: arm64
           - runner: macos-15-xlarge
