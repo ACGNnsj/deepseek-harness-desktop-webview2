@@ -311,10 +311,15 @@ jobs:
         if: runner.os == 'Linux'
         uses: ./.github/actions/install-linux-deps
         with:
-          packages: dbus libappindicator3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb libx11-dev libxtst-dev
+          packages: dbus libappindicator3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb libx11-dev libxtst-dev mold
 
       - name: Install Rust 1.98.1
         uses: dtolnay/rust-toolchain@1.98.1
+
+      # nextest 每测试一进程跑满多核，比 cargo test 线程池跑 3400+ 内联测试快数倍；
+      # doctest 它不支持，rust_lane 里单独一步 cargo test --doc 保覆盖。
+      - name: Install nextest
+        uses: taiki-e/install-action@nextest
 
       - name: Setup Xcode
         if: runner.os == 'macOS'
@@ -334,10 +339,13 @@ jobs:
         if: env.DSH_DESKTOP_SCOPE == 'true'
         run: pnpm --filter dsh-desktop build
 
-      # 统一使用 --features tauri/custom-protocol --locked，与下方 cargo test 对齐 feature 集，
+      # 统一使用 --features tauri/custom-protocol --locked，与下方 nextest 车道对齐 feature 集，
       # 避免 Cargo 因 feature fingerprint 变化重新编译整棵依赖树。
+      # Linux 用 mold 链接：调试二进制测试链接占大头，mold 比默认 bfd 快数倍。
       - name: Build debug binary
         if: env.DSH_DESKTOP_SCOPE == 'true'
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Linux' && '-C link-arg=-fuse-ld=mold' || '' }}
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --locked
 
       - name: Stage E2E / smoke binary
@@ -362,9 +370,13 @@ jobs:
           pids=()
 
           rust_lane() {
-            ( cd apps/desktop/src-tauri && cargo test --features tauri/custom-protocol --locked ) || return 1
+            if [[ "$RUNNER_OS" == "Linux" ]]; then
+              export RUSTFLAGS="-C link-arg=-fuse-ld=mold ${RUSTFLAGS:-}"
+            fi
+            ( cd apps/desktop/src-tauri && cargo nextest run --features tauri/custom-protocol --locked ) || return 1
+            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || return 1
             if [[ "$RUNNER_OS" == "Windows" ]]; then
-              cargo test --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
+              cargo nextest run --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
             fi
           }
 
