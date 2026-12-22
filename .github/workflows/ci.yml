@@ -369,15 +369,19 @@ jobs:
           set -uo pipefail
           pids=()
 
+          # nextest 默认 fail-fast 只报第一个失败，且任一步返回 1 会连带跳过其余步骤；
+          # 与旧 cargo test 对齐：--no-fail-fast 跑完所有测试，状态累积后再汇总返回。
           rust_lane() {
             if [[ "$RUNNER_OS" == "Linux" ]]; then
               export RUSTFLAGS="-C link-arg=-fuse-ld=mold ${RUSTFLAGS:-}"
             fi
-            ( cd apps/desktop/src-tauri && cargo nextest run --features tauri/custom-protocol --locked ) || return 1
-            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || return 1
+            local status=0
+            ( cd apps/desktop/src-tauri && cargo nextest run --no-fail-fast --features tauri/custom-protocol --locked ) || status=1
+            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || status=1
             if [[ "$RUNNER_OS" == "Windows" ]]; then
-              cargo nextest run --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
+              cargo nextest run --no-fail-fast --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || status=1
             fi
+            return "$status"
           }
 
           e2e_lane() {
