@@ -330,6 +330,13 @@ impl TailLineHandler {
         }
     }
 
+    fn control_captured(&self) -> bool {
+        match self.source {
+            TailSource::Stdout => self.url_captured,
+            TailSource::Stderr => self.reported_duplicate,
+        }
+    }
+
     fn retry_pending_launch_url(&mut self, force: bool) {
         let now = Instant::now();
         if !force && now < self.next_url_retry {
@@ -583,16 +590,20 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pending_launch_url: None,
         next_url_retry: Instant::now(),
     };
-    recover_relay_control_line(&log_path, &mut handler);
     let Some((mut file, mut offset)) =
         open_tail_file(&log_path, start_offset, &open_at, &mut handler, &alive)
     else {
+        recover_relay_control_line(&log_path, &mut handler);
+        handler.retry_pending_launch_url(true);
         return;
     };
     let mut pending = Vec::new();
     let mut clear_epoch = service_log_clear_epoch(&log_path);
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
+        if !handler.control_captured() {
+            recover_relay_control_line(&log_path, &mut handler);
+        }
         handler.retry_pending_launch_url(false);
         match poll_active_log_tail(
             &log_path,
@@ -1498,7 +1509,7 @@ mod tests {
     }
 
     #[test]
-    fn detached_output_tail_recovers_control_line_after_first_open_rotation() {
+    fn detached_output_tail_recovers_control_line_published_after_first_open() {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1514,7 +1525,6 @@ mod tests {
             format!("booting\n{control_line}rotated diagnostics\n"),
         )
         .unwrap();
-        fs::write(super::detached_control_log_path(&log_path), &control_line).unwrap();
         fs::write(
             &log_path,
             "active generation diagnostics longer than the pre-rotation offset\n",
@@ -1561,26 +1571,35 @@ mod tests {
                 || stdout_alive.load(Ordering::SeqCst),
             );
         });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !generation
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(_, url)| url == expected)
-        {
+        let mut deadline = Instant::now() + Duration::from_secs(5);
+        while progress.load(Ordering::Relaxed) < 1 {
             assert!(
                 Instant::now() < deadline,
-                "first-open rotation lost the launch URL"
+                "tailer did not open the rotated active generation"
             );
             thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(
-            super::super::daemon::read_marker(&pid_path)
-                .and_then(|marker| marker.launch_url)
-                .as_deref(),
-            Some(expected)
-        );
-        assert!(progress.load(Ordering::Relaxed) >= 1);
+        assert!(generation.lock().unwrap().is_none());
+        // 首次打开后才发布旁路，复现读取空旁路与 relay 轮转之间的窗口。
+        fs::write(super::detached_control_log_path(&log_path), &control_line).unwrap();
+        deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let captured = generation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, url)| url == expected);
+            let persisted = super::super::daemon::read_marker(&pid_path)
+                .and_then(|marker| marker.launch_url);
+            if captured && persisted.as_deref() == Some(expected) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "first-open rotation lost the launch URL: captured={captured}, marker={persisted:?}",
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         drop(stop_tail);
         handle.join().unwrap();
     }
