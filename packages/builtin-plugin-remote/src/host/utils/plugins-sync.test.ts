@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { remotePidfile } from '../config/constants'
@@ -482,6 +482,80 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     expect(result.status, String(result.stderr)).toBe(0)
     const doc = JSON.parse(readFileSync(profilePkg, 'utf8')) as { dependencies: Record<string, string> }
     expect(Object.keys(doc.dependencies)).toEqual(['dsh-tauri'])
+  })
+
+  it('重新接线补齐新内置插件，同时保留用户已禁用的既有内置插件', () => {
+    const root = scratch()
+    const base = join(root, 'plugins')
+    for (const name of ['plugin-alpha', 'dsh-tauri-ui', 'dsh-tauri-archive'])
+      writePackage(join(base, name), { name, dsh: {} })
+    const profile = join(root, 'profile')
+    writePackage(profile, {
+      dependencies: {
+        'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
+        'dsh-tauri-ui': `link:${join(base, 'dsh-tauri-ui')}`, // 曾被用户禁用：依赖已托管但不在 bundles
+      },
+      dsh: { profile: { bundles: ['custom', 'plugin-alpha'] } },
+    })
+    const allowlist = ['dsh-tauri-ui', 'dsh-tauri-archive', 'plugin-alpha']
+
+    const result = runWireScript({
+      base,
+      profilePkg: join(profile, 'package.json'),
+      statePath: join(root, 'status'),
+      allowlist,
+    })
+
+    expect(result.status, result.stderr).toBe(0)
+    const doc = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
+    expect(doc.dsh.profile.bundles).toEqual(['custom', 'plugin-alpha', 'dsh-tauri-archive'])
+    expect(doc.dependencies).toEqual({
+      'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
+      'dsh-tauri-ui': `link:${join(base, 'dsh-tauri-ui')}`,
+      'dsh-tauri-archive': `link:${join(base, 'dsh-tauri-archive')}`,
+    })
+    expect(existsSync(join(profile, 'node_modules', 'dsh-tauri-archive', 'package.json'))).toBe(true)
+    expect(readFileSync(join(root, 'status'), 'utf8')).toBe(`${HASH}\n`)
+  })
+
+  it('保留用户自行安装的同名内置插件，不覆盖版本、路径或禁用选择', () => {
+    const root = scratch()
+    const base = join(root, 'plugins')
+    for (const name of ['plugin-alpha', 'dsh-tauri-ui', 'dsh-tauri-archive'])
+      writePackage(join(base, name), { name, dsh: {} })
+    const customDir = join(root, 'custom-archive')
+    writePackage(customDir, { name: 'dsh-tauri-archive', version: '9.9.9', dsh: {} })
+    const profile = join(root, 'profile')
+    writePackage(profile, {
+      dependencies: {
+        'dsh-tauri-ui': '^0.7.0',
+        'dsh-tauri-archive': `link:${customDir}`,
+      },
+      dsh: { profile: { bundles: ['custom', 'dsh-tauri-ui'] } },
+    })
+    writePackage(join(profile, 'node_modules', 'dsh-tauri-ui'), { name: 'dsh-tauri-ui', version: '0.7.0', dsh: {} })
+    mkdirSync(join(profile, 'node_modules'), { recursive: true })
+    // 与 pnpm 一致使用相对链接目标；判定托管与否必须相对链接所在目录解析。
+    symlinkSync(relative(join(profile, 'node_modules'), customDir), join(profile, 'node_modules', 'dsh-tauri-archive'), 'dir')
+
+    const result = runWireScript({
+      base,
+      profilePkg: join(profile, 'package.json'),
+      statePath: join(root, 'status'),
+      allowlist: ['dsh-tauri-ui', 'dsh-tauri-archive', 'plugin-alpha'],
+    })
+
+    expect(result.status, result.stderr).toBe(0)
+    const doc = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
+    expect(doc.dependencies).toEqual({
+      'dsh-tauri-ui': '^0.7.0',
+      'dsh-tauri-archive': `link:${customDir}`,
+      'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
+    })
+    expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-tauri-ui', 'plugin-alpha'])
+    expect(JSON.parse(readFileSync(join(profile, 'node_modules', 'dsh-tauri-ui', 'package.json'), 'utf8')).version).toBe('0.7.0')
+    expect(JSON.parse(readFileSync(join(profile, 'node_modules', 'dsh-tauri-archive', 'package.json'), 'utf8')).version).toBe('9.9.9')
+    expect(existsSync(join(profile, 'node_modules', 'plugin-alpha', 'package.json'))).toBe(true)
   })
 })
 

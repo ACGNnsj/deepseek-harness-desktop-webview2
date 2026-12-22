@@ -51,10 +51,30 @@ doc.dsh.profile.bundles = Array.isArray(doc.dsh.profile.bundles) ? doc.dsh.profi
 const profileModules = path.join(path.dirname(profilePkg), 'node_modules')
 fs.mkdirSync(profileModules, { recursive: true })
 const managedPrefix = path.resolve(base) + path.sep
+const isManagedLink = value => typeof value === 'string' && value.startsWith('link:')
+  && path.resolve(path.dirname(profilePkg), value.slice(5)).startsWith(managedPrefix)
 for (const name of names) {
-  doc.dependencies[name] = 'link:' + path.join(base, name)
-  if (!doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
+  const existing = doc.dependencies[name]
+  const hasOwn = Object.prototype.hasOwnProperty.call(doc.dependencies, name)
+  const alreadyManaged = isManagedLink(existing)
+    && path.resolve(path.dirname(profilePkg), existing.slice(5)) === path.resolve(base, name)
   const link = path.join(profileModules, name)
+  let entryExists = false
+  let entryManaged = false
+  try {
+    const stat = fs.lstatSync(link)
+    entryExists = true
+    if (stat.isSymbolicLink()) {
+      const target = path.resolve(path.dirname(link), fs.readlinkSync(link))
+      entryManaged = target.startsWith(managedPrefix)
+    }
+  }
+  catch {}
+  // 同名插件由用户从注册表或共享树外的 link 自行安装：保留版本、依赖声明与启用选择。
+  if ((hasOwn && !alreadyManaged) || (!hasOwn && entryExists && !entryManaged)) continue
+  doc.dependencies[name] = 'link:' + path.join(base, name)
+  // 已是托管依赖却不在 bundles 中：用户曾禁用这个内置插件，重新接线时保持禁用；新内置插件才启用。
+  if (!hasOwn && !doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
   fs.rmSync(link, { recursive: true, force: true })
   fs.symlinkSync(path.join(base, name), link, 'dir')
 }

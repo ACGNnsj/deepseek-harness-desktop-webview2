@@ -259,8 +259,14 @@ fn lang() -> Lang {
     }
 }
 
-fn pick(key: &str, lang: Lang) -> String {
-    let (zh, en, ko, ru, ar): (&str, &str, &str, &str, &str) = match key {
+macro_rules! menu_labels {
+    ($($key:literal => ($zh:literal, $en:literal, $ko:literal, $ru:literal, $ar:literal)),+ $(,)?) => {
+        [$(($key, [$zh, $en, $ko, $ru, $ar])),+]
+    };
+}
+
+/// 各语言的托盘/菜单译文表；新增键只加数据，不再增长 `pick` 的分支复杂度。
+static MENU_LABELS: &[(&str, [&str; 5])] = &menu_labels! {
         "menu.run" => ("运行与管理", "Run & Manage", "실행 및 관리", "Запуск и управление", "التشغيل والإدارة"),
         "menu.application" => ("应用", "Application", "애플리케이션", "Приложение", "التطبيق"),
         "menu.profiles" => ("档案管理…", "Manage Profiles…", "프로파일 관리…", "Управление профилями…", "إدارة الملفات الشخصية…"),
@@ -272,6 +278,7 @@ fn pick(key: &str, lang: Lang) -> String {
         "menu.new_chat" => ("新聊天", "New Chat", "새 채팅", "Новый чат", "محادثة جديدة"),
         "menu.open_folder" => ("打开文件夹", "Open Folder", "폴더 열기", "Открыть папку", "فتح مجلد"),
         "menu.open_panel" => ("打开面板", "Open Panel", "패널 열기", "Открыть панель", "فتح اللوحة"),
+        "menu.copy_login_link" => ("复制登录链接", "Copy Login Link", "로그인 링크 복사", "Копировать ссылку для входа", "نسخ رابط تسجيل الدخول"),
         "menu.close" => ("关闭", "Close", "닫기", "Закрыть", "إغلاق"),
         "menu.quit" => ("退出", "Quit", "종료", "Выход", "إنهاء"),
         "menu.documentation" => ("文档", "Documentation", "문서", "Документация", "التوثيق"),
@@ -311,15 +318,20 @@ fn pick(key: &str, lang: Lang) -> String {
         "menu.copy" => ("复制", "Copy", "복사", "Копировать", "نسخ"),
         "menu.paste" => ("粘贴", "Paste", "붙여넣기", "Вставить", "لصق"),
         "menu.select_all" => ("全选", "Select All", "모두 선택", "Выбрать все", "تحديد الكل"),
-        _ => (key, key, key, key, key),
+};
+
+fn pick(key: &str, lang: Lang) -> String {
+    let Some((_, text)) = MENU_LABELS.iter().find(|(name, _)| *name == key) else {
+        return key.to_string();
     };
-    match lang {
-        Lang::Zh => zh.to_string(),
-        Lang::En => en.to_string(),
-        Lang::Ko => ko.to_string(),
-        Lang::Ru => ru.to_string(),
-        Lang::Ar => ar.to_string(),
-    }
+    let index = match lang {
+        Lang::Zh => 0,
+        Lang::En => 1,
+        Lang::Ko => 2,
+        Lang::Ru => 3,
+        Lang::Ar => 4,
+    };
+    text[index].to_string()
 }
 
 pub fn t(key: &str) -> String {
@@ -462,6 +474,11 @@ mod tests {
     #[test]
     fn tray_menu_keys_are_translated() {
         assert_ne!(t("menu.open_panel"), "menu.open_panel");
+        assert_eq!(pick("menu.copy_login_link", Lang::Zh), "复制登录链接");
+        assert_eq!(pick("menu.copy_login_link", Lang::En), "Copy Login Link");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ko), "로그인 링크 복사");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ru), "Копировать ссылку для входа");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ar), "نسخ رابط تسجيل الدخول");
         assert_ne!(t("menu.quit"), "menu.quit");
     }
 

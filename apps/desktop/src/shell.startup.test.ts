@@ -16,6 +16,11 @@ afterEach(() => {
   document.querySelector('[data-dsh-shell-host]')?.remove()
   document.querySelector('[data-dsh-shell-property-style]')?.remove()
   document.querySelectorAll('[data-dsh-shell-drag-neutralizer]').forEach(element => element.remove())
+  delete document.documentElement.dataset.platform
+  document.querySelectorAll('[data-bt-dialog-mask]').forEach((element) => {
+    element.remove()
+  })
+  delete document.documentElement.dataset.windowsTitlebar
   delete (globalThis as { __DSH_SHELL_CSS__?: string }).__DSH_SHELL_CSS__
   delete (globalThis as { __DSH_SHELL_PROPERTY_CSS__?: string }).__DSH_SHELL_PROPERTY_CSS__
 })
@@ -51,4 +56,26 @@ it('registers Tailwind properties in the light DOM while the shadow tree only ge
     .toBe('.border-2{border-style:var(--tw-border-style);border-width:2px}')
   startShell()
   expect(document.head.querySelectorAll('style[data-dsh-shell-property-style]')).toHaveLength(1)
+})
+
+it('reserves the macOS window control strip above the settings rail through the light DOM', () => {
+  boundary.createRoot.mockReturnValue({ render: boundary.render })
+  document.documentElement.dataset.platform = 'darwin'
+  startShell()
+  const style = [...document.querySelectorAll('style[data-dsh-shell-drag-neutralizer]')].map(element => element.textContent).join('')
+  expect(style).toContain('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child{padding-top:calc(var(--dsh-frame-top-clearance,48px) + 6px)}')
+  const dialog = document.createElement('div')
+  dialog.dataset.shortcutModal = 'settings'
+  dialog.dataset.slotSidebar = 'dsh-tauri-ui'
+  const rail = document.createElement('div')
+  dialog.append(rail)
+  document.body.append(dialog)
+  try {
+    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child')).toBe(true)
+    delete document.documentElement.dataset.platform
+    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child')).toBe(false)
+  }
+  finally {
+    dialog.remove()
+  }
 })

@@ -112,6 +112,47 @@ it('rejects deployment when a declared Tailwind stylesheet is missing', () => {
   expect(() => pruneDeployment(root, names)).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
 })
 
+it('tolerates stale subpath exports on a transitive dependency', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'export const ready = true\n')
+  mkdirSync(join(root, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      '.': { import: './dist/index.mjs' },
+      './stale': { import: './dist/const/missing.mjs' },
+    },
+  }))
+  writeFileSync(join(root, 'model-bank/dist/index.mjs'), 'export const providers = {}\n')
+
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
+  expect(existsSync(join(root, 'model-bank/dist/index.mjs'))).toBe(true)
+})
+
+it('strictly validates missing subpath exports of scoped bundled plugins', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  const dir = join(root, '@scope/plugin-alpha')
+  mkdirSync(join(dir, 'dist'), { recursive: true })
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name: '@scope/plugin-alpha',
+    exports: {
+      '.': './dist/index.mjs',
+      './client': './dist/missing.mjs',
+    },
+  }))
+  writeFileSync(join(dir, 'dist/index.mjs'), 'export const ready = true\n')
+
+  expect(() => pruneDeployment(root, ['@scope/plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+})
+
 it('preserves relative runtime targets under prunable directories', () => {
   const source = `${optionalWasi}
 require('./src/native.cjs')`

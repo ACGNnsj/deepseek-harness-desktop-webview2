@@ -80,7 +80,8 @@ export interface PluginSearchResult {
   name?: string
   version?: string
   compatible: boolean | null
-  peers?: Record<string, string>
+  runtimeVersion?: string
+  requirements?: Record<string, string>
   problem?: PluginSearchProblem
 }
 
