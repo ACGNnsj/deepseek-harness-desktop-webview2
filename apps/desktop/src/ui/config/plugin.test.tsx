@@ -418,8 +418,8 @@ describe('incompatible plugin install', () => {
     ])
     render(<ConfigPlugin />)
     const input = screen.getByPlaceholderText('plugins.install_placeholder')
-    await act(() => { fireEvent.change(input, { target: { value: 'dsh-unified-provider@0.1.1' } }) })
-    await act(() => { fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })) })
+    fireEvent.change(input, { target: { value: 'dsh-unified-provider@0.1.1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'plugins.install' }))
 
     expect(await screen.findByText('dsh-unified-provider@0.1.1')).toBeTruthy()
     expect(screen.getByText('0.1.1')).toBeTruthy()
@@ -444,8 +444,8 @@ describe('incompatible plugin install', () => {
     ])
     render(<ConfigPlugin />)
     const input = screen.getByPlaceholderText('plugins.install_placeholder')
-    await act(() => { fireEvent.change(input, { target: { value: 'dsh-b' } }) })
-    await act(() => { fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })) })
+    fireEvent.change(input, { target: { value: 'dsh-b' } })
+    fireEvent.click(screen.getByRole('button', { name: 'plugins.install' }))
 
     expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)
       .toBe('plugins.search_incompatible_detail 0.3.0-rc.4 engines.dsh ^0.4.0, @deepseek-ai/dsh-tools ^0.4.0')
@@ -463,8 +463,8 @@ describe('incompatible plugin install', () => {
     ])
     render(<ConfigPlugin />)
     const input = screen.getByPlaceholderText('plugins.install_placeholder')
-    await act(() => { fireEvent.change(input, { target: { value: 'dsh-broken' } }) })
-    await act(() => { fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })) })
+    fireEvent.change(input, { target: { value: 'dsh-broken' } })
+    fireEvent.click(screen.getByRole('button', { name: 'plugins.install' }))
 
     expect(await screen.findByText('plugins.search_incompatible_badge')).toBeTruthy()
     expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)

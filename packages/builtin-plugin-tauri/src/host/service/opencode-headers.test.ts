@@ -83,9 +83,9 @@ describe('opencode 会话请求头适配', () => {
     })
   })
 
-  it('不写入含换行、控制字符或非 ASCII 的非法会话 ID', () => {
+  it('不写入含换行、控制字符、header 分隔符或超长的非法会话 ID', () => {
     const flow = registered()
-    for (const sessionId of ['session-123\r\nX-Injected: yes', 'session id', '会话', '', 'x'.repeat(513)]) {
+    for (const sessionId of ['session-123\r\nX-Injected: yes', 'session-123\r\n', 'session id', 'session:123', '会话', '', 'x'.repeat(513)]) {
       expect(flow.prepare({ ...openCodeGo, sessionId }, { 'X-Organization': 'team-a' })).toEqual({
         'x-organization': 'team-a',
       })

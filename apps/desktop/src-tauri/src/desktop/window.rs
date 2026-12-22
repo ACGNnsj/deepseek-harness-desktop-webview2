@@ -1066,9 +1066,9 @@ pub async fn acquire_browser_guest(
                 owner: owner.clone(),
                 window_label: webview.window().label().to_owned(),
                 label: lease.clone(),
-                history: Vec::new(),
+                history: Vec::default(),
                 cursor: 0,
-                title: String::new(),
+                title: String::default(),
                 loading: false,
                 error: None,
                 data_directory: data_directory.clone(),
@@ -1869,7 +1869,7 @@ mod browser_guest_tests {
         guest.commit("https://a.example".into());
         guest.commit("https://a.example".into());
         assert_eq!(guest.history.len(), 1);
-        guest.commit(String::new());
+        guest.commit(String::default());
         assert_eq!(guest.history.len(), 1);
     }
 
