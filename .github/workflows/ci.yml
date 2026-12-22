@@ -319,7 +319,8 @@ jobs:
       # nextest 每测试一进程跑满多核，比 cargo test 线程池跑 3400+ 内联测试快数倍；
       # doctest 它不支持，rust_lane 里单独一步 cargo test --doc 保覆盖。
       - name: Install nextest
-        uses: taiki-e/install-action@nextest
+        # 钉全长 commit SHA（Codacy 要求）；升级 nextest 时刷新到 taiki-e/install-action 的 nextest 分支头。
+        uses: taiki-e/install-action@43c8d7be833b07f6d7fd3db4af035ffd154242c4
 
       - name: Setup Xcode
         if: runner.os == 'macOS'
