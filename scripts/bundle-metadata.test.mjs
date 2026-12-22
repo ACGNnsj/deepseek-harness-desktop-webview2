@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -51,6 +52,26 @@ it('selects a 0.2.2 release with every supported asar asset instead of newer inc
   expect(tag).toBe('dsh-0.2.2-rc.3-104')
 })
 
+it('accepts the promoted packaged release', async () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'bundle-metadata-promoted-'))
+  const baseline = '0.2.2-beta.1'
+  const tag = `dsh-${baseline}-41838008646`
+  try {
+    const resources = path.join(repo, 'apps/desktop/src-tauri/resources')
+    mkdirSync(resources, { recursive: true })
+    writeFileSync(path.join(resources, 'manifest.jsonc'), JSON.stringify({
+      engines: { dsh: { minimum: baseline } },
+    }))
+    await expect(resolveLatestStableDshTag(() => [release('dsh-0.2.2-beta.2-41838008647')], repo))
+      .rejects
+      .toThrow(/no stable 0\.2\.2/)
+    await expect(resolveLatestStableDshTag(() => [release(tag)], repo)).resolves.toBe(tag)
+  }
+  finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
   const incomplete = release('dsh-0.2.2-rc.2-102')
   incomplete.assets = incomplete.assets.filter(asset => asset.name !== missing)
@@ -71,16 +92,33 @@ it.each([
     .toBe('dsh-0.2.2-rc.1-101')
 })
 
-it.each(['dsh-0.2.2-100', 'dsh-0.2.2-rc.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.2.2-100', `dsh-${CORE_BASELINE}-100`])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
-it.each(['dsh-0.2.2-preview.1-100', 'dsh-0.2.2-alpha.1-100', 'dsh-0.2.2-rc.0-100', 'dsh-0.2.2-rc.1.preview-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.2.3-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
+it.each(['dsh-0.2.2-preview.1-100', 'dsh-0.2.2-alpha.1-100', 'dsh-0.2.2-rc.0-100', 'dsh-0.2.2-RC.1-100', 'dsh-0.2.2-rc.1.preview-100', 'dsh-00.2.2-rc.1-100', 'dsh-0.02.2-rc.1-100', 'dsh-0.2.02-rc.1-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.2.3-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no stable 0\.2\.2.*asar/)
 })
 
 it('rejects malformed GitHub release responses', async () => {
   await expect(resolveLatestStableDshTag(async () => ({}))).rejects.toThrow(/not an array/)
+})
+
+it('reads manifest and constants from GITHUB_WORKSPACE when run outside the repo', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'bundle-metadata-cwd-'))
+  try {
+    const script = fileURLToPath(new URL('./bundle-metadata.mjs', import.meta.url))
+    const result = spawnSync(process.execPath, [script, '--assets', '--platform', 'windows', '--arch', 'x64'], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_WORKSPACE: repoRoot, DSH_TAG: `dsh-${CORE_BASELINE}-100` },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain(`/releases/download/dsh-${CORE_BASELINE}-100/deepseek-harness-pkg-windows.asar.zip`)
+  }
+  finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })
 
 it.each([

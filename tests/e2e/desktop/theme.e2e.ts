@@ -1,3 +1,4 @@
+import type { Locator } from 'playwright'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, it } from 'vitest'
@@ -184,13 +185,45 @@ for (const preference of ['light'] as const) {
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
       expectThemeCanvas(bootFrames, background, '原生启动至DSH首屏')
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
-      if (!await accountMenu.isVisible())
-        await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
-      await accountMenu.click()
-      await page.getByRole('menuitem', { name: /设置|Settings/, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: /设置|Settings/, exact: true })
-      await dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).waitFor({ timeout: WINDOW_TIMEOUT_MS })
-      await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '设置面板必须完成持久主题水合' }).toBe('true')
+      const preferenceButton = dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/u : /深色|Dark/u, exact: true })
+      async function openSettings() {
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            if (!await dialog.isVisible()) {
+              if (!await accountMenu.isVisible()) {
+                const toggle = page.getByTestId('dsh-navbar-sidebar-toggle')
+                if (await toggle.isVisible())
+                  await toggle.click({ timeout: 10_000 })
+              }
+              await accountMenu.click({ timeout: 10_000 })
+              await page.getByRole('menuitem', { name: /设置|Settings/u, exact: true }).click({ timeout: 10_000 })
+              await dialog.waitFor({ state: 'visible', timeout: 15_000 })
+            }
+            await preferenceButton.waitFor({ state: 'visible', timeout: 15_000 })
+            return
+          }
+          catch (error) {
+            if (attempt >= 2)
+              throw error
+            await page.keyboard.press('Escape').catch(() => undefined)
+          }
+        }
+      }
+      async function waitForPressed(button: Locator, expected: 'true' | 'false', message: string) {
+        await expect.poll(async () => {
+          try {
+            if (!await button.isVisible())
+              await openSettings()
+            return await button.getAttribute('aria-pressed', { timeout: 1_000 })
+          }
+          catch {
+            return null
+          }
+        }, { timeout: WINDOW_TIMEOUT_MS, message }).toBe(expected)
+      }
+      await openSettings()
+      await waitForPressed(preferenceButton, 'true', '设置面板必须完成持久主题水合')
       const frames = await page.evaluate(() => window.__dshThemeFrames)
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
       expectThemeCanvas(frames, background, '启动全链路')
@@ -199,8 +232,21 @@ for (const preference of ['light'] as const) {
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
       await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
-      await systemButton.click()
-      await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
+      try {
+        await systemButton.click()
+      }
+      catch (error) {
+        // 水合或配置重载可能异步重挂并短暂关闭设置弹窗；确认已关闭则重开后重试一次。
+        if (await systemButton.isVisible())
+          throw error
+        if (!await accountMenu.isVisible())
+          await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
+        await accountMenu.click()
+        await page.getByRole('menuitem', { name: /设置|Settings/u, exact: true }).click()
+        await systemButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
+        await systemButton.click()
+      }
+      await waitForPressed(systemButton, 'true', '系统主题按钮必须完成选中状态更新')
       await captureTheme('after-system')
       await expect.poll(() => readFile(patchFile, 'utf8'), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
       await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在原生主题监控周期内恢复真实系统主题' }).toBe(preference === 'light')
@@ -219,8 +265,8 @@ for (const preference of ['light'] as const) {
       }
       await oppositeButton.waitFor({ timeout: WINDOW_TIMEOUT_MS })
       await oppositeButton.click()
-      await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
-      await expect.poll(() => systemButton.getAttribute('aria-pressed'), { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题后系统主题按钮必须取消选中' }).toBe('false')
+      await waitForPressed(oppositeButton, 'true', '反色主题按钮必须完成选中状态更新')
+      await waitForPressed(systemButton, 'false', '切回具体主题后系统主题按钮必须取消选中')
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { timeout: WINDOW_TIMEOUT_MS, message: '切回具体主题后文档不能继续跟随系统，即使画布颜色未变' }).toBe(preference === 'light' ? 'dark' : 'light')
       await captureTheme('after-opposite')
       // 从「跟随系统」切回具体主题同样要落盘，否则用户重启后选择就丢了。

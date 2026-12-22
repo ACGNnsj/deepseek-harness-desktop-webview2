@@ -30,6 +30,373 @@ type HarnessChild = std::sync::Arc<std::os::windows::io::OwnedHandle>;
 #[cfg(unix)]
 type HarnessChild = std::process::Child;
 
+#[cfg(unix)]
+fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) -> std::io::Result<()> {
+    // 先向进程组发信号再回收组长：组长已退出但仍是僵尸时组号仍属本次启动，
+    // 后代才能被一并清理；先 try_wait 回收会让组内残留后代失联。已回收的
+    // 组长 PID 可能复用，组号不再补发信号——以 kill(pid, 0) 区分未回收
+    // （运行中或僵尸）与已回收（ESRCH），不经过会回收僵尸的 try_wait。
+    // SAFETY: 独立启动的 Harness 以 setsid 建立独立进程组；向负 PID 发送 SIGKILL
+    // 只回收该新建进程组，不触碰其它进程，且不会解引用指针。
+    let leader_unreaped = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
+        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    if leader_unreaped {
+        unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+    }
+    if let Err(kill) = child.kill()
+        && child.try_wait()?.is_none()
+    {
+        return Err(kill);
+    }
+    child.wait().map(|_| ())
+}
+
+#[cfg(unix)]
+fn log_relay_pipe() -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd), String> {
+    let (reader, writer) = std::io::pipe().map_err(|error| {
+        format!("PROCESS_START_FAILED: create log relay pipe: {error}")
+    })?;
+    // std::io::pipe 以 O_CLOEXEC 创建，避免写端泄漏到中继自身、另一中继或 Harness。
+    Ok((reader.into(), writer.into()))
+}
+
+#[cfg(unix)]
+pub(super) fn harness_process_start_time(pid: u32) -> Result<String, String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|error| {
+        format!("PROCESS_START_FAILED: read Harness process identity for {pid}: {error}")
+    })?;
+    let (_, tail) = stat.rsplit_once(')').ok_or_else(|| {
+        format!("PROCESS_START_FAILED: malformed Harness process identity for {pid}")
+    })?;
+    tail.split_whitespace()
+        .nth(19)
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!("PROCESS_START_FAILED: malformed Harness process start time for {pid}")
+        })
+}
+
+#[cfg(unix)]
+fn spawn_log_relay(
+    node: &Path,
+    log_path: &Path,
+    expected_port: Option<u16>,
+    read_fd: std::os::fd::OwnedFd,
+    owner_pid: u32,
+    owner_start: &str,
+    appimage_library_path: Option<&std::ffi::OsStr>,
+) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+
+    let mut relay = Command::new(node);
+    if let Some(path) = appimage_library_path {
+        relay.env("LD_LIBRARY_PATH", path);
+    }
+    relay
+        .arg("-e")
+        .arg(super::utils::HARNESS_LOG_RELAY_SCRIPT)
+        .env("DSH_LOG_RELAY_PATH", log_path)
+        .env(
+            "DSH_LOG_RELAY_MAX_BYTES",
+            super::utils::DSH_MAX_LOG_BYTES.to_string(),
+        )
+        .env(
+            "DSH_LOG_RELAY_BACKUPS",
+            super::utils::DSH_MAX_BACKUPS.to_string(),
+        )
+        .env("DSH_LOG_RELAY_HARNESS_PID", owner_pid.to_string())
+        .env("DSH_LOG_RELAY_HARNESS_START", owner_start)
+        .env("ELECTRON_RUN_AS_NODE", "1")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .stdin(Stdio::from(read_fd))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(port) = expected_port {
+        relay.env("DSH_LOG_RELAY_PORT", port.to_string());
+    }
+    // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后 exec；
+    // 错误通过 std::io::Error 返回，不执行非异步信号安全操作。
+    unsafe {
+        relay.pre_exec(|| {
+            if libc::setsid() == -1 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(())
+            }
+        });
+    }
+    let mut child = relay.spawn().map_err(|error| {
+        format!(
+            "PROCESS_START_FAILED: spawn log relay for {}: {error}",
+            log_path.display()
+        )
+    })?;
+    let _ = std::thread::Builder::new()
+        .name("harness-log-relay".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
+fn skip_existing_launch(app_handle: &crate::AppHandle) -> bool {
+    if has_owned_process() {
+        log::info!("Owned Harness process is already running, skipping launch");
+        return true;
+    }
+    if super::daemon::adopt_existing(app_handle) {
+        log::info!("Adopted detached Harness process, skipping launch");
+        return true;
+    }
+    false
+}
+
+fn rotate_prelaunch_service_logs(log_path: &PathBuf) {
+    rotate_service_log(log_path, 3);
+    #[cfg(unix)]
+    if super::daemon::isolated_harness_enabled() {
+        rotate_service_log(&super::utils::detached_stderr_log_path(log_path), 3);
+    }
+}
+
+fn remove_marker_after_release(pid_path: &Path, pid: u32, released: bool) {
+    if released {
+        super::daemon::remove_marker_for_pid(pid_path, pid);
+    }
+}
+
+async fn configure_harness_heap(
+    node_abs: &Path,
+    configured: Option<u32>,
+    envs: &mut HashMap<String, String>,
+) -> Option<u32> {
+    // 先问运行时自己：运行时 V8 的上限笼会把超出的请求静默钳住，不问就会把
+    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
+    let runtime_cap = super::runtime::runtime_heap_cap(node_abs).await;
+    let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
+    let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
+    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
+        configured,
+        inherited_heap_flags,
+        super::heap::physical_memory_mb(),
+    );
+    let (heap_mb, runtime_clamped) =
+        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
+    // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
+    // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
+    // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
+    // 摘掉——只删堆相关项，`--require` 等其余选项原样保留；否则「已设置 16384」
+    // 仍可能是一句谎话。
+    if super::heap::heap_option_arg(heap_mb).is_some()
+        && let Some(node_options) = std::env::var_os("NODE_OPTIONS")
+            .and_then(|value| value.into_string().ok())
+        && super::heap::node_options_has_heap_flags(&node_options)
+    {
+        let stripped = super::heap::node_options_without_heap_flags(&node_options);
+        log::info!(
+            "Dropped inherited heap flags from NODE_OPTIONS for the Harness process (kept={:?})",
+            stripped
+        );
+        envs.insert("NODE_OPTIONS".to_string(), stripped.unwrap_or_default());
+    }
+    // 提示里说的上限必须与进程真正拿到的上限一致，否则用户会看到「已设置 8192
+    // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
+    match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
+        Some(mb) => log::info!(
+            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
+            runtime_cap.map(|cap| cap.max_request_mb),
+            runtime_cap.map(|cap| cap.enforced_mb),
+            configured,
+            inherited_heap_mb
+        ),
+        None if inherited_heap_flags => log::info!(
+            "Starting Harness process with the heap limit inherited from NODE_OPTIONS (configured={configured:?})"
+        ),
+        None => log::info!(
+            "Starting Harness process with the Node default heap limit (configured={configured:?}, inherited_from_node_options={:?})",
+            inherited_heap_mb
+        ),
+    }
+    heap_mb
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Unix harness spawn needs the command inputs, log targets, and requested port"
+)]
+fn spawn_unix_harness(
+    node_abs: &Path,
+    args: Vec<OsString>,
+    envs: &HashMap<String, String>,
+    core_dir: &Path,
+    removed_env: &[&str],
+    appimage_library_path: Option<&std::ffi::OsStr>,
+    log_path: &Path,
+    pid_path: &Path,
+    port: u16,
+    requested_port: u16,
+) -> Result<
+    (
+        OwnedProcess,
+        HarnessChild,
+        std::io::Result<std::sync::mpsc::Receiver<bool>>,
+    ),
+    String,
+> {
+    use std::os::unix::process::CommandExt;
+    #[cfg(not(target_os = "linux"))]
+    let _ = appimage_library_path;
+    let mut command = Command::new(node_abs);
+    command
+        .args(args)
+        .envs(envs)
+        .current_dir(core_dir)
+        .stdin(Stdio::null());
+    #[cfg(target_os = "linux")]
+    if let Some(path) = appimage_library_path.as_deref() {
+        command.env("LD_LIBRARY_PATH", path);
+    }
+    for name in removed_env {
+        command.env_remove(name);
+    }
+    if super::daemon::isolated_harness_enabled() {
+        let stderr_log_path = super::utils::detached_stderr_log_path(log_path);
+        for path in [log_path, stderr_log_path.as_path()] {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|error| {
+                    format!(
+                        "PROCESS_START_FAILED: open Harness log {}: {error}",
+                        path.display()
+                    )
+                })?;
+            let control = super::utils::detached_control_log_path(path);
+            match fs::remove_file(&control) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "PROCESS_START_FAILED: reset Harness log control {}: {error}",
+                        control.display()
+                    ));
+                }
+            }
+        }
+        let start_offset = fs::metadata(log_path).map_or(0, |meta| meta.len());
+        let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
+        let (stdout_reader, stdout_writer) = log_relay_pipe()?;
+        let (stderr_reader, stderr_writer) = log_relay_pipe()?;
+        command
+            .stdout(Stdio::from(stdout_writer))
+            .stderr(Stdio::from(stderr_writer));
+        // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
+        // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    Err(std::io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            });
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+        let pid = child.id();
+        let owner_start = match harness_process_start_time(pid) {
+            Ok(start) => start,
+            Err(error) => {
+                let _ = cleanup_spawned_harness_group(pid, &mut child);
+                return Err(error);
+            }
+        };
+        for (relay_log, relay_port, reader) in [
+            (log_path, Some(port), stdout_reader),
+            (stderr_log_path.as_path(), None, stderr_reader),
+        ] {
+            if let Err(error) = spawn_log_relay(
+                node_abs,
+                relay_log,
+                relay_port,
+                reader,
+                pid,
+                &owner_start,
+                appimage_library_path.as_deref(),
+            ) {
+                let _ = cleanup_spawned_harness_group(pid, &mut child);
+                return Err(error);
+            }
+        }
+        let marker = super::daemon::HarnessMarker {
+            pid,
+            port,
+            requested_port: Some(requested_port),
+            launch_url: None,
+        };
+        if let Err(error) = super::daemon::write_marker(pid_path, &marker) {
+            let cleanup = cleanup_spawned_harness_group(pid, &mut child);
+            return Err(match cleanup {
+                Ok(()) => format!(
+                    "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
+                    pid_path.display()
+                ),
+                Err(cleanup) => format!(
+                    "HARNESS_MARKER_WRITE_FAILED: {}: {error}; HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}",
+                    pid_path.display()
+                ),
+            });
+        }
+        let signature = super::utils::spawn_detached_output_reader(
+            log_path.to_path_buf(),
+            start_offset,
+            stderr_log_path,
+            stderr_start_offset,
+            pid,
+            port,
+            pid_path.to_path_buf(),
+            Some(owner_start.clone()),
+        );
+        Ok((
+            OwnedProcess {
+                pid,
+                #[cfg(target_os = "linux")]
+                start_time: Some(owner_start),
+            },
+            child,
+            signature,
+        ))
+    } else {
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+        let pid = child.id();
+        let signature = spawn_output_readers(
+            child.stdout.take(),
+            child.stderr.take(),
+            log_path.to_path_buf(),
+        );
+        Ok((
+            OwnedProcess {
+                pid,
+                #[cfg(target_os = "linux")]
+                start_time: None,
+            },
+            child,
+            signature,
+        ))
+    }
+}
+
 pub(super) struct LaunchPlan {
     pub(super) setting: config::Setting,
     pub(super) profile: String,
@@ -47,6 +414,8 @@ pub(super) struct LaunchPlan {
     pub(super) user_pnpm: Option<PathBuf>,
     /// 本次启动的活动核心版本；内置插件补丁层按它决定默认启停。
     pub(super) core_version: Option<String>,
+    /// 用户配置期望监听的端口；实际端口可能因占用而自动避让，认领时仍按此值比较配置。
+    pub(super) requested_port: u16,
 }
 
 /// 端口释放等待上限：刚结束/清扫过上个会话的残留 dsh 进程后，TCP 端口释放
@@ -479,18 +848,10 @@ fn supervise_harness(
                         )
                     };
                     #[cfg(unix)]
-                    let cleanup = (|| {
-                        if child.try_wait()?.is_none() {
-                            // 线程耗尽时不依赖再创建外部 kill 进程；未 reap 的 PID 不会复用。
-                            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                            if let Err(kill) = child.kill() {
-                                if child.try_wait()?.is_none() {
-                                    return Err(kill);
-                                }
-                            }
-                        }
-                        child.wait().map(|_| ())
-                    })()
+                    let cleanup = {
+                        // 线程耗尽时不依赖再创建外部 kill 进程；未 reap 的 PID 不会复用。
+                        cleanup_spawned_harness_group(pid, &mut child)
+                    }
                     .map_err(|cleanup: std::io::Error| {
                         format!("HARNESS_CLEANUP_FAILED: process {pid}: {cleanup}")
                     });
@@ -638,8 +999,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 及新进程登记必须处于同一临界区，避免切换在检查后插入。
 
     // 避免重复启动（配合启动守卫，确保并发调用只拉起一个进程）
-    if has_owned_process() {
-        log::info!("Owned Harness process is already running, skipping launch");
+    if skip_existing_launch(&app_handle) {
         return Ok(());
     }
     if launch_guard()
@@ -688,6 +1048,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 端口只增不减、一路从 3080 漂到 3084+（issue #91）。先于
     // wait_for_port_release 探测：既然放弃旧端口，就无需等它释放。
     let heal_target = setting.manual_port.unwrap_or(config::default_port());
+    let requested_port = heal_target;
     let entry = dsh_binary_path.clone();
     let profile = crate::service::profile::active_profile(&app_handle);
     let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
@@ -844,6 +1205,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         git_dir: config::get_git_cmd_dir(&app_handle),
         user_pnpm: crate::service::cli::find_user_pnpm(&app_handle),
         core_version: crate::service::core::active_version(&app_handle),
+        requested_port,
     };
     let notifications = Arc::new(OnceLock::new());
     let _ = notifications.set(app_handle);
@@ -867,6 +1229,190 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     let joined = std::env::join_paths(paths)
         .map_err(|error| format!("HARNESS_ENV_PATH_INVALID: {error}"))?;
     envs.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
+)]
+async fn configure_launch_environment(
+    node_abs: &Path,
+    bin_dir: PathBuf,
+    git_dir: Option<PathBuf>,
+    user_pnpm: Option<PathBuf>,
+    active_profile: &str,
+    profile_root: &Path,
+    pnpm_root: PathBuf,
+    pnpm_binary: PathBuf,
+    core_version: Option<String>,
+    proxy_url: &str,
+    notifications: &Arc<OnceLock<crate::AppHandle>>,
+    envs: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
+    // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
+    // profile 脚本、PATH
+    // 完全继承服务进程，若不含 Git 的 usr/bin，ls/sed/find 等 coreutils 全会
+    // `command not found`（MSYS 运行时在部分环境下不会自动补 /usr/bin）。
+    // 前置应用自身的 shim 目录，使市场（dsh-market）及其子进程通过名字解析的
+    // `pnpm`/`dsh` 都命中桌面端 shim，从而受桌面端 pnpm 选版策略管辖
+    // （轻量缓解，issue #69 系列）。
+    if let Some(node_dir) = node_abs.parent()
+        && let Some(existing_path) = std::env::var_os("PATH")
+    {
+        let git_dirs = win_inspector::git_bash_bin_dirs();
+        // 只打印注入的前缀目录，完整 PATH 太长会刷屏
+        for dir in &git_dirs {
+            log::debug!("harness service PATH prepend: {}", dir.to_string_lossy());
+        }
+        let mut paths = vec![bin_dir.clone()];
+        paths.push(node_dir.to_path_buf());
+        if let Some(git_dir) = git_dir {
+            log::debug!(
+                "harness service Git PATH prepend: {}",
+                git_dir.to_string_lossy()
+            );
+            paths.push(git_dir);
+        }
+        paths.extend(git_dirs);
+        paths.extend(std::env::split_paths(&existing_path));
+        if let Ok(new_path) = std::env::join_paths(paths) {
+            envs.insert("PATH".to_string(), new_path.to_string_lossy().into_owned());
+        }
+    }
+
+    // GUI 进程可能启动在 pnpm 安装之前，继承的 PATH 因而没有 npm 全局目录。
+    // 直接注入探测到的绝对路径，避免 dsh-market 的 pnpm --version 落到自身 shim
+    // 后又因 PATH 看不到真正的 pnpm（issue #139）。
+    if let Some(user_pnpm) = user_pnpm.as_deref() {
+        // Unix mise shim 依赖调用路径中的 argv[0]；只做字面绝对化，不能解析
+        // `pnpm -> mise` 链接。Windows 仍由同一辅助函数处理连接点与 `\\?\`。
+        if let Some(pnpm_value) = crate::service::cli::pnpm_env_value(user_pnpm, &bin_dir) {
+            envs.insert("DSH_PNPM".to_string(), pnpm_value);
+        }
+    }
+    if let Some(handle) = notifications.get() {
+        crate::service::toolchain::apply_to_env(handle, Some(active_profile), envs);
+    }
+
+    // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
+    // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
+    // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
+    // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
+    match crate::service::plugin::harness_prefer_bundled_pnpm_from(
+        profile_root,
+        &pnpm_root,
+        &pnpm_binary,
+        user_pnpm.as_deref(),
+        node_abs,
+        &bin_dir,
+    )
+    .await
+    {
+        Ok(true) => {
+            envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
+            // apply_to_env 可能把用户 pnpm 包装器目录排到应用 bin 之前；按名启动的
+            // pnpm 必须先命中读取该标记的内部 shim，才能执行与 store 检查一致的捆绑版。
+            if let Some(handle) = notifications.get() {
+                match crate::service::cli::ensure_internal_pnpm_shims(handle) {
+                    Ok(dir) => prepend_env_path(envs, &dir)?,
+                    Err(error) => {
+                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
+                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
+                    }
+                }
+            }
+        }
+        Ok(false) => {}
+        Err(e) if crate::service::plugin::is_process_cleanup_failure(&e) => {
+            log::error!("prefer bundled pnpm blocked by unconfirmed process cleanup: {e}");
+            return Err(e);
+        }
+        Err(e) => log::warn!("prefer bundled pnpm probe failed, keeping user pnpm: {e}"),
+    }
+
+    // 桌面端代理设置（issue #110）：核心（dsh-http-proxy）在启动时读
+    // `http_proxy` / `https_proxy` / `no_proxy` 发布代理策略，再给**它自己** spawn
+    // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
+    // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
+    // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
+    for (key, value) in config::proxy::proxy_child_env(proxy_url) {
+        envs.entry(key).or_insert(value);
+    }
+
+    envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
+    envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
+    if let Some(version) = core_version.as_deref() {
+        envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
+    }
+    Ok(())
+}
+
+fn configure_appimage_environment(
+    envs: &mut HashMap<String, String>,
+) -> (Option<OsString>, Vec<&'static str>) {
+    // issue #1064 / #1531：AppImage 注入的旧库与 Python 运行时不能泄漏给核心进程及其
+    // 拉起的外部应用。Python 两项是覆盖式环境表表达不了的「移除」，只能在 spawn 边界
+    // 用 env_remove / 环境块剔除落地，两侧（Unix Command、Windows CreateProcessW）都要覆盖。
+    #[cfg(target_os = "linux")]
+    let appimage_library_path = crate::utils::child_library_path(
+        std::env::var_os("APPDIR").as_deref(),
+        std::env::var_os("LD_LIBRARY_PATH").as_deref(),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let appimage_library_path: Option<OsString> = None;
+    // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
+    let mut removed_env: Vec<&'static str> = Vec::new();
+    let appdir = std::env::var_os("APPDIR");
+    for name in ["PYTHONHOME", "PYTHONPATH"] {
+        let value = std::env::var_os(name);
+        match crate::utils::appimage_python_env(appdir.as_deref(), name, value.as_deref()) {
+            Some(Some(kept)) => {
+                envs.insert(name.to_string(), kept.to_string_lossy().into_owned());
+            }
+            Some(None) => removed_env.push(name),
+            None => {}
+        }
+    }
+    (appimage_library_path, removed_env)
+}
+
+async fn reconcile_and_preflight_plugins(
+    profile_root: &Path,
+    dsh_home: &Path,
+    dsh_binary_path: &Path,
+) -> Result<(), String> {
+    // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
+    // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
+    // `link:` 源被删后仍留在补丁层里，loader 会在 import 时抛 ERR_MODULE_NOT_FOUND，
+    // 让整棵插件树加载失败——应用彻底起不来，用户只看到一坨 Node 堆栈。上游契约
+    // 是「补丁文件存在却应用不了就大声失败」，这里不改变契约，只把同一结果提前成
+    // 一条可操作的错误（哪个文件、哪一行、哪个包），错误页据此给出「移除悬空条目」
+    // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
+    // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
+    // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
+    let reconciliation = async {
+        let _operation = crate::service::plugin::acquire_operation_lock().await?;
+        let _process = crate::service::plugin::acquire_process_lock().await?;
+        crate::service::plugin::disable::reconcile_disabled_bundles(profile_root)
+    }
+    .await;
+    match reconciliation {
+        Ok(repaired) if !repaired.is_empty() => {
+            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
+    }
+    if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
+        profile_root,
+        dsh_home,
+        Some(dsh_binary_path),
+    ) {
+        log::error!("patch layer entry preflight failed: {e}");
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -903,6 +1449,7 @@ pub(super) async fn launch_prepared(
         git_dir,
         user_pnpm,
         core_version,
+        requested_port,
     } = plan;
     let native_bridge = if needs_native_bridge(&dsh_binary_path) {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
@@ -962,211 +1509,36 @@ pub(super) async fn launch_prepared(
     // 派生 zygote/gpu/renderer 子进程而根本不执行 dsh（前端只看到端口没人监听）。
     envs.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
 
-    // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
-    // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
-    // profile 脚本、PATH
-    // 完全继承服务进程，若不含 Git 的 usr/bin，ls/sed/find 等 coreutils 全会
-    // `command not found`（MSYS 运行时在部分环境下不会自动补 /usr/bin）。
-    // 前置应用自身的 shim 目录，使市场（dsh-market）及其子进程通过名字解析的
-    // `pnpm`/`dsh` 都命中桌面端 shim，从而受桌面端 pnpm 选版策略管辖
-    // （轻量缓解，issue #69 系列）。
-    if let Some(node_dir) = node_abs.parent()
-        && let Some(existing_path) = std::env::var_os("PATH")
-    {
-        let git_dirs = win_inspector::git_bash_bin_dirs();
-        // 只打印注入的前缀目录，完整 PATH 太长会刷屏
-        for dir in &git_dirs {
-            log::debug!("harness service PATH prepend: {}", dir.to_string_lossy());
-        }
-        let mut paths = vec![bin_dir.clone()];
-        paths.push(node_dir.to_path_buf());
-        if let Some(git_dir) = git_dir {
-            log::debug!(
-                "harness service Git PATH prepend: {}",
-                git_dir.to_string_lossy()
-            );
-            paths.push(git_dir);
-        }
-        paths.extend(git_dirs);
-        paths.extend(std::env::split_paths(&existing_path));
-        if let Ok(new_path) = std::env::join_paths(paths) {
-            envs.insert("PATH".to_string(), new_path.to_string_lossy().into_owned());
-        }
-    }
-
-    // GUI 进程可能启动在 pnpm 安装之前，继承的 PATH 因而没有 npm 全局目录。
-    // 直接注入探测到的绝对路径，避免 dsh-market 的 pnpm --version 落到自身 shim
-    // 后又因 PATH 看不到真正的 pnpm（issue #139）。
-    if let Some(user_pnpm) = user_pnpm.as_deref() {
-        // Unix mise shim 依赖调用路径中的 argv[0]；只做字面绝对化，不能解析
-        // `pnpm -> mise` 链接。Windows 仍由同一辅助函数处理连接点与 `\\?\`。
-        if let Some(pnpm_value) = crate::service::cli::pnpm_env_value(user_pnpm, &bin_dir) {
-            envs.insert("DSH_PNPM".to_string(), pnpm_value);
-        }
-    }
-    if let Some(handle) = notifications.get() {
-        crate::service::toolchain::apply_to_env(handle, Some(&active_profile), &mut envs);
-    }
-
-    // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
-    // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
-    // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
-    // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
-    match crate::service::plugin::harness_prefer_bundled_pnpm_from(
-        &profile_root,
-        &pnpm_root,
-        &pnpm_binary,
-        user_pnpm.as_deref(),
+    configure_launch_environment(
         &node_abs,
-        &bin_dir,
+        bin_dir,
+        git_dir,
+        user_pnpm,
+        &active_profile,
+        &profile_root,
+        pnpm_root,
+        pnpm_binary,
+        core_version,
+        &setting.proxy_url,
+        &notifications,
+        &mut envs,
     )
-    .await
-    {
-        Ok(true) => {
-            envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
-            // apply_to_env 可能把用户 pnpm 包装器目录排到应用 bin 之前；按名启动的
-            // pnpm 必须先命中读取该标记的内部 shim，才能执行与 store 检查一致的捆绑版。
-            if let Some(handle) = notifications.get() {
-                match crate::service::cli::ensure_internal_pnpm_shims(handle) {
-                    Ok(dir) => prepend_env_path(&mut envs, &dir)?,
-                    Err(error) => {
-                        envs.remove("DSH_PREFER_BUNDLED_PNPM");
-                        return Err(format!("INTERNAL_PNPM_SHIM_UNAVAILABLE: {error}"));
-                    }
-                }
-            }
-        }
-        Ok(false) => {}
-        Err(e) if crate::service::plugin::is_process_cleanup_failure(&e) => {
-            log::error!("prefer bundled pnpm blocked by unconfirmed process cleanup: {e}");
-            return Err(e);
-        }
-        Err(e) => log::warn!("prefer bundled pnpm probe failed, keeping user pnpm: {e}"),
-    }
-
-    // 桌面端代理设置（issue #110）：核心（dsh-http-proxy）在启动时读
-    // `http_proxy` / `https_proxy` / `no_proxy` 发布代理策略，再给**它自己** spawn
-    // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
-    // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
-    // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
-    envs.extend(config::proxy::proxy_child_env(&setting.proxy_url));
-
-    envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
-    envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
-    if let Some(version) = core_version.as_deref() {
-        envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
-    }
-
-    // issue #1064 / #1531：AppImage 注入的旧库与 Python 运行时不能泄漏给核心进程及其
-    // 拉起的外部应用。Python 两项是覆盖式环境表表达不了的「移除」，只能在 spawn 边界
-    // 用 env_remove / 环境块剔除落地，两侧（Unix Command、Windows CreateProcessW）都要覆盖。
-    #[cfg(target_os = "linux")]
-    let appimage_library_path = crate::utils::child_library_path(
-        std::env::var_os("APPDIR").as_deref(),
-        std::env::var_os("LD_LIBRARY_PATH").as_deref(),
-    );
-    // 保留的条目直接进覆盖式环境表；需要「移除」的条目只能在 spawn 边界剔除。
-    let mut removed_env: Vec<&str> = Vec::new();
-    let appdir = std::env::var_os("APPDIR");
-    for name in ["PYTHONHOME", "PYTHONPATH"] {
-        let value = std::env::var_os(name);
-        match crate::utils::appimage_python_env(appdir.as_deref(), name, value.as_deref()) {
-            Some(Some(kept)) => {
-                envs.insert(name.to_string(), kept.to_string_lossy().into_owned());
-            }
-            Some(None) => removed_env.push(name),
-            None => {}
-        }
-    }
+    .await?;
+    let (_appimage_library_path, removed_env) = configure_appimage_environment(&mut envs);
 
     // 日志文件（前端日志面板读取）。
     // 每次真实启动前轮转：只保留最近 3 次启动的日志，旧文件后退为
     // `dsh-web.log.1` / `dsh-web.log.2`，避免单文件随多次启动无限增长。
     let log_path = config::service_log_path_from(&base, Some(&active_profile));
-    fs::create_dir_all(log_path.parent().unwrap_or(std::path::Path::new(".")))
+    fs::create_dir_all(log_path.parent().unwrap_or_else(|| std::path::Path::new(".")))
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
-    rotate_service_log(&log_path, 3);
+    rotate_prelaunch_service_logs(&log_path);
 
-    // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
-    // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
-    // `link:` 源被删后仍留在补丁层里，loader 会在 import 时抛 ERR_MODULE_NOT_FOUND，
-    // 让整棵插件树加载失败——应用彻底起不来，用户只看到一坨 Node 堆栈。上游契约
-    // 是「补丁文件存在却应用不了就大声失败」，这里不改变契约，只把同一结果提前成
-    // 一条可操作的错误（哪个文件、哪一行、哪个包），错误页据此给出「移除悬空条目」
-    // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
-    // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
-    // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
-    let reconciliation = async {
-        let _operation = crate::service::plugin::acquire_operation_lock().await?;
-        let _process = crate::service::plugin::acquire_process_lock().await?;
-        crate::service::plugin::disable::reconcile_disabled_bundles(&profile_root)
-    }
-    .await;
-    match reconciliation {
-        Ok(repaired) if !repaired.is_empty() => {
-            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
-        }
-        Ok(_) => {}
-        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
-    }
-    if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
-        &profile_root,
-        &dsh_home,
-        Some(&dsh_binary_path),
-    ) {
-        log::error!("patch layer entry preflight failed: {e}");
-        return Err(e);
-    }
+    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path).await?;
     mark_phase("patch_entry_preflight", &mut phase_started);
 
-    // 先问运行时自己：运行时 V8 的上限笼会把超出的请求静默钳住，不问就会把
-    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
-    let runtime_cap = super::runtime::runtime_heap_cap(&node_abs).await;
-    let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
-    let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
-    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
-        setting.harness_max_heap_mb,
-        inherited_heap_flags,
-        super::heap::physical_memory_mb(),
-    );
-    let (heap_mb, runtime_clamped) =
-        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
-    // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
-    // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
-    // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
-    // 摘掉——只删堆相关项，`--require` 等其余选项原样保留；否则「已设置 16384」
-    // 仍可能是一句谎话。
-    if super::heap::heap_option_arg(heap_mb).is_some()
-        && let Ok(node_options) = std::env::var("NODE_OPTIONS")
-        && super::heap::node_options_has_heap_flags(&node_options)
-    {
-        let stripped = super::heap::node_options_without_heap_flags(&node_options);
-        log::info!(
-            "Dropped inherited heap flags from NODE_OPTIONS for the Harness process (kept={:?})",
-            stripped
-        );
-        envs.insert("NODE_OPTIONS".to_string(), stripped.unwrap_or_default());
-    }
-    // 提示里说的上限必须与进程真正拿到的上限一致，否则用户会看到「已设置 8192
-    // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
-    match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
-        Some(mb) => log::info!(
-            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
-            runtime_cap.map(|cap| cap.max_request_mb),
-            runtime_cap.map(|cap| cap.enforced_mb),
-            setting.harness_max_heap_mb,
-            inherited_heap_mb
-        ),
-        None if inherited_heap_flags => log::info!(
-            "Starting Harness process with the heap limit inherited from NODE_OPTIONS (configured={:?})",
-            setting.harness_max_heap_mb
-        ),
-        None => log::info!(
-            "Starting Harness process with the Node default heap limit (configured={:?}, inherited_from_node_options={:?})",
-            setting.harness_max_heap_mb,
-            inherited_heap_mb
-        ),
-    }
+    let heap_mb =
+        configure_harness_heap(&node_abs, setting.harness_max_heap_mb, &mut envs).await;
 
     // dsh 的 Loader 在插件 dispose 时会把组合后的整棵 entry 树回写进
     // `cordis.yml`（dsh-app-boot：plugin self-disposing persists the current
@@ -1203,9 +1575,10 @@ pub(super) async fn launch_prepared(
         .spawn(move || {
             super::instances::scope_sync(active_profile.clone(), || {
                 let mut started = Some(started_tx);
+                let exit_pid_path = pid_path.clone();
                 let result = supervise_harness(
                     |pid, code, report_path| {
-                        on_owned_process_exit_at(
+                        let released = on_owned_process_exit_at(
                             pid,
                             |_| {
                                 if let Some(report_path) = report_path {
@@ -1224,6 +1597,7 @@ pub(super) async fn launch_prepared(
                                 }
                             },
                         );
+                        remove_marker_after_release(&exit_pid_path, pid, released.is_some());
                     },
                     &log_path,
                     &mut started,
@@ -1288,38 +1662,23 @@ pub(super) async fn launch_prepared(
                         }
                         #[cfg(unix)]
                         {
-                            use std::os::unix::process::CommandExt;
-                            let mut command = Command::new(&node_abs);
-                            command
-                                .args(args)
-                                .envs(&envs)
-                                .current_dir(&core_dir)
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::piped())
-                                .stderr(Stdio::piped())
-                                .process_group(0);
-                            #[cfg(target_os = "linux")]
-                            if let Some(path) = &appimage_library_path {
-                                command.env("LD_LIBRARY_PATH", path);
-                            }
-                            for name in &removed_env {
-                                command.env_remove(name);
-                            }
-                            let mut child = command
-                                .spawn()
-                                .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
-                            let pid = child.id();
-                            let signature = spawn_output_readers(
-                                child.stdout.take(),
-                                child.stderr.take(),
-                                log_path.clone(),
-                            );
-                            Ok((OwnedProcess { pid }, child, signature))
+                            spawn_unix_harness(
+                                &node_abs,
+                                args,
+                                &envs,
+                                &core_dir,
+                                &removed_env,
+                                _appimage_library_path.as_deref(),
+                                &log_path,
+                                &pid_path,
+                                port,
+                                requested_port,
+                            )
                         }
                     },
                     || reset_active_profile_root(&profile_root),
                     |pid| {
-                        let _ = fs::write(&pid_path, format!("{pid}\n{port}\n"));
+                        super::daemon::persist_marker(&pid_path, pid, port, requested_port);
                     },
                     wait_harness,
                 );
@@ -1736,13 +2095,18 @@ mod tests {
                                             format!("PROCESS_START_FAILED: {error}")
                                         })?;
                                     let pid = child.id();
-                                    *spawned_process.lock().unwrap() = Some(OwnedProcess { pid });
+                                    let owned = OwnedProcess {
+                                        pid,
+                                        #[cfg(target_os = "linux")]
+                                        start_time: None,
+                                    };
+                                    *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
                                         child.stdout.take(),
                                         child.stderr.take(),
                                         log.clone(),
                                     );
-                                    Ok((OwnedProcess { pid }, child, signature))
+                                    Ok((owned, child, signature))
                                 }
                             },
                             || {

@@ -1547,15 +1547,28 @@ mod tests {
     use super::*;
 
     fn test_core_version() -> String {
-        "0.2.2-rc.1".to_string()
+        config::manifest::minimum_dsh_version_bundled()
+            .expect("manifest declares engines.dsh.minimum")
     }
 
     fn test_core_tag(build: &str) -> String {
         format!("dsh-{}-{build}", test_core_version())
     }
 
+    fn test_next_core_version() -> String {
+        let mut version = semver::Version::parse(&test_core_version()).expect("baseline is semver");
+        version.patch += 1;
+        version.pre = semver::Prerelease::EMPTY;
+        version.build = semver::BuildMetadata::EMPTY;
+        version.to_string()
+    }
+
     fn write_core_archive(root: &Path) {
-        let package = br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#;
+        let package = format!(
+            r#"{{"name":"@deepseek-ai/dsh","version":"{}"}}"#,
+            test_core_version()
+        )
+        .into_bytes();
         let json = serde_json::to_vec(&serde_json::json!({"files": {
             "package.json": {"size": package.len(), "offset": "0"},
             "node_modules": {"files": {"@deepseek-ai": {"files": {"dsh": {"files": {
@@ -1572,7 +1585,7 @@ mod tests {
         }
         bytes.extend_from_slice(&json);
         bytes.resize(8 + header, 0);
-        bytes.extend_from_slice(package);
+        bytes.extend_from_slice(&package);
         bytes.push(b'1');
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(root.join(config::dsh_core_asar_filename().unwrap()), bytes).unwrap();
@@ -1652,7 +1665,9 @@ mod tests {
         let app = app.handle();
         let deps = dependencies_dir(app);
         let default = deps.join("dsh");
-        let tag = "dsh-0.2.2-rc.1-123";
+        let core_version = test_core_version();
+        let tag = format!("dsh-{core_version}-123");
+        let tag = tag.as_str();
         write_directory_core(&default);
         config::update_store_dat_setting(app, |setting| {
             setting.active_core = Some("app".to_string());
@@ -1671,7 +1686,7 @@ mod tests {
             ),
             (None, None, None)
         );
-        assert!(is_directory_core(&deps.join(tag)));
+        assert!(is_directory_core(&deps.join(&tag)));
         assert!(!is_directory_core(&default));
         assert_eq!(
             config::dependencies::active_root(app, config::dependencies::DEP_DSH),
@@ -1683,7 +1698,7 @@ mod tests {
         let catalog = || {
             vec![
                 download::DshPkgReleaseMeta {
-                    tag: "dsh-0.2.2-rc.1-999".to_string(),
+                    tag: format!("dsh-{core_version}-999"),
                     prerelease: true,
                 },
                 download::DshPkgReleaseMeta {
@@ -1700,7 +1715,7 @@ mod tests {
         assert!(!remote.present && !remote.orphaned && !remote.preview);
         assert_eq!(
             rows.iter()
-                .filter(|row| !row.orphaned && row.version == "0.2.2-rc.1")
+                .filter(|row| !row.orphaned && row.version == core_version)
                 .count(),
             1
         );
@@ -1730,7 +1745,7 @@ mod tests {
         });
         super::super::legacy::retire_directory_core(app).unwrap();
         assert!(!mapped.exists());
-        assert!(is_directory_core(&deps.join("dsh-0.2.2-rc.1")));
+        assert!(is_directory_core(&deps.join(format!("dsh-{core_version}"))));
         assert_eq!(config::get_store_dat_setting(app).active_core, None);
 
         let npm = root.join("bin");
@@ -1788,7 +1803,12 @@ mod tests {
             rows.iter()
                 .any(|row| row.id == format!("app-retired-.retired-{tag}") && row.orphaned)
         );
-        assert!(ensure_app_core_supported(&deps.join(tag), Some(tag), Some("0.2.2-rc.1")).is_ok());
+        assert!(ensure_app_core_supported(
+            &deps.join(tag),
+            Some(tag),
+            Some(core_version.as_str())
+        )
+        .is_ok());
 
         // 目录版核心是当前要求的格式：关闭 asar 后刚下载的目录核心必须原地保留，
         // 只有 asar 模式下才把它当历史残留退役。
@@ -1816,9 +1836,9 @@ mod tests {
             tauri::utils::config::AppDirectoriesOverride::Root(scratch.path().join("app-data")),
         );
         let app = tauri::test::mock_builder().build(context).unwrap();
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
-        assert!(validate_format_switch(&dir, app.handle(), pinned, false).is_ok());
-        let error = validate_format_switch(&dir, app.handle(), pinned, true).unwrap_err();
+        let pinned = test_core_tag("47535103983");
+        assert!(validate_format_switch(&dir, app.handle(), pinned.as_str(), false).is_ok());
+        let error = validate_format_switch(&dir, app.handle(), pinned.as_str(), true).unwrap_err();
         assert!(error.starts_with("CORE_ASAR_SWITCH_FAILED:"), "{error}");
         assert!(is_directory_core(&dir));
     }

@@ -1851,6 +1851,238 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
+static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+fn mark_window_closing(label: &str) {
+    INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(label.to_string());
+}
+
+fn take_window_closing(label: &str) -> bool {
+    INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(label)
+}
+
+/// Linux 上 CloseRequested 未被取消时，Destroyed 会在本轮事件分发内同步取出标记；
+/// 事件循环清空后仍留下的标记只可能来自被其它监听器取消的关闭请求。
+pub(crate) fn clear_pending_window_closes() {
+    INTENTIONAL_WINDOW_CLOSES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+fn stop_harness_after_window_destroyed(
+    app: crate::AppHandle,
+    profile: String,
+    intentional_close: bool,
+) {
+    let explicit_exit = intentional_close
+        || crate::EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst);
+    let keep_running = !crate::service::workflow::should_stop_on_window_destroyed(explicit_exit);
+    if keep_running {
+        log::warn!(
+            "WINDOW_DESTROYED: keeping detached Harness alive after unexpected UI loss (profile={profile})"
+        );
+        return;
+    }
+    // 记下这次停服请求：主动关窗走到 Exit 时 code 为 None，必须靠此标记
+    // 让同步停服兜底执行；意外销毁走上面的 return，行为不变。异步任务无论
+    // 执行停服还是跳过（获取状态转换失败、档案仍有窗口）都必须清掉标记，
+    // 避免残留标记让应用存续期间的后续非显式退出误停 Harness。
+    crate::WINDOW_DESTROYED_STOP_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    tauri::async_runtime::spawn(async move {
+        if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
+            && !crate::service::workflow::instances::is_attached(&profile)
+        {
+            let _ = crate::service::workflow::instances::scope(
+                profile,
+                crate::service::workflow::stop(app),
+            )
+            .await;
+        }
+        crate::WINDOW_DESTROYED_STOP_REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::menu::MenuEvent) {
+    match event.id().as_ref() {
+        "desktop-toggle-sidebar"
+        | "desktop-toggle-right-panel"
+        | "desktop-open-terminal"
+        | "desktop-search-chats"
+        | "desktop-zoom-in"
+        | "desktop-zoom-out"
+        | "desktop-zoom-reset"
+        | "desktop-reload-page"
+        | "desktop-task-manager" => {
+            if let Some(window) = app
+                .windows()
+                .into_values()
+                .find(|window| window.is_focused().unwrap_or(false))
+                && let Err(error) =
+                    app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
+            {
+                log::warn!("[menu] failed to emit View action: {error}");
+            }
+        }
+        "desktop-documentation" | "desktop-feedback" | "desktop-harness-feedback" => {
+            let windows = app.windows();
+            let target = help_menu_window_label(
+                windows
+                    .values()
+                    .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
+            );
+            if let Some(label) = target {
+                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                    log::warn!("[menu] failed to emit Help action: {error}");
+                }
+            } else {
+                log::warn!("[menu] HELP_WINDOW_NOT_FOUND");
+            }
+        }
+        #[cfg(target_os = "macos")]
+        "desktop-fullscreen" => {
+            if let Some(window) = app
+                .windows()
+                .into_values()
+                .find(|window| window.is_focused().unwrap_or(false))
+            {
+                if let Err(error) = window
+                    .is_fullscreen()
+                    .and_then(|is_fullscreen| window.set_fullscreen(!is_fullscreen))
+                {
+                    log::warn!("[menu] FULLSCREEN_TOGGLE_FAILED: {error}");
+                }
+            }
+        }
+        "desktop-config"
+        | "desktop-profiles"
+        | "desktop-plugins"
+        | "desktop-harness"
+        | "desktop-about"
+        | "desktop-copy-run-logs"
+        | "desktop-toggle-devtools"
+        | "desktop-check-update"
+        | "desktop-restart"
+        | "desktop-keyboard-shortcuts"
+        | "desktop-new-window"
+        | "desktop-new-chat"
+        | "desktop-open-folder" => {
+            let windows = app.windows();
+            let target = menu_action_window_label(
+                windows
+                    .values()
+                    .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
+            );
+            if let Some(label) = target {
+                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                    log::warn!("[menu] failed to emit macOS menu action: {error}");
+                }
+            } else {
+                log::warn!("[menu] MENU_WINDOW_NOT_FOUND: {}", event.id().as_ref());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent) {
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if window.label() != MAIN_WINDOW_LABEL {
+                mark_window_closing(window.label());
+                return;
+            }
+            let close_action =
+                crate::config::get_store_dat_setting(window.app_handle()).close_action;
+            if close_action == crate::config::CLOSE_ACTION_QUIT {
+                window.app_handle().exit(0);
+                return;
+            }
+            api.prevent_close();
+            #[cfg(target_os = "macos")]
+            {
+                crate::desktop::activation::on_window_hidden(window, &close_action);
+                if let Err(error) = window.app_handle().hide() {
+                    crate::desktop::activation::set_regular_policy(window.app_handle());
+                    log::error!("[activation] APP_HIDE_FAILED: {error}");
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = window.hide();
+        }
+        tauri::WindowEvent::Destroyed => {
+            let intentional_close = take_window_closing(window.label());
+            crate::desktop::window::forget_window_browser_guests(window.app_handle(), window.label());
+            crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
+            if let Some(profile) =
+                crate::service::workflow::instances::release_window(window.label())
+            {
+                stop_harness_after_window_destroyed(
+                    window.app_handle().clone(),
+                    profile,
+                    intentional_close,
+                );
+            }
+        }
+        tauri::WindowEvent::Resized(_) => {
+            #[cfg(target_os = "macos")]
+            {
+                sync_macos_fullscreen_menu(window);
+                if window.label() == MAIN_WINDOW_LABEL {
+                    crate::desktop::activation::on_window_resized(window);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        tauri::WindowEvent::Focused(true) => sync_macos_fullscreen_menu(window),
+        _ => {}
+    }
+}
+
+fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEvent) {
+    let tauri::WebviewEvent::DragDrop(event) = event else {
+        return;
+    };
+    let tauri::DragDropEvent::Drop { paths, .. } = event else {
+        return;
+    };
+    let loopback = webview
+        .url()
+        .map(|url| match url.host_str() {
+            Some("127.0.0.1") | Some("[::1]") | Some("localhost") => true,
+            _ => false,
+        })
+        .unwrap_or(false);
+    if !loopback {
+        return;
+    }
+    log::warn!("[drop] shell drop: {} paths", paths.len());
+    let items: Vec<serde_json::Value> = paths
+        .iter()
+        .map(|path| {
+            serde_json::json!({
+                "path": path.to_string_lossy(),
+                "isDir": path.is_dir(),
+            })
+        })
+        .collect();
+    let script = format!(
+        "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
+        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+    );
+    if let Err(error) = webview.eval(script) {
+        log::warn!("[drop] announce failed: {error}");
+    }
+}
+
 pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = tauri::Builder::new()
         ;
@@ -1872,185 +2104,9 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             setup(app_handle.clone());
             Ok(())
         })
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "desktop-toggle-sidebar"
-            | "desktop-toggle-right-panel"
-            | "desktop-open-terminal"
-            | "desktop-search-chats"
-            | "desktop-zoom-in"
-            | "desktop-zoom-out"
-            | "desktop-zoom-reset"
-            | "desktop-reload-page"
-            | "desktop-task-manager" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                    && let Err(error) =
-                        app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
-                {
-                    log::warn!("[menu] failed to emit View action: {error}");
-                }
-            }
-            "desktop-documentation" | "desktop-feedback" | "desktop-harness-feedback" => {
-                let windows = app.windows();
-                let target = help_menu_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit Help action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] HELP_WINDOW_NOT_FOUND");
-                }
-            }
-            #[cfg(target_os = "macos")]
-            "desktop-fullscreen" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                {
-                    if let Err(error) = window
-                        .is_fullscreen()
-                        .and_then(|is_fullscreen| window.set_fullscreen(!is_fullscreen))
-                    {
-                        log::warn!("[menu] FULLSCREEN_TOGGLE_FAILED: {error}");
-                    }
-                }
-            }
-            "desktop-config"
-            | "desktop-profiles"
-            | "desktop-plugins"
-            | "desktop-harness"
-            | "desktop-about"
-            | "desktop-copy-run-logs"
-            | "desktop-toggle-devtools"
-            | "desktop-check-update"
-            | "desktop-restart"
-            | "desktop-keyboard-shortcuts"
-            | "desktop-new-window"
-            | "desktop-new-chat"
-            | "desktop-open-folder" => {
-                let windows = app.windows();
-                let target = menu_action_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit macOS menu action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] MENU_WINDOW_NOT_FOUND: {}", event.id().as_ref());
-                }
-            }
-            _ => {}
-        })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                if window.label() != MAIN_WINDOW_LABEL {
-                    return;
-                }
-                let close_action =
-                    crate::config::get_store_dat_setting(window.app_handle()).close_action;
-                if close_action == crate::config::CLOSE_ACTION_QUIT {
-                    window.app_handle().exit(0);
-                    return;
-                }
-                api.prevent_close();
-                #[cfg(target_os = "macos")]
-                {
-                    crate::desktop::activation::on_window_hidden(window, &close_action);
-                    if let Err(error) = window.app_handle().hide() {
-                        crate::desktop::activation::set_regular_policy(window.app_handle());
-                        log::error!("[activation] APP_HIDE_FAILED: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = window.hide();
-            }
-            tauri::WindowEvent::Destroyed => {
-                crate::desktop::window::forget_window_browser_guests(
-                    window.app_handle(),
-                    window.label(),
-                );
-                crate::desktop::window::forget_harness_documents(
-                    window.app_handle(),
-                    window.label(),
-                );
-                if let Some(profile) =
-                    crate::service::workflow::instances::release_window(window.label())
-                {
-                    let app = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Ok(_transition) =
-                            crate::service::workflow::acquire_core_transition().await
-                            && !crate::service::workflow::instances::is_attached(&profile)
-                        {
-                            let _ = crate::service::workflow::instances::scope(
-                                profile,
-                                crate::service::workflow::stop(app),
-                            )
-                            .await;
-                        }
-                    });
-                }
-            }
-            tauri::WindowEvent::Resized(_) => {
-                #[cfg(target_os = "macos")]
-                {
-                    sync_macos_fullscreen_menu(window);
-                    if window.label() == MAIN_WINDOW_LABEL {
-                        crate::desktop::activation::on_window_resized(window);
-                    }
-                }
-            }
-            #[cfg(target_os = "macos")]
-            tauri::WindowEvent::Focused(true) => sync_macos_fullscreen_menu(window),
-            _ => {}
-        })
-        .on_webview_event(|webview, event| {
-            let tauri::WebviewEvent::DragDrop(event) = event else {
-                return;
-            };
-            let tauri::DragDropEvent::Drop { paths, .. } = event else {
-                return;
-            };
-            let loopback = webview
-                .url()
-                .map(|url| match url.host_str() {
-                    Some("127.0.0.1") | Some("[::1]") | Some("localhost") => true,
-                    _ => false,
-                })
-                .unwrap_or(false);
-            if !loopback {
-                return;
-            }
-            log::warn!("[drop] shell drop: {} paths", paths.len());
-            let items: Vec<serde_json::Value> = paths
-                .iter()
-                .map(|path| {
-                    serde_json::json!({
-                        "path": path.to_string_lossy(),
-                        "isDir": path.is_dir(),
-                    })
-                })
-                .collect();
-            let script = format!(
-                "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
-                serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
-            );
-            if let Err(error) = webview.eval(script) {
-                log::warn!("[drop] announce failed: {error}");
-            }
-        });
+        .on_menu_event(|app, event| handle_shell_menu_event(app, &event))
+        .on_window_event(|window, event| handle_shell_window_event(window, event))
+        .on_webview_event(|webview, event| handle_shell_webview_event(webview, event));
 
     #[cfg(all(not(windows), not(debug_assertions)))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

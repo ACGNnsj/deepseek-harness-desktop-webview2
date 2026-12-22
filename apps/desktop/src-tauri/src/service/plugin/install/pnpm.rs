@@ -226,10 +226,19 @@ pub(crate) async fn pnpm_major_version_at_bounded(
 /// 返回 `None`（调用方降级），只有清理未确认才 fail-closed 返回 `Err`。
 async fn pnpm_probe_at_bounded(
     pnpm: &Path,
-    mut command: std::process::Command,
+    command: std::process::Command,
     owner: ProcessOwner,
 ) -> Result<Option<std::process::Output>, String> {
-    let deadline = tokio::time::Instant::now() + PNPM_PROBE_TIMEOUT;
+    pnpm_probe_at_bounded_within(pnpm, command, owner, PNPM_PROBE_TIMEOUT).await
+}
+
+async fn pnpm_probe_at_bounded_within(
+    pnpm: &Path,
+    mut command: std::process::Command,
+    owner: ProcessOwner,
+    timeout: std::time::Duration,
+) -> Result<Option<std::process::Output>, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -286,7 +295,7 @@ async fn pnpm_probe_at_bounded(
             Err(_) => (
                 format!(
                     "PNPM_PROBE_TIMEOUT: pnpm version probe exceeded {} seconds",
-                    PNPM_PROBE_TIMEOUT.as_secs()
+                    timeout.as_secs()
                 ),
                 Some(waiter),
             ),
@@ -1480,10 +1489,12 @@ mod tests {
             pnpm
         };
         let owner = new_process_owner();
-        let caller =
-            tokio::spawn(
-                async move { pnpm_major_version_at_bounded(&pnpm, None, None, owner).await },
-            );
+        let command = pnpm_probe_command(&pnpm, &["--version"], None, None);
+        let caller = tokio::spawn(async move {
+            // 本用例验证取消后的回收，不验证 10 秒探测上限；并行 E2E 下 PowerShell 启动更慢。
+            pnpm_probe_at_bounded_within(&pnpm, command, owner, std::time::Duration::from_secs(60))
+                .await
+        });
         let pid = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
                 if let Some(pid) = super::super::super::process::active_plugin_pid(owner) {
@@ -1501,8 +1512,9 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_millis(50), acquire_process_lock())
                 .await;
         std::fs::write(release, "done").unwrap();
+        // Windows CI 并行跑 E2E 时子进程退出较慢；等子进程退出后锁必须归还。
         let released =
-            tokio::time::timeout(std::time::Duration::from_secs(5), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_secs(30), acquire_process_lock())
                 .await
                 .unwrap()
                 .unwrap();

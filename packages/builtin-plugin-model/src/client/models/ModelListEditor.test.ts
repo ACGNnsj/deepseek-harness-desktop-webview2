@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
+import type { ComponentProps, ReactNode } from 'react'
 import type { ModelsOperations } from './operations.ts'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelListEditor } from './ModelListEditor.tsx'
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@deepseek-ai/dsh-client-ui-primitives')>()
-  return { ...actual, rankByName: undefined }
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => {
+  const { createElement: h } = await import('react')
+  const Button = ({ children, ...props }: ComponentProps<'button'>) => h('button', props, children)
+  const Modal = ({ open, children }: { open?: boolean, children?: ReactNode }) => open ? h('div', null, children) : null
+  return { Button, Modal, rankByName: undefined }
 })
 
 afterEach(() => {

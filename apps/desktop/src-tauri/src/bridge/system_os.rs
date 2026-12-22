@@ -207,7 +207,6 @@ pub fn log_frontend_batch(entries: Vec<FrontendLogEntry>) {
 /// 日志必然包含中文/ANSI 等多字节字符，直接用
 /// `&s[s.len() - max_bytes..]` 在起点落在字符中间时会 panic
 /// （`byte index ... is not a char boundary`），此实现保证安全。
-#[cfg(test)]
 fn tail_bytes(s: &str, max_bytes: usize) -> &str {
     let start = s.len().saturating_sub(max_bytes);
     let mut i = start;
@@ -242,6 +241,100 @@ fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<Stri
     Ok(String::from_utf8_lossy(&buf[start..]).into_owned())
 }
 
+const STDERR_LOG_HEADER: &str = "[Harness stderr]";
+
+fn detached_stderr_log_path(log_path: &std::path::Path) -> std::path::PathBuf {
+    crate::service::workflow::utils::detached_stderr_log_path(log_path)
+}
+
+fn merge_service_log_tails(main: &str, stderr: &str, max_bytes: usize) -> String {
+    if max_bytes == 0 {
+        return String::default();
+    }
+    if stderr.trim().is_empty() {
+        return tail_bytes(main, max_bytes).to_owned();
+    }
+    let header_len = STDERR_LOG_HEADER.len() + 1;
+    if max_bytes <= header_len {
+        return tail_bytes(stderr, max_bytes).to_owned();
+    }
+    let main = if main.trim().is_empty() { "" } else { main };
+    if main.is_empty() {
+        let budget = max_bytes - header_len;
+        return format!("{STDERR_LOG_HEADER}\n{}", tail_bytes(stderr, budget));
+    }
+    let content_budget = max_bytes - header_len - 1;
+    let main_tail = tail_bytes(main, content_budget / 2);
+    let stderr_budget = content_budget.saturating_sub(main_tail.len());
+    let stderr_tail = tail_bytes(stderr, stderr_budget);
+    format!("{main_tail}\n{STDERR_LOG_HEADER}\n{stderr_tail}")
+}
+
+fn read_service_log_tail(
+    log_path: &std::path::Path,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let main = read_file_tail_bytes(log_path, max_bytes)
+        .map_err(|error| format!("SERVICE_LOG_READ_FAILED: {error}"))?;
+    let stderr = read_file_tail_bytes(&detached_stderr_log_path(log_path), max_bytes)
+        .map_err(|error| format!("SERVICE_LOG_READ_FAILED: {error}"))?;
+    Ok(merge_service_log_tails(&main, &stderr, max_bytes))
+}
+
+fn read_service_log_lines(log_path: &std::path::Path, max_lines: usize) -> String {
+    let main = read_tail(log_path, max_lines, false);
+    let stderr = read_tail(&detached_stderr_log_path(log_path), max_lines, false);
+    if stderr.trim().is_empty() {
+        main
+    } else if main.trim().is_empty() {
+        format!("{STDERR_LOG_HEADER}\n{stderr}")
+    } else {
+        format!("{main}\n{STDERR_LOG_HEADER}\n{stderr}")
+    }
+}
+
+fn restore_service_log_controls(
+    log_path: &std::path::Path,
+    control_path: &std::path::Path,
+) -> Result<(), String> {
+    let controls = match std::fs::read(control_path) {
+        Ok(controls) => controls,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("SERVICE_LOG_CLEAR_FAILED: {error}")),
+    };
+    if controls.is_empty() {
+        return Ok(());
+    }
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_path)
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+    file.write_all(&controls)
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
+}
+
+fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
+    let stderr_log_path = detached_stderr_log_path(log_path);
+    let main_control_path = crate::service::workflow::utils::detached_control_log_path(log_path);
+    let stderr_control_path =
+        crate::service::workflow::utils::detached_control_log_path(&stderr_log_path);
+    crate::service::workflow::utils::with_exclusive_service_log_clear(
+        &[log_path, stderr_log_path.as_path()],
+        |cleared| {
+            std::fs::write(log_path, "")
+                .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+            cleared[0] = true;
+            restore_service_log_controls(log_path, &main_control_path)?;
+            std::fs::write(&stderr_log_path, "")
+                .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+            cleared[1] = true;
+            restore_service_log_controls(&stderr_log_path, &stderr_control_path)
+        },
+    )
+}
+
 #[tauri::command]
 pub async fn read_service_logs(
     window: crate::Window,
@@ -254,7 +347,7 @@ pub async fn read_service_logs(
     })
     .await;
     let max_bytes = max_bytes.unwrap_or(64 * 1024);
-    tauri::async_runtime::spawn_blocking(move || read_file_tail_bytes(&log_path, max_bytes))
+    tauri::async_runtime::spawn_blocking(move || read_service_log_tail(&log_path, max_bytes))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -269,9 +362,7 @@ pub async fn clear_service_logs(
         config::get_service_log_path(&app_handle)
     })
     .await;
-    tauri::async_runtime::spawn_blocking(move || {
-        std::fs::write(&log_path, "").map_err(|e| e.to_string())
-    })
+    tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path))
     .await
     .map_err(|e| e.to_string())?
 }
@@ -353,7 +444,7 @@ pub async fn read_run_logs(
         &plugin_lines,
     );
 
-    let service_text = read_tail(&service, MAX_LINES, false);
+    let service_text = read_service_log_lines(&service, MAX_LINES);
     let frontend_text = read_tail(&frontend, FRONTEND_MAX_LINES, false);
     let backend_text = read_tail(&desktop, MAX_LINES, true);
 
@@ -392,27 +483,28 @@ fn read_tail(path: &std::path::Path, max_lines: usize, filter_frontend: bool) ->
         };
         let mut reader = BufReader::new(cloned);
         if start > 0 {
-            let mut sink = String::new();
-            if reader.read_line(&mut sink).is_err() {
+            let mut sink = Vec::new();
+            if reader.read_until(b'\n', &mut sink).is_err() {
                 return String::new();
             }
         }
-        let mut line = String::new();
+        let mut line = Vec::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(_) => {
-                    if line.ends_with('\n') {
+                    if line.last() == Some(&b'\n') {
                         line.pop();
-                        if line.ends_with('\r') {
+                        if line.last() == Some(&b'\r') {
                             line.pop();
                         }
                     }
-                    if filter_frontend && is_frontend_log_line(&line) {
+                    let decoded = crate::utils::decode_process_line(&line);
+                    if filter_frontend && is_frontend_log_line(&decoded) {
                         continue;
                     }
-                    picked.push(line.clone());
+                    picked.push(decoded);
                 }
                 Err(_) => return String::new(),
             }
@@ -485,8 +577,11 @@ mod tests {
         assert_eq!(super::read_tail(&path, 0, true), "");
         assert_eq!(super::read_tail(&root.join("missing"), 100, false), "");
         assert_eq!(super::read_tail(&root, 100, true), "");
-        std::fs::write(&path, [0xff]).unwrap();
-        assert_eq!(super::read_tail(&path, 100, false), "");
+        std::fs::write(&path, [b'b', b'o', b'o', b't', b'\n', 0xff, b'\n', b'r', b'e', b'a', b'd', b'y', b'\n']).unwrap();
+        let tolerant = super::read_tail(&path, 100, false);
+        assert!(tolerant.contains("boot"));
+        assert!(tolerant.contains("ready"));
+        assert_eq!(tolerant.lines().count(), 3);
         let mut big = String::new();
         for i in 0..5000 {
             big.push_str(&format!("INFO dsh: line-{i}\n"));
@@ -623,6 +718,109 @@ mod tests {
     fn tail_bytes_shorter_than_limit_returns_whole() {
         assert_eq!(tail_bytes("中文", 10), "中文");
         assert_eq!(tail_bytes("", 10), "");
+    }
+
+    #[test]
+    fn service_log_tail_includes_main_and_stderr_within_byte_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        std::fs::write(&log, "INFO dsh: boot\nERROR dsh: main failure\n").unwrap();
+        std::fs::write(&stderr, "WARN dsh: stderr detail\n").unwrap();
+
+        let full = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(full.contains("INFO dsh: boot"));
+        assert!(full.contains("ERROR dsh: main failure"));
+        assert!(full.contains(super::STDERR_LOG_HEADER));
+        assert!(full.contains("WARN dsh: stderr detail"));
+
+        let limited = super::read_service_log_tail(&log, 64).unwrap();
+        assert!(limited.len() <= 64);
+        assert!(limited.contains(super::STDERR_LOG_HEADER));
+        assert!(limited.contains("main failure"));
+        assert!(limited.contains("stderr detail"));
+
+        std::fs::remove_file(&stderr).unwrap();
+        let main_only = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(main_only.contains("main failure"));
+        assert!(!main_only.contains(super::STDERR_LOG_HEADER));
+
+        std::fs::write(&log, "").unwrap();
+        std::fs::write(&stderr, "ERROR dsh: only stderr\n").unwrap();
+        let stderr_only = super::read_service_log_tail(&log, 4096).unwrap();
+        assert!(stderr_only.starts_with(super::STDERR_LOG_HEADER));
+        assert!(stderr_only.contains("ERROR dsh: only stderr"));
+        assert_eq!(super::read_service_log_tail(&log, 0).unwrap(), "");
+    }
+
+    #[test]
+    fn copied_service_logs_include_both_sources_and_clear_empties_both() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        std::fs::write(&log, "INFO dsh: main line\n").unwrap();
+        std::fs::write(&stderr, "ERROR dsh: stderr line\n").unwrap();
+
+        let copied = super::read_service_log_lines(&log, 100);
+        assert!(copied.contains("INFO dsh: main line"));
+        assert!(copied.contains(super::STDERR_LOG_HEADER));
+        assert!(copied.contains("ERROR dsh: stderr line"));
+
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), "");
+    }
+
+    #[test]
+    fn clear_keeps_relay_control_lines_and_drops_diagnostics() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        let url = "dsh web: http://127.0.0.1:41234/?token=retained\n";
+        let duplicate = "duplicate loader entry id: fixture\n";
+        std::fs::write(&log, format!("booting\n{url}more output\n")).unwrap();
+        std::fs::write(&stderr, format!("warning\n{duplicate}trailing error\n")).unwrap();
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), url).unwrap();
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&stderr), duplicate).unwrap();
+
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), url);
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
+
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), "").unwrap();
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
+    }
+
+    #[test]
+    fn service_log_failures_keep_stable_prefix_and_os_cause() {
+        for fail_stderr in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let log = root.path().join("dsh-web.log");
+            let stderr = super::detached_stderr_log_path(&log);
+            let failing = if fail_stderr {
+                std::fs::write(&log, "main").unwrap();
+                std::fs::create_dir_all(&stderr).unwrap();
+                &stderr
+            } else {
+                std::fs::create_dir_all(&log).unwrap();
+                &log
+            };
+            let read_cause = std::fs::read(failing).unwrap_err().to_string();
+            assert_eq!(
+                super::read_service_log_tail(&log, 1024).unwrap_err(),
+                format!("SERVICE_LOG_READ_FAILED: {read_cause}")
+            );
+            let clear_cause = std::fs::write(failing, "").unwrap_err().to_string();
+            assert_eq!(
+                super::clear_service_log_files(&log).unwrap_err(),
+                format!("SERVICE_LOG_CLEAR_FAILED: {clear_cause}")
+            );
+            if fail_stderr {
+                assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+            }
+        }
     }
 
     #[test]
