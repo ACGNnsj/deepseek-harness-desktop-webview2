@@ -54,8 +54,18 @@ let pending = Buffer.alloc(0)
 let pendingHeadPartial = false
 let rotateRetryAt = 0
 let retryTimer = null
+let ownerTimer = null
 let stopping = false
 let backlogAfterFailure = false
+let controlRecorded = false
+const controlPath = `${target}.control`
+
+try {
+  fs.writeFileSync(controlPath, Buffer.alloc(0))
+}
+catch {
+  // 控制旁路在首条控制行落盘时仍会重新截断写入。
+}
 
 function backupPath(index) {
   return `${target}.${index}`
@@ -162,7 +172,21 @@ function writeBytes(buffer) {
   }
 }
 
+function recordControlLine(slice) {
+  if (controlRecorded || slice.length > controlLineLimit || slice[slice.length - 1] !== 0x0a)
+    return
+  const control = expectedPort !== null
+    ? isLaunchUrlLine(slice)
+    : slice.indexOf(DUPLICATE_MARKER) >= 0
+  if (!control)
+    return
+  // 先于主日志落盘：清空与追加竞态时，清空方仍能从旁路恢复这条控制行。
+  fs.writeFileSync(controlPath, slice)
+  controlRecorded = true
+}
+
 function writePendingSlice(slice) {
+  recordControlLine(slice)
   try {
     writeBytes(slice)
     pendingHeadPartial = false
@@ -313,6 +337,28 @@ function ownerAlive() {
   }
 }
 
+function releaseAfterOwnerExit() {
+  stopping = true
+  cancelRetry()
+  try {
+    flush(true)
+    backlogAfterFailure = pending.length > 0
+  }
+  catch {
+    closeFd()
+  }
+  stop()
+}
+
+function watchOwner() {
+  if (!ownerTracked || ownerTimer !== null)
+    return
+  ownerTimer = setInterval(() => {
+    if (!ownerAlive())
+      releaseAfterOwnerExit()
+  }, 100)
+}
+
 function scheduleRetry() {
   if (retryTimer !== null)
     return
@@ -325,7 +371,8 @@ function scheduleRetry() {
     }
     try {
       flush(stopping)
-      backlogAfterFailure = false
+      if (pending.length === 0)
+        backlogAfterFailure = false
       if (pending.length === 0) {
         if (stopping)
           stop()
@@ -345,6 +392,10 @@ function scheduleRetry() {
 
 function stop() {
   cancelRetry()
+  if (ownerTimer !== null) {
+    clearInterval(ownerTimer)
+    ownerTimer = null
+  }
   closeFd()
   process.exit(0)
 }
@@ -357,7 +408,7 @@ function finishInput() {
   stopping = true
   try {
     flush(true)
-    backlogAfterFailure = false
+    backlogAfterFailure = pending.length > 0
     stop()
   }
   catch {
@@ -379,8 +430,10 @@ process.stdin.on('data', (chunk) => {
       pendingHeadPartial = false
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
     flush(false)
-    backlogAfterFailure = false
-    cancelRetry()
+    if (pending.length === 0) {
+      backlogAfterFailure = false
+      cancelRetry()
+    }
   }
   catch {
     // 日志写入失败时保留未写字节并按周期重试，同时继续消费 stdin 避免 Harness 收到 EPIPE。
@@ -392,3 +445,4 @@ process.stdin.on('data', (chunk) => {
 })
 process.stdin.on('end', finishInput)
 process.stdin.on('error', finishInput)
+watchOwner()

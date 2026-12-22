@@ -293,13 +293,46 @@ fn read_service_log_lines(log_path: &std::path::Path, max_lines: usize) -> Strin
     }
 }
 
+fn restore_service_log_controls(
+    log_path: &std::path::Path,
+    control_path: &std::path::Path,
+) -> Result<(), String> {
+    let controls = match std::fs::read(control_path) {
+        Ok(controls) => controls,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("SERVICE_LOG_CLEAR_FAILED: {error}")),
+    };
+    if controls.is_empty() {
+        return Ok(());
+    }
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log_path)
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+    file.write_all(&controls)
+        .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
+}
+
 fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
-    crate::service::workflow::utils::with_exclusive_service_log_clear(|| {
-        std::fs::write(log_path, "")
-            .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
-        std::fs::write(detached_stderr_log_path(log_path), "")
-            .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
-    })
+    let stderr_log_path = detached_stderr_log_path(log_path);
+    let main_control_path = crate::service::workflow::utils::detached_control_log_path(log_path);
+    let stderr_control_path =
+        crate::service::workflow::utils::detached_control_log_path(&stderr_log_path);
+    crate::service::workflow::utils::with_exclusive_service_log_clear(
+        &[log_path, stderr_log_path.as_path()],
+        |cleared| {
+            std::fs::write(log_path, "")
+                .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+            cleared[0] = true;
+            restore_service_log_controls(log_path, &main_control_path)?;
+            std::fs::write(&stderr_log_path, "")
+                .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))?;
+            cleared[1] = true;
+            restore_service_log_controls(&stderr_log_path, &stderr_control_path)
+        },
+    )
 }
 
 #[tauri::command]
@@ -736,6 +769,28 @@ mod tests {
         super::clear_service_log_files(&log).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
         assert_eq!(std::fs::read_to_string(&stderr).unwrap(), "");
+    }
+
+    #[test]
+    fn clear_keeps_relay_control_lines_and_drops_diagnostics() {
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let stderr = super::detached_stderr_log_path(&log);
+        let url = "dsh web: http://127.0.0.1:41234/?token=retained\n";
+        let duplicate = "duplicate loader entry id: fixture\n";
+        std::fs::write(&log, format!("booting\n{url}more output\n")).unwrap();
+        std::fs::write(&stderr, format!("warning\n{duplicate}trailing error\n")).unwrap();
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), url).unwrap();
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&stderr), duplicate).unwrap();
+
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), url);
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
+
+        std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), "").unwrap();
+        super::clear_service_log_files(&log).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
     }
 
     #[test]

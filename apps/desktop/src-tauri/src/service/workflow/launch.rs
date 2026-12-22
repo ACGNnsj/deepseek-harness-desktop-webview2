@@ -265,6 +265,17 @@ fn spawn_unix_harness(
                         path.display()
                     )
                 })?;
+            let control = super::utils::detached_control_log_path(path);
+            match fs::remove_file(&control) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "PROCESS_START_FAILED: reset Harness log control {}: {error}",
+                        control.display()
+                    ));
+                }
+            }
         }
         let start_offset = fs::metadata(log_path).map_or(0, |meta| meta.len());
         let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());

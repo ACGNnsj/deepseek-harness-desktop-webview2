@@ -18,8 +18,8 @@ fn dsh_log_lock() -> &'static Mutex<()> {
 }
 
 static SERVICE_LOG_CLEAR_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
-static SERVICE_LOG_CLEAR_EPOCH: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static SERVICE_LOG_CLEAR_EPOCHS: Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+    Mutex::new(std::collections::BTreeMap::new());
 
 fn lock_service_log_tail() -> std::sync::RwLockReadGuard<'static, ()> {
     SERVICE_LOG_CLEAR_GATE
@@ -27,20 +27,37 @@ fn lock_service_log_tail() -> std::sync::RwLockReadGuard<'static, ()> {
         .unwrap_or_else(|error| error.into_inner())
 }
 
-fn service_log_clear_epoch() -> u64 {
-    SERVICE_LOG_CLEAR_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+fn service_log_clear_epoch(log_path: &Path) -> u64 {
+    SERVICE_LOG_CLEAR_EPOCHS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(log_path)
+        .copied()
+        .unwrap_or(0)
 }
 
-/// 日志清空与尾随器读取互斥：先让尾随器消费已写出的控制行，再截断并递增代次，
-/// 使持有旧偏移的尾随器在恢复读取前重置到新文件起点。
+/// 按日志路径递增代次，只让实际被截断的流的尾随器重置到文件起点。
 pub(crate) fn with_exclusive_service_log_clear<T>(
-    clear: impl FnOnce() -> Result<T, String>,
+    log_paths: &[&Path],
+    clear: impl FnOnce(&mut [bool]) -> Result<T, String>,
 ) -> Result<T, String> {
     let _guard = SERVICE_LOG_CLEAR_GATE
         .write()
         .unwrap_or_else(|error| error.into_inner());
-    SERVICE_LOG_CLEAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    clear()
+    let mut cleared = vec![false; log_paths.len()];
+    let result = clear(&mut cleared);
+    if cleared.iter().any(|changed| *changed) {
+        let mut epochs = SERVICE_LOG_CLEAR_EPOCHS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for (log_path, changed) in log_paths.iter().zip(cleared) {
+            if changed {
+                let epoch = epochs.entry((*log_path).to_path_buf()).or_insert(0);
+                *epoch = epoch.wrapping_add(1);
+            }
+        }
+    }
+    result
 }
 
 pub async fn is_dsh_running(port: u16) -> bool {
@@ -215,6 +232,12 @@ pub(crate) fn detached_stderr_log_path(log_path: &Path) -> PathBuf {
     let mut name = log_path.file_name().unwrap_or_default().to_os_string();
     name.push(".stderr");
     log_path.with_file_name(name)
+}
+
+pub(crate) fn detached_control_log_path(log_path: &Path) -> PathBuf {
+    let mut path = log_path.as_os_str().to_os_string();
+    path.push(".control");
+    PathBuf::from(path)
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -454,48 +477,79 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
     };
     let mut pending = Vec::new();
-    let mut clear_epoch = service_log_clear_epoch();
+    let mut clear_epoch = service_log_clear_epoch(&log_path);
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
-        let _clear_guard = lock_service_log_tail();
-        let observed_clear_epoch = service_log_clear_epoch();
-        if observed_clear_epoch != clear_epoch {
-            clear_epoch = observed_clear_epoch;
-            offset = 0;
-            pending.clear();
-            if let Ok(fresh) = open_at(0) {
-                file = fresh;
-            }
-            continue;
-        }
         handler.retry_pending_launch_url(false);
-        if !same_log_file(&file, &log_path) {
-            let Some(fresh) = switch_tail_to_active_log(
-                &log_path,
-                &mut file,
-                &mut offset,
-                &mut pending,
-                &mut handler,
-                &open_at,
-            ) else {
-                if Instant::now() >= next_liveness {
-                    next_liveness = Instant::now() + Duration::from_millis(500);
-                    if !alive() {
-                        break;
+        let mut reopen_failed = false;
+        let mut switch_failed = false;
+        let mut progressed = false;
+        {
+            let _clear_guard = lock_service_log_tail();
+            let observed_clear_epoch = service_log_clear_epoch(&log_path);
+            if observed_clear_epoch != clear_epoch {
+                if let Ok(fresh) = open_at(0) {
+                    clear_epoch = observed_clear_epoch;
+                    offset = 0;
+                    pending.clear();
+                    file = fresh;
+                } else {
+                    reopen_failed = true;
+                }
+            }
+            if !reopen_failed {
+                if !same_log_file(&file, &log_path) {
+                    if let Some(fresh) = switch_tail_to_active_log(
+                        &log_path,
+                        &mut file,
+                        &mut offset,
+                        &mut pending,
+                        &mut handler,
+                        &open_at,
+                    ) {
+                        file = fresh;
+                        offset = 0;
+                    } else {
+                        switch_failed = true;
                     }
                 }
-                thread::sleep(Duration::from_millis(20));
-                continue;
-            };
-            file = fresh;
-            offset = 0;
+                if !switch_failed {
+                    progressed =
+                        drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
+                    if !progressed
+                        && same_log_file(&file, &log_path)
+                        && let Ok(meta) = file.metadata()
+                        && meta.len() < offset
+                    {
+                        if let Ok(fresh) = open_at(0) {
+                            offset = 0;
+                            pending.clear();
+                            file = fresh;
+                            progressed = true;
+                        } else {
+                            reopen_failed = true;
+                        }
+                    }
+                }
+            }
         }
-        if drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler) {
+        if reopen_failed || switch_failed {
+            if Instant::now() >= next_liveness {
+                next_liveness = Instant::now() + Duration::from_millis(500);
+                if !alive() {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
+        if progressed {
             continue;
         }
         if Instant::now() >= next_liveness {
             next_liveness = Instant::now() + Duration::from_millis(500);
             if !alive() {
+                let _clear_guard = lock_service_log_tail();
                 drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
                 while !same_log_file(&file, &log_path) {
                     let Some(fresh) = switch_tail_to_active_log(
@@ -514,17 +568,6 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
                 }
                 break;
             }
-        }
-        if same_log_file(&file, &log_path)
-            && let Ok(meta) = file.metadata()
-            && meta.len() < offset
-        {
-            offset = 0;
-            pending.clear();
-            if let Ok(fresh) = open_at(0) {
-                file = fresh;
-            }
-            continue;
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -1240,6 +1283,79 @@ mod tests {
             "relay persisted {} bytes instead of bounding its backlog",
             persisted.len()
         );
+        assert_eq!(
+            fs::read_to_string(super::detached_control_log_path(&log)).unwrap(),
+            url
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_log_relay_releases_normal_stream_when_owner_exits_without_eof() {
+        let node = crate::service::workflow::test_runtime_executable()
+            .expect("relay normal-owner-exit test requires a Node runtime");
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("dsh-web.log");
+        let mut owner = std::process::Command::new(&node)
+            .args(["-e", "setInterval(() => {}, 1000)"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let owner_stat = fs::read_to_string(format!("/proc/{}/stat", owner.id())).unwrap();
+        let owner_start = owner_stat
+            .rsplit_once(')')
+            .unwrap()
+            .1
+            .split_whitespace()
+            .nth(19)
+            .unwrap()
+            .to_string();
+        let mut child = std::process::Command::new(node)
+            .args(["-e", HARNESS_LOG_RELAY_SCRIPT])
+            .env("DSH_LOG_RELAY_PATH", &log)
+            .env("DSH_LOG_RELAY_MAX_BYTES", "4096")
+            .env("DSH_LOG_RELAY_BACKUPS", "2")
+            .env("DSH_LOG_RELAY_PORT", "41234")
+            .env("DSH_LOG_RELAY_HARNESS_PID", owner.id().to_string())
+            .env("DSH_LOG_RELAY_HARNESS_START", owner_start)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let expected = "dsh web: http://127.0.0.1:41234/?token=normal-exit\n";
+        stdin.write_all(expected.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if fs::read_to_string(&log).is_ok_and(|content| content == expected) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "relay did not flush normal output");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            fs::read_to_string(super::detached_control_log_path(&log)).unwrap(),
+            expected
+        );
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("relay stayed alive after normal owner exit while stdin remained open");
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        drop(stdin);
+        assert!(status.success(), "relay exited with {status}");
+        assert_eq!(fs::read_to_string(&log).unwrap(), expected);
     }
 
     #[test]
@@ -1526,5 +1642,38 @@ mod tests {
         running.store(false, Ordering::SeqCst);
         handle.join().unwrap();
         assert!(progress.load(Ordering::Relaxed) >= 4);
+    }
+
+    #[test]
+    fn clear_epochs_are_per_path_and_only_advance_for_truncated_streams() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first.log");
+        let second = root.path().join("second.log");
+        let untouched = root.path().join("untouched.log");
+        let first_before = super::service_log_clear_epoch(&first);
+        let second_before = super::service_log_clear_epoch(&second);
+        let untouched_before = super::service_log_clear_epoch(&untouched);
+
+        let failed = super::with_exclusive_service_log_clear(
+            &[first.as_path(), second.as_path()],
+            |cleared| {
+                cleared[0] = true;
+                Err::<(), String>("SERVICE_LOG_CLEAR_FAILED: second stream".to_string())
+            },
+        );
+        assert!(failed.is_err());
+        assert_eq!(super::service_log_clear_epoch(&first), first_before + 1);
+        assert_eq!(super::service_log_clear_epoch(&second), second_before);
+
+        super::with_exclusive_service_log_clear(&[untouched.as_path(), second.as_path()], |_| {
+            Ok::<(), String>(())
+        })
+        .unwrap();
+        assert_eq!(
+            super::service_log_clear_epoch(&untouched),
+            untouched_before
+        );
+        assert_eq!(super::service_log_clear_epoch(&second), second_before);
+        assert_eq!(super::service_log_clear_epoch(&first), first_before + 1);
     }
 }

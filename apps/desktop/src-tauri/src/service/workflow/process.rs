@@ -76,6 +76,21 @@ impl OwnedProcess {
             Some(Self { pid })
         }
     }
+
+    pub(super) fn matches_identity(&self, pid: u32, start_time: Option<&str>) -> bool {
+        if self.pid != pid {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.start_time.as_deref() == start_time
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = start_time;
+            true
+        }
+    }
 }
 
 /// 本次启动是否已按 dsh 入口路径清扫过历史残留。
@@ -143,6 +158,7 @@ fn take_owned_process() -> Option<OwnedProcess> {
 }
 
 /// 纯函数部分：便于单测，不触碰全局状态。
+#[cfg(test)]
 fn take_owned_process_if_matching(
     owned: &mut Option<OwnedProcess>,
     pid: u32,
@@ -282,14 +298,27 @@ pub(super) fn on_owned_process_exit_at(
     exit_code: impl FnOnce(&OwnedProcess) -> Option<i64>,
     notify: impl FnOnce(HarnessProcessExitedPayload),
 ) -> Option<OwnedProcess> {
+    on_owned_process_exit_if(|owned| owned.pid == pid, |_| {}, exit_code, notify)
+}
+
+pub(super) fn on_owned_process_exit_if(
+    matches: impl FnOnce(&OwnedProcess) -> bool,
+    on_owned: impl FnOnce(&OwnedProcess),
+    exit_code: impl FnOnce(&OwnedProcess) -> Option<i64>,
+    notify: impl FnOnce(HarnessProcessExitedPayload),
+) -> Option<OwnedProcess> {
     let (owned, exit_code) = {
         let instance = super::instances::instance();
         let mut guard = instance
             .process
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let owned = take_owned_process_if_matching(&mut guard, pid)?;
+        if !guard.as_ref().is_some_and(matches) {
+            return None;
+        }
+        let owned = guard.take()?;
         instance.reset_launch_url();
+        on_owned(&owned);
         // issue #1075：报告路径落盘前不让健康探测观察到 ownership 丢失。
         let exit_code = exit_code(&owned);
         *instance
@@ -362,11 +391,27 @@ fn terminate_owned_process() -> Result<bool, ()> {
     }
 
     #[cfg(target_os = "linux")]
-    if !super::daemon::owned_process_alive(owned.pid, owned.start_time.as_deref()) {
-        log::warn!(
-            "Owned Harness process {} no longer matches its recorded start time; skipping termination",
-            owned.pid
-        );
+    if let Some(expected_start) = owned.start_time.as_deref() {
+        use super::daemon::LinuxProcessIdentity;
+        match super::daemon::linux_process_termination_identity(owned.pid, expected_start) {
+            LinuxProcessIdentity::Mismatch => {
+                log::warn!(
+                    "Owned Harness process {} no longer matches its recorded start time; skipping termination",
+                    owned.pid
+                );
+                return Ok(true);
+            }
+            LinuxProcessIdentity::Alive => kill_pid_tree(owned.pid),
+            LinuxProcessIdentity::Zombie | LinuxProcessIdentity::Unknown => {
+                // 组长已退出或身份暂不可读时，只清理原进程组，不回退到可能已复用或
+                // 已失效的单个 PID；同组后代仍需被终止。
+                log::warn!(
+                    "Owned Harness process {} has no directly signalable identity; terminating its process group only",
+                    owned.pid
+                );
+                kill_process_group(owned.pid);
+            }
+        }
         return Ok(true);
     }
 
@@ -376,6 +421,14 @@ fn terminate_owned_process() -> Result<bool, ()> {
     }
 
     Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+fn kill_process_group(pid: u32) {
+    let group = format!("-{pid}");
+    signal_process(&group, "-TERM");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    signal_process(&group, "-KILL");
 }
 
 /// 结束进程树（Windows `taskkill /PID <pid> /T /F`；Unix 负 PID 进程组，与

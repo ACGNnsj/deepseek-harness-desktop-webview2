@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::config;
 
 use super::process::{
-    HARNESS_PROCESS_EXITED_EVENT, OwnedProcess, on_owned_process_exit_at, owned_process_pid,
+    HARNESS_PROCESS_EXITED_EVENT, OwnedProcess, on_owned_process_exit_if, owned_process_pid,
 };
 use super::status;
 
@@ -279,26 +279,57 @@ fn process_start_identity(_pid: u32) -> Option<String> {
     None
 }
 
-#[cfg(target_os = "linux")]
-fn linux_process_identity_alive(pid: u32, expected_start: &str) -> bool {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinuxProcessIdentity {
+    Alive,
+    Zombie,
+    Mismatch,
+    Unknown,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_process_identity(
+    stat: &str,
+    expected_start: &str,
+) -> LinuxProcessIdentity {
     let Some((_, tail)) = stat.rsplit_once(')') else {
-        return false;
+        return LinuxProcessIdentity::Unknown;
     };
     let mut fields = tail.split_whitespace();
     let Some(state) = fields.next() else {
-        return false;
+        return LinuxProcessIdentity::Unknown;
     };
-    state != "Z" && state != "X" && fields.nth(18) == Some(expected_start)
+    let Some(start) = fields.nth(18) else {
+        return LinuxProcessIdentity::Unknown;
+    };
+    if start != expected_start {
+        return LinuxProcessIdentity::Mismatch;
+    }
+    if state == "Z" || state == "X" {
+        LinuxProcessIdentity::Zombie
+    } else {
+        LinuxProcessIdentity::Alive
+    }
 }
 
-/// 带启动时间的所有权检查：Linux 上 PID 被复用或目标已成僵尸时视为已退出。
+#[cfg(target_os = "linux")]
+pub(super) fn linux_process_termination_identity(
+    pid: u32,
+    expected_start: &str,
+) -> LinuxProcessIdentity {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => parse_linux_process_identity(&stat, expected_start),
+        Err(_) => LinuxProcessIdentity::Unknown,
+    }
+}
+
+/// 带启动时间的所有权检查：Linux 上 PID 被复用、目标已成僵尸或身份暂不可读时
+/// 均不再视为存活持有者；停止路径单独区分这些状态，避免跳过仍需清理的进程组。
 pub(super) fn owned_process_alive(pid: u32, expected_start: Option<&str>) -> bool {
     #[cfg(target_os = "linux")]
     if let Some(expected_start) = expected_start {
-        return linux_process_identity_alive(pid, expected_start);
+        return linux_process_termination_identity(pid, expected_start)
+            == LinuxProcessIdentity::Alive;
     }
     let _ = expected_start;
     pid_alive(pid)
@@ -424,12 +455,9 @@ fn spawn_adopted_monitor(
             }
         }
         super::instances::scope_sync(profile, || {
-            if owned_process_pid() != Some(pid) {
-                return;
-            }
-            remove_marker_for_pid(&pid_path, pid);
-            on_owned_process_exit_at(
-                pid,
+            on_owned_process_exit_if(
+                |owned| owned.matches_identity(pid, start_time.as_deref()),
+                |owned| remove_marker_for_pid(&pid_path, owned.pid),
                 |_| None,
                 |payload| {
                     status::emit_status(&app_handle);
@@ -619,6 +647,47 @@ mod tests {
         assert!(
             !path.exists(),
             "a late output line must not recreate a stopped marker"
+        );
+    }
+
+    #[test]
+    fn linux_process_identity_distinguishes_zombies_mismatches_and_unknown_stats() {
+        let stat = |state: &str, start: &str| {
+            format!(
+                "1234 (node) {state} 1 1234 1234 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0\n"
+            )
+        };
+        assert_eq!(
+            parse_linux_process_identity(&stat("R", "98765"), "98765"),
+            LinuxProcessIdentity::Alive
+        );
+        assert_eq!(
+            parse_linux_process_identity(&stat("S", "98765"), "98765"),
+            LinuxProcessIdentity::Alive
+        );
+        assert_eq!(
+            parse_linux_process_identity(&stat("Z", "98765"), "98765"),
+            LinuxProcessIdentity::Zombie
+        );
+        assert_eq!(
+            parse_linux_process_identity(&stat("X", "98765"), "98765"),
+            LinuxProcessIdentity::Zombie
+        );
+        assert_eq!(
+            parse_linux_process_identity(&stat("R", "11111"), "98765"),
+            LinuxProcessIdentity::Mismatch
+        );
+        assert_eq!(
+            parse_linux_process_identity(&stat("Z", "11111"), "98765"),
+            LinuxProcessIdentity::Mismatch
+        );
+        assert_eq!(
+            parse_linux_process_identity("malformed", "98765"),
+            LinuxProcessIdentity::Unknown
+        );
+        assert_eq!(
+            parse_linux_process_identity("1234 (node) R 1 1234", "98765"),
+            LinuxProcessIdentity::Unknown
         );
     }
 
