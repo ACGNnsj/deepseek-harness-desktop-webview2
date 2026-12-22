@@ -31,7 +31,7 @@ jobs:
   preflight:
     name: Preflight (Skip, Scope & Submodules)
     # 非 ci:full-matrix 的打标签事件直接跳过整条流水线：下游因隐含 success() 一并跳过，
-    # ci-gate 改名为 CI Gate (noop) 并跳过（skipped 检查会被必需检查判为通过、覆盖真实结果），
+    # ci-gate 跳过且检查名隔离（skipped 检查会被必需检查判为通过、覆盖真实结果），
     # 并发组隔离避免取消真实运行。
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
@@ -400,10 +400,9 @@ jobs:
   ci-gate:
     # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
     # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
-    # 贴 bug 标签后 mergeStateStatus 由 BLOCKED 变 UNSTABLE）。故这类事件把 job
-    # 改名为 CI Gate (noop)，skipped 写到别的检查名下，必需的 CI Gate 不受污染。
-    # 名字走矩阵值而不是 name 表达式：实测被跳过 job 的 name 表达式不求值、
-    # 原文即检查名；矩阵展开必然求值。
+    # 贴 bug 标签后 mergeStateStatus 由 BLOCKED 变 UNSTABLE）。故这类事件换一个
+    # 检查名隔离：名字走矩阵值——job 真跑时求值为 CI Gate；被跳过时检查名落为
+    # 模板原文 matrix.gate_name ≠ CI Gate，必需检查不受污染（实测 BLOCKED 保持）。
     name: ${{ matrix.gate_name }}
     strategy:
       fail-fast: false
