@@ -208,7 +208,19 @@ fn write_text(text: String) -> Result<(), String> {
     // Clipboard 释放时丢掉尚未被剪贴板管理器接管的 X11 内容。
     #[cfg(target_os = "linux")]
     {
-        x11_owner::write(text)
+        let wayland_session = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        match x11_owner::write(text.clone()) {
+            Ok(()) => Ok(()),
+            // owner 线程拿不到可用后端时，纯 Wayland 会话仍尝试当前线程的 arboard。
+            Err(_) if wayland_session => {
+                let mut clipboard = arboard::Clipboard::new()
+                    .map_err(|error| format!("CLIPBOARD_TEXT_ACCESS: {error}"))?;
+                clipboard
+                    .set_text(text)
+                    .map_err(|error| format!("CLIPBOARD_TEXT_WRITE: {error}"))
+            }
+            Err(error) => Err(error),
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
