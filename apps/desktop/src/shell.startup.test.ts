@@ -17,7 +17,9 @@ afterEach(() => {
   document.querySelector('[data-dsh-shell-property-style]')?.remove()
   document.querySelectorAll('[data-dsh-shell-drag-neutralizer]').forEach(element => element.remove())
   delete document.documentElement.dataset.platform
-  document.querySelectorAll('[data-bt-dialog-mask]').forEach(element => element.remove())
+  document.querySelectorAll('[data-bt-dialog-mask]').forEach((element) => {
+    element.remove()
+  })
   delete document.documentElement.dataset.windowsTitlebar
   delete (globalThis as { __DSH_SHELL_CSS__?: string }).__DSH_SHELL_CSS__
   delete (globalThis as { __DSH_SHELL_PROPERTY_CSS__?: string }).__DSH_SHELL_PROPERTY_CSS__

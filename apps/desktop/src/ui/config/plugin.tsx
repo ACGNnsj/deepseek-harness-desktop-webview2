@@ -786,7 +786,7 @@ export function ConfigPlugin() {
               <div className="flex flex-col gap-1 px-1">
                 {(searchResults ?? []).map((result) => {
                   const requirementText = Object.entries(result.requirements ?? {})
-                    .map(([name, range]) => `${name} ${range}`)
+                    .map(([name, range]) => `${name} ${String(range)}`)
                     .join(', ')
                   return (
                     <div key={result.spec} className="flex flex-col gap-0.5 text-[11px] text-muted">

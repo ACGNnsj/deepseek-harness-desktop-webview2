@@ -19,11 +19,19 @@ export function isOpenCodeRoute(provider?: unknown, baseURL?: unknown): boolean 
   }
 }
 
+function encodedOpenCodeSessionId(request: PiAiRequestHeaderContext): string | undefined {
+  const { sessionId } = request
+  if (typeof sessionId !== 'string' || !SAFE_SESSION_ID.test(sessionId))
+    return undefined
+  return encodeURIComponent(sessionId)
+}
+
 export function applyOpenCodeSessionHeader(request: PiAiRequestHeaderContext, headers: Headers): void {
-  const sessionId = request.sessionId
-  if (typeof sessionId !== 'string' || !SAFE_SESSION_ID.test(sessionId) || !isOpenCodeRoute(request.provider, request.baseURL))
+  if (!isOpenCodeRoute(request.provider, request.baseURL))
     return
-  headers.set(OPENCODE_SESSION_HEADER, encodeURIComponent(sessionId))
+  const encoded = encodedOpenCodeSessionId(request)
+  if (encoded !== undefined)
+    headers.set(OPENCODE_SESSION_HEADER, encoded)
 }
 
 export function registerOpenCodeSessionHeader(ctx: Pick<HostContext, 'on'>): () => void {

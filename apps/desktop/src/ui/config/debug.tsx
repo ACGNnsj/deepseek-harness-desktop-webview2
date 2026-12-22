@@ -343,7 +343,7 @@ function LocalApplication() {
             size="sm"
             variant="tertiary"
             className="w-full h-8"
-            onPress={() => onCopyLoginLink()}
+            onPress={() => { onCopyLoginLink() }}
             isDisabled={copyingLoginLink || busyAction !== null || !serviceRunning}
             data-testid="dsh-config-copy-login-link"
           >
