@@ -420,6 +420,129 @@ fn switch_tail_to_active_log(
     Some(fresh)
 }
 
+enum TailPoll {
+    Progressed,
+    RetryFile,
+    Idle,
+}
+
+fn open_tail_file(
+    log_path: &Path,
+    start_offset: u64,
+    open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
+    handler: &mut TailLineHandler,
+    alive: &impl Fn() -> bool,
+) -> Option<(std::fs::File, u64)> {
+    #[cfg(not(unix))]
+    let _ = log_path;
+    if let Ok(file) = open_at(start_offset) {
+        return Some((file, start_offset));
+    }
+    #[cfg(unix)]
+    if start_offset > 0 {
+        drain_backup_from_offset(log_path, 1, start_offset, handler);
+    }
+    let mut next_liveness = Instant::now() + Duration::from_millis(500);
+    loop {
+        if let Ok(fresh) = open_at(0) {
+            return Some((fresh, 0));
+        }
+        if Instant::now() >= next_liveness {
+            next_liveness = Instant::now() + Duration::from_millis(500);
+            if !alive() {
+                handler.send_signature(false);
+                return None;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn poll_active_log_tail(
+    log_path: &Path,
+    file: &mut std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    handler: &mut TailLineHandler,
+    clear_epoch: &mut u64,
+    open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
+) -> TailPoll {
+    let _clear_guard = lock_service_log_tail();
+    let observed_clear_epoch = service_log_clear_epoch(log_path);
+    if observed_clear_epoch != *clear_epoch {
+        let Ok(fresh) = open_at(0) else {
+            return TailPoll::RetryFile;
+        };
+        *clear_epoch = observed_clear_epoch;
+        *offset = 0;
+        pending.clear();
+        *file = fresh;
+    }
+    if !same_log_file(file, log_path) {
+        let Some(fresh) = switch_tail_to_active_log(
+            log_path,
+            file,
+            offset,
+            pending,
+            handler,
+            open_at,
+        ) else {
+            return TailPoll::RetryFile;
+        };
+        *file = fresh;
+        *offset = 0;
+    }
+    if drain_tail_handler(file, offset, pending, handler) {
+        return TailPoll::Progressed;
+    }
+    if same_log_file(file, log_path)
+        && let Ok(meta) = file.metadata()
+        && meta.len() < *offset
+    {
+        let Ok(fresh) = open_at(0) else {
+            return TailPoll::RetryFile;
+        };
+        *offset = 0;
+        pending.clear();
+        *file = fresh;
+        return TailPoll::Progressed;
+    }
+    TailPoll::Idle
+}
+
+fn wait_for_tail_retry(alive: &impl Fn() -> bool, next_liveness: &mut Instant) -> bool {
+    if Instant::now() >= *next_liveness {
+        *next_liveness = Instant::now() + Duration::from_millis(500);
+        if !alive() {
+            return false;
+        }
+    }
+    thread::sleep(Duration::from_millis(20));
+    true
+}
+
+fn drain_closed_tail(
+    log_path: &Path,
+    file: &mut std::fs::File,
+    offset: &mut u64,
+    pending: &mut Vec<u8>,
+    handler: &mut TailLineHandler,
+    open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
+) {
+    let _clear_guard = lock_service_log_tail();
+    drain_tail_handler(file, offset, pending, handler);
+    while !same_log_file(file, log_path) {
+        let Some(fresh) =
+            switch_tail_to_active_log(log_path, file, offset, pending, handler, open_at)
+        else {
+            break;
+        };
+        *file = fresh;
+        *offset = 0;
+        drain_tail_handler(file, offset, pending, handler);
+    }
+}
+
 #[cfg_attr(not(unix), allow(dead_code))]
 fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
     let HarnessOutputTail {
@@ -451,121 +574,45 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         pending_launch_url: None,
         next_url_retry: Instant::now(),
     };
-    let mut offset = start_offset;
-    let mut file = match open_at(offset) {
-        Ok(file) => file,
-        Err(_) => {
-            #[cfg(unix)]
-            if offset > 0 {
-                drain_backup_from_offset(&log_path, 1, offset, &mut handler);
-            }
-            offset = 0;
-            let mut next_liveness = Instant::now() + Duration::from_millis(500);
-            loop {
-                if let Ok(fresh) = open_at(0) {
-                    break fresh;
-                }
-                if Instant::now() >= next_liveness {
-                    next_liveness = Instant::now() + Duration::from_millis(500);
-                    if !alive() {
-                        handler.send_signature(false);
-                        return;
-                    }
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
+    let Some((mut file, mut offset)) =
+        open_tail_file(&log_path, start_offset, &open_at, &mut handler, &alive)
+    else {
+        return;
     };
     let mut pending = Vec::new();
     let mut clear_epoch = service_log_clear_epoch(&log_path);
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
         handler.retry_pending_launch_url(false);
-        let mut reopen_failed = false;
-        let mut switch_failed = false;
-        let mut progressed = false;
-        {
-            let _clear_guard = lock_service_log_tail();
-            let observed_clear_epoch = service_log_clear_epoch(&log_path);
-            if observed_clear_epoch != clear_epoch {
-                if let Ok(fresh) = open_at(0) {
-                    clear_epoch = observed_clear_epoch;
-                    offset = 0;
-                    pending.clear();
-                    file = fresh;
-                } else {
-                    reopen_failed = true;
-                }
-            }
-            if !reopen_failed {
-                if !same_log_file(&file, &log_path) {
-                    if let Some(fresh) = switch_tail_to_active_log(
-                        &log_path,
-                        &mut file,
-                        &mut offset,
-                        &mut pending,
-                        &mut handler,
-                        &open_at,
-                    ) {
-                        file = fresh;
-                        offset = 0;
-                    } else {
-                        switch_failed = true;
-                    }
-                }
-                if !switch_failed {
-                    progressed =
-                        drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
-                    if !progressed
-                        && same_log_file(&file, &log_path)
-                        && let Ok(meta) = file.metadata()
-                        && meta.len() < offset
-                    {
-                        if let Ok(fresh) = open_at(0) {
-                            offset = 0;
-                            pending.clear();
-                            file = fresh;
-                            progressed = true;
-                        } else {
-                            reopen_failed = true;
-                        }
-                    }
-                }
-            }
-        }
-        if reopen_failed || switch_failed {
-            if Instant::now() >= next_liveness {
-                next_liveness = Instant::now() + Duration::from_millis(500);
-                if !alive() {
+        match poll_active_log_tail(
+            &log_path,
+            &mut file,
+            &mut offset,
+            &mut pending,
+            &mut handler,
+            &mut clear_epoch,
+            &open_at,
+        ) {
+            TailPoll::Progressed => continue,
+            TailPoll::RetryFile => {
+                if !wait_for_tail_retry(&alive, &mut next_liveness) {
                     break;
                 }
+                continue;
             }
-            thread::sleep(Duration::from_millis(20));
-            continue;
-        }
-        if progressed {
-            continue;
+            TailPoll::Idle => {}
         }
         if Instant::now() >= next_liveness {
             next_liveness = Instant::now() + Duration::from_millis(500);
             if !alive() {
-                let _clear_guard = lock_service_log_tail();
-                drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
-                while !same_log_file(&file, &log_path) {
-                    let Some(fresh) = switch_tail_to_active_log(
-                        &log_path,
-                        &mut file,
-                        &mut offset,
-                        &mut pending,
-                        &mut handler,
-                        &open_at,
-                    ) else {
-                        break;
-                    };
-                    file = fresh;
-                    offset = 0;
-                    drain_tail_handler(&mut file, &mut offset, &mut pending, &mut handler);
-                }
+                drain_closed_tail(
+                    &log_path,
+                    &mut file,
+                    &mut offset,
+                    &mut pending,
+                    &mut handler,
+                    &open_at,
+                );
                 break;
             }
         }
