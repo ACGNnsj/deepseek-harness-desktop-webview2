@@ -171,6 +171,7 @@ jobs:
 
       - name: Build package
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -191,7 +192,7 @@ jobs:
             if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
               exit 0
             fi
-            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
               exit 1
             fi
             echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
@@ -204,6 +205,7 @@ jobs:
       # 校验步骤便找不到目标。普通安装包不带 --bundles、走 targets: all，两者都产出。
       - name: Build offline package
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -225,7 +227,7 @@ jobs:
             if pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
               exit 0
             fi
-            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then
+            if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
               exit 1
             fi
             echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
