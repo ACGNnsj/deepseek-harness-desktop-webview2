@@ -204,10 +204,13 @@ jobs:
   finalize:
     name: Publish Nightly Release
     needs: [prepare, build-macos, build-windows, build-linux]
+    # macos 聚合结果容忍失败/取消：ARM64 双池竞速时落败变体可能被队列取消
+    # 拉低聚合结果，但任一变体构建成功产物就在；产物确实缺失由下方
+    # Verify 步骤报错拦截，不会静默发残缺 nightly。
     if: >-
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
-      needs.build-macos.result == 'success' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
       needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success'
     runs-on: ubuntu-latest
@@ -226,7 +229,16 @@ jobs:
           # 放在 workspace 之外：下一步 actions/checkout 会清空 workspace 目录
           # （工作区还不是 git 仓库时会先「Deleting the contents of …」），产物会被删掉。
           path: ${{ runner.temp }}/release-assets
-          merge-multiple: true
+          merge-multiple: false
+      # ARM64 双池竞速可能产出同名 dmg 两份：优先主池，删除备选池那份。
+      - name: Dedupe ARM64 dmg (prefer primary pool)
+        run: |
+          primary=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          alt=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64-alt" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
+          if [ -n "$primary" ] && [ -n "$alt" ]; then
+            echo "Both ARM64 pools built; keeping primary $primary, dropping $alt"
+            rm -f "$alt"
+          fi
 
       - name: Verify downloaded assets
         run: |
@@ -235,8 +247,16 @@ jobs:
             echo '::error::No nightly assets were downloaded'
             exit 1
           }
+          find "$RUNNER_TEMP/release-assets" -type f -name '*aarch64*.dmg' -print -quit | grep -q . || {
+            echo '::error::No macOS ARM64 dmg among nightly assets; both runner pools produced nothing'
+            exit 1
+          }
+          find "$RUNNER_TEMP/release-assets" -type f -name '*x64*.dmg' -print -quit | grep -q . || {
+            echo '::error::No macOS Intel dmg among nightly assets; macos-x86_64 build did not produce an artifact'
+            exit 1
+          }
 
-      # 三个平台都构建成功后才移动日期 tag、生成变更日志：构建失败时已发布的 Release
+      # 产物校验通过（Windows/Linux 齐备且至少一个 ARM64 变体成功）后才移动日期 tag、生成变更日志：校验失败时已发布的 Release
       # 及其 tag 保持原样。
       - name: Point dated nightly tag at this commit
         uses: actions/github-script@v8
