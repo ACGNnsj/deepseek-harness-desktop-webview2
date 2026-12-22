@@ -2119,30 +2119,33 @@ fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEv
     if !loopback {
         return;
     }
-    // 签发涉及逐文件 canonicalize/open，放事件线程会卡住 UI（慢速共享目录），
-    // 改到阻塞池异步执行；消费侧短时限等待签发落盘（consume_dropped_path_waiting）。
+    // 签发涉及逐文件 canonicalize/open，announce 的 isDir 探测同样做
+    // 文件系统往返；都放事件线程会卡住 UI（慢速共享目录），一并改到阻塞池。
+    // 闭包内先签发再 announce，保证前端发起读取时授权已落盘；
+    // 消费侧另有短时限等待兜底（consume_dropped_path_waiting）。
     let grant_label = webview.label().to_string();
     let grant_paths = paths.to_vec();
+    let announce_webview = webview.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::bridge::drop::grant_dropped_paths(&grant_label, &grant_paths);
+        let items: Vec<serde_json::Value> = grant_paths
+            .iter()
+            .map(|path| {
+                serde_json::json!({
+                    "path": path.to_string_lossy(),
+                    "isDir": path.is_dir(),
+                })
+            })
+            .collect();
+        let script = format!(
+            "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
+            serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+        );
+        if let Err(error) = announce_webview.eval(script) {
+            log::warn!("[drop] announce failed: {error}");
+        }
     });
     log::warn!("[drop] shell drop: {} paths", paths.len());
-    let items: Vec<serde_json::Value> = paths
-        .iter()
-        .map(|path| {
-            serde_json::json!({
-                "path": path.to_string_lossy(),
-                "isDir": path.is_dir(),
-            })
-        })
-        .collect();
-    let script = format!(
-        "window.__dshShellDropAnnounce && window.__dshShellDropAnnounce({})",
-        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
-    );
-    if let Err(error) = webview.eval(script) {
-        log::warn!("[drop] announce failed: {error}");
-    }
 }
 
 pub fn builder() -> tauri::Builder<tauri::Wry> {

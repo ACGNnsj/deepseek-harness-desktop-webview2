@@ -87,6 +87,35 @@ struct DropGrantStore {
     entries: HashMap<(String, PathBuf), (Instant, Option<GrantIdentity>, u32)>,
 }
 
+/// 锁外准备签发：逐文件 canonicalize、确认是真实文件、捕获文件身份。
+/// 这部分做真实文件系统 I/O（慢速共享/云占位符上耗时不可控），必须放在
+/// 全局锁外，否则签发期间占满锁，消费轮询拿不到授权会被误判未授权。
+fn prepare_grants(paths: &[PathBuf]) -> Vec<(PathBuf, Option<GrantIdentity>)> {
+    let mut prepared = Vec::with_capacity(paths.len());
+    for path in paths {
+        // 只为真实存在的非目录文件签发读取许可
+        let Ok(canonical) = dunce::canonicalize(path) else {
+            continue;
+        };
+        if !canonical.is_file() {
+            continue;
+        }
+        let identity = grant_identity(&canonical);
+        // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件），
+        // 并记录原因，避免后续读取失败时只剩笼统的未授权错误而无法诊断。
+        #[cfg(any(unix, windows))]
+        if identity.is_none() {
+            log::warn!(
+                "[drop] grant skipped: cannot obtain file identity for {}",
+                canonical.display()
+            );
+            continue;
+        }
+        prepared.push((canonical, identity));
+    }
+    prepared
+}
+
 impl DropGrantStore {
     fn prune_expired(&mut self, now: Instant) {
         self.entries
@@ -94,27 +123,19 @@ impl DropGrantStore {
     }
 
     fn grant_at(&mut self, webview_label: &str, paths: &[PathBuf], now: Instant) {
+        let prepared = prepare_grants(paths);
+        self.insert_grants(webview_label, prepared, now);
+    }
+
+    fn insert_grants(
+        &mut self,
+        webview_label: &str,
+        prepared: Vec<(PathBuf, Option<GrantIdentity>)>,
+        now: Instant,
+    ) {
         self.prune_expired(now);
         let expires_at = now + DROP_GRANT_TTL;
-        for path in paths {
-            // 只为真实存在的非目录文件签发读取许可
-            let Ok(canonical) = dunce::canonicalize(path) else {
-                continue;
-            };
-            if !canonical.is_file() {
-                continue;
-            }
-            let identity = grant_identity(&canonical);
-            // Unix/Windows 上取不到文件身份就不签发（无法绑定到具体文件），
-            // 并记录原因，避免后续读取失败时只剩笼统的未授权错误而无法诊断。
-            #[cfg(any(unix, windows))]
-            if identity.is_none() {
-                log::warn!(
-                    "[drop] grant skipped: cannot obtain file identity for {}",
-                    canonical.display()
-                );
-                continue;
-            }
+        for (canonical, identity) in prepared {
             let key = (webview_label.to_string(), canonical);
             // 复签已有 key 只会覆盖不增长，不必为此淘汰其他有效授权；改为累加消费次数
             // 并刷新过期时间与文件身份，让每次拖放的 announce 都能各读取一次。
@@ -189,10 +210,13 @@ fn drop_grants() -> &'static Mutex<DropGrantStore> {
 
 /// 在系统级 `DragDropEvent::Drop` 触发时登记允许读取的拖放文件路径。
 pub(crate) fn grant_dropped_paths(webview_label: &str, paths: &[PathBuf]) {
+    // 先在锁外完成 canonicalize/open 等文件 I/O，再短暂持锁插入；
+    // 锁内不做 I/O，消费轮询不会被慢速签发饿死误判未授权。
+    let prepared = prepare_grants(paths);
     let mut store = drop_grants()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    store.grant_at(webview_label, paths, Instant::now());
+    store.insert_grants(webview_label, prepared, Instant::now());
 }
 
 fn consume_dropped_path(webview_label: &str, canonical: &Path) -> Option<Option<GrantIdentity>> {
