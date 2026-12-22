@@ -653,6 +653,8 @@ jobs:
           # macOS ARM64 双池竞速判定：任一腿成功即算过；任一腿真实失败（failure）
           # 整门禁失败；两腿都没跑成（都 cancelled）也失败，不能默认放行未验证的合并。
           # scope 未要求时两腿同为 skipped，走第一分支放行。
+          # 已知取舍（PR #138 后复核）：门禁须等落败腿结束才判定——排队取消（约 15 分钟）
+          # 或跑满整套都会拖慢过关时间，胜负仍只看是否有一腿成功。接受该延迟，不为此拆门禁。
           if [ "$MAC_ARM_PRIMARY_RESULT" = "failure" ] || [ "$MAC_ARM_ALT_RESULT" = "failure" ]; then
             echo "::error::macOS ARM64 leg failed (primary=$MAC_ARM_PRIMARY_RESULT alt=$MAC_ARM_ALT_RESULT)"; failed=1
           elif [ "$MAC_ARM_PRIMARY_RESULT" != "success" ] && [ "$MAC_ARM_ALT_RESULT" != "success" ] && [ "$MAC_ARM_PRIMARY_RESULT" != "skipped" ]; then
