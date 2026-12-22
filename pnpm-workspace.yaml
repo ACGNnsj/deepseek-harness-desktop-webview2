@@ -194,7 +194,7 @@ catalogs:
   cli:
     publint: ^0.3.25
     tsdown: ^0.17.3
-    typescript: ^5.9.3
+    typescript: ^6.0.3
   dsh:
     '@deepseek-ai/cordis': 4.2.1
     '@deepseek-ai/cordis-plugin-group': 1.2.1
@@ -333,7 +333,7 @@ catalogs:
     qrcode: ^1.5.4
     schemastery: ^3.18.0
     smol-toml: ^1.9.1
-    ssh2: ^1.17.0
+    ssh2: ^2.0.0
     unstorage: ^1.17.5
 
     zod: ^4.6.7
