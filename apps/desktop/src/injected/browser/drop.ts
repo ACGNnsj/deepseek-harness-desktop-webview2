@@ -423,6 +423,7 @@ export function installDropBridge(ipc: TauriInternals): void {
       plain = ''
     }
     try {
+      // nosemgrep -- clipboard HTML is preserved as paste payload, never parsed as page markup
       html = source.getData('text/html')
     }
     catch {
@@ -521,8 +522,10 @@ export function installDropBridge(ipc: TauriInternals): void {
       })
       if (plain !== '')
         transfer.setData('text/plain', plain)
-      if (html !== '')
+      if (html !== '') {
+        // nosemgrep -- restore original clipboard HTML on the synthetic paste DataTransfer
         transfer.setData('text/html', html)
+      }
       if (transfer.files.length === 0 && plain === '' && html === '') {
         return
       }

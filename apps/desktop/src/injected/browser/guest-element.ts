@@ -232,6 +232,7 @@ export function installGuestElement(options: GuestElementOptions): void {
   try {
     // 'webview' 不是合法自定义元素名；用 'dsh-webview' 注册，再改写 createElement
     customElements.define('dsh-webview', NativeBrowserGuest)
+    // nosemgrep -- re-point document.createElement('webview') to the custom element; no HTML is parsed
     const documentBridge = document as unknown as {
       createElement: (name: string, options?: ElementCreationOptions) => HTMLElement
     }

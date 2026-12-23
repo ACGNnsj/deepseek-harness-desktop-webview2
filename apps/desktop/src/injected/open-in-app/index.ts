@@ -10,10 +10,10 @@ function installOpenInAppBridge(): void {
   const platformFetch = window.fetch
   window.fetch = function (this: Window, ...args: [input: RequestInfo | URL, init?: RequestInit]): Promise<Response> {
     const [input, init] = args
-    const raw = typeof input === 'string' || input instanceof URL ? String(input) : input.url
+    const raw = typeof input === 'string' || input instanceof URL ? String(input) : (input as Request | null | undefined)?.url
     let url: URL
     try {
-      url = new URL(raw, location.href)
+      url = new URL(String(raw), location.href)
     }
     catch {
       return platformFetch.apply(this, args)

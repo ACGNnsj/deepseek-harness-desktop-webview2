@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const scriptPath = resolve(process.cwd(), 'apps/desktop/dist.injected/open_in_app.js')
 const originalFetch = window.fetch
 
 interface TestInternals {
@@ -12,12 +9,10 @@ interface TestInternals {
   }
 }
 
-let runCounter = 0
-
 async function executeScript(): Promise<void> {
-  const url = pathToFileURL(scriptPath)
-  url.searchParams.set('run', String(++runCounter))
-  await import(/* @vite-ignore */ url.href)
+  vi.resetModules()
+  // @ts-expect-error -- generated plain JS bundle has no declaration file
+  await import('../apps/desktop/dist.injected/open_in_app.js')
 }
 
 afterEach(() => {
