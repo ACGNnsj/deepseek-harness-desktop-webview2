@@ -378,6 +378,7 @@
   const ROW_KEY_ATTR = 'data-row-key'
   const POINTER_DRAG_PX = 6
   let rowFlight = null
+  let rowDragFrame
   let suppressRowClick = false
   let firingSyntheticDrag = false
 
@@ -398,6 +399,8 @@
   }
 
   function endRowFlight(target, suppress) {
+    if (rowDragFrame !== undefined) cancelAnimationFrame(rowDragFrame)
+    rowDragFrame = undefined
     const flight = rowFlight
     rowFlight = null
     document.documentElement.style.userSelect = ''
@@ -424,14 +427,22 @@
     rowFlight.lastX = e.clientX
     rowFlight.lastY = e.clientY
     if (Math.hypot(e.clientX - rowFlight.startX, e.clientY - rowFlight.startY) <= POINTER_DRAG_PX) return
-    if (rowFlight.transfer === null) {
-      rowFlight.transfer = new DataTransfer()
-      document.documentElement.style.userSelect = 'none'
-      document.documentElement.style.cursor = 'grabbing'
-      fireRowDrag('dragstart', rowFlight.source, e.clientX, e.clientY, rowFlight.transfer)
-    }
-    const row = asDragRow(document.elementFromPoint(e.clientX, e.clientY))
-    if (row !== null) fireRowDrag('dragover', row, e.clientX, e.clientY, rowFlight.transfer)
+    // 高回报率鼠标下每事件都 elementFromPoint 会以回报率强制同步布局：
+    // 这里只记坐标，命中测试与 dragover 合批到每帧一次。
+    if (rowDragFrame !== undefined) return
+    rowDragFrame = requestAnimationFrame(() => {
+      rowDragFrame = undefined
+      const flight = rowFlight
+      if (flight === null) return
+      if (flight.transfer === null) {
+        flight.transfer = new DataTransfer()
+        document.documentElement.style.userSelect = 'none'
+        document.documentElement.style.cursor = 'grabbing'
+        fireRowDrag('dragstart', flight.source, flight.lastX, flight.lastY, flight.transfer)
+      }
+      const row = asDragRow(document.elementFromPoint(flight.lastX, flight.lastY))
+      if (row !== null) fireRowDrag('dragover', row, flight.lastX, flight.lastY, flight.transfer)
+    })
   })
 
   window.addEventListener('pointerup', (e) => {

@@ -17,6 +17,10 @@ export function useDarwinWindow(): void {
     if (!isDarwinDesktop())
       return
     const regionOf = (event: Event): string => {
+      // 拖拽区只存在于顶部标题栏：标题栏以外的点击连样式计算都不必做，
+      // 否则深层 DOM 的每一次点击都要遍历祖先链调 getComputedStyle。
+      if ((event as PointerEvent).clientY > 96)
+        return ''
       for (const node of event.composedPath()) {
         if (!(node instanceof Element))
           continue

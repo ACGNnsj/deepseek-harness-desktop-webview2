@@ -12,12 +12,17 @@
   let attempts = 0
   let observer
   let timer
+  let evaluateTimer
+  let bootTimeout
+  let lastEvaluateAt = 0
 
   function stop() {
     if (stopped) return
     stopped = true
     observer?.disconnect()
     clearInterval(timer)
+    clearTimeout(evaluateTimer)
+    clearTimeout(bootTimeout)
     window.removeEventListener('pagehide', stop)
   }
 
@@ -60,6 +65,7 @@
 
   function evaluate() {
     if (stopped) return
+    lastEvaluateAt = Date.now()
     const boot = document.querySelector('[data-dsh-boot]')
     if (boot === null) {
       if (sawBoot) stop()
@@ -70,14 +76,33 @@
     if (detail !== null) report(detail)
   }
 
-  observer = new MutationObserver(evaluate)
+  // 观察回调 150ms 节流合批：流式输出的文本变化不值得每次都全树查询；
+  // 文档级不监听 characterData（失败行文本补齐靠 childList 变化与 1s 轮询兜底）。
+  function scheduleEvaluate() {
+    if (stopped) return
+    const wait = 150 - (Date.now() - lastEvaluateAt)
+    if (wait <= 0) {
+      evaluate()
+      return
+    }
+    if (evaluateTimer !== undefined) return
+    evaluateTimer = setTimeout(() => {
+      evaluateTimer = undefined
+      evaluate()
+    }, wait)
+  }
+
+  observer = new MutationObserver(scheduleEvaluate)
   try {
-    observer.observe(document, { childList: true, subtree: true, characterData: true })
+    observer.observe(document, { childList: true, subtree: true })
   }
   catch (error) {
     console.warn('[boot] cannot observe the document', error)
   }
   timer = setInterval(evaluate, 1000)
+  // 兜底停止：若页面快到根本没渲染过 boot 元素，15s 后停止空转观察与轮询，
+  // 否则整个会话都会被拖着（流式输出、文件树展开全触发 evaluate）。
+  bootTimeout = setTimeout(() => { if (!sawBoot) stop() }, 15000)
   window.addEventListener('pagehide', stop)
   evaluate()
 })()
