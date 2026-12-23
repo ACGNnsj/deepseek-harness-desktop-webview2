@@ -827,7 +827,8 @@ describe('一键清理旧版本与缓存', () => {
     renderCore()
 
     expect((await screen.findByText(enUS['core.cleanup_nothing'])).textContent).toBe(enUS['core.cleanup_nothing'])
-    expect((screen.getByTestId('dsh-config-core-cleanup') as HTMLButtonElement).disabled).toBe(true)
+    const cleanupButton = screen.getByTestId('dsh-config-core-cleanup') as HTMLButtonElement
+    expect(cleanupButton.disabled).toBe(true)
   })
 })
 

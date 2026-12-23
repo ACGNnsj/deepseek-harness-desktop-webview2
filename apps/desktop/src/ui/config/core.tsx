@@ -115,7 +115,7 @@ export function ConfigCore() {
     onError: () => {
       setAsarDraft(null)
       // 失败时后端会回滚设置：重拉一次让开关回到真实值
-      void queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar })
+      queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar }).catch(error => console.error('[ConfigCore] invalidate coreAsar failed:', error))
     },
   })
 
@@ -206,10 +206,10 @@ export function ConfigCore() {
     onSuccess: () => {
       setDepsProgress(null)
       setDepsLogs([])
-      void queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot })
+      queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot }).catch(error => console.error('[ConfigCore] invalidate dependencies root failed:', error))
       invalidate()
       toast(t('core.deps_root_migrated_toast'), { variant: 'success' })
-      void store.harness.restart()
+      store.harness.restart().catch(error => console.error('[ConfigCore] harness restart failed:', error))
     },
     onError: (err) => {
       setDepsProgress(null)
@@ -351,7 +351,7 @@ export function ConfigCore() {
   function onDownload(core: HarnessCore) {
     if (busy)
       return
-    void store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true)
+    store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true).catch(error => console.error('[ConfigCore] core download failed:', error))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -679,7 +679,7 @@ export function ConfigCore() {
                       size="sm"
                       isSelected={activeCoreAsar}
                       isDisabled={asarLoading || busy || bundledBuild || localCoreActive}
-                      onChange={enabled => void onCoreAsarChange(enabled)}
+                      onChange={(enabled) => { onCoreAsarChange(enabled).catch(error => console.error('[ConfigCore] core asar change failed:', error)) }}
                       aria-label={t('core.asar')}
                     >
                       <Switch.Content>
@@ -745,7 +745,12 @@ export function ConfigCore() {
                   </If>
                   <Item
                     className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                    onClick={core.present && !core.active && !isUnavailableApp(core) ? () => void (formatDraftPending ? onFormatSwitch(core) : onActivate(core)) : undefined}
+                    onClick={core.present && !core.active && !isUnavailableApp(core)
+                      ? () => {
+                          const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
+                          activate.catch(error => console.error('[ConfigCore] activate failed:', error))
+                        }
+                      : undefined}
                     footer={(
                       <If cond={core.source === 'app' && !!core.error}>
                         <Description className="text-xs text-danger">
@@ -810,7 +815,10 @@ export function ConfigCore() {
                           <Checkbox
                             isSelected={core.active}
                             isDisabled={busy || isUnavailableApp(core)}
-                            onChange={() => void (formatDraftPending ? onFormatSwitch(core) : onActivate(core))}
+                            onChange={() => {
+                              const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
+                              activate.catch(error => console.error('[ConfigCore] activate failed:', error))
+                            }}
                             aria-label={core.version || core.id}
                             className="shrink-0"
                           >
