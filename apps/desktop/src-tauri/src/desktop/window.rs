@@ -1099,6 +1099,11 @@ pub(crate) async fn delete_browser_guest_dir_if_idle(
                 outcome = BrowserGuestDirDelete::Removed;
                 break;
             }
+            // 目录已不存在（外部删除/竞态）即清理目标达成，不再无谓重试。
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                outcome = BrowserGuestDirDelete::Removed;
+                break;
+            }
             Err(_) if attempt == MAX_ATTEMPTS => break,
             Err(_) => tokio::time::sleep(RETRY_DELAY).await,
         }
