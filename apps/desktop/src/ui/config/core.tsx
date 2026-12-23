@@ -31,6 +31,13 @@ const PROGRESS_LOG_LIMIT = 8
 const LOCAL_TARGET_ID = 'local'
 const REMOTE_TARGET_PREFIX = 'remote:'
 
+/** fire-and-forget 错误出口：避免浮动 promise，同时保留上下文日志 */
+function reportError(context: string) {
+  return (error: unknown) => {
+    console.error(context, error)
+  }
+}
+
 export function ConfigCore() {
   const openDialog = useOverlay(Modal)
 
@@ -115,7 +122,7 @@ export function ConfigCore() {
     onError: () => {
       setAsarDraft(null)
       // 失败时后端会回滚设置：重拉一次让开关回到真实值
-      queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar }).catch(error => console.error('[ConfigCore] invalidate coreAsar failed:', error))
+      queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar }).catch(reportError('[ConfigCore] invalidate coreAsar failed:'))
     },
   })
 
@@ -206,10 +213,10 @@ export function ConfigCore() {
     onSuccess: () => {
       setDepsProgress(null)
       setDepsLogs([])
-      queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot }).catch(error => console.error('[ConfigCore] invalidate dependencies root failed:', error))
+      queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot }).catch(reportError('[ConfigCore] invalidate dependencies root failed:'))
       invalidate()
       toast(t('core.deps_root_migrated_toast'), { variant: 'success' })
-      store.harness.restart().catch(error => console.error('[ConfigCore] harness restart failed:', error))
+      store.harness.restart().catch(reportError('[ConfigCore] harness restart failed:'))
     },
     onError: (err) => {
       setDepsProgress(null)
@@ -351,7 +358,7 @@ export function ConfigCore() {
   function onDownload(core: HarnessCore) {
     if (busy)
       return
-    store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true).catch(error => console.error('[ConfigCore] core download failed:', error))
+    store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true).catch(reportError('[ConfigCore] core download failed:'))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -679,7 +686,7 @@ export function ConfigCore() {
                       size="sm"
                       isSelected={activeCoreAsar}
                       isDisabled={asarLoading || busy || bundledBuild || localCoreActive}
-                      onChange={(enabled) => { onCoreAsarChange(enabled).catch(error => console.error('[ConfigCore] core asar change failed:', error)) }}
+                      onChange={(enabled) => { onCoreAsarChange(enabled).catch(reportError('[ConfigCore] core asar change failed:')) }}
                       aria-label={t('core.asar')}
                     >
                       <Switch.Content>
@@ -748,7 +755,7 @@ export function ConfigCore() {
                     onClick={core.present && !core.active && !isUnavailableApp(core)
                       ? () => {
                           const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
-                          activate.catch(error => console.error('[ConfigCore] activate failed:', error))
+                          activate.catch(reportError('[ConfigCore] activate failed:'))
                         }
                       : undefined}
                     footer={(
@@ -817,7 +824,7 @@ export function ConfigCore() {
                             isDisabled={busy || isUnavailableApp(core)}
                             onChange={() => {
                               const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
-                              activate.catch(error => console.error('[ConfigCore] activate failed:', error))
+                              activate.catch(reportError('[ConfigCore] activate failed:'))
                             }}
                             aria-label={core.version || core.id}
                             className="shrink-0"
