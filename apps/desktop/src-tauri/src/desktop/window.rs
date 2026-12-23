@@ -595,11 +595,27 @@ pub async fn host_harness_document(
     webview: Webview,
     url: String,
 ) -> Result<(), String> {
+    host_harness_document_unless(&app, webview, url, || true)
+        .await
+        .map(|_| ())
+}
+
+/// 与 `host_harness_document` 相同，但在认证等待前后调用 `still_current` 复核导航票据；
+/// 已过期的请求返回 `Ok(false)`：不写 HostedOrigins、不绑定重启目标、不导航。
+pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
+    app: &AppHandle,
+    webview: Webview,
+    url: String,
+    still_current: F,
+) -> Result<bool, String> {
     require_shell(&webview)?;
     let url = harness_guest_url(&url)?;
-    remember_harness_bootstrap(&app, &webview)?;
+    if !still_current() {
+        return Ok(false);
+    }
+    remember_harness_bootstrap(app, &webview)?;
     let profile =
-        crate::service::workflow::instances::window_profile(&app, webview.window().label());
+        crate::service::workflow::instances::window_profile(app, webview.window().label());
     let restart = app.try_state::<HarnessRestartState>().and_then(|state| {
         state
             .0
@@ -607,11 +623,15 @@ pub async fn host_harness_document(
             .unwrap_or_else(|error| error.into_inner())
             .get(webview.window().label(), &profile)
     });
-    let host = authenticate_harness_host(&app, &webview, &url).await?;
-    if crate::service::workflow::instances::window_profile(&app, webview.window().label())
+    let host = authenticate_harness_host(app, &webview, &url).await;
+    if !still_current() {
+        return Ok(false);
+    }
+    let host = host?;
+    if crate::service::workflow::instances::window_profile(app, webview.window().label())
         != profile
     {
-        forget_harness_restart(&app, webview.window().label());
+        forget_harness_restart(app, webview.window().label());
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
     let launch_url = Url::parse(host.launch_url())
@@ -634,7 +654,8 @@ pub async fn host_harness_document(
             .unwrap_or_else(|error| error.into_inner())
             .bind_target(webview.window().label(), &profile, &operation.id, &url);
     }
-    webview.navigate(launch_url).map_err(|error| error.to_string())
+    webview.navigate(launch_url).map_err(|error| error.to_string())?;
+    Ok(true)
 }
 
 async fn authenticate_harness_host(

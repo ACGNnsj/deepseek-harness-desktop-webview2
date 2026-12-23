@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/plugin_boot.js.inc', import.meta.url), 'utf8')
 
@@ -19,7 +19,30 @@ function setup(initial: BootNode | null, invoke: (command: string, args?: unknow
   let rerun: (() => void) | undefined
   const calls = vi.fn(invoke)
   const timers = new Set<ReturnType<typeof setInterval>>()
+  onTestFinished(() => {
+    for (const handle of timers)
+      clearInterval(handle)
+    timers.clear()
+  })
+  // 脚本用 Date.now() 做 150ms 节流，用 setTimeout 排节流评估与 15s 兜底停止；
+  // vm 沙箱没有宿主定时器，给一份可推进的假时钟，evaluate 时推 150ms 触发节流回调。
+  let now = 1_000_000
+  let nextTimeout = 1
+  const timeouts = new Map<number, { callback: () => void, at: number }>()
+  function advance(ms: number) {
+    now += ms
+    while (true) {
+      const due = [...timeouts.entries()]
+        .filter(([, timer]) => timer.at <= now)
+        .sort(([, left], [, right]) => left.at - right.at)[0]
+      if (due === undefined)
+        break
+      timeouts.delete(due[0])
+      due[1].callback()
+    }
+  }
   const sandbox: Record<string, unknown> = {
+    Date: { now: () => now },
     __DSH_SHELL__: { window: 'main', guest: 'harness-1' },
     document: { querySelector: (selector: string) => selector === '[data-dsh-boot]' ? boot : null },
     MutationObserver: class {
@@ -36,6 +59,14 @@ function setup(initial: BootNode | null, invoke: (command: string, args?: unknow
       clearInterval(handle)
       timers.delete(handle)
     },
+    setTimeout: (callback: () => void, wait = 0) => {
+      const id = nextTimeout++
+      timeouts.set(id, { callback, at: now + wait })
+      return id
+    },
+    clearTimeout: (id: number) => {
+      timeouts.delete(id)
+    },
     console,
   }
   sandbox.window = {
@@ -48,7 +79,10 @@ function setup(initial: BootNode | null, invoke: (command: string, args?: unknow
     invoke: calls,
     timers,
     show: (next: BootNode | null) => { boot = next },
-    evaluate: () => rerun?.(),
+    evaluate: () => {
+      rerun?.()
+      advance(150)
+    },
     payload: () => vi.mocked(calls).mock.calls[0]?.[1],
   }
 }

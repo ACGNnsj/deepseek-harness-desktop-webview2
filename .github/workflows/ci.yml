@@ -118,14 +118,16 @@ jobs:
           # 否则五个平台只构建不跑测试、绿色空过。
           if [ "$FULL_MATRIX_LABEL" = 'true' ]; then rust=1; desktop=1; fi
 
-          # 动态生成 rust-e2e 矩阵（不含 macOS ARM64，见下方双池竞速 job）：
-          # 1) push / workflow_dispatch / full / ci:full-matrix -> 全平台（不含 ARM Mac）
-          # 2) PR 改了 Rust -> Linux x64 / Windows x64（ARM Mac 走竞速 job）
+          # 动态生成 rust-e2e 矩阵。macOS 只跑 macos-26-intel（x64）：GitHub 托管的
+          # ARM64 池（macos-15 / macos-26）经常排满 15 分钟被自动取消，竞速也拿不到机器；
+          # 放进必过门禁会卡死每个 PR，ARM 覆盖交给能拿到机器时的发布构建。
+          # 1) push / workflow_dispatch / full / ci:full-matrix -> 全平台（Linux x64+arm64、macOS x64、Windows x64）
+          # 2) PR 改了 Rust -> Linux x64 / macOS x64 / Windows x64
           # 3) PR 仅改前端/插件 -> 仅 Windows (真实 WebView2 CDP E2E)
           if [ "$full" -eq 1 ] || [ "$FULL_MATRIX_LABEL" = 'true' ]; then
             rust_matrix='[{"runner":"ubuntu-24.04","arch":"x64"},{"runner":"ubuntu-24.04-arm","arch":"arm64"},{"runner":"macos-26-intel","arch":"x64"},{"runner":"windows-latest","arch":"x64"}]'
           elif [ "$rust" -eq 1 ]; then
-            rust_matrix='[{"runner":"ubuntu-24.04","arch":"x64"},{"runner":"windows-latest","arch":"x64"}]'
+            rust_matrix='[{"runner":"ubuntu-24.04","arch":"x64"},{"runner":"macos-26-intel","arch":"x64"},{"runner":"windows-latest","arch":"x64"}]'
           elif [ "$desktop" -eq 1 ]; then
             rust_matrix='[{"runner":"windows-latest","arch":"x64"}]'
           else
@@ -414,207 +416,6 @@ jobs:
           done
           exit "$status"
 
-  # macOS ARM64 双池竞速：macos-15 与 macos-26 两池同时排队，任一池拿到机器即开工
-  # （沿用 build-macos.yml 的竞速逻辑；GitHub 没有胜者取消兄弟机制，另一腿继续排队
-  # 等取消或白跑）。两腿独立成 job 是因为合并矩阵的聚合结果会被取消的腿污染，
-  # ci-gate 需按腿判定：任一成功即算过、任一真实失败整门禁失败、两腿都没跑成则失败。
-  rust-e2e-macos:
-    name: Rust tests & Desktop CDP E2E (macos-15)
-    needs: preflight
-    if: ${{ needs.preflight.outputs.should_skip != 'true' && (needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1') }}
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      DSH_RUST_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1' }}
-      DSH_DESKTOP_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.desktop == '1' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - name: Verify runner architecture
-        shell: bash
-        run: |
-          if [ "${{ runner.arch }}" != "ARM64" ]; then
-            echo "::error::macos-15 is ${{ runner.arch }}, expected ARM64"
-            exit 1
-          fi
-          echo "runner arch OK: ${{ runner.arch }}"
-
-      - name: Setup Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup Xcode
-        uses: ./.github/actions/setup-xcode
-
-      - name: Install Rust 1.98.1
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Install nextest
-        # 钉全长 commit SHA（Codacy 要求）；升级 nextest 时刷新到 taiki-e/install-action 的 nextest 分支头。
-        uses: taiki-e/install-action@43c8d7be833b07f6d7fd3db4af035ffd154242c4
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build renderer
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        run: pnpm --filter dsh-desktop build
-
-      - name: Build debug binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --locked
-
-      - name: Stage E2E / smoke binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/dsh-e2e"
-          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
-
-      - name: Run Rust tests and Desktop CDP E2E in parallel
-        shell: bash
-        run: |
-          set -uo pipefail
-          pids=()
-
-          # 与 rust-e2e 同口径：nextest --no-fail-fast + doctest 单独跑，状态累积汇总。
-          rust_lane() {
-            local status=0
-            ( cd apps/desktop/src-tauri && cargo nextest run --no-fail-fast --features tauri/custom-protocol --locked ) || status=1
-            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || status=1
-            return "$status"
-          }
-
-          e2e_lane() {
-            node .github/scripts/desktop-smoke-check.mjs "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
-          }
-
-          start_lane() {
-            local tag="$1"
-            shift
-            ( set -o pipefail; "$@" 2>&1 | sed "s/^/[$tag] /" ) &
-            pids+=("$!")
-          }
-
-          if [[ "$DSH_RUST_SCOPE" == 'true' ]]; then start_lane rust rust_lane; fi
-          if [[ "$DSH_DESKTOP_SCOPE" == 'true' ]]; then start_lane e2e e2e_lane; fi
-          if [[ ${#pids[@]} -eq 0 ]]; then
-            echo "no lane selected"
-            exit 0
-          fi
-
-          status=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then status=1; fi
-          done
-          exit "$status"
-
-  # 竞速备池：与主池同时排队，拿到机器先跑完者即完成 ARM64 验证。
-  rust-e2e-macos-alt:
-    name: Rust tests & Desktop CDP E2E (macos-26-arm64-alt)
-    needs: preflight
-    if: ${{ needs.preflight.outputs.should_skip != 'true' && (needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1') }}
-    runs-on: macos-26
-    timeout-minutes: 90
-    env:
-      DSH_RUST_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.rust == '1' }}
-      DSH_DESKTOP_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.desktop == '1' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - name: Verify runner architecture
-        shell: bash
-        run: |
-          if [ "${{ runner.arch }}" != "ARM64" ]; then
-            echo "::error::macos-26 is ${{ runner.arch }}, expected ARM64"
-            exit 1
-          fi
-          echo "runner arch OK: ${{ runner.arch }}"
-
-      - name: Setup Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Setup Xcode
-        uses: ./.github/actions/setup-xcode
-
-      - name: Install Rust 1.98.1
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Install nextest
-        uses: taiki-e/install-action@43c8d7be833b07f6d7fd3db4af035ffd154242c4
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build renderer
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        run: pnpm --filter dsh-desktop build
-
-      - name: Build debug binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol --locked
-
-      - name: Stage E2E / smoke binary
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/dsh-e2e"
-          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/"
-
-      - name: Run Rust tests and Desktop CDP E2E in parallel
-        shell: bash
-        run: |
-          set -uo pipefail
-          pids=()
-
-          rust_lane() {
-            local status=0
-            ( cd apps/desktop/src-tauri && cargo nextest run --no-fail-fast --features tauri/custom-protocol --locked ) || status=1
-            ( cd apps/desktop/src-tauri && cargo test --doc --features tauri/custom-protocol --locked ) || status=1
-            return "$status"
-          }
-
-          e2e_lane() {
-            node .github/scripts/desktop-smoke-check.mjs "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
-          }
-
-          start_lane() {
-            local tag="$1"
-            shift
-            ( set -o pipefail; "$@" 2>&1 | sed "s/^/[$tag] /" ) &
-            pids+=("$!")
-          }
-
-          if [[ "$DSH_RUST_SCOPE" == 'true' ]]; then start_lane rust rust_lane; fi
-          if [[ "$DSH_DESKTOP_SCOPE" == 'true' ]]; then start_lane e2e e2e_lane; fi
-          if [[ ${#pids[@]} -eq 0 ]]; then
-            echo "no lane selected"
-            exit 0
-          fi
-
-          status=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then status=1; fi
-          done
-          exit "$status"
-
   ci-gate:
     # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
     # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：
@@ -627,7 +428,7 @@ jobs:
       matrix:
         gate_name:
           - ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && 'CI Gate (noop)' || 'CI Gate' }}
-    needs: [preflight, native, guards, unit, rust-e2e, rust-e2e-macos, rust-e2e-macos-alt]
+    needs: [preflight, native, guards, unit, rust-e2e]
     if: ${{ always() && !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -640,8 +441,6 @@ jobs:
           GUARDS_RESULT: ${{ needs.guards.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           RUST_E2E_RESULT: ${{ needs.rust-e2e.result }}
-          MAC_ARM_PRIMARY_RESULT: ${{ needs.rust-e2e-macos.result }}
-          MAC_ARM_ALT_RESULT: ${{ needs.rust-e2e-macos-alt.result }}
         run: |
           failed=0
           for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$GUARDS_RESULT" "$UNIT_RESULT" "$RUST_E2E_RESULT"; do
@@ -650,14 +449,4 @@ jobs:
               *) echo "::error::required job result: $result"; failed=1 ;;
             esac
           done
-          # macOS ARM64 双池竞速判定：任一腿成功即算过；任一腿真实失败（failure）
-          # 整门禁失败；两腿都没跑成（都 cancelled）也失败，不能默认放行未验证的合并。
-          # scope 未要求时两腿同为 skipped，走第一分支放行。
-          # 已知取舍（PR #138 后复核）：门禁须等落败腿结束才判定——排队取消（约 15 分钟）
-          # 或跑满整套都会拖慢过关时间，胜负仍只看是否有一腿成功。接受该延迟，不为此拆门禁。
-          if [ "$MAC_ARM_PRIMARY_RESULT" = "failure" ] || [ "$MAC_ARM_ALT_RESULT" = "failure" ]; then
-            echo "::error::macOS ARM64 leg failed (primary=$MAC_ARM_PRIMARY_RESULT alt=$MAC_ARM_ALT_RESULT)"; failed=1
-          elif [ "$MAC_ARM_PRIMARY_RESULT" != "success" ] && [ "$MAC_ARM_ALT_RESULT" != "success" ] && [ "$MAC_ARM_PRIMARY_RESULT" != "skipped" ]; then
-            echo "::error::no macOS ARM64 leg succeeded (primary=$MAC_ARM_PRIMARY_RESULT alt=$MAC_ARM_ALT_RESULT)"; failed=1
-          fi
           exit "$failed"
