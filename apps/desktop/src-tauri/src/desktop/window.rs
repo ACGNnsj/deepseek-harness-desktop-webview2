@@ -126,14 +126,17 @@ pub(crate) fn require_shell(webview: &Webview) -> Result<(), String> {
             .is_some_and(|service| service.origin() == url.origin())
             || webview
                 .app_handle()
-                .try_state::<HostedOrigins>()
-                .is_some_and(|origins| {
-                    origins
-                        .0
+                .try_state::<super::window_session::WindowRegistry>()
+                .and_then(|registry| registry.get(webview.label()))
+                .is_some_and(|session| {
+                    let origin = url.origin().ascii_serialization();
+                    session
+                        .state
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
-                        .get(webview.label())
-                        .is_some_and(|origin| origin == &url.origin().ascii_serialization())
+                        .hosted_origin
+                        .as_deref()
+                        == Some(origin.as_str())
                 }));
     let remote = webview.label() == webview.window().label()
         && remote_shell_state(webview.app_handle(), webview.window().label())
@@ -208,7 +211,7 @@ pub(crate) struct RemoteShellState {
     pub trusted_origin: String,
 }
 
-/// 壳层远端目标状态变更事件；`set_remote_shell` 是唯一写入口，变更后推给对应窗口。
+/// 壳层远端目标状态变更事件；状态写入后推给对应窗口。
 const REMOTE_SHELL_STATE_EVENT: &str = "remote-shell-state-changed";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -355,9 +358,6 @@ impl HarnessRestarts {
 #[derive(Default)]
 struct HarnessRestartState(Mutex<HarnessRestarts>);
 
-#[derive(Default)]
-struct HarnessBootstrapDocuments(Mutex<HashMap<String, Url>>);
-
 fn harness_bootstrap_origin(url: &Url) -> Result<String, String> {
     if matches!(url.scheme(), "http" | "https") {
         return Ok(url.origin().ascii_serialization());
@@ -377,9 +377,14 @@ fn remember_harness_bootstrap(app: &AppHandle, webview: &Webview) -> Result<(), 
     let dev = cfg!(debug_assertions) && app.config().build.dev_url.as_ref()
         .is_some_and(|dev| dev.origin() == url.origin());
     if packaged || dev {
-        app.manage(HarnessBootstrapDocuments::default());
-        app.state::<HarnessBootstrapDocuments>().0.lock().unwrap_or_else(|error| error.into_inner())
-            .entry(webview.window().label().to_owned()).or_insert(url);
+        let session = super::window_session::ensure_registry(app)
+            .get_or_create(webview.window().label());
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .bootstrap_url
+            .get_or_insert(url);
     }
     Ok(())
 }
@@ -421,9 +426,18 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
-    let bootstrap = app.try_state::<HarnessBootstrapDocuments>().and_then(|state| {
-        state.0.lock().unwrap_or_else(|error| error.into_inner()).get(window.label()).cloned()
-    }).ok_or("HARNESS_RESTART_BOOTSTRAP_MISSING")?;
+    let bootstrap = app
+        .try_state::<super::window_session::WindowRegistry>()
+        .and_then(|registry| registry.get(window.label()))
+        .and_then(|session| {
+            session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .bootstrap_url
+                .clone()
+        })
+        .ok_or("HARNESS_RESTART_BOOTSTRAP_MISSING")?;
     let Some(state) = app.try_state::<HarnessRestartState>() else { return Ok(false); };
     if !state.0.lock().unwrap_or_else(|error| error.into_inner())
         .prepare(window.label(), &profile, &id, &url, bootstrap.clone())
@@ -497,38 +511,59 @@ pub fn finish_harness_restart(
         .finish(window.label(), &profile, &id, outcome, &url))
 }
 
-#[derive(Default)]
-struct HostedOrigins(Mutex<HashMap<String, String>>);
-
-#[derive(Default)]
-struct RemoteShellWindows(Mutex<HashMap<String, RemoteShellState>>);
-
 pub(crate) fn remote_shell_state<R: Runtime>(
     app: &crate::AppHandle<R>,
     label: &str,
 ) -> Option<RemoteShellState> {
-    app.try_state::<RemoteShellWindows>()?
-        .0.lock().unwrap_or_else(|error| error.into_inner()).get(label).cloned()
+    app.try_state::<super::window_session::WindowRegistry>()?
+        .get(label)?
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remote_shell
+        .clone()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn set_remote_shell<R: Runtime>(
     app: &crate::AppHandle<R>,
     label: &str,
     state: Option<RemoteShellState>,
 ) {
     forget_harness_restart(app, label);
-    app.manage(RemoteShellWindows::default());
-    let binding = app.state::<RemoteShellWindows>();
-    {
-        let mut windows = binding.0.lock().unwrap_or_else(|error| error.into_inner());
-        match state {
-            Some(state) => { windows.insert(label.to_owned(), state); }
-            None => { windows.remove(label); }
-        }
+    let registry = super::window_session::ensure_registry(app);
+    let session = match state {
+        Some(_) => Some(registry.get_or_create(label)),
+        // 置空不新建会话，防止销毁后误建空壳 WindowSession。
+        None => registry.get(label),
+    };
+    if let Some(session) = session {
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_shell = state;
     }
     // 状态变更即时推给该窗口的壳层；前端挂载时先拉一次初值，之后不再轮询。
     let snapshot = remote_shell_state(app, label);
     let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
+}
+
+/// 旧窗口实例的异步导航只能写回仍属于它的会话，避免销毁重建同 label 后被旧请求覆盖。
+pub(crate) fn set_remote_shell_if_current<R: Runtime>(
+    app: &crate::AppHandle<R>,
+    label: &str,
+    session_id: u64,
+    state: Option<RemoteShellState>,
+) -> bool {
+    let registry = super::window_session::ensure_registry(app);
+    if !registry.set_remote_shell_if_current(label, session_id, state) {
+        return false;
+    }
+    forget_harness_restart(app, label);
+    let snapshot = remote_shell_state(app, label);
+    let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
+    true
 }
 
 /// 宿主窗口没了，挂在它上面的 browser guest 也要一起收：登记还在而窗口已销毁时，
@@ -557,13 +592,7 @@ fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) ->
 }
 
 pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
-    set_remote_shell(app, owner, None);
-    if let Some(bootstrap) = app.try_state::<HarnessBootstrapDocuments>() {
-        bootstrap.0.lock().unwrap_or_else(|error| error.into_inner()).remove(owner);
-    }
-    if let Some(origins) = app.try_state::<HostedOrigins>() {
-        origins.0.lock().unwrap_or_else(|error| error.into_inner()).remove(owner);
-    }
+    forget_harness_restart(app, owner);
     if let Some(documents) = app.try_state::<HarnessDocuments>() {
         let stale_labels: Vec<String> = documents
             .0
@@ -601,7 +630,7 @@ pub async fn host_harness_document(
 }
 
 /// 与 `host_harness_document` 相同，但在认证等待前后调用 `still_current` 复核导航票据；
-/// 已过期的请求返回 `Ok(false)`：不写 HostedOrigins、不绑定重启目标、不导航。
+/// 已过期的请求返回 `Ok(false)`：不写 hosted_origin、不绑定重启目标、不导航。
 pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     app: &AppHandle,
     webview: Webview,
@@ -614,6 +643,9 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
         return Ok(false);
     }
     remember_harness_bootstrap(app, &webview)?;
+    let registry = super::window_session::ensure_registry(app);
+    let session = registry.get_or_create(webview.label());
+    let session_id = session.id;
     let profile =
         crate::service::workflow::instances::window_profile(app, webview.window().label());
     let restart = app.try_state::<HarnessRestartState>().and_then(|state| {
@@ -624,7 +656,7 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
             .get(webview.window().label(), &profile)
     });
     let host = authenticate_harness_host(app, &webview, &url).await;
-    if !still_current() {
+    if !still_current() || !registry.is_current(webview.label(), session_id) {
         return Ok(false);
     }
     let host = host?;
@@ -636,15 +668,11 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     }
     let launch_url = Url::parse(host.launch_url())
         .map_err(|error| format!("HARNESS_AUTH_BIND_FAILED: {error}"))?;
-    app.manage(HostedOrigins::default());
-    app.state::<HostedOrigins>()
-        .0
+    session
+        .state
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            webview.label().to_owned(),
-            url.origin().ascii_serialization(),
-        );
+        .hosted_origin = Some(url.origin().ascii_serialization());
     if let Some(operation) = restart
         && let Some(state) = app.try_state::<HarnessRestartState>()
     {

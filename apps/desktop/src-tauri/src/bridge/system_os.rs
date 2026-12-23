@@ -632,7 +632,11 @@ mod tests {
         copy_login_link_for_window, ensure_local_login_document, format_env_info,
         is_frontend_log_line, local_document_allowed, tail_bytes,
     };
-    use crate::desktop::window::{RemoteShellState, set_remote_shell};
+    use crate::desktop::window::{
+        RemoteShellState, remote_shell_state, set_remote_shell, set_remote_shell_if_current,
+    };
+    use crate::desktop::window_session::WindowRegistry;
+    use tauri::Manager;
 
     #[test]
     fn login_link_command_rejects_remote_documents() {
@@ -672,6 +676,58 @@ mod tests {
         );
         set_remote_shell(&handle, "main", None);
         assert!(ensure_local_login_document(&handle, "main").is_ok());
+        let registry = handle.state::<WindowRegistry>();
+        assert!(registry.get("main").is_some());
+        registry.destroy("main").expect("session should exist");
+        set_remote_shell(&handle, "main", None);
+        assert!(registry.get("main").is_none());
+        assert!(remote_shell_state(&handle, "main").is_none());
+    }
+
+    #[test]
+    fn stale_session_cannot_write_replacement_remote_shell_state() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let handle = app.handle().clone();
+        set_remote_shell(
+            &handle,
+            "main",
+            Some(RemoteShellState {
+                machine_id: "old".into(),
+                trusted_origin: "http://127.0.0.1:4100".into(),
+            }),
+        );
+        let registry = handle.state::<WindowRegistry>();
+        let old_id = registry.get("main").unwrap().id;
+        registry.destroy("main").expect("session should exist");
+        set_remote_shell(
+            &handle,
+            "main",
+            Some(RemoteShellState {
+                machine_id: "new".into(),
+                trusted_origin: "http://127.0.0.1:4200".into(),
+            }),
+        );
+        let replacement = registry.get("main").unwrap();
+        assert_ne!(replacement.id, old_id);
+
+        assert!(!set_remote_shell_if_current(&handle, "main", old_id, None));
+        assert!(!set_remote_shell_if_current(
+            &handle,
+            "main",
+            old_id,
+            Some(RemoteShellState {
+                machine_id: "stale".into(),
+                trusted_origin: "http://127.0.0.1:4300".into(),
+            }),
+        ));
+        let current = remote_shell_state(&handle, "main").unwrap();
+        assert_eq!(current.machine_id, "new");
+        assert_eq!(current.trusted_origin, "http://127.0.0.1:4200");
+
+        assert!(set_remote_shell_if_current(&handle, "main", replacement.id, None));
+        assert!(remote_shell_state(&handle, "main").is_none());
     }
 
     #[test]

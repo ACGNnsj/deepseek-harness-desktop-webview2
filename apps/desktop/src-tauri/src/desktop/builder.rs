@@ -2112,7 +2112,6 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
                 window.label(),
             );
             crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
-            crate::bridge::remote::forget_remote_navigation(window.app_handle(), window.label());
             if let Some(profile) =
                 crate::service::workflow::instances::release_window(window.label())
             {
