@@ -712,8 +712,11 @@ pub async fn update_harness_webview(
     }
     let bounds_changed = prev.is_none_or(|p| p.0 != x || p.1 != y || p.2 != width || p.3 != height);
     let zoom_changed = prev.is_none_or(|p| p.5 != zoom_factor);
-    let visibility_changed = prev.is_none_or(|p| p.4 != visible);
-    if !visible || width == 0. || height == 0. {
+    // 可见性按有效值比较：visible=true 但尺寸塌为 0 也必须 hide，否则 1x1 子视图会留着拦点击。
+    let effective_visible = visible && width > 0. && height > 0.;
+    let visibility_changed =
+        prev.is_none_or(|p| (p.4 && p.2 > 0. && p.3 > 0.) != effective_visible);
+    if !effective_visible {
         if visibility_changed {
             guest.hide().map_err(|error| error.to_string())?;
         }
@@ -731,7 +734,7 @@ pub async fn update_harness_webview(
             .set_zoom(config::normalize_zoom_factor(zoom_factor))
             .map_err(|error| error.to_string())?;
     }
-    if visible && width > 0. && height > 0. && visibility_changed {
+    if effective_visible && visibility_changed {
         guest.show().map_err(|error| error.to_string())?;
     }
     {

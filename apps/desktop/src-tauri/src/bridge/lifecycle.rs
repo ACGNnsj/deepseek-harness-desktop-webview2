@@ -586,7 +586,7 @@ pub fn get_dsh_status(
 /// 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
-pub async fn runtime_ready(app_handle: AppHandle) -> bool {
+pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         download::Dsh.check_installed(&app_handle)
             && download::Npm.check_installed(&app_handle)
@@ -594,7 +594,7 @@ pub async fn runtime_ready(app_handle: AppHandle) -> bool {
             && config::git_runtime_ready(&app_handle)
     })
     .await
-    .unwrap_or(false)
+    .map_err(|e| format!("RUNTIME_READY_TASK: {e}"))
 }
 
 #[cfg(test)]

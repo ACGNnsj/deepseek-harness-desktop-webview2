@@ -192,7 +192,10 @@ pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(
 }
 
 #[tauri::command]
-pub async fn get_dsh_plugins(app_handle: AppHandle, window: Window) -> Vec<plugin::DshPlugin> {
+pub async fn get_dsh_plugins(
+    app_handle: AppHandle,
+    window: Window,
+) -> Result<Vec<plugin::DshPlugin>, String> {
     let profile = instances::window_profile(&app_handle, window.label());
     tauri::async_runtime::spawn_blocking(move || {
         instances::scope_sync(profile, || {
@@ -202,7 +205,7 @@ pub async fn get_dsh_plugins(app_handle: AppHandle, window: Window) -> Vec<plugi
         })
     })
     .await
-    .unwrap_or_default()
+    .map_err(|e| format!("PLUGIN_LIST_TASK: {e}"))
 }
 
 #[tauri::command]
