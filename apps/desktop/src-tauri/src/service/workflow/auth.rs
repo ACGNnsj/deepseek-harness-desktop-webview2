@@ -83,9 +83,12 @@ async fn exchange_launch_url(launch: &str) -> Result<AuthenticatedWebHost, Strin
     {
         return Err("invalid Host launch URL".into());
     }
+    // 认证是对本机 DSH 服务的一次重定向握手，必须有明确上限：导航闸门内的认证
+    // 若无限挂起，会让同一窗口后续的「返回本机/切远端」永远排队。
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
+        .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|error| error.to_string())?;
     let response = client

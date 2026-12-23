@@ -1,6 +1,6 @@
 use crate::{AppHandle};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -195,41 +195,60 @@ pub fn get_remote_shell_state(webview: crate::Webview) -> Result<Option<crate::d
     Ok(crate::desktop::window::remote_shell_state(webview.app_handle(), webview.window().label()))
 }
 
-/// 远端/本地文档导航的序号与串行闸门。
+/// 远端/本地文档导航的序号与按窗口串行闸门。
 ///
 /// 远端分支要先联网查隧道地址、本地分支要异步认证，连续「切远端 A → 返回本地」
 /// 时两条命令会交错：晚到的旧导航会把页面拉回远端。前端每次导航带单调递增 `seq`，
-/// 入口先登记最新序号并丢弃更早的请求；所有导航经 `gate` 串行执行，过闸后再核对
-/// 一次是否仍是最新，旧请求不再写 remote_shell_state、不导航。
+/// 入口先登记该窗口最新序号并丢弃更早的请求；同一窗口的导航经各自 `gate` 串行执行，
+/// 过闸后再核对一次是否仍是最新，旧请求不再写 remote_shell_state、不导航。闸门按窗口
+/// 隔离：一个窗口卡在认证上不会挡住其它窗口切远端或回本机。
 #[derive(Default)]
 pub(crate) struct RemoteNavigation {
-    tickets: Mutex<HashMap<String, u64>>,
-    gate: tokio::sync::Mutex<()>,
+    windows: Mutex<HashMap<String, WindowNavigation>>,
 }
 
-/// 登记某窗口本次导航的序号；返回 None 表示已有更晚的请求登记过，本条过期。
-fn register_navigation(navigation: &RemoteNavigation, label: &str, seq: Option<u64>) -> Option<u64> {
-    let mut tickets = navigation.tickets.lock().unwrap_or_else(|error| error.into_inner());
-    let latest = tickets.entry(label.to_owned()).or_insert(0);
-    match seq {
-        Some(seq) => {
-            if seq < *latest {
-                return None;
-            }
-            *latest = seq;
-            Some(seq)
-        }
-        // 未带序号的旧调用方按「此刻最新」处理：水位 +1；之后前端更大的真实序号仍可覆盖。
-        None => {
-            *latest += 1;
-            Some(*latest)
+struct WindowNavigation {
+    latest: u64,
+    gate: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl WindowNavigation {
+    fn new() -> Self {
+        Self {
+            latest: 0,
+            gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
 
+/// 登记某窗口本次导航的序号，返回票据与该窗口的闸门；None 表示已有更晚的请求登记过。
+fn register_navigation(
+    navigation: &RemoteNavigation,
+    label: &str,
+    seq: Option<u64>,
+) -> Option<(u64, Arc<tokio::sync::Mutex<()>>)> {
+    let mut windows = navigation.windows.lock().unwrap_or_else(|error| error.into_inner());
+    let window = windows.entry(label.to_owned()).or_insert_with(WindowNavigation::new);
+    let ticket = match seq {
+        Some(seq) => {
+            if seq < window.latest {
+                return None;
+            }
+            window.latest = seq;
+            seq
+        }
+        // 未带序号的旧调用方按「此刻最新」处理：水位 +1；之后前端更大的真实序号仍可覆盖。
+        None => {
+            window.latest += 1;
+            window.latest
+        }
+    };
+    Some((ticket, Arc::clone(&window.gate)))
+}
+
 fn is_latest_navigation(navigation: &RemoteNavigation, label: &str, ticket: u64) -> bool {
-    let tickets = navigation.tickets.lock().unwrap_or_else(|error| error.into_inner());
-    tickets.get(label).is_some_and(|latest| *latest == ticket)
+    let windows = navigation.windows.lock().unwrap_or_else(|error| error.into_inner());
+    windows.get(label).is_some_and(|window| window.latest == ticket)
 }
 
 #[tauri::command]
@@ -243,10 +262,10 @@ pub async fn navigate_remote_harness(
     let label = webview.window().label().to_owned();
     app.manage(RemoteNavigation::default());
     let navigation = app.state::<RemoteNavigation>();
-    let Some(ticket) = register_navigation(&navigation, &label, seq) else {
+    let Some((ticket, gate)) = register_navigation(&navigation, &label, seq) else {
         return Ok(());
     };
-    let _gate = navigation.gate.lock().await;
+    let _gate = gate.lock().await;
     if !is_latest_navigation(&navigation, &label, ticket) {
         return Ok(());
     }
@@ -262,6 +281,13 @@ pub async fn navigate_remote_harness(
         crate::desktop::window::set_remote_shell(&app, &label, Some(crate::desktop::window::RemoteShellState { machine_id, trusted_origin: origin }));
         webview.navigate(url).map_err(|error| error.to_string())
     } else {
+        // 已在本机且本条已是该窗口最新票据：过闸时更早的在途请求都已结束或被 is_latest
+        // 拦下，重 host 只会无谓刷新页面，直接跳过；若某条远端导航先持闸完成，它会先
+        // 写入 Some，这里仍会正常切回本机。是否已在本机由后端在闸门内判定，避免前端
+        // 预查 remote_shell_state 时在途导航尚未落状态而漏掉回切。
+        if crate::desktop::window::remote_shell_state(&app, &label).is_none() {
+            return Ok(());
+        }
         let profile = crate::service::workflow::instances::window_profile(&app, &label);
         let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));
         let url = crate::config::get_dsh_service_url(port);
@@ -782,18 +808,25 @@ mod tests {
     #[test]
     fn navigation_tickets_keep_only_latest_seq_per_window() {
         let navigation = super::RemoteNavigation::default();
-        assert_eq!(super::register_navigation(&navigation, "main", Some(1)), Some(1));
-        assert_eq!(super::register_navigation(&navigation, "main", Some(3)), Some(3));
+        let ticket = |label: &str, seq| {
+            super::register_navigation(&navigation, label, seq).map(|(ticket, _)| ticket)
+        };
+        assert_eq!(ticket("main", Some(1)), Some(1));
+        assert_eq!(ticket("main", Some(3)), Some(3));
         // 比已登记最新序号旧：直接过期，不进入导航。
-        assert_eq!(super::register_navigation(&navigation, "main", Some(2)), None);
+        assert_eq!(ticket("main", Some(2)), None);
         assert!(super::is_latest_navigation(&navigation, "main", 3));
         assert!(!super::is_latest_navigation(&navigation, "main", 1));
-        // 不同窗口的序号互不影响。
-        assert_eq!(super::register_navigation(&navigation, "remote-1", Some(2)), Some(2));
+        // 不同窗口的序号与闸门各自独立。
+        let (_, main_gate) = super::register_navigation(&navigation, "main", Some(4)).unwrap();
+        let (_, other_gate) = super::register_navigation(&navigation, "remote-1", Some(2)).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&main_gate, &other_gate));
+        let (_, main_gate_again) = super::register_navigation(&navigation, "main", Some(5)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&main_gate, &main_gate_again));
         assert!(super::is_latest_navigation(&navigation, "remote-1", 2));
         // 不带序号的旧调用方按此刻最新处理，后续更大的真实序号仍可覆盖。
-        assert_eq!(super::register_navigation(&navigation, "main", None), Some(4));
-        assert_eq!(super::register_navigation(&navigation, "main", Some(5)), Some(5));
-        assert_eq!(super::register_navigation(&navigation, "main", Some(4)), None);
+        assert_eq!(ticket("main", None), Some(6));
+        assert_eq!(ticket("main", Some(7)), Some(7));
+        assert_eq!(ticket("main", Some(6)), None);
     }
 }
