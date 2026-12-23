@@ -141,6 +141,8 @@ pub async fn copy_service_url(
 /// 前台进程，`AllowSetForegroundWindow(ASFW_ANY)` 合法地把激活权移交给接下来由
 /// Core spawn 的目标应用（VS Code/Cursor/终端等），它们随即能合法置顶，不再被
 /// DSH 窗口压住、也不必等请求返回。非 Windows 平台为空操作。
+/// 放权故意无条件且短时：目标进程此时尚未知晓（Core 还没 spawn），只能先行移交；
+/// 系统在下一个窗口成为前台时自然失效，不会长期敞开。
 ///
 /// 调用方守卫与 `open_in_app` 相同：只接受壳内嵌的本地 Harness guest
 /// （label 形如 `harness-N`）或已认证的 hosted shell。
@@ -190,9 +192,7 @@ fn allow_any_foreground() {}
 pub async fn open_in_app(
     webview: crate::Webview,
     app_handle: AppHandle,
-    path: Option<String>,
 ) -> Result<(), String> {
-    let _ = &path;
     let is_remote = crate::desktop::window::remote_shell_state(
         &app_handle,
         webview.window().label(),
