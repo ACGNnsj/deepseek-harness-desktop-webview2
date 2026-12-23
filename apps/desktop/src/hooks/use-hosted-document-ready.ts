@@ -1,5 +1,5 @@
 import { useMount, useMutationObserver } from '@reause/core'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isHostedServiceDocument } from '@/utils/window-presentation'
 
 /** 上游 boot 页失败卡片标题（`@deepseek-ai/dsh-client-web` 的 boot-page），逐项状态行紧随其后。 */
@@ -61,7 +61,22 @@ export function useHostedDocumentReady(onBootFailure?: (detail: string) => void)
       && style?.display !== 'none' && style?.visibility !== 'hidden')
   }
 
-  useMutationObserver(ready ? { current: null } : targetRef, checkDocument, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] })
+  // 首屏水合期间整棵树的变化极密集：检测合批到每帧最多一次，避免每次 mutation 都同步全树查询。
+  const rafRef = useRef(0)
+  function scheduleCheck() {
+    if (rafRef.current !== 0)
+      return
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0
+      checkDocument()
+    })
+  }
+
+  useMutationObserver(ready ? { current: null } : targetRef, scheduleCheck, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] })
   useMount(checkDocument)
+  useEffect(() => () => {
+    if (rafRef.current !== 0)
+      cancelAnimationFrame(rafRef.current)
+  }, [])
   return ready
 }

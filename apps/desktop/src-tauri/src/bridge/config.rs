@@ -246,8 +246,10 @@ pub fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool,
 
 /// 命令行集成状态（shim 文件与 PATH 注册情况）
 #[tauri::command]
-pub fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, String> {
-    Ok(cli::get_status(&app_handle))
+pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || cli::get_status(&app_handle))
+        .await
+        .map_err(|e| format!("CLI_LINK_STATUS_TASK: {e}"))
 }
 
 /// 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
