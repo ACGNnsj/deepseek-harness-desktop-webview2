@@ -166,8 +166,8 @@ pub fn allow_foreground_window(
 #[cfg(windows)]
 fn allow_any_foreground() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-    // SAFETY: 仅移交一次前台激活许可，不涉及内存/句柄所有权。
-    // nosemgrep: 单参数整数常量调用，无指针/句柄操作。
+    // SAFETY: 仅移交一次前台激活许可（单参数整数常量调用），不涉及内存/句柄所有权。
+    // nosemgrep
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
