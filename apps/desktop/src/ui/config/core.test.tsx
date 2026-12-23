@@ -209,7 +209,7 @@ beforeEach(async () => {
       if (coreAsarError)
         throw coreAsarError
       coreAsar = args?.enabled === true
-      return Promise.resolve(undefined)
+      return Promise.resolve()
     }
     if (command === 'set_active_core')
       return Promise.resolve({ ...managedFixture, active: true })

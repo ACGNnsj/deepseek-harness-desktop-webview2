@@ -115,6 +115,23 @@ async function runCleanup(deps: CleanupRunDeps) {
   }
 }
 
+/** 清理区状态文案（从组件抽出以控制复杂度）。 */
+function cleanupStatusText(t: TFunction<'translation', undefined>, preview: CleanupPreview | undefined, error: unknown): string {
+  if (error != null)
+    return t('core.cleanup_scan_failed')
+  if (preview === undefined)
+    return t('core.cleanup_scanning')
+  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0)
+    return t('core.cleanup_nothing')
+  return t('core.cleanup_reclaimable', {
+    slots: preview.oldSlotCount,
+    slotBytes: formatBytes(preview.oldSlotBytes),
+    guests: preview.guestDirCount,
+    guestBytes: formatBytes(preview.guestBytes),
+    totalBytes: formatBytes(preview.totalBytes),
+  })
+}
+
 export function ConfigCore() {
   const openDialog = useOverlay(Modal)
 
@@ -923,19 +940,7 @@ export function ConfigCore() {
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-ink">{t('core.cleanup_title')}</span>
               <Description className="text-[11px] text-muted/70">
-                {cleanupPreviewError != null
-                  ? t('core.cleanup_scan_failed')
-                  : cleanupPreview === undefined
-                    ? t('core.cleanup_scanning')
-                    : cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0
-                      ? t('core.cleanup_nothing')
-                      : t('core.cleanup_reclaimable', {
-                          slots: cleanupPreview.oldSlotCount,
-                          slotBytes: formatBytes(cleanupPreview.oldSlotBytes),
-                          guests: cleanupPreview.guestDirCount,
-                          guestBytes: formatBytes(cleanupPreview.guestBytes),
-                          totalBytes: formatBytes(cleanupPreview.totalBytes),
-                        })}
+                {cleanupStatusText(t, cleanupPreview, cleanupPreviewError)}
               </Description>
             </div>
             <Button
