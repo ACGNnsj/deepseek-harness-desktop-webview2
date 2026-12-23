@@ -939,6 +939,7 @@ struct BrowserGuestEntry {
     error: Option<BrowserGuestError>,
     data_directory: std::path::PathBuf,
     last_bounds: Option<(f64, f64, f64, f64, bool)>,
+    last_css_bounds: Option<(f64, f64, f64, f64, bool)>,
 }
 
 impl BrowserGuestEntry {
@@ -1310,6 +1311,7 @@ pub async fn acquire_browser_guest(
                     error: None,
                     data_directory: data_directory.clone(),
                     last_bounds: None,
+                    last_css_bounds: None,
                 },
             );
             false
@@ -1478,6 +1480,19 @@ pub async fn update_browser_guest(
     }
     let app = webview.app_handle().clone();
     let label = browser_guest_label(&app, webview.label(), &lease)?;
+    // 快速预检：CSS 矩形未变且两键都命中过的路径直接返回，连 store 读/position()
+    // 的开销都省掉；zoom 变更时 clear_browser_guest_bounds_cache 两键同清，不会误判。
+    let css_key = (x, y, width, height, visible);
+    let css_unchanged = app.try_state::<Mutex<BrowserGuestState>>().is_some_and(|state| {
+        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        guard
+            .leases
+            .get(&lease)
+            .is_some_and(|entry| entry.last_css_bounds == Some(css_key))
+    });
+    if css_unchanged {
+        return Ok(());
+    }
     let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
     // 页面给的是 CSS 像素：宿主的缩放会放大它，子 webview 的子元素又相对窗口而不是宿主视口。
     let zoom = crate::config::get_store_dat_setting(&app)
@@ -1519,6 +1534,7 @@ pub async fn update_browser_guest(
             let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
             if let Some(entry) = guard.leases.get_mut(&lease) {
                 entry.last_bounds = Some(bounds_key);
+                entry.last_css_bounds = Some(css_key);
             }
         }
     };
@@ -1536,6 +1552,17 @@ pub async fn update_browser_guest(
     guest.show().map_err(|error| error.to_string())?;
     record_bounds(&app);
     Ok(())
+}
+
+/// 界面缩放变更后使全部 guest 的双层 bounds 缓存失效，下一次更新必定按新 zoom 重算。
+pub(crate) fn clear_browser_guest_bounds_cache(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        for entry in guard.leases.values_mut() {
+            entry.last_bounds = None;
+            entry.last_css_bounds = None;
+        }
+    }
 }
 
 #[tauri::command]
@@ -2126,6 +2153,7 @@ mod browser_guest_tests {
             error: None,
             data_directory: std::path::PathBuf::from("guest-data"),
             last_bounds: None,
+            last_css_bounds: None,
         }
     }
 
