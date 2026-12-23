@@ -7,7 +7,7 @@ import { queryKeys } from '@/config/query-keys'
 import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
 import { store } from '@/store'
 import { DesktopAboutDialog } from '@/ui/dialog/about'
-import { TaskManagerDialog } from '@/ui/dialog/task-manager'
+import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
 import { writeClipboardText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 
@@ -27,7 +27,7 @@ export interface HelpMenuActions {
 /** 帮助菜单的动作实现：外部链接、诊断与更新检查。 */
 export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
   const queryClient = useQueryClient()
-  const openTaskManager = useOverlay(TaskManagerDialog)
+  const openTaskManager = useOverlay(LazyTaskManagerDialog)
   const openAboutDialog = useOverlay(DesktopAboutDialog)
 
   async function openHelpLink(key: keyof typeof HELP_LINKS) {

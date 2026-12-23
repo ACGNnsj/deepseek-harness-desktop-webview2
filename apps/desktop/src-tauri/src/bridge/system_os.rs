@@ -198,9 +198,13 @@ pub fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
     let dsh_home = config::get_dsh_data_path(&app_handle);
-    // 目录可能尚未创建（全新安装），先建好再打开，避免资源管理器报路径不存在
-    std::fs::create_dir_all(&dsh_home).map_err(|e| e.to_string())?;
-    tauri_plugin_opener::open_path(&dsh_home, None::<&str>).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        // 目录可能尚未创建（全新安装），先建好再打开，避免资源管理器报路径不存在
+        std::fs::create_dir_all(&dsh_home).map_err(|e| e.to_string())?;
+        tauri_plugin_opener::open_path(&dsh_home, None::<&str>).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 前端日志透传：前端 `console.*` 劫持经此命令落盘到 `desktop.frontdesk.log`

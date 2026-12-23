@@ -26,7 +26,7 @@ import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-
 import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
-import { ConfigDialog } from '@/ui/dialog/config'
+import { LazyConfigDialog } from '@/ui/dialog/lazy'
 import { DesktopUpdateDialog } from '@/ui/dialog/update'
 import { handleWindowAction } from '@/utils/window-actions'
 import { IS_MACOS } from '@/utils/window-frame'
@@ -87,7 +87,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
   const [{ rows: shortcutRows }] = useDshShortcuts()
   const [runMenuOpen, setRunMenuOpen] = useState(false)
 
-  const openConfigDialog = useOverlay(ConfigDialog)
+  const openConfigDialog = useOverlay(LazyConfigDialog)
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
   const tauriEnabled = plugins.some(plugin => plugin.id === TAURI_PLUGIN_ID)

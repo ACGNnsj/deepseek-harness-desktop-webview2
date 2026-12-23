@@ -19,7 +19,7 @@ import { loadRemoteMachines } from '@/hooks/use-remote'
 import { store } from '@/store'
 import { waitForHarnessStopped } from '@/store/modules/harness'
 import { ConfigBackup } from '@/ui/config/backup'
-import { ProfileMigrateDialog } from '@/ui/dialog/profile-migrate'
+import { LazyProfileMigrateDialog } from '@/ui/dialog/lazy'
 import { normalizeProfileId } from '@/utils/profile-id'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
@@ -147,7 +147,7 @@ export function ConfigProfile() {
   const [cloneName, setCloneName] = useState('')
 
   // 迁移档案数据：来源档案在对话框内选择，目标恒为当前使用中的档案
-  const openMigrateDialog = useOverlay(ProfileMigrateDialog)
+  const openMigrateDialog = useOverlay(LazyProfileMigrateDialog)
 
   /**
    * 档案名会直接当磁盘目录名与 CLI `--profile` 参数，只能用 ASCII 字母数字（`-`/`_`/空格

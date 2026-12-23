@@ -60,6 +60,8 @@ export function useRemote() {
     queryKey: queryKeys.remoteMachines,
     queryFn: loadRemoteMachines,
     refetchInterval: 2000,
+    // 失焦/最小化到后台时暂停轮询（库默认即 false，这里显式声明，避免默认变化或误配后空转）。
+    refetchIntervalInBackground: false,
   })
   const machines = machinesQuery.data?.enabled ? machinesQuery.data.machines : []
   const available = !machinesQuery.isError
@@ -106,6 +108,7 @@ export function useRemote() {
       return [...previous, ...items.filter(item => item.seq >= sinceSeq)]
     },
     refetchInterval: 2000,
+    refetchIntervalInBackground: false,
     gcTime: 0,
   })
 

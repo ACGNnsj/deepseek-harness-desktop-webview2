@@ -177,7 +177,6 @@ catalog:
   fake-indexeddb: ^6.2.9
   h3: 2.1.2
   react-native-lucide: npm:lucide-react-native@1.94.0
-  tauri-runtime-electron: ^0.0.0
   valtio: ^2.3.2
 
 catalogs:
@@ -190,7 +189,6 @@ catalogs:
     tailwindcss: 4.3.5
     tsx: ^4.23.16
     vite: ^8.4.5
-    vite-plugin-tailwind-shadowdom: ^1.1.1
   cli:
     publint: ^0.3.25
     tsdown: ^0.17.3

@@ -17,7 +17,7 @@ import { useNativeNotifications } from '@/hooks/use-native-notifications'
 import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
 import { store } from '@/store'
-import { ConfigDialog } from '@/ui/dialog/config'
+import { LazyConfigDialog } from '@/ui/dialog/lazy'
 import { Recovery } from '@/ui/plugin/recovery'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 import { HarnessContent } from './harness/content'
@@ -40,7 +40,7 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const openConfigDialog = useOverlay(ConfigDialog)
+  const openConfigDialog = useOverlay(LazyConfigDialog)
 
   // 2. 本地用户选择状态
   const [fullSidebarRevealed, setFullSidebarRevealed] = useState(false)

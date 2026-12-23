@@ -208,6 +208,9 @@ pub(crate) struct RemoteShellState {
     pub trusted_origin: String,
 }
 
+/// 壳层远端目标状态变更事件；`set_remote_shell` 是唯一写入口，变更后推给对应窗口。
+const REMOTE_SHELL_STATE_EVENT: &str = "remote-shell-state-changed";
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct HarnessRestartOperation {
     id: String,
@@ -516,11 +519,16 @@ pub(crate) fn set_remote_shell<R: Runtime>(
     forget_harness_restart(app, label);
     app.manage(RemoteShellWindows::default());
     let binding = app.state::<RemoteShellWindows>();
-    let mut windows = binding.0.lock().unwrap_or_else(|error| error.into_inner());
-    match state {
-        Some(state) => { windows.insert(label.to_owned(), state); }
-        None => { windows.remove(label); }
+    {
+        let mut windows = binding.0.lock().unwrap_or_else(|error| error.into_inner());
+        match state {
+            Some(state) => { windows.insert(label.to_owned(), state); }
+            None => { windows.remove(label); }
+        }
     }
+    // 状态变更即时推给该窗口的壳层；前端挂载时先拉一次初值，之后不再轮询。
+    let snapshot = remote_shell_state(app, label);
+    let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
 }
 
 /// 宿主窗口没了，挂在它上面的 browser guest 也要一起收：登记还在而窗口已销毁时，

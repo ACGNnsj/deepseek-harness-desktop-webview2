@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 /**
  * 壳层独立构建：产出单份自包含 ESM（`shell.mjs`）。
  *
- * 用 ESM 而非 IIFE：壳层依赖（`tauri-runtime-electron/api`）含顶层 await，IIFE 不支持。
+ * 用 ESM 而非 IIFE：IIFE 不支持顶层 await。
  * 注入侧以 Blob URL 动态 `import()`，因此不需要打包成自执行脚本。
  *
  * 样式直接内联进 `shell.mjs`：注入脚本只需要传一份 JS，不必再传 CSS。做法是让 Rollup
