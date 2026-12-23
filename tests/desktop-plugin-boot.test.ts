@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/plugin_boot.js.inc', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../apps/desktop/dist.injected/plugin_boot.js', import.meta.url), 'utf8')
 
 interface BootNode { children: BootNode[], textContent: string }
 

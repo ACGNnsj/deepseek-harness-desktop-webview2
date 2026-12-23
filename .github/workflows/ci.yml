@@ -253,6 +253,9 @@ jobs:
       - name: Build renderer
         run: pnpm --filter dsh-desktop build
 
+      - name: Build injected scripts
+        run: pnpm --filter dsh-desktop build:injected
+
       - name: Unit test (full)
         if: ${{ needs.preflight.outputs.full == '1' }}
         run: |

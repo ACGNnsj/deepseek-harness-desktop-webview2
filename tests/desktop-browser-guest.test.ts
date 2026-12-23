@@ -25,7 +25,7 @@ interface FailureEvent {
   errorDescription: string
 }
 
-const script = readFileSync(resolve(process.cwd(), 'apps/desktop/src-tauri/src/desktop/browser.js.inc'), 'utf8')
+const script = readFileSync(resolve(process.cwd(), 'apps/desktop/dist.injected/browser.js'), 'utf8')
 
 let push: (state: GuestState) => void = () => {}
 

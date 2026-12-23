@@ -15,6 +15,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "cargo:rerun-if-changed={}",
         manifest_dir.join("../dist.shell/shell.mjs").display()
     );
+    for relative in [
+        "../dist.injected",
+        "../dist.injected/browser.js",
+        "../dist.injected/open_in_app.js",
+        "../dist.injected/plugin_boot.js",
+    ] {
+        println!(
+            "cargo:rerun-if-changed={}",
+            manifest_dir.join(relative).display()
+        );
+    }
     let target = tauri_utils::platform::Target::from_triple(&std::env::var("TARGET")?);
     let (mut config, _) = tauri_utils::config::parse::read_from(target, &std::env::current_dir()?)?;
     if let Ok(extra) = std::env::var("TAURI_CONFIG") {
