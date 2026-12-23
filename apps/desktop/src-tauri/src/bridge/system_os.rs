@@ -178,13 +178,13 @@ fn allow_any_foreground() {
 #[cfg(not(windows))]
 fn allow_any_foreground() {}
 
-/// 「打开方式」受理成功后让出桌面前台（issue #1346 的后置一半）。
+/// 「打开方式」受理成功后的守卫端点（issue #1346 的后置一半）。
 ///
-/// 目标程序由 Core 按用户选择的 appId 拉起，壳只负责让位：不再用
-/// `open_path(path, None)` 重开系统默认程序（那会和 Core 的拉起撞在一起、
-/// 同步卡住调用并阻断后面的 minimize）。前台放权已在请求发出前由
-/// `allow_foreground_window` 完成；只有 Core 受理成功才会调到本命令，
-/// 失败时页面保留窗口与错误。
+/// 目标程序由 Core 按用户选择的 appId 拉起；前台放权已在请求发出前由
+/// `allow_foreground_window` 完成，目标窗口能合法置顶到 DSH 之上，壳不再
+/// 做任何动作（旧实现同步 `open_path` 重开默认程序、再无条件 `minimize()`
+/// 收起主窗口，既误开程序又破坏分屏对照场景，均已删除）。只有 Core 受理
+/// 成功才会调到本命令，失败时页面保留窗口与错误。
 ///
 /// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
 /// 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
@@ -203,10 +203,7 @@ pub async fn open_in_app(
     if !open_in_app_source_allowed(shell_or_guest, is_remote) {
         return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
     }
-    webview
-        .window()
-        .minimize()
-        .map_err(|error| format!("OPEN_IN_APP_MINIMIZE_FAILED: {error}"))
+    Ok(())
 }
 
 fn open_in_app_source_allowed(shell_or_guest_allowed: bool, is_remote: bool) -> bool {

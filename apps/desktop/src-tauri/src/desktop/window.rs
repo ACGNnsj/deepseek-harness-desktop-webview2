@@ -1549,12 +1549,18 @@ pub async fn update_browser_guest(
             size: tauri::LogicalSize::new(bounds_key.2, bounds_key.3).into(),
         })
         .map_err(|error| error.to_string())?;
+    // 子视图自身缩放与宿主 zoom_factor 同步：此前只有逻辑矩形按 zoom 放大、
+    // 内容却停在 100%，改缩放比例后画面错位/留白。
+    guest
+        .set_zoom(config::normalize_zoom_factor(zoom))
+        .map_err(|error| error.to_string())?;
     guest.show().map_err(|error| error.to_string())?;
     record_bounds(&app);
     Ok(())
 }
 
-/// 界面缩放变更后使全部 guest 的双层 bounds 缓存失效，下一次更新必定按新 zoom 重算。
+/// 界面缩放变更后使全部 guest 的双层 bounds 缓存失效，下一次 `update_browser_guest`
+/// 必定按新 zoom 重算逻辑矩形（JS 侧 ResizeObserver/scroll 会自然补推一次）。
 pub(crate) fn clear_browser_guest_bounds_cache(app: &AppHandle) {
     if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
