@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { DependenciesRootPreview, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { CleanupPreview, CleanupReport, DependenciesRootPreview, DependenciesRootStatus, HarnessCore } from '@/types'
 import { OverlaysProvider } from '@overlastic/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -97,6 +97,9 @@ let depsRoot: DependenciesRootStatus
 let depsPreview: DependenciesRootPreview
 let depsPick: string | null
 let depsMigrateError: string | Error | null
+let cleanupPreview: CleanupPreview
+let cleanupReport: CleanupReport
+let cleanupError: string | Error | null
 
 let dialogsOpened = 0
 
@@ -162,6 +165,9 @@ beforeEach(async () => {
   }
   depsPick = 'D:\\DSH deps'
   depsMigrateError = null
+  cleanupPreview = { oldSlotCount: 0, oldSlotBytes: 0, guestDirCount: 0, guestBytes: 0, totalBytes: 0, inUseGuestDirs: 0 }
+  cleanupReport = { removedSlots: 0, freedSlotBytes: 0, failedSlots: 0, removedGuestDirs: 0, freedGuestBytes: 0, failedGuestDirs: 0, skippedInUseGuestDirs: 0 }
+  cleanupError = null
   translations = createInstance()
   await translations.init({
     lng: 'en-US',
@@ -175,39 +181,46 @@ beforeEach(async () => {
   mocks.getCoreProfiles.mockResolvedValue({ items: [] })
   mocks.getCoreVersions.mockResolvedValue({ items: [] })
   mocks.getCoreTasksEvents.mockResolvedValue({ items: [] })
-  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+  mocks.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
     if (command === 'get_cores')
-      return cores.map(core => ({ ...core }))
+      return Promise.resolve(cores.map(core => ({ ...core })))
     if (command === 'get_core_asar')
-      return coreAsar
+      return Promise.resolve(coreAsar)
     if (command === 'get_dependencies_root_status')
-      return { ...depsRoot }
+      return Promise.resolve({ ...depsRoot })
     if (command === 'pick_dependencies_root')
-      return depsPick
+      return Promise.resolve(depsPick)
     if (command === 'preview_dependencies_root_migration')
-      return { ...depsPreview }
+      return Promise.resolve({ ...depsPreview })
     if (command === 'migrate_dependencies_root') {
       if (depsMigrateError)
         throw depsMigrateError
       depsRoot = { ...depsRoot, root: args?.path as string, custom: true }
-      return { source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 }
+      return Promise.resolve({ source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 })
+    }
+    if (command === 'get_cleanup_preview')
+      return Promise.resolve({ ...cleanupPreview })
+    if (command === 'execute_cleanup') {
+      if (cleanupError)
+        throw cleanupError
+      return Promise.resolve({ ...cleanupReport })
     }
     if (command === 'set_core_asar') {
       if (coreAsarError)
         throw coreAsarError
       coreAsar = args?.enabled === true
-      return undefined
+      return Promise.resolve()
     }
     if (command === 'set_active_core')
-      return { ...managedFixture, active: true }
+      return Promise.resolve({ ...managedFixture, active: true })
     if (command === 'update_local_core') {
       if (updateError)
         throw updateError
       cores[0] = { ...cores[0], version: updateVersion }
-      return updateVersion
+      return Promise.resolve(updateVersion)
     }
     if (command === 'get_profiles')
-      return [{ id: 'core-0.2.1', name: 'Core-0.2.1', active: true }]
+      return Promise.resolve([{ id: 'core-0.2.1', name: 'Core-0.2.1', active: true }])
     throw new Error(`Unexpected command: ${command}`)
   })
 })
@@ -739,6 +752,82 @@ describe('核心目录（依赖根）迁移', () => {
     const change = await screen.findByRole('button', { name: enUS['core.deps_root_change'] }) as HTMLButtonElement
     expect(change.disabled).toBe(true)
     expect(screen.getByText(enUS['core.deps_root_locked'])).toBeTruthy()
+  })
+})
+
+describe('一键清理旧版本与缓存', () => {
+  it('显示可回收量，确认后执行清理并提示释放量', async () => {
+    cleanupPreview = {
+      oldSlotCount: 2,
+      oldSlotBytes: 2 * 1024 * 1024 * 1024,
+      guestDirCount: 3,
+      guestBytes: 512 * 1024,
+      totalBytes: 2 * 1024 * 1024 * 1024 + 512 * 1024,
+      inUseGuestDirs: 1,
+    }
+    cleanupReport = {
+      removedSlots: 2,
+      freedSlotBytes: 2 * 1024 * 1024 * 1024,
+      failedSlots: 0,
+      removedGuestDirs: 3,
+      freedGuestBytes: 512 * 1024,
+      failedGuestDirs: 0,
+      skippedInUseGuestDirs: 1,
+    }
+    renderCore()
+
+    expect((await screen.findByText(/About 2\.0 GB reclaimable/)).textContent).toContain('3 WebView cache directories')
+    fireEvent.click(screen.getByTestId('dsh-config-core-cleanup'))
+    const dialog = await findDialog()
+    expect(within(dialog).getByRole('heading').textContent).toBe(enUS['core.cleanup_confirm_title'])
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.cleanup_button'] }))
+
+    await waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith('execute_cleanup', expect.objectContaining({ expectedOldSlotCount: 2, expectedGuestDirCount: 3 }))
+    })
+    await waitFor(() => {
+      expect(mocks.toast).toHaveBeenCalledWith('Cleanup done — freed about 2.0 GB', {})
+    })
+  })
+
+  it('部分删除失败时提示警告与已释放量', async () => {
+    cleanupPreview = {
+      oldSlotCount: 1,
+      oldSlotBytes: 1024 * 1024,
+      guestDirCount: 1,
+      guestBytes: 1024 * 1024,
+      totalBytes: 2 * 1024 * 1024,
+      inUseGuestDirs: 0,
+    }
+    cleanupReport = {
+      removedSlots: 0,
+      freedSlotBytes: 0,
+      failedSlots: 1,
+      removedGuestDirs: 1,
+      freedGuestBytes: 1024 * 1024,
+      failedGuestDirs: 0,
+      skippedInUseGuestDirs: 0,
+    }
+    renderCore()
+
+    expect((await screen.findByText(/About 2\.0 MB reclaimable/)).textContent).toContain('1 old core slots')
+    fireEvent.click(screen.getByTestId('dsh-config-core-cleanup'))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.cleanup_button'] }))
+
+    await waitFor(() => {
+      expect(mocks.toast).toHaveBeenCalledWith('Cleanup finished, but 1 item(s) could not be removed. Freed about 1.0 MB.', {
+        variant: 'warning',
+        timeout: 10_000,
+      })
+    })
+  })
+
+  it('没有可清理项时显示提示且按钮禁用', async () => {
+    renderCore()
+
+    expect((await screen.findByText(enUS['core.cleanup_nothing'])).textContent).toBe(enUS['core.cleanup_nothing'])
+    expect(screen.getByTestId('dsh-config-core-cleanup').hasAttribute('disabled')).toBe(true)
   })
 })
 

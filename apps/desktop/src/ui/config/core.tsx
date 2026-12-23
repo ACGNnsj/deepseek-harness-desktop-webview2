@@ -1,5 +1,7 @@
+import type { TFunction } from 'i18next'
+import type { ModalProps } from '@/components/modal'
 import type { InstallProgress } from '@/store/modules/harness'
-import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { CleanupPreview, CleanupReport, DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
@@ -31,6 +33,105 @@ const PROGRESS_LOG_LIMIT = 8
 const LOCAL_TARGET_ID = 'local'
 const REMOTE_TARGET_PREFIX = 'remote:'
 
+/** fire-and-forget 错误出口：避免浮动 promise，同时保留上下文日志 */
+function reportError(context: string) {
+  return (error: unknown) => {
+    console.error(context, error)
+  }
+}
+
+interface CleanupRunDeps {
+  busy: boolean
+  t: TFunction<'translation', undefined>
+  openDialog: (props: ModalProps) => Promise<unknown>
+  refetchPreview: () => Promise<{ data: CleanupPreview | undefined, error: unknown }>
+  execute: (preview: CleanupPreview) => Promise<CleanupReport>
+  refetchCores: () => Promise<unknown>
+  invalidatePreview: () => Promise<unknown>
+  notify: typeof toast
+}
+
+/** 一键清理执行流：强制刷新预览 → 确认 → 执行 → 回执（从组件抽出以控制复杂度）。 */
+async function runCleanup(deps: CleanupRunDeps) {
+  if (deps.busy)
+    return
+  // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准；
+  // 刷新失败就中止，不沿用缓存里可能已过期（切换过核心）的数字去执行。
+  const refreshed = await deps.refetchPreview()
+  const preview = refreshed.data
+  if (preview === undefined) {
+    console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
+    deps.notify(deps.t('core.cleanup_scan_failed'), {})
+    return
+  }
+  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0) {
+    deps.notify(deps.t('core.cleanup_nothing'), {})
+    return
+  }
+  try {
+    await deps.openDialog({
+      status: 'danger',
+      title: deps.t('core.cleanup_confirm_title'),
+      description: (
+        <div className="space-y-2">
+          <p>
+            {deps.t('core.cleanup_confirm_desc', {
+              slots: preview.oldSlotCount,
+              slotBytes: formatBytes(preview.oldSlotBytes),
+              guests: preview.guestDirCount,
+              guestBytes: formatBytes(preview.guestBytes),
+              totalBytes: formatBytes(preview.totalBytes),
+            })}
+          </p>
+          <p>{deps.t('core.cleanup_confirm_warn')}</p>
+        </div>
+      ),
+      confirmText: deps.t('core.cleanup_button'),
+    })
+  }
+  catch (e) {
+    silence(e, 'core cleanup: dialog cancelled')
+    return
+  }
+  try {
+    const report = await deps.execute(preview)
+    await deps.refetchCores()
+    const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
+    const failed = report.failedSlots + report.failedGuestDirs
+    if (failed > 0)
+      deps.notify(deps.t('core.cleanup_partial_toast', { failed, bytes: freed }), { variant: 'warning', timeout: 10_000 })
+    else
+      deps.notify(deps.t('core.cleanup_done_toast', { bytes: freed }), {})
+  }
+  catch (err) {
+    console.error('[ConfigCore] cleanup failed:', err)
+    if (String(err).startsWith('CLEANUP_SCOPE_CHANGED:')) {
+      await deps.invalidatePreview()
+      deps.notify(deps.t('core.cleanup_scope_changed_toast'), { variant: 'warning', timeout: 10_000 })
+    }
+    else {
+      deps.notify(deps.t('core.cleanup_failed'), {})
+    }
+  }
+}
+
+/** 清理区状态文案（从组件抽出以控制复杂度）。 */
+function cleanupStatusText(t: TFunction<'translation', undefined>, preview: CleanupPreview | undefined, error: unknown): string {
+  if (error != null)
+    return t('core.cleanup_scan_failed')
+  if (preview === undefined)
+    return t('core.cleanup_scanning')
+  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0)
+    return t('core.cleanup_nothing')
+  return t('core.cleanup_reclaimable', {
+    slots: preview.oldSlotCount,
+    slotBytes: formatBytes(preview.oldSlotBytes),
+    guests: preview.guestDirCount,
+    guestBytes: formatBytes(preview.guestBytes),
+    totalBytes: formatBytes(preview.totalBytes),
+  })
+}
+
 export function ConfigCore() {
   const openDialog = useOverlay(Modal)
 
@@ -52,9 +153,23 @@ export function ConfigCore() {
     queryKey: queryKeys.dependenciesRoot,
     queryFn: () => invoke<DependenciesRootStatus>('get_dependencies_root_status'),
   })
+  const {
+    data: cleanupPreview,
+    isLoading: cleanupPreviewLoading,
+    error: cleanupPreviewError,
+    refetch: refetchCleanupPreview,
+  } = useQuery({
+    queryKey: queryKeys.cleanupPreview,
+    queryFn: () => invoke<CleanupPreview>('get_cleanup_preview'),
+    // 全盘体积统计很贵：缓存 5 分钟且不在窗口聚焦时重拉（执行清理后由 onCleanup 失效重拉）。
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  })
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
+  // 核心切换/格式切换会改变「哪些槽位算旧」，预览须跟随失效，避免确认框显示过期范围
+  useInvalidateOnSettingUpdated(queryKeys.cleanupPreview)
 
   const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
@@ -62,7 +177,12 @@ export function ConfigCore() {
   const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
 
   function invalidate() {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+    queryClient.invalidateQueries({ queryKey: queryKeys.cores }).catch((error: unknown) => {
+      console.error('[ConfigCore] failed to invalidate cores query:', error)
+    })
+    queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }).catch((error: unknown) => {
+      console.error('[ConfigCore] failed to invalidate cleanup preview query:', error)
+    })
   }
 
   const activate = useMutation({
@@ -71,6 +191,15 @@ export function ConfigCore() {
   })
   const uninstall = useMutation({
     mutationFn: (id: string) => invoke<void>('remove_core', { id }),
+    onSuccess: invalidate,
+  })
+  const cleanup = useMutation({
+    // 执行范围以确认时预览的数量为准；后端实时扫描数量不一致即拒绝执行（CLEANUP_SCOPE_CHANGED）。
+    // 字节数只作展示/回执不做比对（guest 目录在面板关闭后仍会被 WebView2 写入）。
+    mutationFn: (expected: CleanupPreview) => invoke<CleanupReport>('execute_cleanup', {
+      expectedOldSlotCount: expected.oldSlotCount,
+      expectedGuestDirCount: expected.guestDirCount,
+    }),
     onSuccess: invalidate,
   })
   const updateLocal = useMutation({
@@ -87,7 +216,7 @@ export function ConfigCore() {
     onError: () => {
       setAsarDraft(null)
       // 失败时后端会回滚设置：重拉一次让开关回到真实值
-      void queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar })
+      queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar }).catch(reportError('[ConfigCore] invalidate coreAsar failed:'))
     },
   })
 
@@ -95,7 +224,7 @@ export function ConfigCore() {
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || cleanup.isPending
 
   /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -178,10 +307,10 @@ export function ConfigCore() {
     onSuccess: () => {
       setDepsProgress(null)
       setDepsLogs([])
-      void queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot })
+      queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot }).catch(reportError('[ConfigCore] invalidate dependencies root failed:'))
       invalidate()
       toast(t('core.deps_root_migrated_toast'), { variant: 'success' })
-      void store.harness.restart()
+      store.harness.restart().catch(reportError('[ConfigCore] harness restart failed:'))
     },
     onError: (err) => {
       setDepsProgress(null)
@@ -323,7 +452,7 @@ export function ConfigCore() {
   function onDownload(core: HarnessCore) {
     if (busy)
       return
-    void store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true)
+    store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true).catch(reportError('[ConfigCore] core download failed:'))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -369,6 +498,19 @@ export function ConfigCore() {
       console.error('[ConfigCore] remove failed:', err)
       toast(t('core.remove_failed'), {})
     }
+  }
+
+  async function onCleanup() {
+    await runCleanup({
+      busy,
+      t,
+      openDialog,
+      refetchPreview: refetchCleanupPreview,
+      execute: preview => cleanup.mutateAsync(preview),
+      refetchCores: refetch,
+      invalidatePreview: () => queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }),
+      notify: toast,
+    })
   }
 
   async function onRefresh() {
@@ -588,7 +730,7 @@ export function ConfigCore() {
                       size="sm"
                       isSelected={activeCoreAsar}
                       isDisabled={asarLoading || busy || bundledBuild || localCoreActive}
-                      onChange={enabled => void onCoreAsarChange(enabled)}
+                      onChange={(enabled) => { onCoreAsarChange(enabled).catch(reportError('[ConfigCore] core asar change failed:')) }}
                       aria-label={t('core.asar')}
                     >
                       <Switch.Content>
@@ -654,7 +796,12 @@ export function ConfigCore() {
                   </If>
                   <Item
                     className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                    onClick={core.present && !core.active && !isUnavailableApp(core) ? () => void (formatDraftPending ? onFormatSwitch(core) : onActivate(core)) : undefined}
+                    onClick={core.present && !core.active && !isUnavailableApp(core)
+                      ? () => {
+                          const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
+                          activate.catch(reportError('[ConfigCore] activate failed:'))
+                        }
+                      : undefined}
                     footer={(
                       <If cond={core.source === 'app' && !!core.error}>
                         <Description className="text-xs text-danger">
@@ -719,7 +866,10 @@ export function ConfigCore() {
                           <Checkbox
                             isSelected={core.active}
                             isDisabled={busy || isUnavailableApp(core)}
-                            onChange={() => void (formatDraftPending ? onFormatSwitch(core) : onActivate(core))}
+                            onChange={() => {
+                              const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
+                              activate.catch(reportError('[ConfigCore] activate failed:'))
+                            }}
                             aria-label={core.version || core.id}
                             className="shrink-0"
                           >
@@ -785,6 +935,26 @@ export function ConfigCore() {
               ))}
             </div>
           </Panel.Loadable>
+          {/* 一键清理：旧核心槽位与浏览器 guest 缓存，执行前先展示可回收量 */}
+          <div className="flex items-start justify-between gap-3 px-1">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-ink">{t('core.cleanup_title')}</span>
+              <Description className="text-[11px] text-muted/70">
+                {cleanupStatusText(t, cleanupPreview, cleanupPreviewError)}
+              </Description>
+            </div>
+            <Button
+              size="sm"
+              variant="tertiary"
+              className="h-7 shrink-0 text-xs"
+              data-testid="dsh-config-core-cleanup"
+              isDisabled={busy || cleanupPreviewLoading || (cleanupPreview !== undefined && cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0)}
+              onPress={onCleanup}
+            >
+              <If cond={cleanup.isPending} then={<Spinner size="sm" color="current" />} />
+              {t('core.cleanup_button')}
+            </Button>
+          </div>
         </>
       </If>
       <If cond={selectedMachineId !== undefined}>

@@ -26,6 +26,8 @@ export const queryKeys = {
   cores: ['cores'] as const,
   /** 核心引擎是否以 asar 归档分发（设置 → 核心 → 高级选项） */
   coreAsar: ['core_asar'] as const,
+  /** 一键清理可回收量预览（设置 → 核心；清理执行后失效重拉） */
+  cleanupPreview: ['cleanup_preview'] as const,
   /** 已安装 dsh 插件列表（面板 / 配置对话框角标 / 导航栏共用） */
   plugins: ['plugins'] as const,
   /** 本地插件热重载开关与监听状态（插件面板） */

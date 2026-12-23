@@ -195,6 +195,16 @@ pub async fn acquire_core_transition() -> Result<tokio::sync::OwnedMutexGuard<()
     acquire_core_transition_within(std::time::Duration::from_secs(15)).await
 }
 
+/// 非阻塞获取核心目录操作互斥锁：已被切换/安装占用时立即失败。
+///
+/// 供一键清理这类慢删除使用——拿不到锁说明正有核心切换在进行，
+/// 目标槽位可能即将激活，快速失败让用户稍后再试，也不让清理删除长占锁。
+pub fn try_acquire_core_transition() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    Arc::clone(core_transition_lock())
+        .try_lock_owned()
+        .map_err(|_| "CORE_TRANSITION_BUSY: another core operation is in progress".to_string())
+}
+
 pub async fn acquire_core_transition_for_install() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
     acquire_core_transition_within(std::time::Duration::from_secs(600)).await
 }
