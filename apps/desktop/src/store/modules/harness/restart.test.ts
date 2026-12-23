@@ -395,6 +395,10 @@ it('the real restart hook waits for the DSH frame rather than accepting bootstra
     frame.append(document.createElement('section'))
     document.body.append(frame)
   })
+  // useHostedDocumentReady 把 DOM 变更检测合批到下一帧 rAF；推进一帧让就绪回调落地。
+  await act(async () => {
+    vi.advanceTimersByTime(16)
+  })
   expect(invoke).toHaveBeenCalledWith('finish_harness_restart', { id: 'restart-42', outcome: 'success' })
   expect(marker).toBeNull()
   expect(toast).not.toHaveBeenCalled()

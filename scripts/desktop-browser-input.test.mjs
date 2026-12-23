@@ -56,11 +56,29 @@ function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }
     },
     dispatchEvent(event) { outputs.push(event) },
   }
+  const callbacks = new Map()
+  const listens = []
+  const windowHandlers = new Map()
+  let nextCallback = 1
   const window = {
     DataTransferItem,
-    addEventListener() {},
+    addEventListener(type, listener) { windowHandlers.set(type, listener) },
     __TAURI_INTERNALS__: {
+      metadata: { currentWebview: { label: 'main' } },
+      transformCallback(callback) {
+        const id = nextCallback++
+        callbacks.set(id, callback)
+        return id
+      },
+      unregisterCallback(id) {
+        callbacks.delete(id)
+      },
       invoke(command, args) {
+        if (command === 'plugin:event|listen') {
+          return new Promise((resolve) => {
+            listens.push({ event: args.event, target: args.target, handler: args.handler, resolve })
+          })
+        }
         if (command === 'show_drop_error') {
           notices.push(args)
           if (feedbackError)
@@ -102,12 +120,42 @@ function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }
     outputs,
     pending,
     notices,
+    callbacks,
+    listens,
     paste,
-    trigger(type, event = {}) { handlers.get(type)?.(event) },
+    trigger(type, event = {}) { (handlers.get(type) ?? windowHandlers.get(type))?.(event) },
     reinject() { runInNewContext(script, context) },
     registrations,
   }
 }
+
+it('subscribes to clipboard state pushes before the startup probe', async () => {
+  const h = harness()
+  expect(h.listens).toHaveLength(1)
+  const listen = h.listens[0]
+  expect(listen.event).toBe('clipboard-image-state')
+  expect(listen.target).toEqual({ kind: 'Webview', label: 'main' })
+  expect(h.callbacks.has(listen.handler)).toBe(true)
+  // 监听注册完成前不探测；注册完成后才拉初始状态。
+  expect(h.pending).toHaveLength(0)
+  listen.resolve(listen.handler)
+  await setImmediate()
+  expect(h.pending).toHaveLength(1)
+  expect(h.pending[0].command).toBe('read_clipboard_native_image_state')
+  // 宿主推送比在途探测新：推送 True 后旧探测返回 False 不能覆盖。
+  h.callbacks.get(listen.handler)({ payload: true })
+  h.pending[0].resolve(false)
+  await setImmediate()
+  const keydown = {
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    code: 'KeyV',
+    preventDefault() { this.prevented = true },
+  }
+  h.trigger('keydown', keydown)
+  expect(keydown.prevented).toBe(true)
+})
 
 it('dispatches Files pastes in arrival order when path IPC completes in reverse order', async () => {
   const h = harness()
@@ -247,7 +295,7 @@ it('compacts oversized clipboard images before the page receives them', async ()
 
 it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the host-encoded image', async () => {
   const h = harness()
-  h.trigger('keyup')
+  h.trigger('focus')
   expect(h.pending).toHaveLength(1)
   expect(h.pending[0].command).toBe('read_clipboard_native_image_state')
   h.pending[0].resolve(true)
@@ -261,10 +309,13 @@ it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the 
   }
   h.trigger('keydown', keydown)
   expect(keydown.prevented).toBe(true)
-  expect(h.pending).toHaveLength(3)
+  // 先图后文串行：文本读取要等图片字节返回后才发起。
+  expect(h.pending).toHaveLength(2)
   expect(h.pending[1].command).toBe('read_clipboard_paste_image')
-  expect(h.pending[2].command).toBe('read_clipboard_text')
   h.pending[1].resolve(new TextEncoder().encode('jpeg-bytes'))
+  await setImmediate()
+  expect(h.pending).toHaveLength(3)
+  expect(h.pending[2].command).toBe('read_clipboard_text')
   h.pending[2].resolve('')
   await setImmediate()
   expect(h.outputs).toHaveLength(1)
@@ -276,7 +327,7 @@ it('takes over ctrl+V when the clipboard holds a native bitmap and delivers the 
 
 it('delivers raw PNG clipboard bytes without re-encoding', async () => {
   const h = harness()
-  h.trigger('keyup')
+  h.trigger('focus')
   h.pending[0].resolve(true)
   await setImmediate()
   h.trigger('keydown', {
@@ -287,7 +338,10 @@ it('delivers raw PNG clipboard bytes without re-encoding', async () => {
     preventDefault() { this.prevented = true },
   })
   const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+  expect(h.pending[1].command).toBe('read_clipboard_paste_image')
   h.pending[1].resolve(png)
+  await setImmediate()
+  expect(h.pending[2].command).toBe('read_clipboard_text')
   h.pending[2].resolve('caption')
   await setImmediate()
   const transfer = h.outputs[0].clipboardData
@@ -299,7 +353,7 @@ it('delivers raw PNG clipboard bytes without re-encoding', async () => {
 
 it('refreshes native image state after copy even inside the throttle window', async () => {
   const h = harness()
-  h.trigger('pointerdown')
+  h.trigger('focus')
   expect(h.pending).toHaveLength(1)
   h.pending[0].resolve(false)
   await setImmediate()
@@ -322,7 +376,7 @@ it('refreshes native image state after copy even inside the throttle window', as
 
 it('leaves ctrl+V to the browser when the clipboard has no native bitmap', async () => {
   const h = harness()
-  h.trigger('keyup')
+  h.trigger('focus')
   h.pending[0].resolve(false)
   await setImmediate()
   const keydown = {
