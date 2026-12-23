@@ -210,11 +210,17 @@
           const y = Math.round(rect.top * 2) / 2
           const width = Math.round(rect.width * 2) / 2
           const height = Math.round(rect.height * 2) / 2
+          // 脏检查键须含窗口屏幕位置与 DPR：CSS 矩形不变但窗口跨屏/改缩放时，
+          // Rust 侧按逻辑矩形（含 zoom 与宿主偏移）比较才能发现变化；
+          // 只比 CSS 会把这类变化挡在 JS 门外永远到不了 Rust。
+          const sx = window.screenX
+          const sy = window.screenY
+          const dpr = window.devicePixelRatio
           const prev = this.#lastBounds
-          if (prev && prev.x === x && prev.y === y && prev.width === width && prev.height === height && prev.visible === visible) {
+          if (prev && prev.x === x && prev.y === y && prev.width === width && prev.height === height && prev.visible === visible && prev.sx === sx && prev.sy === sy && prev.dpr === dpr) {
             return
           }
-          const next = { x, y, width, height, visible }
+          const next = { x, y, width, height, visible, sx, sy, dpr }
           this.#lastBounds = next
           void ipc.invoke('update_browser_guest', {
             lease: this.#lease, x, y, width, height, visible,
