@@ -27,6 +27,12 @@ const BUNDLED_CORE_ID: &str = "app-bundled";
 
 const SLOT_PRUNE_KEEP: usize = 2;
 
+/// 与当前 `core_asar` 模式不一致的历史格式槽位保留数。
+///
+/// 这类槽位在当前模式下不会被加载（列表里判为「未下载」），留着只占磁盘；
+/// 设为 0 后启动回收会把它们全部清掉，需要回退到旧格式时重新下载即可。
+const LEGACY_FORMAT_PRUNE_KEEP: usize = 0;
+
 /// `dependencies` 目录（下载的核心槽位与普通安装的 `dsh` 激活目录的共同父级）。
 ///
 /// 位置由依赖根决定（默认 AppData，用户可搬到别的盘，见 `config::dependencies::deps_root`）：
@@ -81,6 +87,14 @@ fn installed_asar_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> boo
 fn installed_npm_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_none()
         && config::core_entry_exists(&config::dsh_binary_at(dir, app))
+}
+
+/// 槽位在盘上是否是一个完整安装（不限 asar / 目录形态），供过期槽位回收判定使用：
+/// 已切换 `core_asar` 模式的旧格式槽位虽然不能被当前模式加载，但盘上仍是完整安装，
+/// 属于可回收的历史槽位，而不是「未安装」。`dsh_binary_at` 本身两种形态都兼容，
+/// 归档入口走 asar 索引校验、目录入口走存在性校验。
+fn any_installed_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
+    config::core_entry_exists(&config::dsh_binary_at(dir, app))
 }
 
 fn existing_slot_dir_in(root: &Path, slot: &str) -> Option<PathBuf> {
@@ -1424,6 +1438,259 @@ fn clear_dangling_pkg_tag(app_handle: &AppHandle) {
     log::info!("CORE_SLOT_PRUNE_DANGLING_TAG: cleared dangling dsh_pkg_tag {tag}");
 }
 
+/// `dependencies` 下可回收槽位的扫描结果（同步扫描，供 `spawn_blocking` 调用）。
+struct CoreSlotScan {
+    /// 与当前 `core_asar` 模式一致的槽位（启动回收按 `SLOT_PRUNE_KEEP` 保留最近若干个）。
+    current_slots: Vec<(String, PathBuf, std::time::SystemTime)>,
+    /// 形态与当前模式不一致的历史槽位（当前模式不会加载，按 `LEGACY_FORMAT_PRUNE_KEEP` 处理）。
+    legacy_slots: Vec<(String, PathBuf, std::time::SystemTime)>,
+    skip_name: usize,
+    skip_not_dir: usize,
+    skip_symlink: usize,
+    skip_not_installed: usize,
+}
+
+impl CoreSlotScan {
+    fn candidate_count(&self) -> usize {
+        self.current_slots.len() + self.legacy_slots.len()
+    }
+
+    /// 全部候选槽位的名称与路径（供删除循环按名查找并核对路径）。
+    fn candidates(&self) -> Vec<(String, PathBuf)> {
+        self.current_slots
+            .iter()
+            .chain(self.legacy_slots.iter())
+            .map(|(name, path, _)| (name.clone(), path.clone()))
+            .collect()
+    }
+}
+
+fn scan_core_slots<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    deps: &Path,
+    active_tag: Option<&str>,
+) -> Result<CoreSlotScan, String> {
+    let mut scan = CoreSlotScan {
+        current_slots: Vec::new(),
+        legacy_slots: Vec::new(),
+        skip_name: 0,
+        skip_not_dir: 0,
+        skip_symlink: 0,
+        skip_not_installed: 0,
+    };
+    let entries = std::fs::read_dir(deps).map_err(|e| format!("CORE_SLOT_PRUNE_READ_FAILED: {e}"))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !slot_is_prunable(&name, active_tag) {
+            scan.skip_name += 1;
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            scan.skip_not_dir += 1;
+            continue;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+            scan.skip_symlink += 1;
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if installed_slot(&path, app_handle) {
+            scan.current_slots.push((name, path, modified));
+        } else if any_installed_slot(&path, app_handle) {
+            scan.legacy_slots.push((name, path, modified));
+        } else {
+            scan.skip_not_installed += 1;
+        }
+    }
+    Ok(scan)
+}
+
+struct CoreSlotDeleteOutcome {
+    removed: usize,
+    failed: usize,
+    freed_bytes: u64,
+}
+
+/// 按名删除候选槽位。`candidates` 是扫描时的名称+路径，删除前重新经
+/// `safe_slot_path` 核对仍在依赖根内、且未被切为激活版本。
+/// `measure_sizes` 时在删除前统计体积供一键清理回执使用；启动回收传 `false`，
+/// 免去每个槽位全盘遍历的开销。
+async fn delete_core_slots<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    deps: &Path,
+    candidates: &[(String, PathBuf)],
+    targets: &[String],
+    measure_sizes: bool,
+) -> CoreSlotDeleteOutcome {
+    let mut outcome = CoreSlotDeleteOutcome {
+        removed: 0,
+        failed: 0,
+        freed_bytes: 0,
+    };
+    for name in targets {
+        let Some((_, dir)) = candidates.iter().find(|(n, _)| n == name) else {
+            continue;
+        };
+        let slot = match safe_slot_path(deps, name) {
+            Ok(slot) => slot,
+            Err(error) => {
+                outcome.failed += 1;
+                log::warn!("CORE_SLOT_PRUNE_FAILED: unsafe slot path for {name}: {error}");
+                continue;
+            }
+        };
+        if slot != *dir {
+            outcome.failed += 1;
+            log::warn!("CORE_SLOT_PRUNE_FAILED: slot path mismatch for {name}");
+            continue;
+        }
+        if config::get_dsh_pkg_tag(app_handle).as_deref() == Some(name.as_str()) {
+            log::info!("CORE_SLOT_PRUNE_SKIP: {name} became active during prune");
+            continue;
+        }
+        let bytes = if measure_sizes {
+            let measured = slot.clone();
+            tokio::task::spawn_blocking(move || download::dir_size_bytes(&measured))
+                .await
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if !download::remove_dir_with_retry(&slot).await {
+            outcome.failed += 1;
+            log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
+        } else {
+            outcome.removed += 1;
+            outcome.freed_bytes += bytes;
+            log::info!("Removed stale dsh core slot {name} at {}", slot.display());
+        }
+    }
+    outcome
+}
+
+/// 一键清理预览：旧核心槽位与 WebView（browser guest）缓存的可回收量。
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupPreview {
+    /// 非激活旧核心槽位数量（含与当前格式不一致的历史槽位）。
+    pub old_slot_count: usize,
+    pub old_slot_bytes: u64,
+    /// 无活跃 lease 的 browser guest 数据目录数量。
+    pub guest_dir_count: usize,
+    pub guest_bytes: u64,
+    pub total_bytes: u64,
+    /// 正在使用、跳过清理的 guest 目录数量。
+    pub in_use_guest_dirs: usize,
+}
+
+/// 一键清理执行结果。
+#[derive(Clone, Debug, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupReport {
+    pub removed_slots: usize,
+    pub freed_slot_bytes: u64,
+    pub failed_slots: usize,
+    pub removed_guest_dirs: usize,
+    pub freed_guest_bytes: u64,
+    pub failed_guest_dirs: usize,
+    pub skipped_in_use_guest_dirs: usize,
+}
+
+/// 扫描一键清理候选并统计体积：全部非激活旧槽位（不应用启动回收的保留数）
+/// 与无 lease 的 guest 目录。槽位与目录的同步遍历（每个旧槽位可达数万文件）
+/// 放进阻塞线程池，不占 Tokio worker。
+async fn scan_cleanup(
+    app_handle: &AppHandle,
+) -> Result<(CoreSlotScan, u64, crate::desktop::window::BrowserGuestCleanupScan), String> {
+    let deps = dependencies_dir(app_handle);
+    let active_tag = config::get_dsh_pkg_tag(app_handle);
+    let app = app_handle.clone();
+    tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let scan = scan_core_slots(&app, &deps, active_tag.as_deref())?;
+        let slot_bytes = scan
+            .candidates()
+            .iter()
+            .map(|(_, path)| download::dir_size_bytes(path))
+            .sum();
+        let guest_scan = crate::desktop::window::scan_browser_guest_cleanup(&app)?;
+        Ok((scan, slot_bytes, guest_scan))
+    })
+    .await
+    .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))?
+}
+
+/// 设置页「一键清理」的预览（只统计，不删除任何文件）。
+pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, String> {
+    let (scan, slot_bytes, guest_scan) = scan_cleanup(app_handle).await?;
+    let guest_bytes = guest_scan.candidates.iter().map(|(_, bytes)| *bytes).sum();
+    Ok(CleanupPreview {
+        old_slot_count: scan.candidate_count(),
+        old_slot_bytes: slot_bytes,
+        guest_dir_count: guest_scan.candidates.len(),
+        guest_bytes,
+        total_bytes: slot_bytes + guest_bytes,
+        in_use_guest_dirs: guest_scan.in_use_dirs,
+    })
+}
+
+/// 设置页「一键清理」执行：删除全部非激活旧核心槽位与无 lease 的
+/// WebView 缓存目录。手动触发时不应用启动回收的保留数（用户已在预览中确认范围），
+/// 也不被 `has_owned_process` 整轮拦下（运行中的是激活槽位，不在删除范围）；
+/// guest 目录在槽位删除后重新扫描并逐个复查 lease，避免执行期间新打开的面板被删。
+pub async fn execute_cleanup(app_handle: &AppHandle) -> Result<CleanupReport, String> {
+    let deps = dependencies_dir(app_handle);
+    let (scan, _preview_slot_bytes, _guest_preview) = scan_cleanup(app_handle).await?;
+    let candidates = scan.candidates();
+    let targets: Vec<String> = candidates.iter().map(|(name, _)| name.clone()).collect();
+    let slot_outcome = delete_core_slots(app_handle, &deps, &candidates, &targets, true).await;
+
+    let guest_app = app_handle.clone();
+    let guest_scan = tokio::task::spawn_blocking(move || {
+        crate::desktop::window::scan_browser_guest_cleanup(&guest_app)
+    })
+    .await
+    .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))??;
+
+    let mut report = CleanupReport {
+        removed_slots: slot_outcome.removed,
+        freed_slot_bytes: slot_outcome.freed_bytes,
+        failed_slots: slot_outcome.failed,
+        removed_guest_dirs: 0,
+        freed_guest_bytes: 0,
+        failed_guest_dirs: 0,
+        skipped_in_use_guest_dirs: guest_scan.in_use_dirs,
+    };
+    for (path, bytes) in &guest_scan.candidates {
+        if crate::desktop::window::browser_guest_dir_in_use(app_handle, path) {
+            report.skipped_in_use_guest_dirs += 1;
+            continue;
+        }
+        if download::remove_dir_with_retry(path).await {
+            report.removed_guest_dirs += 1;
+            report.freed_guest_bytes += *bytes;
+            log::info!("Removed browser guest cache directory at {}", path.display());
+        } else {
+            report.failed_guest_dirs += 1;
+            log::warn!("BROWSER_GUEST_CLEANUP_FAILED: could not remove {}", path.display());
+        }
+    }
+    log::info!(
+        "CLEANUP_DONE: removed_slots={} freed_slot_bytes={} failed_slots={} removed_guest_dirs={} freed_guest_bytes={} failed_guest_dirs={} skipped_in_use_guest_dirs={}",
+        report.removed_slots,
+        report.freed_slot_bytes,
+        report.failed_slots,
+        report.removed_guest_dirs,
+        report.freed_guest_bytes,
+        report.failed_guest_dirs,
+        report.skipped_in_use_guest_dirs
+    );
+    Ok(report)
+}
+
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
     if workflow::has_owned_process() {
         log::info!("CORE_SLOT_PRUNE_SKIP: owned core process is running, will retry on next launch");
@@ -1432,68 +1699,44 @@ pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
     clear_dangling_pkg_tag(app_handle);
     let deps = dependencies_dir(app_handle);
     let active_tag = config::get_dsh_pkg_tag(app_handle);
-    let mut slots: Vec<(String, std::path::PathBuf, std::time::SystemTime)> = Vec::new();
-    let mut skip_name = 0usize;
-    let mut skip_not_dir = 0usize;
-    let mut skip_symlink = 0usize;
-    let mut skip_not_installed = 0usize;
-    let entries = std::fs::read_dir(&deps).map_err(|e| format!("CORE_SLOT_PRUNE_READ_FAILED: {e}"))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !slot_is_prunable(&name, active_tag.as_deref()) {
-            skip_name += 1;
-            continue;
-        }
-        let path = entry.path();
-        if !path.is_dir() {
-            skip_not_dir += 1;
-            continue;
-        }
-        if entry.file_type().is_ok_and(|t| t.is_symlink()) {
-            skip_symlink += 1;
-            continue;
-        }
-        if !installed_slot(&path, app_handle) {
-            skip_not_installed += 1;
-            continue;
-        }
-        let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-        slots.push((name, path, modified));
-    }
-    let targets = slot_prune_targets(slots.iter().map(|(n, _, t)| (n.clone(), *t)).collect(), SLOT_PRUNE_KEEP);
-    log::info!("CORE_SLOT_PRUNE_PLAN: candidates={} targets={} keep={} skip_name={} skip_not_dir={} skip_symlink={} skip_not_installed={}", slots.len(), targets.len(), SLOT_PRUNE_KEEP, skip_name, skip_not_dir, skip_symlink, skip_not_installed);
-    let mut removed = 0usize;
-    let mut failed = 0usize;
-    for name in targets {
-        let Some((_, dir, _)) = slots.iter().find(|(n, _, _)| n == &name) else {
-            continue;
-        };
-        let slot = match safe_slot_path(&deps, &name) {
-            Ok(slot) => slot,
-            Err(error) => {
-                failed += 1;
-                log::warn!("CORE_SLOT_PRUNE_FAILED: unsafe slot path for {name}: {error}");
-                continue;
-            }
-        };
-        if slot != *dir {
-            failed += 1;
-            log::warn!("CORE_SLOT_PRUNE_FAILED: slot path mismatch for {name}");
-            continue;
-        }
-        if config::get_dsh_pkg_tag(app_handle).as_deref() == Some(name.as_str()) {
-            log::info!("CORE_SLOT_PRUNE_SKIP: {name} became active during prune");
-            continue;
-        }
-        if !download::remove_dir_with_retry(&slot).await {
-            failed += 1;
-            log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
-        } else {
-            removed += 1;
-            log::info!("Removed stale dsh core slot {name} at {}", slot.display());
-        }
-    }
-    log::info!("CORE_SLOT_PRUNE_DONE: removed={} failed={}", removed, failed);
+    let scan_app = app_handle.clone();
+    let scan_deps = deps.clone();
+    let scan_active = active_tag.clone();
+    let scan = tokio::task::spawn_blocking(move || {
+        scan_core_slots(&scan_app, &scan_deps, scan_active.as_deref())
+    })
+    .await
+    .map_err(|e| format!("CORE_SLOT_PRUNE_JOIN_FAILED: {e}"))??;
+    // 当前格式槽位保留最近 SLOT_PRUNE_KEEP 个；历史格式槽位当前模式不会加载，
+    // 按 LEGACY_FORMAT_PRUNE_KEEP 回收（默认 0 = 全部删除）。
+    let mut targets = slot_prune_targets(
+        scan.current_slots
+            .iter()
+            .map(|(n, _, t)| (n.clone(), *t))
+            .collect(),
+        SLOT_PRUNE_KEEP,
+    );
+    targets.extend(slot_prune_targets(
+        scan.legacy_slots
+            .iter()
+            .map(|(n, _, t)| (n.clone(), *t))
+            .collect(),
+        LEGACY_FORMAT_PRUNE_KEEP,
+    ));
+    log::info!(
+        "CORE_SLOT_PRUNE_PLAN: candidates={} targets={} keep={} legacy_keep={} skip_name={} skip_not_dir={} skip_symlink={} skip_not_installed={}",
+        scan.candidate_count(),
+        targets.len(),
+        SLOT_PRUNE_KEEP,
+        LEGACY_FORMAT_PRUNE_KEEP,
+        scan.skip_name,
+        scan.skip_not_dir,
+        scan.skip_symlink,
+        scan.skip_not_installed
+    );
+    let candidates = scan.candidates();
+    let outcome = delete_core_slots(app_handle, &deps, &candidates, &targets, false).await;
+    log::info!("CORE_SLOT_PRUNE_DONE: removed={} failed={}", outcome.removed, outcome.failed);
     Ok(())
 }
 
@@ -1999,6 +2242,36 @@ mod tests {
         ];
         assert_eq!(slot_prune_targets(slots, 2), vec!["dsh-a-1".to_string()]);
         assert_eq!(SLOT_PRUNE_KEEP, 2);
+    }
+
+    #[test]
+    fn slot_prune_targets_handles_zero_keep_for_legacy_format_slots() {
+        // 历史格式槽位保留数为 0：全部进入回收目标，最新在前（与删除顺序无关，仅锁定结果集）。
+        let t = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        let legacy = vec![
+            ("dsh-0.2.2-rc.3-4343".to_string(), t(10)),
+            ("dsh-0.2.2-rc.4-4420".to_string(), t(20)),
+        ];
+        assert_eq!(
+            slot_prune_targets(legacy, LEGACY_FORMAT_PRUNE_KEEP),
+            vec![
+                "dsh-0.2.2-rc.4-4420".to_string(),
+                "dsh-0.2.2-rc.3-4343".to_string(),
+            ]
+        );
+        assert_eq!(LEGACY_FORMAT_PRUNE_KEEP, 0);
+    }
+
+    #[test]
+    fn dir_size_bytes_counts_nested_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("slot");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("top.bin"), b"12345").unwrap();
+        std::fs::write(root.join("a/mid.bin"), b"123").unwrap();
+        std::fs::write(root.join("a/b/deep.bin"), b"12").unwrap();
+        assert_eq!(download::dir_size_bytes(&root), 10);
+        assert_eq!(download::dir_size_bytes(&root.join("missing")), 0);
     }
     #[test]
     fn npm_catalog_marks_the_recorded_npm_core_active() {

@@ -1723,6 +1723,8 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::bridge::download_core,
         crate::bridge::install_core,
         crate::bridge::remove_core,
+        crate::bridge::get_cleanup_preview,
+        crate::bridge::execute_cleanup,
         crate::bridge::update_local_core,
         crate::bridge::proxy_health_check,
         crate::bridge::harness_output_progress,

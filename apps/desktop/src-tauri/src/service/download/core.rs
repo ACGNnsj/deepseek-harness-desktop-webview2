@@ -328,6 +328,29 @@ pub fn verify_sha256(buffer: &[u8], expected: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 统计目录总字节数（不跟随符号链接，读不到的条目按 0 计），供一键清理预览与回执使用。
+pub(crate) fn dir_size_bytes(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file() {
+                total += entry.metadata().map_or(0, |m| m.len());
+            }
+            // 符号链接不跟随：统计口径与删除一致，目标不在本目录内。
+        }
+    }
+    total
+}
+
 /// 删除目录并等待 Windows 文件锁释放。
 ///
 /// 结束 dsh/node 进程后，加载进内存的 DLL 句柄不会立即释放，删除目录可能

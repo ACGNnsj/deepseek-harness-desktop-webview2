@@ -1,5 +1,5 @@
 import type { InstallProgress } from '@/store/modules/harness'
-import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { CleanupPreview, CleanupReport, DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
@@ -52,6 +52,15 @@ export function ConfigCore() {
     queryKey: queryKeys.dependenciesRoot,
     queryFn: () => invoke<DependenciesRootStatus>('get_dependencies_root_status'),
   })
+  const {
+    data: cleanupPreview,
+    isLoading: cleanupPreviewLoading,
+    error: cleanupPreviewError,
+    refetch: refetchCleanupPreview,
+  } = useQuery({
+    queryKey: queryKeys.cleanupPreview,
+    queryFn: () => invoke<CleanupPreview>('get_cleanup_preview'),
+  })
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
@@ -71,6 +80,10 @@ export function ConfigCore() {
   })
   const uninstall = useMutation({
     mutationFn: (id: string) => invoke<void>('remove_core', { id }),
+    onSuccess: invalidate,
+  })
+  const cleanup = useMutation({
+    mutationFn: () => invoke<CleanupReport>('execute_cleanup'),
     onSuccess: invalidate,
   })
   const updateLocal = useMutation({
@@ -95,7 +108,7 @@ export function ConfigCore() {
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || cleanup.isPending
 
   /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -368,6 +381,66 @@ export function ConfigCore() {
     catch (err) {
       console.error('[ConfigCore] remove failed:', err)
       toast(t('core.remove_failed'), {})
+    }
+  }
+
+  async function onCleanup() {
+    if (busy)
+      return
+    let preview = cleanupPreview
+    if (preview === undefined) {
+      try {
+        preview = (await refetchCleanupPreview()).data
+      }
+      catch (err) {
+        console.error('[ConfigCore] cleanup preview failed:', err)
+        toast(t('core.cleanup_scan_failed'), {})
+        return
+      }
+    }
+    if (preview === undefined || (preview.oldSlotCount === 0 && preview.guestDirCount === 0)) {
+      toast(t('core.cleanup_nothing'), {})
+      return
+    }
+    try {
+      await openDialog({
+        status: 'danger',
+        title: t('core.cleanup_confirm_title'),
+        description: (
+          <div className="space-y-2">
+            <p>
+              {t('core.cleanup_confirm_desc', {
+                slots: preview.oldSlotCount,
+                slotBytes: formatBytes(preview.oldSlotBytes),
+                guests: preview.guestDirCount,
+                guestBytes: formatBytes(preview.guestBytes),
+                totalBytes: formatBytes(preview.totalBytes),
+              })}
+            </p>
+            <p>{t('core.cleanup_confirm_warn')}</p>
+          </div>
+        ),
+        confirmText: t('core.cleanup_button'),
+      })
+    }
+    catch (e) {
+      silence(e, 'core cleanup: dialog cancelled')
+      return
+    }
+    try {
+      const report = await cleanup.mutateAsync()
+      await refetch()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
+      const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
+      const failed = report.failedSlots + report.failedGuestDirs
+      if (failed > 0)
+        toast(t('core.cleanup_partial_toast', { failed, bytes: freed }), { variant: 'warning', timeout: 10_000 })
+      else
+        toast(t('core.cleanup_done_toast', { bytes: freed }), {})
+    }
+    catch (err) {
+      console.error('[ConfigCore] cleanup failed:', err)
+      toast(t('core.cleanup_failed'), {})
     }
   }
 
@@ -785,6 +858,38 @@ export function ConfigCore() {
               ))}
             </div>
           </Panel.Loadable>
+          {/* 一键清理：旧核心槽位与浏览器 guest 缓存，执行前先展示可回收量 */}
+          <div className="flex items-start justify-between gap-3 px-1">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-ink">{t('core.cleanup_title')}</span>
+              <Description className="text-[11px] text-muted/70">
+                {cleanupPreviewError != null
+                  ? t('core.cleanup_scan_failed')
+                  : cleanupPreview === undefined
+                    ? t('core.cleanup_scanning')
+                    : cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0
+                      ? t('core.cleanup_nothing')
+                      : t('core.cleanup_reclaimable', {
+                          slots: cleanupPreview.oldSlotCount,
+                          slotBytes: formatBytes(cleanupPreview.oldSlotBytes),
+                          guests: cleanupPreview.guestDirCount,
+                          guestBytes: formatBytes(cleanupPreview.guestBytes),
+                          totalBytes: formatBytes(cleanupPreview.totalBytes),
+                        })}
+              </Description>
+            </div>
+            <Button
+              size="sm"
+              variant="tertiary"
+              className="h-7 shrink-0 text-xs"
+              data-testid="dsh-config-core-cleanup"
+              isDisabled={busy || cleanupPreviewLoading || (cleanupPreview !== undefined && cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0)}
+              onPress={onCleanup}
+            >
+              <If cond={cleanup.isPending} then={<Spinner size="sm" color="current" />} />
+              {t('core.cleanup_button')}
+            </Button>
+          </div>
         </>
       </If>
       <If cond={selectedMachineId !== undefined}>

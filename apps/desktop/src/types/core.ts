@@ -28,3 +28,27 @@ export interface HarnessCore {
   bundled: boolean
   error?: string | null
 }
+
+/** 一键清理预览（Rust `CleanupPreview` 的序列化形态，camelCase；只统计不删除） */
+export interface CleanupPreview {
+  /** 非激活旧核心槽位数量（含与当前格式不一致的历史槽位） */
+  oldSlotCount: number
+  oldSlotBytes: number
+  /** 无活跃 lease 的 browser guest 数据目录数量 */
+  guestDirCount: number
+  guestBytes: number
+  totalBytes: number
+  /** 正在打开、跳过清理的 guest 目录数量 */
+  inUseGuestDirs: number
+}
+
+/** 一键清理执行结果（Rust `CleanupReport` 的序列化形态，camelCase） */
+export interface CleanupReport {
+  removedSlots: number
+  freedSlotBytes: number
+  failedSlots: number
+  removedGuestDirs: number
+  freedGuestBytes: number
+  failedGuestDirs: number
+  skippedInUseGuestDirs: number
+}
