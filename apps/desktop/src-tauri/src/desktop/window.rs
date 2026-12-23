@@ -699,33 +699,73 @@ pub async fn update_harness_webview(
     if guest.window().label() != webview.window().label() {
         return Err("HARNESS_WEBVIEW_WINDOW_MISMATCH".into());
     }
-    if !visible || width == 0. || height == 0. {
-        guest.hide().map_err(|error| error.to_string())?;
+    // 脏检查：窗口缩放期间前端高频调用本命令，无变化的参数不重复打原生层
+    // （set_bounds/set_zoom/show 都会放大 WebView2 重排），快照也只在首次
+    // 就绪或可见性变化时广播。
+    let params = (x, y, width, height, visible, zoom_factor);
+    let prev = {
+        let cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
+        cache.get(&label).copied()
+    };
+    if prev == Some(params) {
+        return Ok(());
     }
-    guest
-        .set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(x, y).into(),
-            size: tauri::LogicalSize::new(width.max(1.), height.max(1.)).into(),
-        })
-        .map_err(|error| error.to_string())?;
-    guest
-        .set_zoom(config::normalize_zoom_factor(zoom_factor))
-        .map_err(|error| error.to_string())?;
-    if visible && width > 0. && height > 0. {
+    let bounds_changed = prev.is_none_or(|p| p.0 != x || p.1 != y || p.2 != width || p.3 != height);
+    let zoom_changed = prev.is_none_or(|p| p.5 != zoom_factor);
+    // 可见性按有效值比较：visible=true 但尺寸塌为 0 也必须 hide，否则 1x1 子视图会留着拦点击。
+    let effective_visible = visible && width > 0. && height > 0.;
+    let visibility_changed =
+        prev.is_none_or(|p| (p.4 && p.2 > 0. && p.3 > 0.) != effective_visible);
+    if !effective_visible {
+        if visibility_changed {
+            guest.hide().map_err(|error| error.to_string())?;
+        }
+    }
+    if bounds_changed {
+        guest
+            .set_bounds(tauri::Rect {
+                position: tauri::LogicalPosition::new(x, y).into(),
+                size: tauri::LogicalSize::new(width.max(1.), height.max(1.)).into(),
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    if zoom_changed {
+        guest
+            .set_zoom(config::normalize_zoom_factor(zoom_factor))
+            .map_err(|error| error.to_string())?;
+    }
+    if effective_visible && visibility_changed {
         guest.show().map_err(|error| error.to_string())?;
     }
-    let snapshot = app.try_state::<HarnessDocuments>().and_then(|documents| {
-        documents
-            .0
-            .lock()
-            .unwrap()
-            .get(&label)
-            .map(|document| document.lock().unwrap().clone())
-    });
-    if let Some(snapshot) = snapshot {
-        snapshot.emit(&app);
+    {
+        let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
+        cache.insert(label.clone(), params);
+    }
+    if prev.is_none() || visibility_changed {
+        let snapshot = app.try_state::<HarnessDocuments>().and_then(|documents| {
+            documents
+                .0
+                .lock()
+                .unwrap()
+                .get(&label)
+                .map(|document| document.lock().unwrap().clone())
+        });
+        if let Some(snapshot) = snapshot {
+            snapshot.emit(&app);
+        }
     }
     Ok(())
+}
+
+/// `update_harness_webview` 上次已应用参数的进程内缓存（label → x/y/w/h/visible/zoom）。
+static LAST_HARNESS_VIEW_PARAMS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (f64, f64, f64, f64, bool, f64)>>,
+> = std::sync::OnceLock::new();
+
+fn last_harness_view_params(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, (f64, f64, f64, f64, bool, f64)>> {
+    LAST_HARNESS_VIEW_PARAMS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 #[tauri::command]
@@ -1562,6 +1602,10 @@ pub async fn release_harness_webview(
         document.lock().unwrap().closed = true;
     }
     forget_browser_guests(&app, &label);
+    {
+        let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
+        cache.remove(&label);
+    }
     Ok(())
 }
 

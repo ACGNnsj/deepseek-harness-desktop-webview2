@@ -11,9 +11,16 @@ use crate::AppHandle;
 
 /// 档案列表（$DSH_HOME/profiles 下的目录，含 active/default 标记）
 #[tauri::command]
-pub fn get_profiles(window: crate::Window, app_handle: AppHandle) -> Vec<profile::Profile> {
+pub async fn get_profiles(
+    window: crate::Window,
+    app_handle: AppHandle,
+) -> Result<Vec<profile::Profile>, String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope_sync(profile, || profile::list(&app_handle))
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::service::workflow::instances::scope_sync(profile, || profile::list(&app_handle))
+    })
+    .await
+    .map_err(|e| format!("PROFILE_LIST_TASK: {e}"))
 }
 
 /// 新建档案（初始化 $DSH_HOME/profiles/<id>，web 模板）

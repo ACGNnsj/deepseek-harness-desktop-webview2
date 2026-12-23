@@ -192,13 +192,20 @@ pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(
 }
 
 #[tauri::command]
-pub fn get_dsh_plugins(app_handle: AppHandle, window: Window) -> Vec<plugin::DshPlugin> {
+pub async fn get_dsh_plugins(
+    app_handle: AppHandle,
+    window: Window,
+) -> Result<Vec<plugin::DshPlugin>, String> {
     let profile = instances::window_profile(&app_handle, window.label());
-    instances::scope_sync(profile, || {
-        let mut plugins = plugin::watch::list(&app_handle);
-        plugin::update::apply_cache(&app_handle, &mut plugins);
-        plugins
+    tauri::async_runtime::spawn_blocking(move || {
+        instances::scope_sync(profile, || {
+            let mut plugins = plugin::watch::list(&app_handle);
+            plugin::update::apply_cache(&app_handle, &mut plugins);
+            plugins
+        })
     })
+    .await
+    .map_err(|e| format!("PLUGIN_LIST_TASK: {e}"))
 }
 
 #[tauri::command]
@@ -273,13 +280,17 @@ pub fn report_plugin_error(
 }
 
 #[tauri::command]
-pub fn detect_plugin_recovery(
+pub async fn detect_plugin_recovery(
     app_handle: AppHandle,
     window: Window,
     logs: Vec<String>,
-) -> plugin::PluginRecoveryInfo {
+) -> Result<plugin::PluginRecoveryInfo, String> {
     let profile = instances::window_profile(&app_handle, window.label());
-    instances::scope_sync(profile, || plugin::detect_recovery(&app_handle, &logs))
+    tauri::async_runtime::spawn_blocking(move || {
+        instances::scope_sync(profile, || plugin::detect_recovery(&app_handle, &logs))
+    })
+    .await
+    .map_err(|e| format!("PLUGIN_RECOVERY_TASK: {e}"))
 }
 
 #[tauri::command]

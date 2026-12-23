@@ -99,7 +99,7 @@ pub async fn restore_profile(
 }
 
 #[tauri::command]
-pub fn list_backups(
+pub async fn list_backups(
     app_handle: AppHandle,
     window: Window,
     profile_id: Option<String>,
@@ -109,7 +109,11 @@ pub fn list_backups(
         instances::window_profile(&app_handle, window.label()),
         profile_id,
     )?;
-    instances::scope_sync(profile, || backup::list_backups(&app_handle))
+    tauri::async_runtime::spawn_blocking(move || {
+        instances::scope_sync(profile, || backup::list_backups(&app_handle))
+    })
+    .await
+    .map_err(|e| format!("BACKUP_LIST_TASK: {e}"))?
 }
 
 #[tauri::command]

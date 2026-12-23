@@ -46,10 +46,12 @@ fn confirm_harness_stopped(
     Ok(())
 }
 
-/// 当前数据目录状态（同步命令：只读注册表与目录名，不做遍历）。
+/// 当前数据目录状态（注册表/目录探测放阻塞线程，避免卡主线程事件循环）。
 #[tauri::command]
-pub fn get_data_dir_status(app_handle: AppHandle) -> data_dir::DataDirStatus {
-    data_dir::status(&app_handle)
+pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::DataDirStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || data_dir::status(&app_handle))
+        .await
+        .map_err(|e| format!("DATA_DIR_STATUS_TASK: {e}"))
 }
 
 /// 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
