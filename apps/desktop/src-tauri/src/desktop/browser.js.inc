@@ -639,7 +639,9 @@
   let nativeImageClipboard = false
   // 系统剪贴板变更由宿主 Win32 监听主动推送（子 WebView/剪贴板工具里的复制同样触发），
   // 状态不再依赖 focus/copy 刷新而过期；推送缺席的平台仍走下面的探测刷新。
-  void subscription('clipboard-image-state', ({ payload }) => {
+  const clipboardStateReady = subscription('clipboard-image-state', ({ payload }) => {
+    // 推送即最新真相：递增请求号让在途探测的旧响应失效，不能覆盖推送状态。
+    nativeImageClipboardRequest += 1
     nativeImageClipboard = payload === true
   }).catch((error) => console.warn('[dsh-host-paths] clipboard state subscription failed', error))
   let nativeImageClipboardCheckedAt = 0
@@ -653,6 +655,10 @@
       .then((state) => { if (request === nativeImageClipboardRequest) nativeImageClipboard = state === true })
       .catch(() => { if (request === nativeImageClipboardRequest) nativeImageClipboard = false })
   }
+  // 订阅注册完成（或失败）后才发启动探测：冷启动窗口已聚焦、不会再触发 focus，
+  // 这次探测同步初始状态并拉起宿主 Win32 监听线程（见 clipboard.rs）；先探测的话，
+  // 「读取后、注册前」的剪贴板变更没有监听器会丢。订阅失败也照常探测并拉起监听。
+  void clipboardStateReady.then(() => refreshNativeImageClipboard(true))
   function refreshNativeImageClipboardAfterCopy() {
     void Promise.resolve().then(() => refreshNativeImageClipboard(true))
   }

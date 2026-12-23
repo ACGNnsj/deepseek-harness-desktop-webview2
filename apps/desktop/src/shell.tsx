@@ -190,8 +190,11 @@ function ensureHostRoot(): void {
   }).observe(root, { attributes: true, attributeFilter: ['data-theme'] })
   // 弹层开关信号：原生子 WebView 是独立 HWND，层级高于任何 CSS z-index，
   // 弹窗期间必须让它自隐（guest 监听该属性），否则会穿透盖住弹窗并吞点击。
+  // portal 里同时挂载 ToastProvider（见 ShellRoot），只按子节点计数会把任一
+  // Toast 误判成弹层、甚至被空壳节点恒隐藏浏览器，故只认会遮挡画面的浮层角色。
+  const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="backdrop"]'
   new MutationObserver(() => {
-    document.documentElement.toggleAttribute('data-dsh-shell-overlay', portal.childElementCount > 0)
+    document.documentElement.toggleAttribute('data-dsh-shell-overlay', portal.querySelector(OVERLAY_SELECTOR) !== null)
   }).observe(portal, { childList: true, subtree: true })
 }
 
