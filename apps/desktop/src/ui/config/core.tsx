@@ -60,6 +60,9 @@ export function ConfigCore() {
   } = useQuery({
     queryKey: queryKeys.cleanupPreview,
     queryFn: () => invoke<CleanupPreview>('get_cleanup_preview'),
+    // 全盘体积统计很贵：缓存 5 分钟且不在窗口聚焦时重拉（执行清理后由 onCleanup 失效重拉）。
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   })
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)

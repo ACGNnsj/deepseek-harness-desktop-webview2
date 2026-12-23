@@ -1600,22 +1600,27 @@ pub struct CleanupReport {
     pub skipped_in_use_guest_dirs: usize,
 }
 
-/// 扫描一键清理候选并统计体积：全部非激活旧槽位（不应用启动回收的保留数）
-/// 与无 lease 的 guest 目录。槽位与目录的同步遍历（每个旧槽位可达数万文件）
-/// 放进阻塞线程池，不占 Tokio worker。
+/// 扫描一键清理候选：全部非激活旧槽位（不应用启动回收的保留数）与无 lease 的
+/// guest 目录。槽位与目录的同步遍历（每个旧槽位可达数万文件）放进阻塞线程池，
+/// 不占 Tokio worker。`measure_slot_sizes` 只供预览回执使用；执行路径传 `false`，
+/// 体积在删除每个槽位前由 `delete_core_slots` 统计，避免同一棵目录树遍历两遍。
 async fn scan_cleanup(
     app_handle: &AppHandle,
+    measure_slot_sizes: bool,
 ) -> Result<(CoreSlotScan, u64, crate::desktop::window::BrowserGuestCleanupScan), String> {
     let deps = dependencies_dir(app_handle);
     let active_tag = config::get_dsh_pkg_tag(app_handle);
     let app = app_handle.clone();
     tokio::task::spawn_blocking(move || -> Result<_, String> {
         let scan = scan_core_slots(&app, &deps, active_tag.as_deref())?;
-        let slot_bytes = scan
-            .candidates()
-            .iter()
-            .map(|(_, path)| download::dir_size_bytes(path))
-            .sum();
+        let slot_bytes = if measure_slot_sizes {
+            scan.candidates()
+                .iter()
+                .map(|(_, path)| download::dir_size_bytes(path))
+                .sum()
+        } else {
+            0
+        };
         let guest_scan = crate::desktop::window::scan_browser_guest_cleanup(&app)?;
         Ok((scan, slot_bytes, guest_scan))
     })
@@ -1625,7 +1630,7 @@ async fn scan_cleanup(
 
 /// 设置页「一键清理」的预览（只统计，不删除任何文件）。
 pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, String> {
-    let (scan, slot_bytes, guest_scan) = scan_cleanup(app_handle).await?;
+    let (scan, slot_bytes, guest_scan) = scan_cleanup(app_handle, true).await?;
     let guest_bytes = guest_scan.candidates.iter().map(|(_, bytes)| *bytes).sum();
     Ok(CleanupPreview {
         old_slot_count: scan.candidate_count(),
@@ -1638,12 +1643,15 @@ pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, S
 }
 
 /// 设置页「一键清理」执行：删除全部非激活旧核心槽位与无 lease 的
-/// WebView 缓存目录。手动触发时不应用启动回收的保留数（用户已在预览中确认范围），
-/// 也不被 `has_owned_process` 整轮拦下（运行中的是激活槽位，不在删除范围）；
-/// guest 目录在槽位删除后重新扫描并逐个复查 lease，避免执行期间新打开的面板被删。
+/// WebView 缓存目录。手动触发时不应用启动回收的保留数（用户已在预览中确认范围）。
+/// 全程持有核心切换互斥锁（非阻塞获取，忙时快速失败）：切换进行中目标槽位
+/// 尚未成为激活版本，仅靠删除前复查激活态会把它误删；拿锁串行化后不会发生。
+/// guest 目录在槽位删除后重新扫描，并在删除每轮重试前复查 lease，
+/// 避免执行期间新打开的面板被删。
 pub async fn execute_cleanup(app_handle: &AppHandle) -> Result<CleanupReport, String> {
+    let _transition_guard = workflow::try_acquire_core_transition()?;
     let deps = dependencies_dir(app_handle);
-    let (scan, _preview_slot_bytes, _guest_preview) = scan_cleanup(app_handle).await?;
+    let (scan, _preview_slot_bytes, _guest_preview) = scan_cleanup(app_handle, false).await?;
     let candidates = scan.candidates();
     let targets: Vec<String> = candidates.iter().map(|(name, _)| name.clone()).collect();
     let slot_outcome = delete_core_slots(app_handle, &deps, &candidates, &targets, true).await;
@@ -1665,17 +1673,19 @@ pub async fn execute_cleanup(app_handle: &AppHandle) -> Result<CleanupReport, St
         skipped_in_use_guest_dirs: guest_scan.in_use_dirs,
     };
     for (path, bytes) in &guest_scan.candidates {
-        if crate::desktop::window::browser_guest_dir_in_use(app_handle, path) {
-            report.skipped_in_use_guest_dirs += 1;
-            continue;
-        }
-        if download::remove_dir_with_retry(path).await {
-            report.removed_guest_dirs += 1;
-            report.freed_guest_bytes += *bytes;
-            log::info!("Removed browser guest cache directory at {}", path.display());
-        } else {
-            report.failed_guest_dirs += 1;
-            log::warn!("BROWSER_GUEST_CLEANUP_FAILED: could not remove {}", path.display());
+        match crate::desktop::window::delete_browser_guest_dir_if_idle(app_handle, path).await {
+            crate::desktop::window::BrowserGuestDirDelete::Removed => {
+                report.removed_guest_dirs += 1;
+                report.freed_guest_bytes += *bytes;
+                log::info!("Removed browser guest cache directory at {}", path.display());
+            }
+            crate::desktop::window::BrowserGuestDirDelete::InUse => {
+                report.skipped_in_use_guest_dirs += 1;
+            }
+            crate::desktop::window::BrowserGuestDirDelete::Failed => {
+                report.failed_guest_dirs += 1;
+                log::warn!("BROWSER_GUEST_CLEANUP_FAILED: could not remove {}", path.display());
+            }
         }
     }
     log::info!(

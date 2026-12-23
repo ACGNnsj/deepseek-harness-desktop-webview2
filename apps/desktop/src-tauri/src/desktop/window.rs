@@ -1040,6 +1040,46 @@ pub(crate) fn scan_browser_guest_cleanup(app: &AppHandle) -> Result<BrowserGuest
     })
 }
 
+/// 删除闲置 guest 数据目录的结果。
+pub(crate) enum BrowserGuestDirDelete {
+    Removed,
+    /// 执行期间有 lease 开始使用该目录，放弃删除。
+    InUse,
+    Failed,
+}
+
+/// 删除无 lease 的 guest 数据目录：每轮重试删除前重新核对 lease，
+/// 执行期间新打开的面板（开始使用同一目录）后立即放弃。与
+/// `remove_dir_with_retry` 同样的锁等待语义（最长 40×250ms 让句柄释放）。
+pub(crate) async fn delete_browser_guest_dir_if_idle(
+    app: &AppHandle,
+    dir: &std::path::Path,
+) -> BrowserGuestDirDelete {
+    const MAX_ATTEMPTS: u32 = 40;
+    const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+    for attempt in 1..=MAX_ATTEMPTS {
+        if browser_guest_dir_in_use(app, dir) {
+            return BrowserGuestDirDelete::InUse;
+        }
+        match tokio::fs::remove_dir_all(dir).await {
+            Ok(()) => return BrowserGuestDirDelete::Removed,
+            Err(_) if attempt == MAX_ATTEMPTS => return BrowserGuestDirDelete::Failed,
+            Err(_) => tokio::time::sleep(RETRY_DELAY).await,
+        }
+    }
+    BrowserGuestDirDelete::Failed
+}
+
+/// acquire 失败回滚：目录是本次刚建的、且没有其它 lease 正在使用（并发 acquire
+/// 同一 key 时对方已登记 lease）时才删这个空目录；目录非空时 remove_dir 自然失败。
+async fn rollback_created_guest_dir(app: &AppHandle, dir: &std::path::Path, created_fresh: bool) {
+    if !created_fresh || browser_guest_dir_in_use(app, dir) {
+        return;
+    }
+    let failed_dir = dir.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(failed_dir)).await;
+}
+
 fn browser_guest_update(app: &AppHandle, lease: &str, change: impl FnOnce(&mut BrowserGuestEntry)) {
     let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
         return;
@@ -1222,12 +1262,7 @@ pub async fn acquire_browser_guest(
                     .leases
                     .remove(&lease);
             }
-            // 刚建的空目录顺手删掉，避免创建失败留下空壳；已有登录数据或并发 acquire
-            // 在建时目录非空，remove_dir 自然失败，不会误删。
-            if created_fresh {
-                let failed_dir = data_directory.clone();
-                let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(failed_dir)).await;
-            }
+            rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
             return Err(error.to_string());
         }
     };
@@ -1240,10 +1275,7 @@ pub async fn acquire_browser_guest(
                 .leases
                 .remove(&lease);
         }
-        if created_fresh {
-            let failed_dir = data_directory.clone();
-            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(failed_dir)).await;
-        }
+        rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
         return Err(error.to_string());
     }
     #[cfg(windows)]

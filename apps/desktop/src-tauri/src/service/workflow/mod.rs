@@ -41,7 +41,7 @@ pub(crate) use runtime::{node_command, node_executable, runtime_heap_cap};
 pub(crate) use runtime::test_runtime_executable;
 pub use process::{
     acquire_core_transition, core_dir_holders, has_owned_process, owned_process_pid, stop, stop_for_installer,
-    stop_on_exit, terminate_stale_harness_processes,
+    stop_on_exit, terminate_stale_harness_processes, try_acquire_core_transition,
 };
 pub use sweep::sweep_orphan_harness;
 pub(crate) use daemon::{should_stop_on_exit, should_stop_on_window_destroyed};
