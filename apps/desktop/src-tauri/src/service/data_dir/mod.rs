@@ -176,7 +176,7 @@ fn entries_in(root: &Path) -> Result<Vec<DataDirEntry>, String> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("DATA_DIR_READ: {}: {error}", root.display())),
     };
-    let mut candidates: Vec<DataDirEntry> = Vec::new();
+    let mut dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
     for entry in read_dir {
         let Ok(entry) = entry else { continue };
         let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
@@ -185,15 +185,26 @@ fn entries_in(root: &Path) -> Result<Vec<DataDirEntry>, String> {
         if !meta.is_dir() {
             continue;
         }
-        let mut stats = fs_ops::TreeStats::default();
-        fs_ops::scan_tree(&entry.path(), &mut stats)?;
-        candidates.push(DataDirEntry {
-            name: entry.file_name().to_string_lossy().into_owned(),
-            path: entry.path().to_string_lossy().into_owned(),
-            files: stats.files,
-            bytes: stats.bytes,
-        });
+        dirs.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.path(),
+        ));
     }
+    // 顶层目录互不相干：并行扫描各自子树（node_modules 这类大目录串行遍历要数秒）。
+    use rayon::prelude::*;
+    let mut candidates: Vec<DataDirEntry> = dirs
+        .par_iter()
+        .map(|(name, path)| {
+            let mut stats = fs_ops::TreeStats::default();
+            fs_ops::scan_tree(path, &mut stats)?;
+            Ok(DataDirEntry {
+                name: name.clone(),
+                path: path.to_string_lossy().into_owned(),
+                files: stats.files,
+                bytes: stats.bytes,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     candidates.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     Ok(candidates)
 }
