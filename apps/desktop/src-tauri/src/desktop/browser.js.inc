@@ -146,7 +146,7 @@
         document.addEventListener('scroll', this.#trackScroll, true)
         this.#trackDocument = new MutationObserver(this.#trackWindow)
         this.#trackDocument.observe(document.documentElement, {
-          attributes: true, attributeFilter: ['data-dockkit-pointer'],
+          attributes: true, attributeFilter: ['data-dockkit-pointer', 'data-dsh-shell-overlay'],
         })
         this.#pushBounds()
         this.dispatchEvent(new Event('dom-ready'))
@@ -202,7 +202,9 @@
           if (this.#lease === '') return
           const rect = this.getBoundingClientRect()
           const dockDragging = document.documentElement.hasAttribute('data-dockkit-pointer')
-          const visible = !dockDragging && this.isConnected && rect.width > 0 && rect.height > 0
+          // 壳层弹窗打开期间原生子视图必须自隐：独立 HWND 会穿透盖住弹窗。
+          const shellOverlay = document.documentElement.hasAttribute('data-dsh-shell-overlay')
+          const visible = !dockDragging && !shellOverlay && this.isConnected && rect.width > 0 && rect.height > 0
           // 坐标脏检查：subpixel 抖动下限量化到 0.5，未变化就不发 IPC、不打断合成器。
           const x = Math.round(rect.left * 2) / 2
           const y = Math.round(rect.top * 2) / 2
@@ -212,10 +214,16 @@
           if (prev && prev.x === x && prev.y === y && prev.width === width && prev.height === height && prev.visible === visible) {
             return
           }
-          this.#lastBounds = { x, y, width, height, visible }
+          const next = { x, y, width, height, visible }
+          this.#lastBounds = next
           void ipc.invoke('update_browser_guest', {
             lease: this.#lease, x, y, width, height, visible,
-          }).catch((error) => { console.error('Desktop browser bounds failed', error) })
+          }).catch((error) => {
+            // IPC 失败时回滚乐观记录（且仅当没有更新的 bounds 已覆盖它时），
+            // 否则同坐标重试会被脏检查永远挡掉、原生子视图停在旧矩形。
+            if (this.#lastBounds === next) this.#lastBounds = null
+            console.error('Desktop browser bounds failed', error)
+          })
         })
       }
 
@@ -454,6 +462,10 @@
 
   window.addEventListener('pointercancel', () => { endRowFlight(null, false) })
 
+  // 切窗（Alt+Tab / 原生拖拽触发）时收不到 pointerup：失焦即收尾，
+  // 避免 rowFlight 与 grabbing 光标/userSelect 残留卡住直到按 Esc。
+  window.addEventListener('blur', () => { endRowFlight(null, false) })
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') endRowFlight(null, false)
   })
@@ -619,6 +631,11 @@
   document.addEventListener('paste', (event) => { void resolvePaste(event) }, true)
   const NATIVE_IMAGE_PASTE_REFRESH_MS = 400
   let nativeImageClipboard = false
+  // 系统剪贴板变更由宿主 Win32 监听主动推送（子 WebView/剪贴板工具里的复制同样触发），
+  // 状态不再依赖 focus/copy 刷新而过期；推送缺席的平台仍走下面的探测刷新。
+  void subscription('clipboard-image-state', ({ payload }) => {
+    nativeImageClipboard = payload === true
+  }).catch((error) => console.warn('[dsh-host-paths] clipboard state subscription failed', error))
   let nativeImageClipboardCheckedAt = 0
   let nativeImageClipboardRequest = 0
   function refreshNativeImageClipboard(force = false) {

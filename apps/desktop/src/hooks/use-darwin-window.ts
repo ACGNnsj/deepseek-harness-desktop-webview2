@@ -24,6 +24,9 @@ export function useDarwinWindow(): void {
       for (const node of event.composedPath()) {
         if (!(node instanceof Element))
           continue
+        // 侧边栏行拖拽优先：行本身可拖时不要让顶栏拖拽区把它抢走做窗口拖动。
+        if (node.matches('[data-row-key][draggable="true"]'))
+          return ''
         const value = getComputedStyle(node).getPropertyValue('-webkit-app-region').trim()
         if (value === 'drag' || value === 'no-drag')
           return value
