@@ -885,6 +885,7 @@ struct BrowserGuestEntry {
     loading: bool,
     error: Option<BrowserGuestError>,
     data_directory: std::path::PathBuf,
+    last_bounds: Option<(f64, f64, f64, f64, bool)>,
 }
 
 impl BrowserGuestEntry {
@@ -1246,6 +1247,7 @@ pub async fn acquire_browser_guest(
                 loading: false,
                 error: None,
                 data_directory: data_directory.clone(),
+                last_bounds: None,
             },
         );
     }
@@ -1408,6 +1410,17 @@ pub async fn update_browser_guest(
     }
     let app = webview.app_handle().clone();
     let label = browser_guest_label(&app, webview.label(), &lease)?;
+    // bounds 未变化直接返回：JS 已做脏检查，这里兜底并省掉无谓 set_bounds/show 打断合成器。
+    let bounds_key = (x, y, width, height, visible);
+    if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
+        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(entry) = guard.leases.get_mut(&lease) {
+            if entry.last_bounds == Some(bounds_key) {
+                return Ok(());
+            }
+            entry.last_bounds = Some(bounds_key);
+        }
+    }
     let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
     if !visible || width == 0. || height == 0. {
         return guest.hide().map_err(|error| error.to_string());
@@ -2019,6 +2032,7 @@ mod browser_guest_tests {
             loading: false,
             error: None,
             data_directory: std::path::PathBuf::from("guest-data"),
+            last_bounds: None,
         }
     }
 

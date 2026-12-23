@@ -66,6 +66,13 @@ pub(crate) fn scan_tree(root: &Path, stats: &mut TreeStats) -> Result<(), String
             continue;
         }
         let path = entry.path();
+        // Windows 上 DirEntry::metadata 复用 FindNextFileW 已返回的属性，不发额外
+        // CreateFile；其余平台保留 symlink_metadata 的不跟随语义。
+        #[cfg(windows)]
+        let meta = entry
+            .metadata()
+            .map_err(|e| format!("DATA_DIR_SCAN_META: {}: {e}", path.display()))?;
+        #[cfg(not(windows))]
         let meta = fs::symlink_metadata(&path)
             .map_err(|e| format!("DATA_DIR_SCAN_META: {}: {e}", path.display()))?;
         if is_reparse_point(&meta) {

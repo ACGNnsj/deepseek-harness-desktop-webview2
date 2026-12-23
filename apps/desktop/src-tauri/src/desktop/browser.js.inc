@@ -120,8 +120,10 @@
       #state = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null }
       #observer
       #trackWindow
+      #trackScroll
       #trackDocument
       #frame
+      #lastBounds = null
       #unsubscribe
 
       connectedCallback() {
@@ -132,8 +134,16 @@
         this.#observer = new ResizeObserver(() => { this.#pushBounds() })
         this.#observer.observe(this)
         this.#trackWindow = () => { this.#pushBounds() }
+        // 只跟随窗口自身布局相关的滚动：页面内任意区域滚动不影响子 webview 矩形，
+        // 全局捕获每次都 getBoundingClientRect 回流纯属浪费。
+        this.#trackScroll = (event) => {
+          const target = event.target
+          if (target === document || target === window || (target instanceof Node && target.contains(this))) {
+            this.#pushBounds()
+          }
+        }
         window.addEventListener('resize', this.#trackWindow)
-        document.addEventListener('scroll', this.#trackWindow, true)
+        document.addEventListener('scroll', this.#trackScroll, true)
         this.#trackDocument = new MutationObserver(this.#trackWindow)
         this.#trackDocument.observe(document.documentElement, {
           attributes: true, attributeFilter: ['data-dockkit-pointer'],
@@ -147,8 +157,10 @@
         this.#observer = undefined
         if (this.#trackWindow) {
           window.removeEventListener('resize', this.#trackWindow)
-          document.removeEventListener('scroll', this.#trackWindow, true)
+          document.removeEventListener('scroll', this.#trackScroll, true)
           this.#trackWindow = undefined
+          this.#trackScroll = undefined
+          this.#lastBounds = null
         }
         this.#trackDocument?.disconnect()
         this.#trackDocument = undefined
@@ -191,8 +203,18 @@
           const rect = this.getBoundingClientRect()
           const dockDragging = document.documentElement.hasAttribute('data-dockkit-pointer')
           const visible = !dockDragging && this.isConnected && rect.width > 0 && rect.height > 0
+          // 坐标脏检查：subpixel 抖动下限量化到 0.5，未变化就不发 IPC、不打断合成器。
+          const x = Math.round(rect.left * 2) / 2
+          const y = Math.round(rect.top * 2) / 2
+          const width = Math.round(rect.width * 2) / 2
+          const height = Math.round(rect.height * 2) / 2
+          const prev = this.#lastBounds
+          if (prev && prev.x === x && prev.y === y && prev.width === width && prev.height === height && prev.visible === visible) {
+            return
+          }
+          this.#lastBounds = { x, y, width, height, visible }
           void ipc.invoke('update_browser_guest', {
-            lease: this.#lease, x: rect.left, y: rect.top, width: rect.width, height: rect.height, visible,
+            lease: this.#lease, x, y, width, height, visible,
           }).catch((error) => { console.error('Desktop browser bounds failed', error) })
         })
       }
@@ -293,15 +315,15 @@
     if (!Array.isArray(items) || items.length === 0) return
     console.warn(`[dsh-host-paths] shell drop: ${items.length}`)
     const transfer = new DataTransfer()
-    for (const item of items) {
-      if (!item || typeof item.path !== 'string') continue
+    // 图片字节并发读取（Promise.all 保序），目录与普通文件仍同步登记路径。
+    const reads = items.map(async (item) => {
+      if (!item || typeof item.path !== 'string') return null
       const name = item.path.split(/[/\\]/).pop() || item.path
       if (item.isDir) {
         const file = new File([], name, { type: '' })
         dropPathByFile.set(file, item.path)
         dropDirByFile.set(file, true)
-        transfer.items.add(file)
-        continue
+        return file
       }
       const type = mimeOf(name)
       if (type.startsWith('image/')) {
@@ -317,17 +339,20 @@
                 ? new Uint8Array(result)
                 : null
           if (!bytes || bytes.byteLength === 0) throw new Error('empty bytes')
-          transfer.items.add(new File([bytes], name, { type }))
+          return new File([bytes], name, { type })
         } catch (error) {
           console.warn(`[dsh-host-paths] image skipped: ${name} (${error})`)
           void Promise.resolve().then(() => ipc.invoke('show_drop_error', { message: `${name}: ${error}` }))
             .catch((error) => console.error('[dsh-host-paths] drop feedback failed', error))
+          return null
         }
-        continue
       }
       const file = new File([], name, { type })
       dropPathByFile.set(file, item.path)
-      transfer.items.add(file)
+      return file
+    })
+    for (const file of await Promise.all(reads)) {
+      if (file !== null) transfer.items.add(file)
     }
     if (transfer.files.length === 0) return
     document.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
@@ -448,6 +473,8 @@
   async function compactPastedImage(file) {
     if (typeof createImageBitmap !== 'function') return null
     if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) return null
+    // 小体积图片几乎不可能超过边长上限，跳过全量解码直接放行。
+    if (file.size < 512 * 1024) return null
     let bitmap = null
     try {
       bitmap = await createImageBitmap(file)
@@ -535,30 +562,40 @@
         return found || null
       }
       const transfer = new DataTransfer()
+      // 先同步规划（take 顺序敏感），再并行压缩多图，最后按原序组装。
+      const planned = []
       for (const snap of snaps) {
         const match = take(snap.name, snap.isDir)
         if (match && match.is_dir === true) {
-          const vessel = new File([], match.name, { type: '' })
-          dropPathByFile.set(vessel, match.path)
-          dropDirByFile.set(vessel, true)
-          transfer.items.add(vessel)
+          planned.push({ file: null, match, isDir: true })
           continue
         }
         if (snap.file === null) {
           console.warn(`[dsh-host-paths] paste file unresolved: ${snap.name}`)
           continue
         }
-        let file = snap.file
-        if (match === null) {
-          const compact = await compactPastedImage(file)
-          if (compact !== null) {
-            console.info(`[dsh-host-paths] paste image compacted ${file.size} -> ${compact.size}`)
-            file = compact
-          }
-        }
-        if (match) dropPathByFile.set(file, match.path)
-        transfer.items.add(file)
+        planned.push({ file: snap.file, match, isDir: false })
       }
+      const compacted = await Promise.all(planned.map(async (entry) => {
+        if (entry.isDir || entry.match !== null) return null
+        const compact = await compactPastedImage(entry.file)
+        if (compact !== null) {
+          console.info(`[dsh-host-paths] paste image compacted ${entry.file.size} -> ${compact.size}`)
+        }
+        return compact
+      }))
+      planned.forEach((entry, index) => {
+        if (entry.isDir) {
+          const vessel = new File([], entry.match.name, { type: '' })
+          dropPathByFile.set(vessel, entry.match.path)
+          dropDirByFile.set(vessel, true)
+          transfer.items.add(vessel)
+          return
+        }
+        const file = compacted[index] !== null ? compacted[index] : entry.file
+        if (entry.match) dropPathByFile.set(file, entry.match.path)
+        transfer.items.add(file)
+      })
       if (plain !== '') transfer.setData('text/plain', plain)
       if (html !== '') transfer.setData('text/html', html)
       if (transfer.files.length === 0 && plain === '' && html === '') {
@@ -587,18 +624,22 @@
     void Promise.resolve().then(() => refreshNativeImageClipboard(true))
   }
   async function deliverNativeImagePaste() {
-    const [imageResult, textResult] = await Promise.allSettled([
-      ipc.invoke("read_clipboard_paste_image"),
-      ipc.invoke("read_clipboard_text"),
-    ])
-    if (textResult.status === "rejected") {
-      console.warn("[dsh-host-paths] native paste text unavailable", textResult.reason)
+    // 串行先图后文：Windows 剪贴板是全局单锁，并发 OpenClipboard 互抢只会等待/失败；
+    // 文本读取本身毫秒级，串行总时延不比并发差（并发时它也要等图读完锁）。
+    let imageResult = null
+    let imageError = null
+    try { imageResult = await ipc.invoke("read_clipboard_paste_image") }
+    catch (error) { imageError = error }
+    let textResult = ""
+    try { textResult = await ipc.invoke("read_clipboard_text") || "" }
+    catch (error) {
+      console.warn("[dsh-host-paths] native paste text unavailable", error)
     }
-    if (imageResult.status === "rejected") {
-      console.warn("[dsh-host-paths] native paste image unavailable", imageResult.reason)
+    if (imageError !== null) {
+      console.warn("[dsh-host-paths] native paste image unavailable", imageError)
       return
     }
-    const imageBytes = imageResult.value
+    const imageBytes = imageResult
     const bytes = imageBytes instanceof ArrayBuffer
       ? new Uint8Array(imageBytes)
       : imageBytes instanceof Uint8Array
@@ -606,7 +647,7 @@
         : Array.isArray(imageBytes)
           ? new Uint8Array(imageBytes)
           : null
-    const text = typeof textResult.value === "string" ? textResult.value : ""
+    const text = typeof textResult === "string" ? textResult : ""
     if (!bytes || bytes.byteLength === 0) {
       if (text === "") return
       const textOnly = new DataTransfer()
@@ -623,15 +664,17 @@
     dispatchPaste(target, transfer)
   }
   // keep:effect 剪贴板带图片时由宿主直读原始字节或解码位图，避免浏览器现场转码大图
+  let nativePasteInFlight = false
   document.addEventListener("keydown", (event) => {
-    if (!nativeImageClipboard) return
+    if (!nativeImageClipboard || event.repeat || nativePasteInFlight) return
     if (!event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== "KeyV") return
     event.preventDefault()
-    void deliverNativeImagePaste()
+    nativePasteInFlight = true
+    void deliverNativeImagePaste().finally(() => { nativePasteInFlight = false })
   }, true)
-  document.addEventListener("keyup", (event) => refreshNativeImageClipboard(), true)
-  document.addEventListener("pointerdown", (event) => refreshNativeImageClipboard(), true)
+  // 不再监听 keyup/pointerdown 高频轮询剪贴板状态：外部截图工具切回窗口必触发
+  // focus，应用内复制必触发 copy，探测 IPC 只在这些节点点发生。
   document.addEventListener("copy", refreshNativeImageClipboardAfterCopy, true)
   document.addEventListener("cut", refreshNativeImageClipboardAfterCopy, true)
   document.addEventListener("visibilitychange", () => refreshNativeImageClipboard())

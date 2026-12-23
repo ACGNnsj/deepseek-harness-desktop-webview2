@@ -373,11 +373,15 @@ pub async fn read_clipboard_paste_image() -> Result<tauri::ipc::Response, String
 #[cfg(windows)]
 fn png_clipboard_format() -> u32 {
     use windows_sys::Win32::System::DataExchange::RegisterClipboardFormatW;
-    let name: Vec<u16> = CLIPBOARD_PNG_FORMAT_NAME
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    // 注册格式名进程内恒定，缓存避免每次探测都堆分配 + 系统调用。
+    static FORMAT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *FORMAT.get_or_init(|| {
+        let name: Vec<u16> = CLIPBOARD_PNG_FORMAT_NAME
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    })
 }
 
 #[cfg(windows)]
@@ -464,9 +468,46 @@ fn is_png_bytes(bytes: &[u8]) -> bool {
 }
 
 #[cfg(windows)]
+const PASTE_PNG_TRANSCODE_MIN_BYTES: usize = 2 * 1024 * 1024;
+
+#[cfg(windows)]
+fn decode_paste_png(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("CLIPBOARD_PASTE_PNG: {error}"))?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| format!("CLIPBOARD_PASTE_PNG: {error}"))?;
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > PASTE_IMAGE_MAX_PIXELS {
+        return Err(format!("CLIPBOARD_PASTE_PNG_TOO_LARGE: {width}x{height} exceeds {PASTE_IMAGE_MAX_PIXELS} pixels"));
+    }
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("CLIPBOARD_PASTE_PNG: {error}"))?;
+    Ok(reader
+        .decode()
+        .map_err(|error| format!("CLIPBOARD_PASTE_PNG: {error}"))?
+        .to_rgba8())
+}
+
+#[cfg(windows)]
 fn read_clipboard_paste_image_blocking() -> Result<tauri::ipc::Response, String> {
     match read_clipboard_image_bytes()? {
-        Some(bytes) if is_png_bytes(&bytes) => Ok(tauri::ipc::Response::new(bytes)),
+        Some(bytes) if is_png_bytes(&bytes) => {
+            if bytes.len() <= PASTE_PNG_TRANSCODE_MIN_BYTES {
+                return Ok(tauri::ipc::Response::new(bytes));
+            }
+            // 大 PNG 直透传会把整份原始字节丢给前端做预览与上传：
+            // 解码缩放后转 JPEG，失败时回退透传保证粘贴不丢图。
+            match decode_paste_png(&bytes).and_then(encode_paste_image) {
+                Ok(image) => Ok(tauri::ipc::Response::new(image.data)),
+                Err(error) => {
+                    log::warn!("CLIPBOARD_PASTE_PNG_TRANSCODE_FAILED: {error}; falling back to raw bytes");
+                    Ok(tauri::ipc::Response::new(bytes))
+                }
+            }
+        }
         Some(dib) => {
             let image = encode_paste_image(decode_paste_dib(&dib)?)?;
             Ok(tauri::ipc::Response::new(image.data))
@@ -476,18 +517,25 @@ fn read_clipboard_paste_image_blocking() -> Result<tauri::ipc::Response, String>
 }
 
 #[cfg(windows)]
-fn flatten_over_white(pixels: &image::RgbaImage) -> image::RgbImage {
-    let mut out = image::RgbImage::new(pixels.width(), pixels.height());
-    for (x, y, pixel) in pixels.enumerate_pixels() {
-        let alpha = u32::from(pixel.0[3]);
-        let blend = |channel: u8| ((u32::from(channel) * alpha + 255 * (255 - alpha)) / 255) as u8;
-        out.put_pixel(
-            x,
-            y,
-            image::Rgb([blend(pixel.0[0]), blend(pixel.0[1]), blend(pixel.0[2])]),
-        );
+fn flatten_over_white(pixels: image::RgbaImage) -> image::RgbImage {
+    let (width, height) = pixels.dimensions();
+    let raw = pixels.into_raw();
+    let mut out = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for px in raw.chunks_exact(4) {
+        let a = px[3];
+        if a == 255 {
+            out.extend_from_slice(&px[..3]);
+        } else if a == 0 {
+            out.extend_from_slice(&[255, 255, 255]);
+        } else {
+            let a = u32::from(a);
+            let inv = 255 * (255 - a);
+            out.push(((u32::from(px[0]) * a + inv) / 255) as u8);
+            out.push(((u32::from(px[1]) * a + inv) / 255) as u8);
+            out.push(((u32::from(px[2]) * a + inv) / 255) as u8);
+        }
     }
-    out
+    image::RgbImage::from_raw(width, height, out).expect("valid rgb buffer")
 }
 
 #[cfg(windows)]
@@ -508,7 +556,7 @@ fn encode_paste_image(pixels: image::RgbaImage) -> Result<ClipboardPasteImage, S
         PASTE_IMAGE_JPEG_QUALITY,
     );
     encoder
-        .encode_image(&flatten_over_white(&scaled.to_rgba8()))
+        .encode_image(&flatten_over_white(scaled.into_rgba8()))
         .map_err(|error| format!("CLIPBOARD_PASTE_ENCODE: {error}"))?;
     Ok(ClipboardPasteImage {
         name: "clipboard.jpg".to_string(),
@@ -622,7 +670,7 @@ mod tests {
     fn flatten_over_white_blends_transparent_pixels() {
         let mut pixels = image::RgbaImage::new(1, 1);
         pixels.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
-        let flat = flatten_over_white(&pixels);
+        let flat = flatten_over_white(pixels);
         assert_eq!(flat.get_pixel(0, 0).0, [255, 255, 255]);
     }
 }
