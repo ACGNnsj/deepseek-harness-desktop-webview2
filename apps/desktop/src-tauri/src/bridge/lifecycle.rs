@@ -93,6 +93,12 @@ fn reset_install_status(app_handle: &AppHandle) {
 ///
 /// 安装/更新流程的收尾步骤，失败只记日志、不阻断主流程。
 fn sync_cli_link(app_handle: &AppHandle) {
+    // CLI shim 写入与核心切换/清理/合并（core_transition）互斥：拿不到锁就跳过，
+    // 下一次启动或安装收尾会补做（同步本身幂等）。
+    if workflow::try_acquire_core_transition().is_err() {
+        log::warn!("[install] cli link sync skipped: core transition in progress");
+        return;
+    }
     if let Err(e) = cli::sync_from_settings(app_handle) {
         log::warn!("cli link sync failed: {e}");
     }
@@ -137,7 +143,12 @@ pub async fn install_dependencies(
 
     // 依赖路径映射回写：系统已有合规版本记 `null`（使用系统环境），只有真正托管在
     // 本地的内核才记路径。幂等，且内容未变化时不落盘。
-    download::record_mappings(&app_handle);
+    // 落盘点与核心切换互斥（try 拿锁，拿不到本轮跳过、下次补做）；
+    // workflow::install 的大落盘段在内部自带 transition 锁，不在此重复持有。
+    match workflow::try_acquire_core_transition() {
+        Ok(_transition) => download::record_mappings(&app_handle),
+        Err(_) => log::warn!("[install] record mappings skipped: core transition in progress"),
+    }
 
     // 启动自愈捷径：记录显示未安装、但运行时文件已全部在盘。常见于桌面端自更新
     // 安装器强杀进程，或上次启动时核心文件短暂缺失被 workflow::start 复位
@@ -149,13 +160,20 @@ pub async fn install_dependencies(
     if dsh_files_ok && npm_ok && pnpm_ok && git_ok {
         let setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
+            // 自愈补记落盘须与核心切换互斥；拿不到锁跳过补记（下次启动再补）。
+            let Ok(_transition) = workflow::try_acquire_core_transition() else {
+                log::warn!("[install] heal skipped: core transition in progress");
+                return Ok(false);
+            };
             log::info!(
                 "Runtime files already present although store says not installed, healing installed flag"
             );
             let mut setting = config::get_store_dat_setting(&app_handle);
             setting.installed = true;
             config::set_store_dat_setting(&app_handle, setting);
-            sync_cli_link(&app_handle);
+            if let Err(e) = cli::sync_from_settings(&app_handle) {
+                log::warn!("cli link sync failed: {e}");
+            }
             return Ok(false);
         }
     }

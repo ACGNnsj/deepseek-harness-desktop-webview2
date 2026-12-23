@@ -344,10 +344,98 @@ fn native_image_state(has_dib: bool, has_png: bool) -> bool {
 
 #[cfg(windows)]
 #[tauri::command]
-pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
+pub async fn read_clipboard_native_image_state(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    // 首次探测时顺带懒启动系统剪贴板变更监听：之后由事件推送状态，
+    // 前端不再依赖 focus/copy 的陈旧布尔缓存（子 WebView/剪贴板工具里复制的文本会让它过期）。
+    ensure_clipboard_change_listener(app_handle);
     tokio::task::spawn_blocking(native_image_state_blocking)
         .await
         .map_err(|error| format!("CLIPBOARD_IMAGE_STATE_TASK: {error}"))
+}
+
+#[cfg(windows)]
+fn ensure_clipboard_change_listener(app: tauri::AppHandle) {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    STARTED.get_or_init(|| {
+        let _ = std::thread::Builder::new()
+            .name("clipboard-change-listener".into())
+            .spawn(move || clipboard_listener_thread(app));
+    });
+}
+
+/// 系统剪贴板变更监听线程：消息窗口 + `AddClipboardFormatListener`，
+/// 每次 `WM_CLIPBOARDUPDATE` 广播当前「是否含图片」给所有前端 webview。
+#[cfg(windows)]
+fn clipboard_listener_thread(app: tauri::AppHandle) {
+    use tauri::Emitter as _;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::DataExchange::AddClipboardFormatListener;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
+        RegisterClassW, TranslateMessage, WM_CLIPBOARDUPDATE, WNDCLASSW,
+    };
+    let class_name: Vec<u16> = "dsh-clipboard-listener"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let class = WNDCLASSW {
+        style: 0,
+        lpfnWndProc: Some(DefWindowProcW),
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: std::ptr::null_mut(),
+        hIcon: std::ptr::null_mut(),
+        hCursor: std::ptr::null_mut(),
+        hbrBackground: std::ptr::null_mut(),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: class_name.as_ptr(),
+    };
+    let atom = unsafe { RegisterClassW(&class) };
+    if atom == 0 {
+        log::warn!("[clipboard] listener window class registration failed");
+        return;
+    }
+    let hwnd: HWND = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            class_name.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if hwnd.is_null() {
+        log::warn!("[clipboard] listener window creation failed");
+        return;
+    }
+    if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
+        log::warn!("[clipboard] AddClipboardFormatListener failed");
+        return;
+    }
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    loop {
+        let result = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
+        if result <= 0 {
+            break;
+        }
+        if msg.message == WM_CLIPBOARDUPDATE {
+            let state = native_image_state_blocking();
+            if let Err(error) = app.emit("clipboard-image-state", state) {
+                log::warn!("[clipboard] image state emit failed: {error}");
+            }
+        }
+        unsafe {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }
 
 #[cfg(not(windows))]

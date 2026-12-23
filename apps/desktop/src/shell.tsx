@@ -188,6 +188,11 @@ function ensureHostRoot(): void {
   new MutationObserver(() => {
     host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
   }).observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+  // 弹层开关信号：原生子 WebView 是独立 HWND，层级高于任何 CSS z-index，
+  // 弹窗期间必须让它自隐（guest 监听该属性），否则会穿透盖住弹窗并吞点击。
+  new MutationObserver(() => {
+    document.documentElement.toggleAttribute('data-dsh-shell-overlay', portal.childElementCount > 0)
+  }).observe(portal, { childList: true, subtree: true })
 }
 
 /**
