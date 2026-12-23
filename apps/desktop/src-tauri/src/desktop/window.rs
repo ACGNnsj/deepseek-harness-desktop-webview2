@@ -1217,6 +1217,14 @@ pub async fn acquire_browser_guest(
         .map_err(|error| error.to_string())?
         .join("browser")
         .join(format!("dsh-browser-{key}"));
+    // 建目录前先快速预检：一键清理正在删除该目录时直接拒绝，避免先建空壳再被拒。
+    {
+        let state = app.state::<Mutex<BrowserGuestState>>();
+        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        if guard.reserved_dirs.contains(&data_directory) {
+            return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
+        }
+    }
     let dir_for_create = data_directory.clone();
     let created_fresh = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
         let existed = dir_for_create.exists();
@@ -1227,27 +1235,34 @@ pub async fn acquire_browser_guest(
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
     let owner = webview.label().to_owned();
-    {
+    // 一键清理正在删除这个目录时拒绝登记，等清理结束由前端重试即可。
+    // 预检之后目录可能被清理预留抢占：锁外回滚本次刚建的空壳，别留空目录。
+    let cleanup_in_progress = {
         let state = app.state::<Mutex<BrowserGuestState>>();
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        // 一键清理正在删除这个目录时拒绝登记，等清理结束由前端重试即可。
         if guard.reserved_dirs.contains(&data_directory) {
-            return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
+            true
+        } else {
+            guard.leases.insert(
+                lease.clone(),
+                BrowserGuestEntry {
+                    owner: owner.clone(),
+                    window_label: webview.window().label().to_owned(),
+                    label: lease.clone(),
+                    history: Vec::default(),
+                    cursor: 0,
+                    title: String::default(),
+                    loading: false,
+                    error: None,
+                    data_directory: data_directory.clone(),
+                },
+            );
+            false
         }
-        guard.leases.insert(
-            lease.clone(),
-            BrowserGuestEntry {
-                owner: owner.clone(),
-                window_label: webview.window().label().to_owned(),
-                label: lease.clone(),
-                history: Vec::default(),
-                cursor: 0,
-                title: String::default(),
-                loading: false,
-                error: None,
-                data_directory: data_directory.clone(),
-            },
-        );
+    };
+    if cleanup_in_progress {
+        rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
+        return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
     }
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     let load_app = app.clone();

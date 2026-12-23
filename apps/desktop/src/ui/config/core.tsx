@@ -155,7 +155,7 @@ export function ConfigCore() {
   })
   const {
     data: cleanupPreview,
-    isLoading: cleanupPreviewLoading,
+    isFetching: cleanupPreviewFetching,
     error: cleanupPreviewError,
     refetch: refetchCleanupPreview,
   } = useQuery({
@@ -502,7 +502,8 @@ export function ConfigCore() {
 
   async function onCleanup() {
     await runCleanup({
-      busy,
+      // 预览刷新中禁止重复进入：弹窗前的实时扫描可能耗时数秒，防连点弹多窗。
+      busy: busy || cleanupPreviewFetching,
       t,
       openDialog,
       refetchPreview: refetchCleanupPreview,
@@ -948,7 +949,7 @@ export function ConfigCore() {
               variant="tertiary"
               className="h-7 shrink-0 text-xs"
               data-testid="dsh-config-core-cleanup"
-              isDisabled={busy || cleanupPreviewLoading || (cleanupPreview !== undefined && cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0)}
+              isDisabled={busy || cleanupPreviewFetching || (cleanupPreview !== undefined && cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0)}
               onPress={onCleanup}
             >
               <If cond={cleanup.isPending} then={<Spinner size="sm" color="current" />} />
