@@ -473,8 +473,7 @@
   async function compactPastedImage(file) {
     if (typeof createImageBitmap !== 'function') return null
     if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/')) return null
-    // 小体积图片几乎不可能超过边长上限，跳过全量解码直接放行。
-    if (file.size < 512 * 1024) return null
+    // 不按体积跳过解码：纯色/高压缩截图可几百 KB 却有 4000+ 边长，边长上限必须以解码尺寸为准。
     let bitmap = null
     try {
       bitmap = await createImageBitmap(file)
@@ -666,10 +665,13 @@
   // keep:effect 剪贴板带图片时由宿主直读原始字节或解码位图，避免浏览器现场转码大图
   let nativePasteInFlight = false
   document.addEventListener("keydown", (event) => {
-    if (!nativeImageClipboard || event.repeat || nativePasteInFlight) return
+    if (!nativeImageClipboard) return
     if (!event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== "KeyV") return
+    // 先压掉默认粘贴再谈跳过：repeat 与在途第二击若漏到浏览器原生 paste，
+    // 会走 resolvePaste 的慢速转码路径并可能重复派发。
     event.preventDefault()
+    if (event.repeat || nativePasteInFlight) return
     nativePasteInFlight = true
     void deliverNativeImagePaste().finally(() => { nativePasteInFlight = false })
   }, true)
