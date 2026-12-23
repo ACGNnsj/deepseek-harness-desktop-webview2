@@ -679,12 +679,14 @@ fn register_harness_document(
     (document, proof)
 }
 
+/// 同步命令：命令体没有 await，直接在主线程按 IPC 到达顺序执行；改成异步任务后
+/// 连续派发的窗口缩放/拖拽更新可能乱序完成，旧矩形晚到会把子视图写回旧坐标。
 #[tauri::command]
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments mirror the documented invoke payload, so folding them into a struct would only add a mirror type"
 )]
-pub async fn update_harness_webview(
+pub fn update_harness_webview(
     app: AppHandle,
     webview: Webview,
     label: String,

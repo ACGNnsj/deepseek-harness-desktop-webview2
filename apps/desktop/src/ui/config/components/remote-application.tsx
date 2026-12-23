@@ -11,6 +11,7 @@ import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { loadRemoteMachines } from '@/hooks/use-remote'
 import { writeClipboardText } from '@/utils/clipboard'
+import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { toast } from '@/utils/toast'
 import { ApplicationPreferences } from './application-preferences'
 
@@ -76,7 +77,7 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
 
   const disconnect = useMutation({
     mutationFn: async () => {
-      await invoke('navigate_remote_harness', { machineId: null })
+      await invoke('navigate_remote_harness', { machineId: null, seq: nextRemoteNavigationSeq() })
       await postMachinesDisconnect({ machineId })
     },
     onSuccess: () => {

@@ -93,6 +93,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// useHostedDocumentReady 把 DOM 变更检测合批到下一帧 rAF，断言前要等一帧让回调落地。
+async function flushFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        resolve()
+      })
+    })
+  })
+}
+
 it('opens plugin recovery only for an explicit desktop plugins request', () => {
   vi.mocked(useListen).mockClear()
   render(<Shell />)
@@ -304,15 +315,18 @@ it('keeps service metadata covered until a visible populated DSH frame mounts', 
   await act(async () => {
     document.body.append(frame)
   })
+  await flushFrame()
   expect(view.getByText('status.loading_plugins')).toBeTruthy()
   await act(async () => {
     frame.style.visibility = 'hidden'
     frame.append(document.createElement('section'))
   })
+  await flushFrame()
   expect(view.getByText('status.loading_plugins')).toBeTruthy()
   await act(async () => {
     frame.style.visibility = 'visible'
   })
+  await flushFrame()
   expect(view.queryByText('status.loading_plugins')).toBeNull()
   expect(harness.webviewLoaded).toBe(true)
   expect(harness.webviewAlive).toBe(true)
@@ -385,7 +399,7 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   await act(async () => {
     document.body.append(boot)
   })
-  await act(async () => {})
+  await flushFrame()
   expect(harness.status).toBe('error')
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
   expect(view.getByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()

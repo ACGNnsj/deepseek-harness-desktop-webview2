@@ -19,6 +19,7 @@ import { useNotificationClicked } from '@/hooks/use-notification-clicked'
 import { store } from '@/store'
 import { LazyConfigDialog } from '@/ui/dialog/lazy'
 import { Recovery } from '@/ui/plugin/recovery'
+import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 import { HarnessContent } from './harness/content'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
@@ -171,7 +172,9 @@ export function Shell() {
   function openLocalSettingsTab(tab: string) {
     if (remoteMode) {
       pendingSettingsTabRef.current = tab
-      void invoke('navigate_remote_harness', { machineId: null }).catch(error => console.error('[remote] local settings navigation failed:', error))
+      void invoke('navigate_remote_harness', { machineId: null, seq: nextRemoteNavigationSeq() }).catch((error) => {
+        console.error('[remote] local settings navigation failed:', error)
+      })
       return
     }
     openSettingsTab(tab)

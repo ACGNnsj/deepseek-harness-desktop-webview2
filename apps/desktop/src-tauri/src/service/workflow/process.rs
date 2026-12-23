@@ -232,6 +232,36 @@ pub fn has_owned_process() -> bool {
         .is_some()
 }
 
+/// 原子核对「当前持有托管进程」后把状态提升为 Running（不覆盖 Installing），返回是否转换。
+/// 与 `on_owned_process_exit_if` 等同序持锁：先 process 再 status，避免进程被认领/回收
+/// 交错时用过期判断覆盖新状态。
+pub(crate) fn promote_running_if_owned() -> bool {
+    let instance = crate::service::workflow::instances::instance();
+    let process = instance.process.lock().unwrap_or_else(|e| e.into_inner());
+    if process.is_none() {
+        return false;
+    }
+    status::transition_if(
+        |current| *current != status::Status::Running && *current != status::Status::Installing,
+        status::Status::Running,
+    )
+}
+
+/// 原子核对「当前没有托管进程」且状态仍为 Running 时置为 Stopped，返回是否转换。
+/// 无进程判断与状态转换在同一把 process 锁内完成：`adopt_existing` 也先持该锁登记
+/// 进程再置 Running，因此不会出现认领完成后被巡检误置 Stopped 的窗口。
+pub(crate) fn stop_if_no_owned_process() -> bool {
+    let instance = crate::service::workflow::instances::instance();
+    let process = instance.process.lock().unwrap_or_else(|e| e.into_inner());
+    if process.is_some() {
+        return false;
+    }
+    status::transition_if(
+        |current| *current == status::Status::Running,
+        status::Status::Stopped,
+    )
+}
+
 pub fn owned_process_pid() -> Option<u32> {
     crate::service::workflow::instances::instance()
         .process

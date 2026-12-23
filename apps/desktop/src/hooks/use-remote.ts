@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRef, useState } from 'react'
 import { getMachines, getMachinesEvents, postMachinesConnect, postMachinesDisconnect } from '@/apis/remote'
 import { queryKeys } from '@/config/query-keys'
+import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 
 type RemoteMachineListItem = NonNullable<GetApiTauriRemoteMachinesResponse['items']>[number]
@@ -133,10 +134,14 @@ export function useRemote() {
       return
     if (navigationRef.current === targets.activeTunnelUrl)
       return
-    navigationRef.current = targets.activeTunnelUrl
-    void invoke('navigate_remote_harness', { machineId: targets.activeId })
+    const target = targets.activeTunnelUrl
+    navigationRef.current = target
+    // 带单调递增序号：后端只认最新一条，晚到的旧导航不会把页面拉回远端。
+    const seq = nextRemoteNavigationSeq()
+    void invoke('navigate_remote_harness', { machineId: targets.activeId, seq })
       .catch((error) => {
-        navigationRef.current = null
+        if (navigationRef.current === target)
+          navigationRef.current = null
         console.error('[remote] navigation failed:', error)
       })
   })
@@ -205,11 +210,16 @@ export function useRemote() {
   }
 
   function backToLocal() {
+    // 同步清零记录：否则切回本地后再切同一台机器会被 effect 的 navigationRef 比较误拦截。
+    navigationRef.current = null
     if (isHostedServiceDocument()) {
-      void invoke<{ machineId: string } | null>('get_remote_shell_state').then((state) => {
-        if (state !== null)
-          return invoke('navigate_remote_harness', { machineId: null })
-      }).catch(error => console.error('[remote] local navigation failed:', error))
+      // 总是带序号下发回本机：是否已在由后端在窗口闸门内判定并跳过重 host，
+      // 这样既不会漏掉尚未落状态的远端在途导航，也不会对已在本机的页面无谓重载。
+      const seq = nextRemoteNavigationSeq()
+      void invoke('navigate_remote_harness', { machineId: null, seq })
+        .catch((error) => {
+          console.error('[remote] local navigation failed:', error)
+        })
     }
     epochRef.current += 1
     setBootId(null)

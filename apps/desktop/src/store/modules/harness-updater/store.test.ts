@@ -111,3 +111,30 @@ it('discards a stale update prompt after the core channel changes', async () => 
   expect(mocks.invoke).not.toHaveBeenCalledWith('install_dependencies')
   expect(harnessUpdater.updateInfo).toBeNull()
 })
+
+it('ignores a second click while the first update is still checking the core format', async () => {
+  let releaseCoreFormat = () => {}
+  mocks.invoke.mockImplementation((command: string) => {
+    if (command === 'get_core_asar') {
+      return new Promise((resolve) => {
+        releaseCoreFormat = () => {
+          resolve(true)
+        }
+      })
+    }
+    if (command === 'install_dependencies')
+      return Promise.resolve(true)
+    return Promise.resolve(null)
+  })
+  mocks.listenInstallProgress.mockClear()
+  harnessUpdater.updateInfo = UPDATE
+  const first = harnessUpdater.handleUpdate()
+  expect(await harnessUpdater.handleUpdate()).toBe(false)
+  releaseCoreFormat()
+  expect(await first).toBe(true)
+  expect(mocks.invoke).toHaveBeenCalledTimes(2)
+  expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'get_core_asar')
+  expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'install_dependencies')
+  expect(mocks.listenInstallProgress).toHaveBeenCalledTimes(1)
+  expect(harnessUpdater.updating).toBe(false)
+})

@@ -169,9 +169,7 @@ pub async fn install_dependencies(
             log::info!(
                 "Runtime files already present although store says not installed, healing installed flag"
             );
-            let mut setting = config::get_store_dat_setting(&app_handle);
-            setting.installed = true;
-            config::set_store_dat_setting(&app_handle, setting);
+            config::update_store_dat_setting(&app_handle, |setting| setting.installed = true);
             if let Err(e) = cli::sync_from_settings(&app_handle) {
                 log::warn!("cli link sync failed: {e}");
             }
@@ -349,10 +347,8 @@ pub async fn install_dependencies(
     };
     if !dsh_need_install && npm_ok && pnpm_ok && git_ok {
         log::info!("Dependencies already installed and up to date, skipping installation");
-        let mut setting = config::get_store_dat_setting(&app_handle);
-        if !setting.installed {
-            setting.installed = true;
-            config::set_store_dat_setting(&app_handle, setting);
+        if !config::get_store_dat_setting(&app_handle).installed {
+            config::update_store_dat_setting(&app_handle, |setting| setting.installed = true);
         }
         sync_cli_link(&app_handle);
         return Ok(false);
@@ -376,9 +372,7 @@ pub async fn install_dependencies(
         }
     };
     log::debug!("Installation completed, marked as installed");
-    let mut setting = config::get_store_dat_setting(&app_handle);
-    setting.installed = true;
-    config::set_store_dat_setting(&app_handle, setting);
+    config::update_store_dat_setting(&app_handle, |setting| setting.installed = true);
     sync_cli_link(&app_handle);
     Ok(updated)
 
