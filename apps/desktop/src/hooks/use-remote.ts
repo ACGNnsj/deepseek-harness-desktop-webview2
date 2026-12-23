@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRef, useState } from 'react'
 import { getMachines, getMachinesEvents, postMachinesConnect, postMachinesDisconnect } from '@/apis/remote'
 import { queryKeys } from '@/config/query-keys'
+import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 
 type RemoteMachineListItem = NonNullable<GetApiTauriRemoteMachinesResponse['items']>[number]
@@ -133,10 +134,14 @@ export function useRemote() {
       return
     if (navigationRef.current === targets.activeTunnelUrl)
       return
-    navigationRef.current = targets.activeTunnelUrl
-    void invoke('navigate_remote_harness', { machineId: targets.activeId })
+    const target = targets.activeTunnelUrl
+    navigationRef.current = target
+    // 带单调递增序号：后端只认最新一条，晚到的旧导航不会把页面拉回远端。
+    const seq = nextRemoteNavigationSeq()
+    void invoke('navigate_remote_harness', { machineId: targets.activeId, seq })
       .catch((error) => {
-        navigationRef.current = null
+        if (navigationRef.current === target)
+          navigationRef.current = null
         console.error('[remote] navigation failed:', error)
       })
   })
@@ -205,11 +210,15 @@ export function useRemote() {
   }
 
   function backToLocal() {
+    // 同步作废在途远端导航并直接下发回本机：不再先查 remote_shell_state——
+    // 远端导航尚未落状态时那里读到 null 会跳过回切，随后远端仍把页面拉走。
+    navigationRef.current = null
     if (isHostedServiceDocument()) {
-      void invoke<{ machineId: string } | null>('get_remote_shell_state').then((state) => {
-        if (state !== null)
-          return invoke('navigate_remote_harness', { machineId: null })
-      }).catch(error => console.error('[remote] local navigation failed:', error))
+      const seq = nextRemoteNavigationSeq()
+      void invoke('navigate_remote_harness', { machineId: null, seq })
+        .catch((error) => {
+          console.error('[remote] local navigation failed:', error)
+        })
     }
     epochRef.current += 1
     setBootId(null)

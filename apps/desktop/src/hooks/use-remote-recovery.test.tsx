@@ -16,7 +16,7 @@ it('returns a disconnected native remote document to local even after its machin
   await waitFor(() => expect(view.result.current.enabled).toBe(true))
   expect(view.result.current.activeId).toBeNull()
   act(() => view.result.current.backToLocal())
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith('navigate_remote_harness', { machineId: null }))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('navigate_remote_harness', { machineId: null, seq: expect.any(Number) }))
   view.unmount()
   client.clear()
 })

@@ -124,6 +124,8 @@
       #trackDocument
       #frame
       #lastBounds = null
+      #sentBounds = null
+      #boundsInFlight = false
       #unsubscribe
 
       connectedCallback() {
@@ -160,7 +162,6 @@
           document.removeEventListener('scroll', this.#trackScroll, true)
           this.#trackWindow = undefined
           this.#trackScroll = undefined
-          this.#lastBounds = null
         }
         this.#trackDocument?.disconnect()
         this.#trackDocument = undefined
@@ -168,9 +169,11 @@
         this.#frame = undefined
         this.#unsubscribe?.()
         this.#unsubscribe = undefined
-        if (this.#lease !== '') void ipc.invoke('update_browser_guest', {
-          lease: this.#lease, x: 0, y: 0, width: 0, height: 0, visible: false,
-        }).catch(() => {})
+        if (this.#lease !== '') {
+          // 隐藏也走单飞队列：在途的可见更新完成后才发隐藏，避免并发 IPC 乱序又把它显示出来。
+          this.#lastBounds = { x: 0, y: 0, width: 0, height: 0, visible: false, sx: 0, sy: 0, dpr: 1 }
+          this.#drainBounds()
+        }
       }
 
       loadURL(url) {
@@ -222,14 +225,32 @@
           }
           const next = { x, y, width, height, visible, sx, sy, dpr }
           this.#lastBounds = next
-          void ipc.invoke('update_browser_guest', {
-            lease: this.#lease, x, y, width, height, visible,
-          }).catch((error) => {
-            // IPC 失败时回滚乐观记录（且仅当没有更新的 bounds 已覆盖它时），
-            // 否则同坐标重试会被脏检查永远挡掉、原生子视图停在旧矩形。
-            if (this.#lastBounds === next) this.#lastBounds = null
-            console.error('Desktop browser bounds failed', error)
-          })
+          this.#drainBounds()
+        })
+      }
+
+      // 单飞发送：同一时刻只允许一条 update_browser_guest 在途，期间最新的矩形只记在
+      // #lastBounds，待当前 IPC 落定后再发；连续缩放/拖拽不会堆积并发 IPC，后发必定
+      // 后到，不会被较早请求的晚到完成把子视图写回旧坐标。
+      #drainBounds() {
+        if (this.#boundsInFlight || this.#lease === '') return
+        const next = this.#lastBounds
+        if (next === null || next === this.#sentBounds) return
+        this.#boundsInFlight = true
+        this.#sentBounds = next
+        const lease = this.#lease
+        void ipc.invoke('update_browser_guest', {
+          lease, x: next.x, y: next.y, width: next.width, height: next.height, visible: next.visible,
+        }).catch((error) => {
+          // IPC 失败时回滚乐观记录（且仅当没有更新的 bounds 已覆盖它时），
+          // 否则同坐标重试会被脏检查永远挡掉、原生子视图停在旧矩形。
+          if (this.#sentBounds === next) this.#sentBounds = null
+          if (this.#lastBounds === next) this.#lastBounds = null
+          console.error('Desktop browser bounds failed', error)
+        }).finally(() => {
+          this.#boundsInFlight = false
+          // 在途期间又变了（或上一条失败回滚）就补发最新目标。
+          if (this.#lastBounds !== null && this.#lastBounds !== this.#sentBounds) this.#drainBounds()
         })
       }
 

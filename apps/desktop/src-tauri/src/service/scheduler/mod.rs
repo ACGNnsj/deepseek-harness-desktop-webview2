@@ -23,22 +23,27 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
         for profile in crate::service::workflow::instances::profiles() {
             let watch_profile = profile.clone();
             crate::service::workflow::instances::scope(profile, async {
-                let current_status = status::get_status();
                 let port = crate::service::workflow::instances::port(&app_handle);
-                let is_dsh_running = crate::service::workflow::has_owned_process()
+                let probe_running = crate::service::workflow::has_owned_process()
                     && utils::is_dsh_running(port).await;
-                log::trace!("DSH status check: dsh_running={}", is_dsh_running);
-                if is_dsh_running && current_status != Status::Running {
-                    status::set_status(Status::Running);
+                log::trace!("DSH status check: dsh_running={}", probe_running);
+                // 探测 await 期间可能已被安装/停服流程改写状态：不沿用 await 前的
+                // 快照，改用原子比较替换；Installing 归安装流程所有，绝不覆盖。
+                if probe_running
+                    && crate::service::workflow::has_owned_process()
+                    && status::transition_if(
+                        |current| *current != Status::Running && *current != Status::Installing,
+                        Status::Running,
+                    )
+                {
                     status::emit_status(&app_handle);
                 }
                 if !crate::service::workflow::has_owned_process()
-                    && current_status == Status::Running
+                    && status::transition_if(|current| *current == Status::Running, Status::Stopped)
                 {
                     log::warn!(
-                "DSH status check: no owned process yet status Running; resetting to Stopped"
-            );
-                    status::set_status(Status::Stopped);
+                        "DSH status check: no owned process yet status Running; resetting to Stopped"
+                    );
                     status::emit_status(&app_handle);
                 }
 

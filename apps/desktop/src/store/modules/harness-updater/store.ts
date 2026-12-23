@@ -52,19 +52,21 @@ export const harnessUpdater = defineStore({
     async handleUpdate(): Promise<boolean> {
       if (this.updating)
         return false
-      if (this.updateInfo) {
-        const format = await readCoreFormat()
-        if (format !== null && this.updateFormat !== null && format !== this.updateFormat) {
-          this.updateInfo = null
-          this.updateFormat = null
-          await this.checkForUpdate()
-          return false
-        }
-      }
+      // 守卫与置位放在同一同步段：readCoreFormat 挂起期间再次点击直接返回，
+      // 不会并发挂两份 install-progress 监听或同时调 install_dependencies。
       this.updating = true
       let unlistenInstall: UnlistenFn | null = null
       let installed = false
       try {
+        if (this.updateInfo) {
+          const format = await readCoreFormat()
+          if (format !== null && this.updateFormat !== null && format !== this.updateFormat) {
+            this.updateInfo = null
+            this.updateFormat = null
+            await this.checkForUpdate()
+            return false
+          }
+        }
         unlistenInstall = await harness.listenInstallProgress()
         harness.prepareInstall(i18next.t('status.updating'))
         // 返回是否真正落盘更新：false 表示未发生安装（已是最新，或 GitHub

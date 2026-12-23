@@ -7,12 +7,14 @@ use crate::service::{plugin, workflow::instances};
 use tauri_plugin_opener::OpenerExt;
 
 fn mark_preinstall_done(app_handle: &AppHandle) {
-    let mut setting = config::get_store_dat_setting(app_handle);
-    setting.preinstall_done = true;
-    if let Some(hash) = plugin::current_preset_hash(app_handle) {
-        setting.preset_hash = Some(hash);
-    }
-    config::set_store_dat_setting(app_handle, setting);
+    // 预设哈希在锁外读好：update_store_dat_setting 的闭包持有设置写锁，不能再取锁。
+    let preset_hash = plugin::current_preset_hash(app_handle);
+    config::update_store_dat_setting(app_handle, |setting| {
+        setting.preinstall_done = true;
+        if let Some(hash) = preset_hash {
+            setting.preset_hash = Some(hash);
+        }
+    });
 }
 
 #[tauri::command]

@@ -1,4 +1,6 @@
 use crate::{AppHandle};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -193,10 +195,61 @@ pub fn get_remote_shell_state(webview: crate::Webview) -> Result<Option<crate::d
     Ok(crate::desktop::window::remote_shell_state(webview.app_handle(), webview.window().label()))
 }
 
+/// 远端/本地文档导航的序号与串行闸门。
+///
+/// 远端分支要先联网查隧道地址、本地分支要异步认证，连续「切远端 A → 返回本地」
+/// 时两条命令会交错：晚到的旧导航会把页面拉回远端。前端每次导航带单调递增 `seq`，
+/// 入口先登记最新序号并丢弃更早的请求；所有导航经 `gate` 串行执行，过闸后再核对
+/// 一次是否仍是最新，旧请求不再写 remote_shell_state、不导航。
+#[derive(Default)]
+pub(crate) struct RemoteNavigation {
+    tickets: Mutex<HashMap<String, u64>>,
+    gate: tokio::sync::Mutex<()>,
+}
+
+/// 登记某窗口本次导航的序号；返回 None 表示已有更晚的请求登记过，本条过期。
+fn register_navigation(navigation: &RemoteNavigation, label: &str, seq: Option<u64>) -> Option<u64> {
+    let mut tickets = navigation.tickets.lock().unwrap_or_else(|error| error.into_inner());
+    let latest = tickets.entry(label.to_owned()).or_insert(0);
+    match seq {
+        Some(seq) => {
+            if seq < *latest {
+                return None;
+            }
+            *latest = seq;
+            Some(seq)
+        }
+        // 未带序号的旧调用方按「此刻最新」处理：水位 +1；之后前端更大的真实序号仍可覆盖。
+        None => {
+            *latest += 1;
+            Some(*latest)
+        }
+    }
+}
+
+fn is_latest_navigation(navigation: &RemoteNavigation, label: &str, ticket: u64) -> bool {
+    let tickets = navigation.tickets.lock().unwrap_or_else(|error| error.into_inner());
+    tickets.get(label).is_some_and(|latest| *latest == ticket)
+}
+
 #[tauri::command]
-pub async fn navigate_remote_harness(app: AppHandle, webview: crate::Webview, machine_id: Option<String>) -> Result<(), String> {
+pub async fn navigate_remote_harness(
+    app: AppHandle,
+    webview: crate::Webview,
+    machine_id: Option<String>,
+    seq: Option<u64>,
+) -> Result<(), String> {
     crate::desktop::window::require_shell(&webview)?;
     let label = webview.window().label().to_owned();
+    app.manage(RemoteNavigation::default());
+    let navigation = app.state::<RemoteNavigation>();
+    let Some(ticket) = register_navigation(&navigation, &label, seq) else {
+        return Ok(());
+    };
+    let _gate = navigation.gate.lock().await;
+    if !is_latest_navigation(&navigation, &label, ticket) {
+        return Ok(());
+    }
     if let Some(machine_id) = machine_id {
         let machines = remote(webview.window(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await?;
         let url = machine_tunnel_url(&machines, &machine_id)?;
@@ -726,4 +779,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn navigation_tickets_keep_only_latest_seq_per_window() {
+        let navigation = super::RemoteNavigation::default();
+        assert_eq!(super::register_navigation(&navigation, "main", Some(1)), Some(1));
+        assert_eq!(super::register_navigation(&navigation, "main", Some(3)), Some(3));
+        // 比已登记最新序号旧：直接过期，不进入导航。
+        assert_eq!(super::register_navigation(&navigation, "main", Some(2)), None);
+        assert!(super::is_latest_navigation(&navigation, "main", 3));
+        assert!(!super::is_latest_navigation(&navigation, "main", 1));
+        // 不同窗口的序号互不影响。
+        assert_eq!(super::register_navigation(&navigation, "remote-1", Some(2)), Some(2));
+        assert!(super::is_latest_navigation(&navigation, "remote-1", 2));
+        // 不带序号的旧调用方按此刻最新处理，后续更大的真实序号仍可覆盖。
+        assert_eq!(super::register_navigation(&navigation, "main", None), Some(4));
+        assert_eq!(super::register_navigation(&navigation, "main", Some(5)), Some(5));
+        assert_eq!(super::register_navigation(&navigation, "main", Some(4)), None);
+    }
 }
