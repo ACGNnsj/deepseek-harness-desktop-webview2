@@ -153,7 +153,7 @@ pub fn run() -> Result<(), String> {
                 service::update::launch_pending_installer(app_handle);
             }
             tauri::RunEvent::MainEventsCleared => {
-                desktop::builder::clear_pending_window_closes();
+                desktop::window_session::clear_intentional_closes(app_handle);
             }
             _ => {}
         });
