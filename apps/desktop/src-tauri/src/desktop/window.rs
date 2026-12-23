@@ -252,6 +252,7 @@ static HARNESS_RESTART_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 struct HarnessRestarts(HashMap<String, HarnessRestart>);
 
 impl HarnessRestarts {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn begin(&mut self, window: &str, profile: String, source_url: Url) -> HarnessRestartOperation {
         self.begin_with_session(window, profile, source_url, None)
     }
