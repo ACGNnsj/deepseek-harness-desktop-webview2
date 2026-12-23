@@ -1485,6 +1485,9 @@ fn scan_core_slots<R: tauri::Runtime>(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(scan),
         Err(e) => return Err(format!("CORE_SLOT_PRUNE_READ_FAILED: {e}")),
     };
+    // 用户显式核心（DSH_CLI_PATH / PATH 发现）可能指向槽位内的目录版核心：
+    // 它不在 dsh_pkg_tag 管控下，按格式归入 legacy 后会被当旧槽位删除。
+    let in_use_bin = find_user_dsh_bin(app_handle);
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !slot_is_prunable(&name, active_tag) {
@@ -1494,6 +1497,10 @@ fn scan_core_slots<R: tauri::Runtime>(
         let path = entry.path();
         if !path.is_dir() {
             scan.skip_not_dir += 1;
+            continue;
+        }
+        if in_use_bin.as_ref().is_some_and(|bin| bin.starts_with(&path)) {
+            scan.skip_name += 1;
             continue;
         }
         if entry.file_type().is_ok_and(|t| t.is_symlink()) {
@@ -1535,6 +1542,7 @@ async fn delete_core_slots<R: tauri::Runtime>(
         failed: 0,
         freed_bytes: 0,
     };
+    let in_use_bin = find_user_dsh_bin(app_handle);
     for name in targets {
         let Some((_, dir, measured_bytes)) = candidates.iter().find(|(n, _, _)| n == name) else {
             continue;
@@ -1554,6 +1562,10 @@ async fn delete_core_slots<R: tauri::Runtime>(
         }
         if config::get_dsh_pkg_tag(app_handle).as_deref() == Some(name.as_str()) {
             log::info!("CORE_SLOT_PRUNE_SKIP: {name} became active during prune");
+            continue;
+        }
+        if in_use_bin.as_ref().is_some_and(|bin| bin.starts_with(&slot)) {
+            log::info!("CORE_SLOT_PRUNE_SKIP: {name} contains the in-use local core binary");
             continue;
         }
         let bytes = *measured_bytes;
