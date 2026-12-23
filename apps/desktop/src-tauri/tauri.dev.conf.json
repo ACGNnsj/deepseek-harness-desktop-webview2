@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm build:injected && pnpm dev",
     "devUrl": "http://localhost:1420"
   }
 }

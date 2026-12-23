@@ -829,6 +829,20 @@ pub async fn prepare_harness_webview(
     let origin = url.origin();
     let app_handle = app.clone();
     let load_app = app.clone();
+    let browser_script = super::builder::injected_script(super::builder::InjectedScript::Browser)
+        .map_err(|error| error.to_string())?;
+    let open_in_app_script = if remote {
+        String::new()
+    } else {
+        super::builder::injected_script(super::builder::InjectedScript::OpenInApp)
+            .map_err(|error| error.to_string())?
+    };
+    let plugin_boot_script = if remote {
+        String::new()
+    } else {
+        super::builder::injected_script(super::builder::InjectedScript::PluginBoot)
+            .map_err(|error| error.to_string())?
+    };
     let mut builder = tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(initial_url))
         .on_new_window(move |url, _| {
             on_new_window(app_handle.clone(), url);
@@ -865,16 +879,12 @@ pub async fn prepare_harness_webview(
         })
         .transparent(true)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-        .initialization_script(include_str!("browser.js.inc"))
+        .initialization_script(browser_script)
         .initialization_script(super::builder::native_notifications_script(&app))
         .initialization_script(super::builder::page_locale_script(
             &crate::config::get_store_dat_setting(&app),
         ))
-        .initialization_script(if remote {
-            ""
-        } else {
-            include_str!("open_in_app.js.inc")
-        })
+        .initialization_script(open_in_app_script)
         .on_navigation(move |next| next.origin() == origin)
         .on_download(on_download)
         .on_permission_request(|_, kind| match kind {
@@ -900,7 +910,7 @@ pub async fn prepare_harness_webview(
                 "globalThis.__DSH_SHELL__ = {};",
                 serde_json::json!({ "window": webview.window().label(), "guest": label })
             ))
-            .initialization_script(include_str!("plugin_boot.js.inc"));
+            .initialization_script(plugin_boot_script);
     }
     let capability = harness_capability(&label, &url)?;
     app.add_capability(capability.to_string())

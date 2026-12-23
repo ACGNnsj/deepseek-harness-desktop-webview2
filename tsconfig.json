@@ -39,6 +39,7 @@
   },
   "include": [
     "apps/desktop/src",
+    "apps/desktop/scripts",
     "apps/desktop/tests",
     "packages/builtin-plugin-*/src",
     "packages/builtin-plugin-*/scripts",

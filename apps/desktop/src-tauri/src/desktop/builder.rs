@@ -1095,18 +1095,66 @@ fn shell_injection(app: &crate::AppHandle) -> tauri::Result<crate::desktop::shel
         })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum InjectedScript {
+    Browser,
+    OpenInApp,
+    PluginBoot,
+}
+
+impl InjectedScript {
+    #[cfg(debug_assertions)]
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Browser => "browser.js",
+            Self::OpenInApp => "open_in_app.js",
+            Self::PluginBoot => "plugin_boot.js",
+        }
+    }
+}
+
+/// injected 脚本在 release 下编译期内嵌，debug 下按需读 `dist.injected`，保证 Rust 单测
+/// 不依赖前端预构建也能启动；缺失时给出明确构建命令。
+#[cfg(not(debug_assertions))]
+pub(crate) fn injected_script(script: InjectedScript) -> tauri::Result<String> {
+    let source = match script {
+        InjectedScript::Browser => include_str!("../../../dist.injected/browser.js"),
+        InjectedScript::OpenInApp => include_str!("../../../dist.injected/open_in_app.js"),
+        InjectedScript::PluginBoot => include_str!("../../../dist.injected/plugin_boot.js"),
+    };
+    Ok(source.to_owned())
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn injected_script(script: InjectedScript) -> tauri::Result<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../dist.injected")
+        .join(script.file_name());
+    std::fs::read_to_string(&path).map_err(|error| {
+        tauri::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "INJECTED_SCRIPT_MISSING: {} is missing ({error}); run `pnpm --filter dsh-desktop build:injected` before starting the desktop app",
+                path.display()
+            ),
+        ))
+    })
+}
+
 pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
 
     let _geometry_restore = tauri_plugin_window_state::GeometryRestoreGuard::begin();
+    let browser_script = injected_script(InjectedScript::Browser)?;
+    let open_in_app_script = injected_script(InjectedScript::OpenInApp)?;
 
     let setting = crate::config::get_store_dat_setting(app);
     let mut webview_builder =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
             .title(crate::desktop::product_name(app))
-            .initialization_script(include_str!("browser.js.inc"))
+            .initialization_script(browser_script)
             .initialization_script(page_locale_script(&setting))
-            .initialization_script(include_str!("open_in_app.js.inc"));
+            .initialization_script(open_in_app_script);
     if !cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")
         || app.config().build.dev_url.is_none()
@@ -1241,15 +1289,17 @@ pub fn build_shell_window(
     navigation_script: Option<&str>,
 ) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
+    let browser_script = injected_script(InjectedScript::Browser)?;
+    let open_in_app_script = injected_script(InjectedScript::OpenInApp)?;
 
     let setting = crate::config::get_store_dat_setting(app);
     let mut webview_builder = with_shell_chrome(
         app,
         WebviewWindowBuilder::new(app, label, WebviewUrl::App(path))
             .title(title)
-            .initialization_script(include_str!("browser.js.inc"))
+            .initialization_script(browser_script)
             .initialization_script(page_locale_script(&setting))
-            .initialization_script(include_str!("open_in_app.js.inc")),
+            .initialization_script(open_in_app_script),
     )?;
     if !cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")

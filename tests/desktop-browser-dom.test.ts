@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-const script = readFileSync(path.resolve(process.cwd(), 'apps/desktop/src-tauri/src/desktop/browser.js.inc'), 'utf8')
+const script = readFileSync(path.resolve(process.cwd(), 'apps/desktop/dist.injected/browser.js'), 'utf8')
 
 const invoke = vi.fn(async (command: string) => {
   if (command === 'plugin:event|listen')

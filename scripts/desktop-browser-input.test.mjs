@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import { expect, it } from 'vitest'
 
-const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/browser.js.inc', import.meta.url), 'utf8')
+const script = readFileSync(new URL('../apps/desktop/dist.injected/browser.js', import.meta.url), 'utf8')
 
 function harness(feedbackError, image = { width: 100, height: 100, blobSize: 0 }) {
   const outputs = []
