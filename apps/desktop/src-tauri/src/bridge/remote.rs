@@ -259,6 +259,18 @@ fn is_latest_navigation(navigation: &RemoteNavigation, label: &str, ticket: u64)
     windows.get(label).is_some_and(|window| window.latest == ticket)
 }
 
+/// 同一窗口实例判定：条目仍存在且闸门是同一个 `Arc`。窗口销毁或同 label 重建后闸门会换掉。
+fn is_same_window_navigation(
+    navigation: &RemoteNavigation,
+    label: &str,
+    gate: &Arc<tokio::sync::Mutex<()>>,
+) -> bool {
+    let windows = navigation.windows.lock().unwrap_or_else(|error| error.into_inner());
+    windows
+        .get(label)
+        .is_some_and(|window| Arc::ptr_eq(&window.gate, gate))
+}
+
 /// 窗口销毁时清掉该 label 的导航水位与闸门，避免反复开关窗口累积过期条目。
 pub(crate) fn forget_remote_navigation(app: &AppHandle, label: &str) {
     if let Some(navigation) = app.try_state::<RemoteNavigation>() {
@@ -314,10 +326,16 @@ pub async fn navigate_remote_harness(
         // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
         let still_current = || is_latest_navigation(&navigation, &label, ticket);
         let navigated = crate::desktop::window::host_harness_document_unless(&app, webview, url, still_current).await?;
-        if !navigated || !still_current() {
+        if !navigated {
             return Ok(());
         }
-        crate::desktop::window::set_remote_shell(&app, &label, None);
+        // 页面已落到本机：认证期间即使登记了更新的请求，只要仍是同一窗口实例（同一闸门），
+        // 新请求还在闸门后排队、尚未写状态，这里必须清掉 remote_shell_state 并推送本机状态；
+        // 否则新请求后续查隧道失败时，文档在本机而状态仍指向旧远端。窗口销毁或同 label
+        // 重建会换掉闸门，旧请求不碰新实例的状态。
+        if is_same_window_navigation(&navigation, &label, &gate) {
+            crate::desktop::window::set_remote_shell(&app, &label, None);
+        }
         Ok(())
     }
 }
@@ -860,9 +878,15 @@ mod tests {
         let navigation = super::RemoteNavigation::default();
         let (ticket, gate) = super::register_navigation(&navigation, "remote-1", Some(10)).unwrap();
         let (other_ticket, _) = super::register_navigation(&navigation, "remote-2", Some(1)).unwrap();
-        navigation.forget("remote-1");
-        // 已销毁窗口的在途请求不再是最新，不会继续写状态或导航。
+        // 同一窗口实例内登记了更新请求：旧票据不再最新，但闸门身份不变。
+        let (_, same_gate) = super::register_navigation(&navigation, "remote-1", Some(11)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&gate, &same_gate));
         assert!(!super::is_latest_navigation(&navigation, "remote-1", ticket));
+        assert!(super::is_same_window_navigation(&navigation, "remote-1", &gate));
+        navigation.forget("remote-1");
+        // 已销毁窗口的在途请求不再是最新，也不再属于任何窗口实例。
+        assert!(!super::is_latest_navigation(&navigation, "remote-1", ticket));
+        assert!(!super::is_same_window_navigation(&navigation, "remote-1", &gate));
         // 其它窗口的条目不受影响。
         assert!(super::is_latest_navigation(&navigation, "remote-2", other_ticket));
         // 同 label 重新创建（新窗口实例）从空条目开始，拿到新的闸门。
@@ -870,6 +894,8 @@ mod tests {
             super::register_navigation(&navigation, "remote-1", Some(1)).unwrap();
         assert_eq!(fresh_ticket, 1);
         assert!(!std::sync::Arc::ptr_eq(&gate, &fresh_gate));
+        assert!(!super::is_same_window_navigation(&navigation, "remote-1", &gate));
+        assert!(super::is_same_window_navigation(&navigation, "remote-1", &fresh_gate));
         assert!(super::is_latest_navigation(&navigation, "remote-1", fresh_ticket));
     }
 }
