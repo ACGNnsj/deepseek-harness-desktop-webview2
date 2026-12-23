@@ -212,10 +212,16 @@
           if (prev && prev.x === x && prev.y === y && prev.width === width && prev.height === height && prev.visible === visible) {
             return
           }
-          this.#lastBounds = { x, y, width, height, visible }
+          const next = { x, y, width, height, visible }
+          this.#lastBounds = next
           void ipc.invoke('update_browser_guest', {
             lease: this.#lease, x, y, width, height, visible,
-          }).catch((error) => { console.error('Desktop browser bounds failed', error) })
+          }).catch((error) => {
+            // IPC 失败时回滚乐观记录（且仅当没有更新的 bounds 已覆盖它时），
+            // 否则同坐标重试会被脏检查永远挡掉、原生子视图停在旧矩形。
+            if (this.#lastBounds === next) this.#lastBounds = null
+            console.error('Desktop browser bounds failed', error)
+          })
         })
       }
 

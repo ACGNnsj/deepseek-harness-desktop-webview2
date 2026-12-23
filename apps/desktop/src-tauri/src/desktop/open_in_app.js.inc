@@ -16,8 +16,13 @@
     if (method !== 'POST') return platformFetch.apply(this, arguments)
     // 请求发出前先放权：Core 随后 spawn 的目标应用窗口才能合法置顶到 DSH 之上，
     // 不必等 fetch 返回；窗口让位（minimize）仍在受理成功后由 open_in_app 做。
-    ipc.invoke('allow_foreground_window').catch((error) => console.warn('[open-in-app] foreground allow failed', error))
-    return platformFetch.apply(this, arguments).then((response) => {
+    // 放权与 fetch 不能纯并行：本机 127.0.0.1 的 HTTP 偶尔比 Tauri IPC 先到 Core，
+    // 最多等放权 40ms（正常 1-2ms 就返回），保证放权在 Core spawn 之前生效。
+    const foregroundAllowed = Promise.race([
+      ipc.invoke('allow_foreground_window').catch((error) => console.warn('[open-in-app] foreground allow failed', error)),
+      new Promise((resolve) => setTimeout(resolve, 40)),
+    ])
+    return foregroundAllowed.then(() => platformFetch.apply(this, arguments)).then((response) => {
       if (response.ok) {
         ipc.invoke('open_in_app')
           .catch((error) => console.warn('[open-in-app] failed', error))

@@ -565,6 +565,14 @@ pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
         origins.0.lock().unwrap_or_else(|error| error.into_inner()).remove(owner);
     }
     if let Some(documents) = app.try_state::<HarnessDocuments>() {
+        let stale_labels: Vec<String> = documents
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, document)| document.lock().unwrap().owner == owner)
+            .map(|(label, _)| label.clone())
+            .collect();
         documents.0.lock().unwrap().retain(|_, document| {
             let mut document = document.lock().unwrap();
             if document.owner != owner {
@@ -573,6 +581,11 @@ pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
             document.closed = true;
             false
         });
+        // 窗口直接销毁（不走 release_harness_webview）时同步清视图参数缓存，避免残留。
+        if !stale_labels.is_empty() {
+            let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
+            cache.retain(|label, _| !stale_labels.contains(label));
+        }
     }
 }
 
@@ -1465,9 +1478,32 @@ pub async fn update_browser_guest(
     }
     let app = webview.app_handle().clone();
     let label = browser_guest_label(&app, webview.label(), &lease)?;
-    // bounds 未变化直接返回：JS 已做脏检查，这里兜底并省掉无谓 set_bounds/show 打断合成器。
+    let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    // 页面给的是 CSS 像素：宿主的缩放会放大它，子 webview 的子元素又相对窗口而不是宿主视口。
+    let zoom = crate::config::get_store_dat_setting(&app)
+        .zoom_factor
+        .max(f64::EPSILON);
+    let (offset_x, offset_y) = match webview.position() {
+        Ok(position) => {
+            let scale = webview
+                .window()
+                .scale_factor()
+                .unwrap_or(1.)
+                .max(f64::EPSILON);
+            (f64::from(position.x) / scale, f64::from(position.y) / scale)
+        }
+        Err(_) => (0., 0.),
+    };
+    // 脏检查按实际下发的逻辑矩形比较（含 zoom 与宿主偏移）：只比 CSS 矩形会在
+    // Ctrl+/− 改缩放、跨 DPI 移动窗口时误判无变化而跳过 set_bounds。
     // 只查不写：原生调用全部成功后才记录，失败的重试不能被假缓存挡住。
-    let bounds_key = (x, y, width, height, visible);
+    let bounds_key = (
+        x * zoom + offset_x,
+        y * zoom + offset_y,
+        (width * zoom).max(1.),
+        (height * zoom).max(1.),
+        visible,
+    );
     let already_applied = app.try_state::<Mutex<BrowserGuestState>>().is_some_and(|state| {
         let guard = state.lock().unwrap_or_else(|error| error.into_inner());
         guard
@@ -1486,31 +1522,15 @@ pub async fn update_browser_guest(
             }
         }
     };
-    let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
     if !visible || width == 0. || height == 0. {
         guest.hide().map_err(|error| error.to_string())?;
         record_bounds(&app);
         return Ok(());
     }
-    // 页面给的是 CSS 像素：宿主的缩放会放大它，子 webview 的子元素又相对窗口而不是宿主视口。
-    let zoom = crate::config::get_store_dat_setting(&app)
-        .zoom_factor
-        .max(f64::EPSILON);
-    let (offset_x, offset_y) = match webview.position() {
-        Ok(position) => {
-            let scale = webview
-                .window()
-                .scale_factor()
-                .unwrap_or(1.)
-                .max(f64::EPSILON);
-            (f64::from(position.x) / scale, f64::from(position.y) / scale)
-        }
-        Err(_) => (0., 0.),
-    };
     guest
         .set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(x * zoom + offset_x, y * zoom + offset_y).into(),
-            size: tauri::LogicalSize::new((width * zoom).max(1.), (height * zoom).max(1.)).into(),
+            position: tauri::LogicalPosition::new(bounds_key.0, bounds_key.1).into(),
+            size: tauri::LogicalSize::new(bounds_key.2, bounds_key.3).into(),
         })
         .map_err(|error| error.to_string())?;
     guest.show().map_err(|error| error.to_string())?;
