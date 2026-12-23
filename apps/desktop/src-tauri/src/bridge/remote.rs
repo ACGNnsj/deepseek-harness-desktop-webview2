@@ -254,9 +254,18 @@ fn register_navigation(
     Some((ticket, Arc::clone(&window.gate)))
 }
 
-fn is_latest_navigation(navigation: &RemoteNavigation, label: &str, ticket: u64) -> bool {
+/// 票据仍是最新且属于调用方所在窗口实例：数值相同且闸门是同一个 `Arc`。
+/// 窗口销毁后同 label 重建会换闸门；无 `seq` 的旧调用在新实例上会复用票据号，仅比数值会误放行。
+fn is_current_navigation(
+    navigation: &RemoteNavigation,
+    label: &str,
+    ticket: u64,
+    gate: &Arc<tokio::sync::Mutex<()>>,
+) -> bool {
     let windows = navigation.windows.lock().unwrap_or_else(|error| error.into_inner());
-    windows.get(label).is_some_and(|window| window.latest == ticket)
+    windows
+        .get(label)
+        .is_some_and(|window| window.latest == ticket && Arc::ptr_eq(&window.gate, gate))
 }
 
 /// 同一窗口实例判定：条目仍存在且闸门是同一个 `Arc`。窗口销毁或同 label 重建后闸门会换掉。
@@ -293,13 +302,13 @@ pub async fn navigate_remote_harness(
         return Ok(());
     };
     let _gate = gate.lock().await;
-    if !is_latest_navigation(&navigation, &label, ticket) {
+    if !is_current_navigation(&navigation, &label, ticket, &gate) {
         return Ok(());
     }
     if let Some(machine_id) = machine_id {
         let machines = remote(webview.window(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await;
-        // 等待期间用户可能已切走：旧请求不再写 remote_shell_state，也不导航到旧隧道。
-        if !is_latest_navigation(&navigation, &label, ticket) {
+        // 等待期间用户可能已切走或窗口已重建：旧请求不再写 remote_shell_state，也不导航到旧隧道。
+        if !is_current_navigation(&navigation, &label, ticket, &gate) {
             return Ok(());
         }
         let machines = machines?;
@@ -313,7 +322,7 @@ pub async fn navigate_remote_harness(
         crate::desktop::window::set_remote_shell(&app, &label, Some(crate::desktop::window::RemoteShellState { machine_id, trusted_origin: origin }));
         webview.navigate(url).map_err(|error| error.to_string())
     } else {
-        // 已在本机且本条已是该窗口最新票据：过闸时更早的在途请求都已结束或被 is_latest
+        // 已在本机且本条已是该窗口最新票据：过闸时更早的在途请求都已结束或被 is_current
         // 拦下，重 host 只会无谓刷新页面，直接跳过；若某条远端导航先持闸完成，它会先
         // 写入 Some，这里仍会正常切回本机。是否已在本机由后端在闸门内判定，避免前端
         // 预查 remote_shell_state 时在途导航尚未落状态而漏掉回切。
@@ -324,7 +333,7 @@ pub async fn navigate_remote_harness(
         let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));
         let url = crate::config::get_dsh_service_url(port);
         // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
-        let still_current = || is_latest_navigation(&navigation, &label, ticket);
+        let still_current = || is_current_navigation(&navigation, &label, ticket, &gate);
         let navigated = crate::desktop::window::host_harness_document_unless(&app, webview, url, still_current).await?;
         if !navigated {
             return Ok(());
@@ -851,44 +860,74 @@ mod tests {
     #[test]
     fn navigation_tickets_keep_only_latest_seq_per_window() {
         let navigation = super::RemoteNavigation::default();
-        let ticket = |label: &str, seq| {
-            super::register_navigation(&navigation, label, seq).map(|(ticket, _)| ticket)
+        let current = |label: &str, ticket: u64, gate| {
+            super::is_current_navigation(&navigation, label, ticket, gate)
         };
-        assert_eq!(ticket("main", Some(1)), Some(1));
-        assert_eq!(ticket("main", Some(3)), Some(3));
+        let (first, main_gate) = super::register_navigation(&navigation, "main", Some(1)).unwrap();
+        assert_eq!(first, 1);
+        let (second, second_gate) = super::register_navigation(&navigation, "main", Some(3)).unwrap();
+        assert_eq!(second, 3);
+        assert!(std::sync::Arc::ptr_eq(&main_gate, &second_gate));
         // 比已登记最新序号旧：直接过期，不进入导航。
-        assert_eq!(ticket("main", Some(2)), None);
-        assert!(super::is_latest_navigation(&navigation, "main", 3));
-        assert!(!super::is_latest_navigation(&navigation, "main", 1));
+        assert_eq!(
+            super::register_navigation(&navigation, "main", Some(2)).map(|(ticket, _)| ticket),
+            None
+        );
+        assert!(current("main", 3, &main_gate));
+        assert!(!current("main", 1, &main_gate));
         // 不同窗口的序号与闸门各自独立。
-        let (_, main_gate) = super::register_navigation(&navigation, "main", Some(4)).unwrap();
-        let (_, other_gate) = super::register_navigation(&navigation, "remote-1", Some(2)).unwrap();
+        let (_, main_gate_again) =
+            super::register_navigation(&navigation, "main", Some(4)).unwrap();
+        let (other_ticket, other_gate) =
+            super::register_navigation(&navigation, "remote-1", Some(2)).unwrap();
+        assert_eq!(other_ticket, 2);
         assert!(!std::sync::Arc::ptr_eq(&main_gate, &other_gate));
-        let (_, main_gate_again) = super::register_navigation(&navigation, "main", Some(5)).unwrap();
         assert!(std::sync::Arc::ptr_eq(&main_gate, &main_gate_again));
-        assert!(super::is_latest_navigation(&navigation, "remote-1", 2));
+        assert!(current("main", 4, &main_gate_again));
+        // 闸门身份不符时即便是最新的同号票据也不放行。
+        assert!(!current("main", 4, &other_gate));
+        assert!(current("remote-1", 2, &other_gate));
+        let (fifth, main_gate_fifth) =
+            super::register_navigation(&navigation, "main", Some(5)).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&main_gate, &main_gate_fifth));
+        assert!(current("main", fifth, &main_gate));
         // 不带序号的旧调用方按此刻最新处理，后续更大的真实序号仍可覆盖。
-        assert_eq!(ticket("main", None), Some(6));
-        assert_eq!(ticket("main", Some(7)), Some(7));
-        assert_eq!(ticket("main", Some(6)), None);
+        let (legacy, legacy_gate) = super::register_navigation(&navigation, "main", None).unwrap();
+        assert_eq!(legacy, 6);
+        assert!(std::sync::Arc::ptr_eq(&main_gate, &legacy_gate));
+        assert!(current("main", legacy, &legacy_gate));
+        let (seventh, _) = super::register_navigation(&navigation, "main", Some(7)).unwrap();
+        assert_eq!(seventh, 7);
+        assert_eq!(
+            super::register_navigation(&navigation, "main", Some(6)).map(|(ticket, _)| ticket),
+            None
+        );
+        assert!(!current("main", legacy, &legacy_gate));
+        assert!(current("main", seventh, &main_gate));
     }
 
     #[test]
     fn forgetting_window_drops_its_navigation_entry_and_invalidates_inflight_tickets() {
         let navigation = super::RemoteNavigation::default();
         let (ticket, gate) = super::register_navigation(&navigation, "remote-1", Some(10)).unwrap();
-        let (other_ticket, _) = super::register_navigation(&navigation, "remote-2", Some(1)).unwrap();
+        let (other_ticket, other_gate) =
+            super::register_navigation(&navigation, "remote-2", Some(1)).unwrap();
         // 同一窗口实例内登记了更新请求：旧票据不再最新，但闸门身份不变。
         let (_, same_gate) = super::register_navigation(&navigation, "remote-1", Some(11)).unwrap();
         assert!(std::sync::Arc::ptr_eq(&gate, &same_gate));
-        assert!(!super::is_latest_navigation(&navigation, "remote-1", ticket));
+        assert!(!super::is_current_navigation(&navigation, "remote-1", ticket, &gate));
         assert!(super::is_same_window_navigation(&navigation, "remote-1", &gate));
         navigation.forget("remote-1");
         // 已销毁窗口的在途请求不再是最新，也不再属于任何窗口实例。
-        assert!(!super::is_latest_navigation(&navigation, "remote-1", ticket));
+        assert!(!super::is_current_navigation(&navigation, "remote-1", ticket, &gate));
         assert!(!super::is_same_window_navigation(&navigation, "remote-1", &gate));
         // 其它窗口的条目不受影响。
-        assert!(super::is_latest_navigation(&navigation, "remote-2", other_ticket));
+        assert!(super::is_current_navigation(
+            &navigation,
+            "remote-2",
+            other_ticket,
+            &other_gate
+        ));
         // 同 label 重新创建（新窗口实例）从空条目开始，拿到新的闸门。
         let (fresh_ticket, fresh_gate) =
             super::register_navigation(&navigation, "remote-1", Some(1)).unwrap();
@@ -896,6 +935,36 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&gate, &fresh_gate));
         assert!(!super::is_same_window_navigation(&navigation, "remote-1", &gate));
         assert!(super::is_same_window_navigation(&navigation, "remote-1", &fresh_gate));
-        assert!(super::is_latest_navigation(&navigation, "remote-1", fresh_ticket));
+        assert!(super::is_current_navigation(
+            &navigation,
+            "remote-1",
+            fresh_ticket,
+            &fresh_gate
+        ));
+    }
+
+    #[test]
+    fn legacy_seq_old_request_is_stale_after_window_recreation_with_same_ticket_number() {
+        let navigation = super::RemoteNavigation::default();
+        let (old_ticket, old_gate) = super::register_navigation(&navigation, "main", None).unwrap();
+        assert_eq!(old_ticket, 1);
+        navigation.forget("main");
+        let (new_ticket, new_gate) = super::register_navigation(&navigation, "main", None).unwrap();
+        // 无序号调用在新实例上复用票据号 1；仅比数值会误放行旧请求。
+        assert_eq!(new_ticket, old_ticket);
+        assert!(!std::sync::Arc::ptr_eq(&old_gate, &new_gate));
+        assert!(!super::is_current_navigation(
+            &navigation,
+            "main",
+            old_ticket,
+            &old_gate
+        ));
+        assert!(!super::is_same_window_navigation(&navigation, "main", &old_gate));
+        assert!(super::is_current_navigation(
+            &navigation,
+            "main",
+            new_ticket,
+            &new_gate
+        ));
     }
 }
