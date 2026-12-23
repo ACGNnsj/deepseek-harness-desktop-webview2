@@ -1773,6 +1773,7 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::bridge::get_desktop_about,
         crate::bridge::open_external_url,
         crate::bridge::open_in_app,
+        crate::bridge::allow_foreground_window,
         crate::bridge::read_clipboard_text,
         crate::bridge::read_clipboard_file_paths,
         crate::bridge::read_clipboard_native_image_state,
@@ -1822,6 +1823,7 @@ fn guest_command_allowed(command: &str) -> bool {
             | "release_browser_guest"
             | "open_external_url"
             | "open_in_app"
+            | "allow_foreground_window"
             | "get_force_xwayland"
             | "set_force_xwayland"
             | "remote_bridge_ping"

@@ -135,20 +135,21 @@ pub async fn copy_service_url(
 }
 
 
-/// 「打开方式」受理成功后让出桌面前台（issue #1346）。
+/// 「打开方式」请求发出前让出前台激活权（issue #1346 的前置一半）。
 ///
-/// 目标程序由 Core 按目录所属应用拉起，壳只负责让位。Windows 不允许非前台进程
-/// 激活自己没有创建的窗口，页内 detached spawn 拉起来的窗口因此落在 DSH 后面；
-/// 这里改由 Electron 主进程的 `shell` 重新交接一次同一目录，激活走的是与双击
-/// 一致的系统路径。只有 Core 受理成功才会调到本命令，失败时页面保留窗口与错误。
+/// 时机关键：必须在页面发 `POST /api/open-in-app/open` 之前调用——此时 DSH 正是
+/// 前台进程，`AllowSetForegroundWindow(ASFW_ANY)` 合法地把激活权移交给接下来由
+/// Core spawn 的目标应用（VS Code/Cursor/终端等），它们随即能合法置顶，不再被
+/// DSH 窗口压住、也不必等请求返回。非 Windows 平台为空操作。
+/// 放权故意无条件且短时：目标进程此时尚未知晓（Core 还没 spawn），只能先行移交；
+/// 系统在下一个窗口成为前台时自然失效，不会长期敞开。
 ///
-/// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
-/// 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
+/// 调用方守卫与 `open_in_app` 相同：只接受壳内嵌的本地 Harness guest
+/// （label 形如 `harness-N`）或已认证的 hosted shell。
 #[tauri::command]
-pub async fn open_in_app(
+pub fn allow_foreground_window(
     webview: crate::Webview,
     app_handle: AppHandle,
-    path: Option<String>,
 ) -> Result<(), String> {
     let is_remote = crate::desktop::window::remote_shell_state(
         &app_handle,
@@ -160,8 +161,47 @@ pub async fn open_in_app(
     if !open_in_app_source_allowed(shell_or_guest, is_remote) {
         return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
     }
-    if let Some(path) = path {
-        tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|error| error.to_string())?;
+    allow_any_foreground();
+    Ok(())
+}
+
+#[cfg(windows)]
+fn allow_any_foreground() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: 仅移交一次前台激活许可（单参数整数常量调用），不涉及内存/句柄所有权。
+    // nosemgrep
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+#[cfg(not(windows))]
+fn allow_any_foreground() {}
+
+/// 「打开方式」受理成功后让出桌面前台（issue #1346 的后置一半）。
+///
+/// 目标程序由 Core 按用户选择的 appId 拉起，壳只负责让位：不再用
+/// `open_path(path, None)` 重开系统默认程序（那会和 Core 的拉起撞在一起、
+/// 同步卡住调用并阻断后面的 minimize）。前台放权已在请求发出前由
+/// `allow_foreground_window` 完成；只有 Core 受理成功才会调到本命令，
+/// 失败时页面保留窗口与错误。
+///
+/// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
+/// 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
+#[tauri::command]
+pub async fn open_in_app(
+    webview: crate::Webview,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    let is_remote = crate::desktop::window::remote_shell_state(
+        &app_handle,
+        webview.window().label(),
+    )
+    .is_some();
+    let shell_or_guest = webview.label().starts_with("harness-")
+        || crate::desktop::window::require_shell(&webview).is_ok();
+    if !open_in_app_source_allowed(shell_or_guest, is_remote) {
+        return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
     }
     webview
         .window()

@@ -149,6 +149,7 @@ commands.allow = [
   "is_dev_build",
   "open_external_url",
   "open_in_app",
+  "allow_foreground_window",
   "remote_bridge_ping",
   "remote_open_window",
   "create_app_window",
