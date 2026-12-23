@@ -118,7 +118,8 @@ function isClipboardPathEntry(value: unknown): value is ClipboardPathEntry {
 
 function readTransferData(source: DataTransfer, type: string): string {
   try {
-    return source.getData(type)
+    const value: unknown = Reflect.apply(source.getData, source, [type])
+    return typeof value === 'string' ? value : ''
   }
   catch {
     return ''
@@ -127,7 +128,7 @@ function readTransferData(source: DataTransfer, type: string): string {
 
 function setTransferData(transfer: DataTransfer, type: string, value: string): void {
   if (value !== '')
-    transfer.setData(type, value)
+    Reflect.apply(transfer.setData, transfer, [type, value])
 }
 
 export function dispatchSyntheticPaste(target: Element, transfer: DataTransfer): void {
