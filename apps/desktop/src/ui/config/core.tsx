@@ -67,6 +67,8 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
+  // 核心切换/格式切换会改变「哪些槽位算旧」，预览须跟随失效，避免确认框显示过期范围
+  useInvalidateOnSettingUpdated(queryKeys.cleanupPreview)
 
   const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
@@ -75,6 +77,7 @@ export function ConfigCore() {
 
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
   }
 
   const activate = useMutation({
@@ -390,16 +393,17 @@ export function ConfigCore() {
   async function onCleanup() {
     if (busy)
       return
+    // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准，
+    // 不能用缓存里可能已过期（切换过核心）的数字。
     let preview = cleanupPreview
-    if (preview === undefined) {
-      try {
-        preview = (await refetchCleanupPreview()).data
-      }
-      catch (err) {
-        console.error('[ConfigCore] cleanup preview failed:', err)
-        toast(t('core.cleanup_scan_failed'), {})
-        return
-      }
+    const refreshed = await refetchCleanupPreview()
+    if (refreshed.data !== undefined) {
+      preview = refreshed.data
+    }
+    else if (preview === undefined) {
+      console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
+      toast(t('core.cleanup_scan_failed'), {})
+      return
     }
     if (preview === undefined || (preview.oldSlotCount === 0 && preview.guestDirCount === 0)) {
       toast(t('core.cleanup_nothing'), {})
@@ -433,7 +437,7 @@ export function ConfigCore() {
     try {
       const report = await cleanup.mutateAsync()
       await refetch()
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
       const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
       const failed = report.failedSlots + report.failedGuestDirs
       if (failed > 0)

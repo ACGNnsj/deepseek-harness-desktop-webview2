@@ -342,10 +342,10 @@ pub(crate) fn dir_size_bytes(root: &Path) -> u64 {
             };
             if file_type.is_dir() {
                 stack.push(entry.path());
-            } else if file_type.is_file() {
+            } else if !file_type.is_symlink() {
+                // 符号链接不跟随：统计口径与删除一致，目标不在本目录内。
                 total += entry.metadata().map_or(0, |m| m.len());
             }
-            // 符号链接不跟随：统计口径与删除一致，目标不在本目录内。
         }
     }
     total
