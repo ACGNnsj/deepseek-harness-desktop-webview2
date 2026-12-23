@@ -421,6 +421,12 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
             log::warn!("[clipboard] AddClipboardFormatListener failed");
             return;
         }
+        // 注册成功即刻广播一次初始状态：此后变更都会排进 WM_CLIPBOARDUPDATE，
+        // 前端不依赖注册前的旧探测值，也不会漏掉「探测后、注册前」的变更。
+        let initial_state = native_image_state_blocking();
+        if let Err(error) = app.emit("clipboard-image-state", initial_state) {
+            log::warn!("[clipboard] initial image state emit failed: {error}");
+        }
         let mut msg: MSG = std::mem::zeroed();
         loop {
             let result = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
