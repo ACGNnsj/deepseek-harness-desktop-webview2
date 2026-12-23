@@ -783,7 +783,7 @@ describe('一键清理旧版本与缓存', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.cleanup_button'] }))
 
     await waitFor(() => {
-      expect(mocks.invoke).toHaveBeenCalledWith('execute_cleanup')
+      expect(mocks.invoke).toHaveBeenCalledWith('execute_cleanup', expect.objectContaining({ expectedOldSlotCount: 2, expectedGuestDirCount: 3 }))
     })
     await waitFor(() => {
       expect(mocks.toast).toHaveBeenCalledWith('Cleanup done — freed about 2.0 GB', {})

@@ -76,8 +76,12 @@ export function ConfigCore() {
   const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
 
   function invalidate() {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
-    void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
+    queryClient.invalidateQueries({ queryKey: queryKeys.cores }).catch((error: unknown) => {
+      console.error('[ConfigCore] failed to invalidate cores query:', error)
+    })
+    queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }).catch((error: unknown) => {
+      console.error('[ConfigCore] failed to invalidate cleanup preview query:', error)
+    })
   }
 
   const activate = useMutation({
@@ -89,7 +93,13 @@ export function ConfigCore() {
     onSuccess: invalidate,
   })
   const cleanup = useMutation({
-    mutationFn: () => invoke<CleanupReport>('execute_cleanup'),
+    // 执行范围以确认时预览的数量+字节为准；后端实时扫描不一致即拒绝执行（CLEANUP_SCOPE_CHANGED）。
+    mutationFn: (expected: CleanupPreview) => invoke<CleanupReport>('execute_cleanup', {
+      expectedOldSlotCount: expected.oldSlotCount,
+      expectedOldSlotBytes: expected.oldSlotBytes,
+      expectedGuestDirCount: expected.guestDirCount,
+      expectedGuestBytes: expected.guestBytes,
+    }),
     onSuccess: invalidate,
   })
   const updateLocal = useMutation({
@@ -432,7 +442,7 @@ export function ConfigCore() {
       return
     }
     try {
-      const report = await cleanup.mutateAsync()
+      const report = await cleanup.mutateAsync(preview)
       await refetch()
       const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
       const failed = report.failedSlots + report.failedGuestDirs
@@ -443,7 +453,13 @@ export function ConfigCore() {
     }
     catch (err) {
       console.error('[ConfigCore] cleanup failed:', err)
-      toast(t('core.cleanup_failed'), {})
+      if (String(err).startsWith('CLEANUP_SCOPE_CHANGED:')) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
+        toast(t('core.cleanup_scope_changed_toast'), { variant: 'warning', timeout: 10_000 })
+      }
+      else {
+        toast(t('core.cleanup_failed'), {})
+      }
     }
   }
 

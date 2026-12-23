@@ -450,6 +450,7 @@
   "core.cleanup_done_toast": "清理完成，已释放约 {{bytes}}",
   "core.cleanup_partial_toast": "清理完成，但有 {{failed}} 项未能删除，已释放约 {{bytes}}",
   "core.cleanup_failed": "清理失败",
+  "core.cleanup_scope_changed_toast": "可清理范围已变化，已刷新数字，请再次确认",
   "core.not_downloaded": "未下载",
   "core.switch_confirm_title": "切换版本",
   "core.switch_confirm_desc": "切换至 {{version}} 版本吗？运行中的引擎将切换为该副本。",

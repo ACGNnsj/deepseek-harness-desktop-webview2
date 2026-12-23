@@ -450,6 +450,7 @@
   "core.cleanup_done_toast": "Очистка завершена — освобождено около {{bytes}}",
   "core.cleanup_partial_toast": "Очистка завершена, но не удалось удалить элементов: {{failed}}. Освобождено около {{bytes}}.",
   "core.cleanup_failed": "Ошибка очистки",
+  "core.cleanup_scope_changed_toast": "Область очистки изменилась, данные обновлены — подтвердите ещё раз.",
   "core.not_downloaded": "не загружено",
   "core.switch_confirm_title": "Переключить версию",
   "core.switch_confirm_desc": "Переключиться на версию {{version}}? Запущенный движок изменится на эту копию.",

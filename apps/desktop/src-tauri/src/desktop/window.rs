@@ -1,6 +1,6 @@
 use crate::{AppHandle, Webview};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
 };
 use tauri::Manager;
@@ -947,6 +947,8 @@ fn browser_guest_error(status: i32) -> Option<BrowserGuestError> {
 #[derive(Default)]
 struct BrowserGuestState {
     leases: HashMap<String, BrowserGuestEntry>,
+    /// 正在被一键清理删除的 guest 数据目录：acquire 在此期间不得为同目录登记 lease。
+    reserved_dirs: HashSet<std::path::PathBuf>,
 }
 
 impl BrowserGuestState {
@@ -1007,6 +1009,7 @@ fn live_browser_guest_dirs(app: &AppHandle) -> std::collections::HashSet<std::pa
         .leases
         .values()
         .map(|entry| entry.data_directory.clone())
+        .chain(guard.reserved_dirs.iter().cloned())
         .collect()
 }
 
@@ -1048,26 +1051,60 @@ pub(crate) enum BrowserGuestDirDelete {
     Failed,
 }
 
-/// 删除无 lease 的 guest 数据目录：每轮重试删除前重新核对 lease，
-/// 执行期间新打开的面板（开始使用同一目录）后立即放弃。与
-/// `remove_dir_with_retry` 同样的锁等待语义（最长 40×250ms 让句柄释放）。
+/// 尝试为 guest 目录登记删除保留：已有 lease 或已被保留时返回 `false`。
+/// 登记成功后 `acquire_browser_guest` 不会再为同目录登记新 lease（见其插入点复查），
+/// 删除期间目录不会被新打开的面板占用。
+fn try_reserve_browser_guest_dir(app: &AppHandle, dir: &std::path::Path) -> bool {
+    if app.try_state::<Mutex<BrowserGuestState>>().is_none() {
+        app.manage(Mutex::new(BrowserGuestState::default()));
+    }
+    let state = app.state::<Mutex<BrowserGuestState>>();
+    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+    if guard.reserved_dirs.contains(dir)
+        || guard
+            .leases
+            .values()
+            .any(|entry| entry.data_directory == dir)
+    {
+        return false;
+    }
+    guard.reserved_dirs.insert(dir.to_path_buf());
+    true
+}
+
+fn release_browser_guest_dir_reservation(app: &AppHandle, dir: &std::path::Path) {
+    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
+        return;
+    };
+    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+    guard.reserved_dirs.remove(dir);
+}
+
+/// 删除无 lease 的 guest 数据目录：先登记删除保留（阻止同目录新 lease），
+/// 再按与 `remove_dir_with_retry` 相同的锁等待语义重试删除（最长 40×250ms 让句柄释放），
+/// 结束（成功或失败）释放保留。
 pub(crate) async fn delete_browser_guest_dir_if_idle(
     app: &AppHandle,
     dir: &std::path::Path,
 ) -> BrowserGuestDirDelete {
+    if !try_reserve_browser_guest_dir(app, dir) {
+        return BrowserGuestDirDelete::InUse;
+    }
     const MAX_ATTEMPTS: u32 = 40;
     const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+    let mut outcome = BrowserGuestDirDelete::Failed;
     for attempt in 1..=MAX_ATTEMPTS {
-        if browser_guest_dir_in_use(app, dir) {
-            return BrowserGuestDirDelete::InUse;
-        }
         match tokio::fs::remove_dir_all(dir).await {
-            Ok(()) => return BrowserGuestDirDelete::Removed,
-            Err(_) if attempt == MAX_ATTEMPTS => return BrowserGuestDirDelete::Failed,
+            Ok(()) => {
+                outcome = BrowserGuestDirDelete::Removed;
+                break;
+            }
+            Err(_) if attempt == MAX_ATTEMPTS => break,
             Err(_) => tokio::time::sleep(RETRY_DELAY).await,
         }
     }
-    BrowserGuestDirDelete::Failed
+    release_browser_guest_dir_reservation(app, dir);
+    outcome
 }
 
 /// acquire 失败回滚：目录是本次刚建的、且没有其它 lease 正在使用（并发 acquire
@@ -1188,6 +1225,10 @@ pub async fn acquire_browser_guest(
     {
         let state = app.state::<Mutex<BrowserGuestState>>();
         let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
+        // 一键清理正在删除这个目录时拒绝登记，等清理结束由前端重试即可。
+        if guard.reserved_dirs.contains(&data_directory) {
+            return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
+        }
         guard.leases.insert(
             lease.clone(),
             BrowserGuestEntry {

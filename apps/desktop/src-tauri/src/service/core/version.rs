@@ -1515,16 +1515,14 @@ struct CoreSlotDeleteOutcome {
     freed_bytes: u64,
 }
 
-/// 按名删除候选槽位。`candidates` 是扫描时的名称+路径，删除前重新经
-/// `safe_slot_path` 核对仍在依赖根内、且未被切为激活版本。
-/// `measure_sizes` 时在删除前统计体积供一键清理回执使用；启动回收传 `false`，
-/// 免去每个槽位全盘遍历的开销。
+/// 按名删除候选槽位。`candidates` 是扫描时的名称+路径+体积，删除前重新经
+/// `safe_slot_path` 核对仍在依赖根内、且未被切为激活版本。启动回收传 0 体积，
+/// 免去每个槽位全盘遍历的开销；一键清理传扫描时统计的体积供回执使用。
 async fn delete_core_slots<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
     deps: &Path,
-    candidates: &[(String, PathBuf)],
+    candidates: &[(String, PathBuf, u64)],
     targets: &[String],
-    measure_sizes: bool,
 ) -> CoreSlotDeleteOutcome {
     let mut outcome = CoreSlotDeleteOutcome {
         removed: 0,
@@ -1532,7 +1530,7 @@ async fn delete_core_slots<R: tauri::Runtime>(
         freed_bytes: 0,
     };
     for name in targets {
-        let Some((_, dir)) = candidates.iter().find(|(n, _)| n == name) else {
+        let Some((_, dir, measured_bytes)) = candidates.iter().find(|(n, _, _)| n == name) else {
             continue;
         };
         let slot = match safe_slot_path(deps, name) {
@@ -1552,14 +1550,7 @@ async fn delete_core_slots<R: tauri::Runtime>(
             log::info!("CORE_SLOT_PRUNE_SKIP: {name} became active during prune");
             continue;
         }
-        let bytes = if measure_sizes {
-            let measured = slot.clone();
-            tokio::task::spawn_blocking(move || download::dir_size_bytes(&measured))
-                .await
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let bytes = *measured_bytes;
         if !download::remove_dir_with_retry(&slot).await {
             outcome.failed += 1;
             log::warn!("CORE_SLOT_PRUNE_FAILED: could not remove stale slot {}", slot.display());
@@ -1600,29 +1591,25 @@ pub struct CleanupReport {
     pub skipped_in_use_guest_dirs: usize,
 }
 
-/// 扫描一键清理候选：全部非激活旧槽位（不应用启动回收的保留数）与无 lease 的
+/// 扫描一键清理候选：全部非激活旧槽位（不应用启动回收的保留数，含体积）与无 lease 的
 /// guest 目录。槽位与目录的同步遍历（每个旧槽位可达数万文件）放进阻塞线程池，
-/// 不占 Tokio worker。`measure_slot_sizes` 只供预览回执使用；执行路径传 `false`，
-/// 体积在删除每个槽位前由 `delete_core_slots` 统计，避免同一棵目录树遍历两遍。
+/// 不占 Tokio worker。槽位在扫描时统计体积并随候选返回：预览回执与执行删除共用同一份
+/// 数字，执行时与确认预览不一致即中止，不重复遍历。
 async fn scan_cleanup(
     app_handle: &AppHandle,
-    measure_slot_sizes: bool,
-) -> Result<(CoreSlotScan, u64, crate::desktop::window::BrowserGuestCleanupScan), String> {
+) -> Result<(CoreSlotScan, Vec<(String, PathBuf, u64)>, crate::desktop::window::BrowserGuestCleanupScan), String> {
     let deps = dependencies_dir(app_handle);
     let active_tag = config::get_dsh_pkg_tag(app_handle);
     let app = app_handle.clone();
     tokio::task::spawn_blocking(move || -> Result<_, String> {
         let scan = scan_core_slots(&app, &deps, active_tag.as_deref())?;
-        let slot_bytes = if measure_slot_sizes {
-            scan.candidates()
-                .iter()
-                .map(|(_, path)| download::dir_size_bytes(path))
-                .sum()
-        } else {
-            0
-        };
+        let sized_candidates: Vec<(String, PathBuf, u64)> = scan
+            .candidates()
+            .iter()
+            .map(|(name, path)| (name.clone(), path.clone(), download::dir_size_bytes(path)))
+            .collect();
         let guest_scan = crate::desktop::window::scan_browser_guest_cleanup(&app)?;
-        Ok((scan, slot_bytes, guest_scan))
+        Ok((scan, sized_candidates, guest_scan))
     })
     .await
     .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))?
@@ -1630,8 +1617,9 @@ async fn scan_cleanup(
 
 /// 设置页「一键清理」的预览（只统计，不删除任何文件）。
 pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, String> {
-    let (scan, slot_bytes, guest_scan) = scan_cleanup(app_handle, true).await?;
+    let (scan, sized_candidates, guest_scan) = scan_cleanup(app_handle).await?;
     let guest_bytes = guest_scan.candidates.iter().map(|(_, bytes)| *bytes).sum();
+    let slot_bytes: u64 = sized_candidates.iter().map(|(_, _, bytes)| *bytes).sum();
     Ok(CleanupPreview {
         old_slot_count: scan.candidate_count(),
         old_slot_bytes: slot_bytes,
@@ -1648,13 +1636,39 @@ pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, S
 /// 尚未成为激活版本，仅靠删除前复查激活态会把它误删；拿锁串行化后不会发生。
 /// guest 目录在槽位删除后重新扫描，并在删除每轮重试前复查 lease，
 /// 避免执行期间新打开的面板被删。
-pub async fn execute_cleanup(app_handle: &AppHandle) -> Result<CleanupReport, String> {
+pub async fn execute_cleanup(
+    app_handle: &AppHandle,
+    expected_old_slot_count: usize,
+    expected_old_slot_bytes: u64,
+    expected_guest_dir_count: usize,
+    expected_guest_bytes: u64,
+) -> Result<CleanupReport, String> {
     let _transition_guard = workflow::try_acquire_core_transition()?;
     let deps = dependencies_dir(app_handle);
-    let (scan, _preview_slot_bytes, _guest_preview) = scan_cleanup(app_handle, false).await?;
-    let candidates = scan.candidates();
-    let targets: Vec<String> = candidates.iter().map(|(name, _)| name.clone()).collect();
-    let slot_outcome = delete_core_slots(app_handle, &deps, &candidates, &targets, true).await;
+    let (scan, sized_candidates, guest_preview) = scan_cleanup(app_handle).await?;
+    let slot_bytes: u64 = sized_candidates.iter().map(|(_, _, bytes)| *bytes).sum();
+    let guest_bytes: u64 = guest_preview.candidates.iter().map(|(_, bytes)| *bytes).sum();
+    // 执行范围不得超出确认时预览的范围：实时扫描与预览不一致就中止，
+    // 前端刷新数字后让用户重新确认，避免删掉确认后才出现/变空闲的槽位与目录。
+    if scan.candidate_count() != expected_old_slot_count
+        || slot_bytes != expected_old_slot_bytes
+        || guest_preview.candidates.len() != expected_guest_dir_count
+        || guest_bytes != expected_guest_bytes
+    {
+        return Err(format!(
+            "CLEANUP_SCOPE_CHANGED: cleanup scope changed since preview (slots {}->{}, slot_bytes {}->{}, guests {}->{}, guest_bytes {}->{})",
+            expected_old_slot_count,
+            scan.candidate_count(),
+            expected_old_slot_bytes,
+            slot_bytes,
+            expected_guest_dir_count,
+            guest_preview.candidates.len(),
+            expected_guest_bytes,
+            guest_bytes
+        ));
+    }
+    let targets: Vec<String> = sized_candidates.iter().map(|(name, _, _)| name.clone()).collect();
+    let slot_outcome = delete_core_slots(app_handle, &deps, &sized_candidates, &targets).await;
 
     let guest_app = app_handle.clone();
     let guest_scan = tokio::task::spawn_blocking(move || {
@@ -1744,8 +1758,12 @@ pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
         scan.skip_symlink,
         scan.skip_not_installed
     );
-    let candidates = scan.candidates();
-    let outcome = delete_core_slots(app_handle, &deps, &candidates, &targets, false).await;
+    let candidates: Vec<(String, PathBuf, u64)> = scan
+        .candidates()
+        .into_iter()
+        .map(|(name, path)| (name, path, 0))
+        .collect();
+    let outcome = delete_core_slots(app_handle, &deps, &candidates, &targets).await;
     log::info!("CORE_SLOT_PRUNE_DONE: removed={} failed={}", outcome.removed, outcome.failed);
     Ok(())
 }

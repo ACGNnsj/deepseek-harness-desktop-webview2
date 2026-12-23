@@ -450,6 +450,7 @@
   "core.cleanup_done_toast": "اكتمل التنظيف — تم تحرير حوالي {{bytes}}",
   "core.cleanup_partial_toast": "اكتمل التنظيف، لكن تعذّر حذف {{failed}} عنصر. تم تحرير حوالي {{bytes}}.",
   "core.cleanup_failed": "فشل التنظيف",
+  "core.cleanup_scope_changed_toast": "تغيّر نطاق التنظيف وتم تحديث الأرقام — يرجى التأكيد مرة أخرى.",
   "core.not_downloaded": "غير منزّل",
   "core.switch_confirm_title": "تبديل الإصدار",
   "core.switch_confirm_desc": "هل تريد التبديل إلى الإصدار {{version}}؟ سيتحول المحرك قيد التشغيل إلى هذه النسخة.",

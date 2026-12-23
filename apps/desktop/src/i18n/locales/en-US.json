@@ -493,6 +493,7 @@
   "core.cleanup_done_toast": "Cleanup done — freed about {{bytes}}",
   "core.cleanup_partial_toast": "Cleanup finished, but {{failed}} item(s) could not be removed. Freed about {{bytes}}.",
   "core.cleanup_failed": "Cleanup failed",
+  "core.cleanup_scope_changed_toast": "The cleanable scope changed; numbers refreshed — please confirm again.",
   "core.not_downloaded": "not downloaded",
   "core.switch_confirm_title": "Switch version",
   "core.switch_confirm_desc": "Switch to the {{version}} version? The running engine will change to this copy.",
