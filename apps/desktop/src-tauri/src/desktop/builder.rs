@@ -1907,33 +1907,6 @@ fn register_global_show_shortcut(app: &crate::AppHandle) {
     }
 }
 
-static INTENTIONAL_WINDOW_CLOSES: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashSet<String>>,
-> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
-
-fn mark_window_closing(label: &str) {
-    INTENTIONAL_WINDOW_CLOSES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(label.to_string());
-}
-
-fn take_window_closing(label: &str) -> bool {
-    INTENTIONAL_WINDOW_CLOSES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(label)
-}
-
-/// Linux 上 CloseRequested 未被取消时，Destroyed 会在本轮事件分发内同步取出标记；
-/// 事件循环清空后仍留下的标记只可能来自被其它监听器取消的关闭请求。
-pub(crate) fn clear_pending_window_closes() {
-    INTENTIONAL_WINDOW_CLOSES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clear();
-}
-
 fn stop_harness_after_window_destroyed(
     app: crate::AppHandle,
     profile: String,
@@ -2053,7 +2026,10 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
     match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
             if window.label() != MAIN_WINDOW_LABEL {
-                mark_window_closing(window.label());
+                crate::desktop::window_session::mark_intentional_close(
+                    window.app_handle(),
+                    window.label(),
+                );
                 return;
             }
             let close_action =
@@ -2075,7 +2051,12 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
             let _ = window.hide();
         }
         tauri::WindowEvent::Destroyed => {
-            let intentional_close = take_window_closing(window.label());
+            let intentional_close =
+                crate::desktop::window_session::destroy_session(window.app_handle(), window.label())
+                    .as_deref()
+                    .is_some_and(
+                        crate::desktop::window_session::WindowSession::intentional_close,
+                    );
             crate::desktop::window::forget_window_browser_guests(
                 window.app_handle(),
                 window.label(),
@@ -2210,7 +2191,9 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .unwrap_or(false);
     #[cfg(not(target_os = "macos"))]
     let in_app_bundle = true;
-    let builder = builder.manage(NativeNotificationsAvailable(in_app_bundle));
+    let builder = builder
+        .manage(NativeNotificationsAvailable(in_app_bundle))
+        .manage(crate::desktop::window_session::WindowRegistry::default());
     let builder = if in_app_bundle {
         builder.plugin(tauri_plugin_notifications::init())
     } else {
