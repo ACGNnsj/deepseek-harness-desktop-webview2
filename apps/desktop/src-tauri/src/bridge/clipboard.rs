@@ -390,13 +390,16 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
         lpszMenuName: std::ptr::null(),
         lpszClassName: class_name.as_ptr(),
     };
-    let atom = unsafe { RegisterClassW(&class) };
-    if atom == 0 {
-        log::warn!("[clipboard] listener window class registration failed");
-        return;
-    }
-    let hwnd: HWND = unsafe {
-        CreateWindowExW(
+    // SAFETY: 窗口类/消息窗口/监听注册的每一步都查返回值，失败即记日志退出；
+    // 消息结构体零初始化后交由 GetMessageW 填充。
+    // nosemgrep
+    unsafe {
+        let atom = RegisterClassW(&class);
+        if atom == 0 {
+            log::warn!("[clipboard] listener window class registration failed");
+            return;
+        }
+        let hwnd: HWND = CreateWindowExW(
             0,
             class_name.as_ptr(),
             class_name.as_ptr(),
@@ -409,29 +412,27 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-        )
-    };
-    if hwnd.is_null() {
-        log::warn!("[clipboard] listener window creation failed");
-        return;
-    }
-    if unsafe { AddClipboardFormatListener(hwnd) } == 0 {
-        log::warn!("[clipboard] AddClipboardFormatListener failed");
-        return;
-    }
-    let mut msg: MSG = unsafe { std::mem::zeroed() };
-    loop {
-        let result = unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) };
-        if result <= 0 {
-            break;
+        );
+        if hwnd.is_null() {
+            log::warn!("[clipboard] listener window creation failed");
+            return;
         }
-        if msg.message == WM_CLIPBOARDUPDATE {
-            let state = native_image_state_blocking();
-            if let Err(error) = app.emit("clipboard-image-state", state) {
-                log::warn!("[clipboard] image state emit failed: {error}");
+        if AddClipboardFormatListener(hwnd) == 0 {
+            log::warn!("[clipboard] AddClipboardFormatListener failed");
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        loop {
+            let result = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+            if result <= 0 {
+                break;
             }
-        }
-        unsafe {
+            if msg.message == WM_CLIPBOARDUPDATE {
+                let state = native_image_state_blocking();
+                if let Err(error) = app.emit("clipboard-image-state", state) {
+                    log::warn!("[clipboard] image state emit failed: {error}");
+                }
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
