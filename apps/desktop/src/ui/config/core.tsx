@@ -393,14 +393,11 @@ export function ConfigCore() {
   async function onCleanup() {
     if (busy)
       return
-    // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准，
-    // 不能用缓存里可能已过期（切换过核心）的数字。
-    let preview = cleanupPreview
+    // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准；
+    // 刷新失败就中止，不沿用缓存里可能已过期（切换过核心）的数字去执行。
     const refreshed = await refetchCleanupPreview()
-    if (refreshed.data !== undefined) {
-      preview = refreshed.data
-    }
-    else if (preview === undefined) {
+    const preview = refreshed.data
+    if (preview === undefined) {
       console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
       toast(t('core.cleanup_scan_failed'), {})
       return
@@ -437,7 +434,6 @@ export function ConfigCore() {
     try {
       const report = await cleanup.mutateAsync()
       await refetch()
-      await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
       const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
       const failed = report.failedSlots + report.failedGuestDirs
       if (failed > 0)

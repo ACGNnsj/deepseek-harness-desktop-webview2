@@ -1982,7 +1982,8 @@ mod browser_guest_tests {
 
     #[test]
     fn orphan_browser_guest_dirs_skips_live_and_unrelated_directories() {
-        let root = std::env::temp_dir().join(format!("dsh-guest-orphans-{}", std::process::id()));
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("browser");
         let live = root.join("dsh-browser-live");
         let orphan = root.join("dsh-browser-orphan");
         let unrelated = root.join("something-else");
@@ -1993,7 +1994,6 @@ mod browser_guest_tests {
         let live_set: std::collections::HashSet<std::path::PathBuf> = [live].into_iter().collect();
         assert_eq!(orphan_browser_guest_dirs(&root, &live_set), vec![orphan]);
         assert!(orphan_browser_guest_dirs(&root.join("missing"), &live_set).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

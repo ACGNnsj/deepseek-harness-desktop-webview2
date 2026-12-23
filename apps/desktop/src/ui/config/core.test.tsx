@@ -776,7 +776,7 @@ describe('一键清理旧版本与缓存', () => {
     }
     renderCore()
 
-    expect(await screen.findByText(/About 2\.0 GB reclaimable/)).toBeTruthy()
+    expect((await screen.findByText(/About 2\.0 GB reclaimable/)).textContent).toContain('3 WebView cache directories')
     fireEvent.click(screen.getByTestId('dsh-config-core-cleanup'))
     const dialog = await findDialog()
     expect(within(dialog).getByRole('heading').textContent).toBe(enUS['core.cleanup_confirm_title'])
@@ -810,7 +810,7 @@ describe('一键清理旧版本与缓存', () => {
     }
     renderCore()
 
-    expect(await screen.findByText(/About 2\.0 MB reclaimable/)).toBeTruthy()
+    expect((await screen.findByText(/About 2\.0 MB reclaimable/)).textContent).toContain('1 old core slots')
     fireEvent.click(screen.getByTestId('dsh-config-core-cleanup'))
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.cleanup_button'] }))
@@ -826,7 +826,7 @@ describe('一键清理旧版本与缓存', () => {
   it('没有可清理项时显示提示且按钮禁用', async () => {
     renderCore()
 
-    expect(await screen.findByText(enUS['core.cleanup_nothing'])).toBeTruthy()
+    expect((await screen.findByText(enUS['core.cleanup_nothing'])).textContent).toBe(enUS['core.cleanup_nothing'])
     expect((screen.getByTestId('dsh-config-core-cleanup') as HTMLButtonElement).disabled).toBe(true)
   })
 })
