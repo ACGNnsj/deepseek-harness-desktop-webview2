@@ -93,12 +93,13 @@ fn reset_install_status(app_handle: &AppHandle) {
 ///
 /// 安装/更新流程的收尾步骤，失败只记日志、不阻断主流程。
 fn sync_cli_link(app_handle: &AppHandle) {
-    // CLI shim 写入与核心切换/清理/合并（core_transition）互斥：拿不到锁就跳过，
+    // CLI shim 写入与核心切换/清理/迁移（core_transition）互斥：拿不到锁就跳过，
     // 下一次启动或安装收尾会补做（同步本身幂等）。
-    if workflow::try_acquire_core_transition().is_err() {
+    // guard 必须绑名持有到函数结束——在 if 条件里探测的临时 guard 会在条件后立即释放。
+    let Ok(_transition) = workflow::try_acquire_core_transition() else {
         log::warn!("[install] cli link sync skipped: core transition in progress");
         return;
-    }
+    };
     if let Err(e) = cli::sync_from_settings(app_handle) {
         log::warn!("cli link sync failed: {e}");
     }
