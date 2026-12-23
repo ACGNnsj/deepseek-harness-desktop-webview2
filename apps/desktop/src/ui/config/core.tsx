@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next'
+import type { ModalProps } from '@/components/modal'
 import type { InstallProgress } from '@/store/modules/harness'
 import type { CleanupPreview, CleanupReport, DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
@@ -35,6 +37,81 @@ const REMOTE_TARGET_PREFIX = 'remote:'
 function reportError(context: string) {
   return (error: unknown) => {
     console.error(context, error)
+  }
+}
+
+interface CleanupRunDeps {
+  busy: boolean
+  t: TFunction<'translation', undefined>
+  openDialog: (props: ModalProps) => Promise<unknown>
+  refetchPreview: () => Promise<{ data: CleanupPreview | undefined, error: unknown }>
+  execute: (preview: CleanupPreview) => Promise<CleanupReport>
+  refetchCores: () => Promise<unknown>
+  invalidatePreview: () => Promise<unknown>
+  notify: typeof toast
+}
+
+/** 一键清理执行流：强制刷新预览 → 确认 → 执行 → 回执（从组件抽出以控制复杂度）。 */
+async function runCleanup(deps: CleanupRunDeps) {
+  if (deps.busy)
+    return
+  // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准；
+  // 刷新失败就中止，不沿用缓存里可能已过期（切换过核心）的数字去执行。
+  const refreshed = await deps.refetchPreview()
+  const preview = refreshed.data
+  if (preview === undefined) {
+    console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
+    deps.notify(deps.t('core.cleanup_scan_failed'), {})
+    return
+  }
+  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0) {
+    deps.notify(deps.t('core.cleanup_nothing'), {})
+    return
+  }
+  try {
+    await deps.openDialog({
+      status: 'danger',
+      title: deps.t('core.cleanup_confirm_title'),
+      description: (
+        <div className="space-y-2">
+          <p>
+            {deps.t('core.cleanup_confirm_desc', {
+              slots: preview.oldSlotCount,
+              slotBytes: formatBytes(preview.oldSlotBytes),
+              guests: preview.guestDirCount,
+              guestBytes: formatBytes(preview.guestBytes),
+              totalBytes: formatBytes(preview.totalBytes),
+            })}
+          </p>
+          <p>{deps.t('core.cleanup_confirm_warn')}</p>
+        </div>
+      ),
+      confirmText: deps.t('core.cleanup_button'),
+    })
+  }
+  catch (e) {
+    silence(e, 'core cleanup: dialog cancelled')
+    return
+  }
+  try {
+    const report = await deps.execute(preview)
+    await deps.refetchCores()
+    const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
+    const failed = report.failedSlots + report.failedGuestDirs
+    if (failed > 0)
+      deps.notify(deps.t('core.cleanup_partial_toast', { failed, bytes: freed }), { variant: 'warning', timeout: 10_000 })
+    else
+      deps.notify(deps.t('core.cleanup_done_toast', { bytes: freed }), {})
+  }
+  catch (err) {
+    console.error('[ConfigCore] cleanup failed:', err)
+    if (String(err).startsWith('CLEANUP_SCOPE_CHANGED:')) {
+      await deps.invalidatePreview()
+      deps.notify(deps.t('core.cleanup_scope_changed_toast'), { variant: 'warning', timeout: 10_000 })
+    }
+    else {
+      deps.notify(deps.t('core.cleanup_failed'), {})
+    }
   }
 }
 
@@ -407,66 +484,16 @@ export function ConfigCore() {
   }
 
   async function onCleanup() {
-    if (busy)
-      return
-    // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准；
-    // 刷新失败就中止，不沿用缓存里可能已过期（切换过核心）的数字去执行。
-    const refreshed = await refetchCleanupPreview()
-    const preview = refreshed.data
-    if (preview === undefined) {
-      console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
-      toast(t('core.cleanup_scan_failed'), {})
-      return
-    }
-    if (preview === undefined || (preview.oldSlotCount === 0 && preview.guestDirCount === 0)) {
-      toast(t('core.cleanup_nothing'), {})
-      return
-    }
-    try {
-      await openDialog({
-        status: 'danger',
-        title: t('core.cleanup_confirm_title'),
-        description: (
-          <div className="space-y-2">
-            <p>
-              {t('core.cleanup_confirm_desc', {
-                slots: preview.oldSlotCount,
-                slotBytes: formatBytes(preview.oldSlotBytes),
-                guests: preview.guestDirCount,
-                guestBytes: formatBytes(preview.guestBytes),
-                totalBytes: formatBytes(preview.totalBytes),
-              })}
-            </p>
-            <p>{t('core.cleanup_confirm_warn')}</p>
-          </div>
-        ),
-        confirmText: t('core.cleanup_button'),
-      })
-    }
-    catch (e) {
-      silence(e, 'core cleanup: dialog cancelled')
-      return
-    }
-    try {
-      const report = await cleanup.mutateAsync(preview)
-      await refetch()
-      const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
-      const failed = report.failedSlots + report.failedGuestDirs
-      if (failed > 0)
-        toast(t('core.cleanup_partial_toast', { failed, bytes: freed }), { variant: 'warning', timeout: 10_000 })
-      else
-        toast(t('core.cleanup_done_toast', { bytes: freed }), {})
-    }
-    catch (err) {
-      console.error('[ConfigCore] cleanup failed:', err)
-      if (String(err).startsWith('CLEANUP_SCOPE_CHANGED:')) {
-        await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview })
-        toast(t('core.cleanup_scope_changed_toast'), { variant: 'warning', timeout: 10_000 })
-      }
-      else {
-        toast(t('core.cleanup_failed'), {})
-      }
-    }
+    await runCleanup({
+      busy,
+      t,
+      openDialog,
+      refetchPreview: refetchCleanupPreview,
+      execute: preview => cleanup.mutateAsync(preview),
+      refetchCores: refetch,
+      invalidatePreview: () => queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }),
+      notify: toast,
+    })
   }
 
   async function onRefresh() {

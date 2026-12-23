@@ -181,46 +181,46 @@ beforeEach(async () => {
   mocks.getCoreProfiles.mockResolvedValue({ items: [] })
   mocks.getCoreVersions.mockResolvedValue({ items: [] })
   mocks.getCoreTasksEvents.mockResolvedValue({ items: [] })
-  mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+  mocks.invoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
     if (command === 'get_cores')
-      return cores.map(core => ({ ...core }))
+      return Promise.resolve(cores.map(core => ({ ...core })))
     if (command === 'get_core_asar')
-      return coreAsar
+      return Promise.resolve(coreAsar)
     if (command === 'get_dependencies_root_status')
-      return { ...depsRoot }
+      return Promise.resolve({ ...depsRoot })
     if (command === 'pick_dependencies_root')
-      return depsPick
+      return Promise.resolve(depsPick)
     if (command === 'preview_dependencies_root_migration')
-      return { ...depsPreview }
+      return Promise.resolve({ ...depsPreview })
     if (command === 'migrate_dependencies_root') {
       if (depsMigrateError)
         throw depsMigrateError
       depsRoot = { ...depsRoot, root: args?.path as string, custom: true }
-      return { source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 }
+      return Promise.resolve({ source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 })
     }
     if (command === 'get_cleanup_preview')
-      return { ...cleanupPreview }
+      return Promise.resolve({ ...cleanupPreview })
     if (command === 'execute_cleanup') {
       if (cleanupError)
         throw cleanupError
-      return { ...cleanupReport }
+      return Promise.resolve({ ...cleanupReport })
     }
     if (command === 'set_core_asar') {
       if (coreAsarError)
         throw coreAsarError
       coreAsar = args?.enabled === true
-      return undefined
+      return Promise.resolve(undefined)
     }
     if (command === 'set_active_core')
-      return { ...managedFixture, active: true }
+      return Promise.resolve({ ...managedFixture, active: true })
     if (command === 'update_local_core') {
       if (updateError)
         throw updateError
       cores[0] = { ...cores[0], version: updateVersion }
-      return updateVersion
+      return Promise.resolve(updateVersion)
     }
     if (command === 'get_profiles')
-      return [{ id: 'core-0.2.1', name: 'Core-0.2.1', active: true }]
+      return Promise.resolve([{ id: 'core-0.2.1', name: 'Core-0.2.1', active: true }])
     throw new Error(`Unexpected command: ${command}`)
   })
 })
