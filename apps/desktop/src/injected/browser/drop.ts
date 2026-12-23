@@ -116,6 +116,20 @@ function isClipboardPathEntry(value: unknown): value is ClipboardPathEntry {
   return typeof entry.path === 'string' && typeof entry.name === 'string'
 }
 
+function readTransferData(source: DataTransfer, type: string): string {
+  try {
+    return source.getData(type)
+  }
+  catch {
+    return ''
+  }
+}
+
+function setTransferData(transfer: DataTransfer, type: string, value: string): void {
+  if (value !== '')
+    transfer.setData(type, value)
+}
+
 export function dispatchSyntheticPaste(target: Element, transfer: DataTransfer): void {
   const resumed = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true })
   Object.defineProperty(resumed, 'clipboardData', { value: transfer, configurable: true })
@@ -414,21 +428,8 @@ export function installDropBridge(ipc: TauriInternals): void {
       snaps.push({ file, name, isDir })
     }
     const target = event.target instanceof Element ? event.target : document.body
-    let plain = ''
-    let html = ''
-    try {
-      plain = source.getData('text/plain')
-    }
-    catch {
-      plain = ''
-    }
-    try {
-      // nosemgrep -- clipboard HTML is preserved as paste payload, never parsed as page markup
-      html = source.getData('text/html')
-    }
-    catch {
-      html = ''
-    }
+    const plain = readTransferData(source, 'text/plain')
+    const html = readTransferData(source, 'text/html')
     const resume = (transfer: DataTransfer): void => {
       dispatchSyntheticPaste(target, transfer)
     }
@@ -520,12 +521,8 @@ export function installDropBridge(ipc: TauriInternals): void {
           dropPathByFile.set(file, entry.match.path)
         transfer.items.add(file)
       })
-      if (plain !== '')
-        transfer.setData('text/plain', plain)
-      if (html !== '') {
-        // nosemgrep -- restore original clipboard HTML on the synthetic paste DataTransfer
-        transfer.setData('text/html', html)
-      }
+      setTransferData(transfer, 'text/plain', plain)
+      setTransferData(transfer, 'text/html', html)
       if (transfer.files.length === 0 && plain === '' && html === '') {
         return
       }

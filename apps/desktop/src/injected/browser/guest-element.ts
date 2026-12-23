@@ -232,15 +232,16 @@ export function installGuestElement(options: GuestElementOptions): void {
   try {
     // 'webview' 不是合法自定义元素名；用 'dsh-webview' 注册，再改写 createElement
     customElements.define('dsh-webview', NativeBrowserGuest)
-    // nosemgrep -- re-point document.createElement('webview') to the custom element; no HTML is parsed
-    const documentBridge = document as unknown as {
-      createElement: (name: string, options?: ElementCreationOptions) => HTMLElement
-    }
-    const createElement = documentBridge.createElement.bind(document)
-    documentBridge.createElement = (name: string, options?: ElementCreationOptions): HTMLElement => {
-      const tag = typeof name === 'string' && name.toLowerCase() === 'webview' ? 'dsh-webview' : name
-      return createElement(tag, options)
-    }
+    const createElement = document.createElement.bind(document)
+    Object.defineProperty(document, 'createElement', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: (name: string, options?: ElementCreationOptions): HTMLElement => {
+        const tag = typeof name === 'string' && name.toLowerCase() === 'webview' ? 'dsh-webview' : name
+        return createElement(tag, options)
+      },
+    })
   }
   catch (error) {
     console.error('[dsh-browser] guest element failed to install', error)
