@@ -239,6 +239,7 @@ struct HarnessRestart {
     operation: HarnessRestartOperation,
     profile: String,
     source_url: Url,
+    session_id: Option<u64>,
     bootstrap_url: Option<Url>,
     target_url: Option<Url>,
     stop_guard: Arc<tokio::sync::Mutex<()>>,
@@ -252,12 +253,33 @@ struct HarnessRestarts(HashMap<String, HarnessRestart>);
 
 impl HarnessRestarts {
     fn begin(&mut self, window: &str, profile: String, source_url: Url) -> HarnessRestartOperation {
+        self.begin_with_session(window, profile, source_url, None)
+    }
+
+    fn begin_for_session(
+        &mut self,
+        window: &str,
+        profile: String,
+        source_url: Url,
+        session_id: u64,
+    ) -> HarnessRestartOperation {
+        self.begin_with_session(window, profile, source_url, Some(session_id))
+    }
+
+    fn begin_with_session(
+        &mut self,
+        window: &str,
+        profile: String,
+        source_url: Url,
+        session_id: Option<u64>,
+    ) -> HarnessRestartOperation {
         let operation = HarnessRestartOperation {
             id: format!("restart-{}", HARNESS_RESTART_SEQUENCE.fetch_add(1, Ordering::Relaxed)),
             phase: HarnessRestartPhase::Leaving,
         };
         self.0.insert(window.to_owned(), HarnessRestart {
-            operation: operation.clone(), profile, source_url, bootstrap_url: None, target_url: None,
+            operation: operation.clone(), profile, source_url, session_id,
+            bootstrap_url: None, target_url: None,
             stop_guard: Arc::default(), stop_error: None,
         });
         operation
@@ -265,6 +287,12 @@ impl HarnessRestarts {
 
     fn forget(&mut self, window: &str) {
         self.0.remove(window);
+    }
+
+    fn forget_session(&mut self, window: &str, session_id: u64) {
+        if self.0.get(window).is_some_and(|restart| restart.session_id == Some(session_id)) {
+            self.0.remove(window);
+        }
     }
 
     fn current(&mut self, window: &str, profile: &str) -> Option<&mut HarnessRestart> {
@@ -398,16 +426,33 @@ pub(crate) fn forget_harness_restart<R: Runtime>(
     }
 }
 
+pub(crate) fn forget_harness_restart_for_session<R: Runtime>(
+    app: &crate::AppHandle<R>,
+    window: &str,
+    session_id: u64,
+) {
+    if let Some(state) = app.try_state::<HarnessRestartState>() {
+        state
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .forget_session(window, session_id);
+    }
+}
+
 #[tauri::command]
 pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<HarnessRestartOperation, String> {
     require_shell(&webview)?;
     let source_url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
+    let session_id = super::window_session::ensure_registry(&app)
+        .get_or_create(window.label())
+        .id;
     app.manage(HarnessRestartState::default());
     let state = app.state::<HarnessRestartState>();
     Ok(state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .begin(window.label(), profile, source_url))
+        .begin_for_session(window.label(), profile, source_url, session_id))
 }
 
 #[tauri::command]
@@ -560,7 +605,7 @@ pub(crate) fn set_remote_shell_if_current<R: Runtime>(
     if !registry.set_remote_shell_if_current(label, session_id, state) {
         return false;
     }
-    forget_harness_restart(app, label);
+    forget_harness_restart_for_session(app, label, session_id);
     let snapshot = remote_shell_state(app, label);
     let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
     true
@@ -624,28 +669,41 @@ pub async fn host_harness_document(
     webview: Webview,
     url: String,
 ) -> Result<(), String> {
-    host_harness_document_unless(&app, webview, url, || true)
+    host_harness_document_unless(&app, webview, url, || true, None)
         .await
         .map(|_| ())
 }
 
 /// 与 `host_harness_document` 相同，但在认证等待前后调用 `still_current` 复核导航票据；
 /// 已过期的请求返回 `Ok(false)`：不写 hosted_origin、不绑定重启目标、不导航。
+/// 会话身份在入口（任何校验和 `.await` 之前）绑定，导航路径直接传入票据所属 `session_id`。
 pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     app: &AppHandle,
     webview: Webview,
     url: String,
     still_current: F,
+    bound_session_id: Option<u64>,
 ) -> Result<bool, String> {
+    let registry = super::window_session::ensure_registry(app);
+    let session = match bound_session_id {
+        Some(session_id) => {
+            let Some(session) = registry.get(webview.label()) else {
+                return Ok(false);
+            };
+            if session.id != session_id {
+                return Ok(false);
+            }
+            session
+        }
+        None => registry.get_or_create(webview.label()),
+    };
+    let session_id = session.id;
     require_shell(&webview)?;
     let url = harness_guest_url(&url)?;
     if !still_current() {
         return Ok(false);
     }
     remember_harness_bootstrap(app, &webview)?;
-    let registry = super::window_session::ensure_registry(app);
-    let session = registry.get_or_create(webview.label());
-    let session_id = session.id;
     let profile =
         crate::service::workflow::instances::window_profile(app, webview.window().label());
     let restart = app.try_state::<HarnessRestartState>().and_then(|state| {
@@ -663,7 +721,7 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     if crate::service::workflow::instances::window_profile(app, webview.window().label())
         != profile
     {
-        forget_harness_restart(app, webview.window().label());
+        forget_harness_restart_for_session(app, webview.window().label(), session_id);
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
     let launch_url = Url::parse(host.launch_url())
@@ -1765,6 +1823,16 @@ mod harness_restart_tests {
         state.bind_target("main", "profile-a", &operation.id, &target());
         let operation = state.get("main", "profile-a").unwrap();
         (state, operation)
+    }
+
+    #[test]
+    fn session_scoped_forget_preserves_recreated_window_restart() {
+        let mut state = HarnessRestarts::default();
+        let operation = state.begin_for_session("main", "profile-a".into(), source(), 7);
+        state.forget_session("main", 8);
+        assert_eq!(state.get("main", "profile-a"), Some(operation.clone()));
+        state.forget_session("main", 7);
+        assert!(state.get("main", "profile-a").is_none());
     }
 
     #[test]

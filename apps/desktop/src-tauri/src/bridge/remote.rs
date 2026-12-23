@@ -246,7 +246,14 @@ pub async fn navigate_remote_harness(
         let url = crate::config::get_dsh_service_url(port);
         // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
         let still_current = || registry.is_current_remote_navigation(&label, &ticket);
-        let navigated = crate::desktop::window::host_harness_document_unless(&app, webview, url, still_current).await?;
+        let navigated = crate::desktop::window::host_harness_document_unless(
+            &app,
+            webview,
+            url,
+            still_current,
+            Some(ticket.session_id),
+        )
+        .await?;
         if !navigated {
             return Ok(());
         }
