@@ -653,6 +653,9 @@
       .then((state) => { if (request === nativeImageClipboardRequest) nativeImageClipboard = state === true })
       .catch(() => { if (request === nativeImageClipboardRequest) nativeImageClipboard = false })
   }
+  // 启动即同步一次初始状态：冷启动窗口已聚焦、不会再触发 focus，且这次探测
+  // 会顺带拉起宿主的 Win32 剪贴板变更监听线程（见 clipboard.rs）。
+  refreshNativeImageClipboard(true)
   function refreshNativeImageClipboardAfterCopy() {
     void Promise.resolve().then(() => refreshNativeImageClipboard(true))
   }

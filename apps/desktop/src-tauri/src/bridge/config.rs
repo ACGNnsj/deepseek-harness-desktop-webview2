@@ -214,7 +214,7 @@ pub async fn update_app_config(
                 log::warn!("[zoom] window zoom was not applied ({label}): {error}");
             }
         }
-        // 内置浏览器子视图的双层 bounds 缓存按旧 zoom 计算，清掉等下一次推送按新 zoom 重算。
+        // 内置浏览器子视图的 bounds 缓存按旧 zoom 计算，清掉等下一次推送按新 zoom 重算。
         crate::desktop::window::clear_browser_guest_bounds_cache(&app_handle);
     }
     // 关闭自动更新时立刻丢弃已下载的待安装包：否则用户退出前又打开开关，旧的
