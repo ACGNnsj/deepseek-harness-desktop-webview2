@@ -210,15 +210,32 @@ export function useRemote() {
   }
 
   function backToLocal() {
-    // 同步作废在途远端导航并直接下发回本机：不再先查 remote_shell_state——
-    // 远端导航尚未落状态时那里读到 null 会跳过回切，随后远端仍把页面拉走。
+    // 同步清零记录：否则切回本地后再切同一台机器会被 effect 的 navigationRef 比较误拦截。
+    const remoteNavigationActive = navigationRef.current !== null
     navigationRef.current = null
     if (isHostedServiceDocument()) {
       const seq = nextRemoteNavigationSeq()
-      void invoke('navigate_remote_harness', { machineId: null, seq })
-        .catch((error) => {
+      const navigateLocal = () => {
+        void invoke('navigate_remote_harness', { machineId: null, seq })
+          .catch((error) => {
+            console.error('[remote] local navigation failed:', error)
+          })
+      }
+      // 在途/已生效的远端导航由 navigationRef 当场识别，直接发回本机：不再先查
+      // remote_shell_state——那时它可能还是 null，跳过回切后远端导航完成会把页面拉走。
+      if (remoteNavigationActive) {
+        navigateLocal()
+      }
+      else {
+        // 已在本机且没有在途远端导航时不能发：本地分支会重新 host 文档、无谓刷新页面。
+        // 但页面重载后 navigationRef 为空、文档可能仍在远端，故仍问一次后端当前状态。
+        void invoke<{ machineId: string } | null>('get_remote_shell_state').then((state) => {
+          if (state !== null)
+            navigateLocal()
+        }).catch((error) => {
           console.error('[remote] local navigation failed:', error)
         })
+      }
     }
     epochRef.current += 1
     setBootId(null)
