@@ -196,11 +196,13 @@ impl WindowRegistry {
     }
 }
 
-/// 兼容 `mock_builder()` 单测：`app.manage` 已存在时为 no-op。
+/// 复用已注册的 `WindowRegistry`；仅 `mock_builder()` 单测等未注册场景惰性创建。
 pub(crate) fn ensure_registry<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
 ) -> tauri::State<'_, WindowRegistry> {
-    app.manage(WindowRegistry::default());
+    if app.try_state::<WindowRegistry>().is_none() {
+        app.manage(WindowRegistry::default());
+    }
     app.state::<WindowRegistry>()
 }
 
