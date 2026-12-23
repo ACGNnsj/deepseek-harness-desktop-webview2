@@ -212,6 +212,14 @@ struct WindowNavigation {
     gate: Arc<tokio::sync::Mutex<()>>,
 }
 
+impl RemoteNavigation {
+    /// 窗口销毁：移除该 label 的导航条目；在途旧请求因 is_latest 查不到条目而自动作废。
+    fn forget(&self, label: &str) {
+        let mut windows = self.windows.lock().unwrap_or_else(|error| error.into_inner());
+        windows.remove(label);
+    }
+}
+
 impl WindowNavigation {
     fn new() -> Self {
         Self {
@@ -251,6 +259,13 @@ fn is_latest_navigation(navigation: &RemoteNavigation, label: &str, ticket: u64)
     windows.get(label).is_some_and(|window| window.latest == ticket)
 }
 
+/// 窗口销毁时清掉该 label 的导航水位与闸门，避免反复开关窗口累积过期条目。
+pub(crate) fn forget_remote_navigation(app: &AppHandle, label: &str) {
+    if let Some(navigation) = app.try_state::<RemoteNavigation>() {
+        navigation.forget(label);
+    }
+}
+
 #[tauri::command]
 pub async fn navigate_remote_harness(
     app: AppHandle,
@@ -270,7 +285,12 @@ pub async fn navigate_remote_harness(
         return Ok(());
     }
     if let Some(machine_id) = machine_id {
-        let machines = remote(webview.window(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await?;
+        let machines = remote(webview.window(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await;
+        // 等待期间用户可能已切走：旧请求不再写 remote_shell_state，也不导航到旧隧道。
+        if !is_latest_navigation(&navigation, &label, ticket) {
+            return Ok(());
+        }
+        let machines = machines?;
         let url = machine_tunnel_url(&machines, &machine_id)?;
         let origin = url.origin().ascii_serialization();
         let mut capability: Value = serde_json::from_str(include_str!("../../capabilities/hosted-shell.json")).map_err(|error| error.to_string())?;
@@ -291,7 +311,12 @@ pub async fn navigate_remote_harness(
         let profile = crate::service::workflow::instances::window_profile(&app, &label);
         let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));
         let url = crate::config::get_dsh_service_url(port);
-        crate::desktop::window::host_harness_document(app.clone(), webview, url).await?;
+        // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
+        let still_current = || is_latest_navigation(&navigation, &label, ticket);
+        let navigated = crate::desktop::window::host_harness_document_unless(&app, webview, url, still_current).await?;
+        if !navigated || !still_current() {
+            return Ok(());
+        }
         crate::desktop::window::set_remote_shell(&app, &label, None);
         Ok(())
     }
@@ -828,5 +853,23 @@ mod tests {
         assert_eq!(ticket("main", None), Some(6));
         assert_eq!(ticket("main", Some(7)), Some(7));
         assert_eq!(ticket("main", Some(6)), None);
+    }
+
+    #[test]
+    fn forgetting_window_drops_its_navigation_entry_and_invalidates_inflight_tickets() {
+        let navigation = super::RemoteNavigation::default();
+        let (ticket, gate) = super::register_navigation(&navigation, "remote-1", Some(10)).unwrap();
+        let (other_ticket, _) = super::register_navigation(&navigation, "remote-2", Some(1)).unwrap();
+        navigation.forget("remote-1");
+        // 已销毁窗口的在途请求不再是最新，不会继续写状态或导航。
+        assert!(!super::is_latest_navigation(&navigation, "remote-1", ticket));
+        // 其它窗口的条目不受影响。
+        assert!(super::is_latest_navigation(&navigation, "remote-2", other_ticket));
+        // 同 label 重新创建（新窗口实例）从空条目开始，拿到新的闸门。
+        let (fresh_ticket, fresh_gate) =
+            super::register_navigation(&navigation, "remote-1", Some(1)).unwrap();
+        assert_eq!(fresh_ticket, 1);
+        assert!(!std::sync::Arc::ptr_eq(&gate, &fresh_gate));
+        assert!(super::is_latest_navigation(&navigation, "remote-1", fresh_ticket));
     }
 }
