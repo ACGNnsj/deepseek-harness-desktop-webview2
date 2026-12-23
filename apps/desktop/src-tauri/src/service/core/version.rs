@@ -1478,7 +1478,13 @@ fn scan_core_slots<R: tauri::Runtime>(
         skip_symlink: 0,
         skip_not_installed: 0,
     };
-    let entries = std::fs::read_dir(deps).map_err(|e| format!("CORE_SLOT_PRUNE_READ_FAILED: {e}"))?;
+    // 依赖根尚不存在（仅用随包核心、从未下载）视为零槽位而非错误，
+    // 否则预览/执行清理会连同 guest 缓存统计一起整体失败。
+    let entries = match std::fs::read_dir(deps) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(scan),
+        Err(e) => return Err(format!("CORE_SLOT_PRUNE_READ_FAILED: {e}")),
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !slot_is_prunable(&name, active_tag) {
@@ -1634,8 +1640,8 @@ pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, S
 /// WebView 缓存目录。手动触发时不应用启动回收的保留数（用户已在预览中确认范围）。
 /// 全程持有核心切换互斥锁（非阻塞获取，忙时快速失败）：切换进行中目标槽位
 /// 尚未成为激活版本，仅靠删除前复查激活态会把它误删；拿锁串行化后不会发生。
-/// guest 目录在槽位删除后重新扫描，并在删除每轮重试前复查 lease，
-/// 避免执行期间新打开的面板被删。
+/// guest 目录只删除预览扫描确认的候选（不得二次扫描扩大范围），
+/// 删除每轮重试前仍复查 lease/预留，避免执行期间新打开的面板被删。
 pub async fn execute_cleanup(
     app_handle: &AppHandle,
     expected_old_slot_count: usize,
@@ -1661,13 +1667,8 @@ pub async fn execute_cleanup(
     let targets: Vec<String> = sized_candidates.iter().map(|(name, _, _)| name.clone()).collect();
     let slot_outcome = delete_core_slots(app_handle, &deps, &sized_candidates, &targets).await;
 
-    let guest_app = app_handle.clone();
-    let guest_scan = tokio::task::spawn_blocking(move || {
-        crate::desktop::window::scan_browser_guest_cleanup(&guest_app)
-    })
-    .await
-    .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))??;
-
+    // 只删除预览扫描确认的 guest 候选：槽位删除期间关闭的面板释放的 lease
+    // 不得把新目录纳入本次删除（用户未确认该范围）。
     let mut report = CleanupReport {
         removed_slots: slot_outcome.removed,
         freed_slot_bytes: slot_outcome.freed_bytes,
@@ -1675,9 +1676,9 @@ pub async fn execute_cleanup(
         removed_guest_dirs: 0,
         freed_guest_bytes: 0,
         failed_guest_dirs: 0,
-        skipped_in_use_guest_dirs: guest_scan.in_use_dirs,
+        skipped_in_use_guest_dirs: guest_preview.in_use_dirs,
     };
-    for (path, bytes) in &guest_scan.candidates {
+    for (path, bytes) in &guest_preview.candidates {
         match crate::desktop::window::delete_browser_guest_dir_if_idle(app_handle, path).await {
             crate::desktop::window::BrowserGuestDirDelete::Removed => {
                 report.removed_guest_dirs += 1;

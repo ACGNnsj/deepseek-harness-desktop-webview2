@@ -66,6 +66,8 @@ commands.allow = [
   "download_core",
   "install_core",
   "remove_core",
+  "get_cleanup_preview",
+  "execute_cleanup",
   "update_local_core",
   "get_core_asar",
   "set_core_asar",
