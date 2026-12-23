@@ -1639,32 +1639,23 @@ pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, S
 pub async fn execute_cleanup(
     app_handle: &AppHandle,
     expected_old_slot_count: usize,
-    expected_old_slot_bytes: u64,
     expected_guest_dir_count: usize,
-    expected_guest_bytes: u64,
 ) -> Result<CleanupReport, String> {
     let _transition_guard = workflow::try_acquire_core_transition()?;
     let deps = dependencies_dir(app_handle);
     let (scan, sized_candidates, guest_preview) = scan_cleanup(app_handle).await?;
-    let slot_bytes: u64 = sized_candidates.iter().map(|(_, _, bytes)| *bytes).sum();
-    let guest_bytes: u64 = guest_preview.candidates.iter().map(|(_, bytes)| *bytes).sum();
-    // 执行范围不得超出确认时预览的范围：实时扫描与预览不一致就中止，
-    // 前端刷新数字后让用户重新确认，避免删掉确认后才出现/变空闲的槽位与目录。
+    // 执行范围不得超出确认时预览的范围：以候选数量为准比对（删除集合由扫描名称决定，
+    // 逐项删除时还有激活/lease 复查）。字节数只作回执展示、不做精确比对——guest 目录在
+    // 面板关闭后仍会被 WebView2 写入 journal/cache，字节漂移不代表范围变化。
     if scan.candidate_count() != expected_old_slot_count
-        || slot_bytes != expected_old_slot_bytes
         || guest_preview.candidates.len() != expected_guest_dir_count
-        || guest_bytes != expected_guest_bytes
     {
         return Err(format!(
-            "CLEANUP_SCOPE_CHANGED: cleanup scope changed since preview (slots {}->{}, slot_bytes {}->{}, guests {}->{}, guest_bytes {}->{})",
+            "CLEANUP_SCOPE_CHANGED: cleanup scope changed since preview (slots {}->{}, guests {}->{})",
             expected_old_slot_count,
             scan.candidate_count(),
-            expected_old_slot_bytes,
-            slot_bytes,
             expected_guest_dir_count,
-            guest_preview.candidates.len(),
-            expected_guest_bytes,
-            guest_bytes
+            guest_preview.candidates.len()
         ));
     }
     let targets: Vec<String> = sized_candidates.iter().map(|(name, _, _)| name.clone()).collect();

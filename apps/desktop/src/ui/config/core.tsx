@@ -93,12 +93,11 @@ export function ConfigCore() {
     onSuccess: invalidate,
   })
   const cleanup = useMutation({
-    // 执行范围以确认时预览的数量+字节为准；后端实时扫描不一致即拒绝执行（CLEANUP_SCOPE_CHANGED）。
+    // 执行范围以确认时预览的数量为准；后端实时扫描数量不一致即拒绝执行（CLEANUP_SCOPE_CHANGED）。
+    // 字节数只作展示/回执不做比对（guest 目录在面板关闭后仍会被 WebView2 写入）。
     mutationFn: (expected: CleanupPreview) => invoke<CleanupReport>('execute_cleanup', {
       expectedOldSlotCount: expected.oldSlotCount,
-      expectedOldSlotBytes: expected.oldSlotBytes,
       expectedGuestDirCount: expected.guestDirCount,
-      expectedGuestBytes: expected.guestBytes,
     }),
     onSuccess: invalidate,
   })

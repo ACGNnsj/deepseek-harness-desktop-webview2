@@ -62,23 +62,14 @@ pub async fn get_cleanup_preview(app_handle: AppHandle) -> Result<core::CleanupP
 }
 
 /// 一键清理执行：删除全部非激活旧核心槽位与无 lease 的 WebView 缓存目录。
-/// `expected_*` 为用户确认时预览的范围（数量与字节），扫描不一致即中止（CLEANUP_SCOPE_CHANGED）。
+/// `expected_*_count` 为用户确认时预览的数量，扫描数量不一致即中止（CLEANUP_SCOPE_CHANGED）。
 #[tauri::command]
 pub async fn execute_cleanup(
     app_handle: AppHandle,
     expected_old_slot_count: usize,
-    expected_old_slot_bytes: u64,
     expected_guest_dir_count: usize,
-    expected_guest_bytes: u64,
 ) -> Result<core::CleanupReport, String> {
-    core::execute_cleanup(
-        &app_handle,
-        expected_old_slot_count,
-        expected_old_slot_bytes,
-        expected_guest_dir_count,
-        expected_guest_bytes,
-    )
-    .await
+    core::execute_cleanup(&app_handle, expected_old_slot_count, expected_guest_dir_count).await
 }
 
 /// 核心引擎当前是否以 asar 归档分发（设置 → 核心 → 高级选项）
