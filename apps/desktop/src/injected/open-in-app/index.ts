@@ -10,7 +10,7 @@ function installOpenInAppBridge(): void {
   const platformFetch = window.fetch
   window.fetch = function (this: Window, ...args: [input: RequestInfo | URL, init?: RequestInit]): Promise<Response> {
     const [input, init] = args
-    const raw = typeof input === 'string' || input instanceof URL ? String(input) : input?.url
+    const raw = typeof input === 'string' || input instanceof URL ? String(input) : input.url
     let url: URL
     try {
       url = new URL(raw, location.href)
@@ -31,7 +31,9 @@ function installOpenInAppBridge(): void {
     let allowTimer: ReturnType<typeof setTimeout> | undefined
     const foregroundAllowed = Promise.race([
       ipc.invoke('allow_foreground_window')
-        .catch((error: unknown) => console.warn('[open-in-app] foreground allow failed', error))
+        .catch((error: unknown) => {
+          console.warn('[open-in-app] foreground allow failed', error)
+        })
         .finally(() => {
           if (allowTimer !== undefined)
             clearTimeout(allowTimer)
@@ -43,7 +45,9 @@ function installOpenInAppBridge(): void {
     return foregroundAllowed.then(() => platformFetch.apply(this, args)).then((response) => {
       if (response.ok) {
         ipc.invoke('open_in_app')
-          .catch((error: unknown) => console.warn('[open-in-app] failed', error))
+          .catch((error: unknown) => {
+            console.warn('[open-in-app] failed', error)
+          })
       }
       return response
     })

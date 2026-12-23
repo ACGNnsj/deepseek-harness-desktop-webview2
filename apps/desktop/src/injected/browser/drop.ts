@@ -65,8 +65,11 @@ function mimeOf(name: string): string {
 
 function bridgeEntries(): void {
   try {
-    const proto = window.DataTransferItem ? DataTransferItem.prototype as BridgeableTransferItem : null
-    const original = proto?.webkitGetAsEntry
+    const transferItemCtor = (window as unknown as { DataTransferItem?: typeof DataTransferItem }).DataTransferItem
+    const proto = transferItemCtor ? transferItemCtor.prototype as BridgeableTransferItem : null
+    const original = proto
+      ? Reflect.get(proto, 'webkitGetAsEntry') as ((this: DataTransferItem) => FileSystemEntry | null) | undefined
+      : undefined
     if (proto && typeof original === 'function' && !proto.__dshEntryBridge) {
       proto.__dshEntryBridge = true
       proto.webkitGetAsEntry = function (this: DataTransferItem): FileSystemEntry | null {
@@ -128,7 +131,7 @@ export function dispatchSyntheticPaste(target: Element, transfer: DataTransfer):
 async function compactPastedImage(file: File): Promise<File | null> {
   if (typeof createImageBitmap !== 'function')
     return null
-  if (!file || typeof file.type !== 'string' || !file.type.startsWith('image/'))
+  if (!file.type.startsWith('image/'))
     return null
   // 不按体积跳过解码：纯色/高压缩截图可几百 KB 却有 4000+ 边长，边长上限必须以解码尺寸为准。
   let bitmap: ImageBitmap | null = null
@@ -140,8 +143,7 @@ async function compactPastedImage(file: File): Promise<File | null> {
   }
   const edge = Math.max(bitmap.width, bitmap.height)
   const closeBitmap = (): void => {
-    if (typeof bitmap?.close === 'function')
-      bitmap.close()
+    bitmap.close()
   }
   if (edge <= IMAGE_PASTE_MAX_EDGE) {
     closeBitmap()
@@ -182,7 +184,7 @@ export function installDropBridge(ipc: TauriInternals): void {
   }
 
   const injected = injectedWindow()
-  injected.__dshShellDropAnnounce = async (items: ShellDropAnnounceItem[]): Promise<void> => {
+  injected.__dshShellDropAnnounce = async (items: Array<ShellDropAnnounceItem | null | undefined>): Promise<void> => {
     if (!Array.isArray(items) || items.length === 0)
       return
     console.warn(`[dsh-host-paths] shell drop: ${items.length}`)
@@ -212,7 +214,11 @@ export function installDropBridge(ipc: TauriInternals): void {
         }
         catch (error) {
           console.warn(`[dsh-host-paths] image skipped: ${name} (${String(error)})`)
-          void Promise.resolve().then(() => ipc.invoke('show_drop_error', { message: `${name}: ${String(error)}` })).catch((error: unknown) => console.error('[dsh-host-paths] drop feedback failed', error))
+          void Promise.resolve().then(() => {
+            return ipc.invoke('show_drop_error', { message: `${name}: ${String(error)}` })
+          }).catch((error: unknown) => {
+            console.error('[dsh-host-paths] drop feedback failed', error)
+          })
           return null
         }
       }
@@ -422,10 +428,12 @@ export function installDropBridge(ipc: TauriInternals): void {
     catch {
       html = ''
     }
-    const resume = (transfer: DataTransfer): void => dispatchSyntheticPaste(target, transfer)
+    const resume = (transfer: DataTransfer): void => {
+      dispatchSyntheticPaste(target, transfer)
+    }
     event.preventDefault()
     event.stopPropagation()
-    const types = Array.from(source.types || [])
+    const types = Array.from(source.types)
     const allImages = snaps.length > 0 && snaps.every(snap => !snap.isDir && snap.file !== null && typeof snap.file.type === 'string' && snap.file.type.startsWith('image/'))
     let pendingPaths: Promise<unknown> = Promise.resolve([])
     if (!allImages && types.includes('Files')) {
@@ -433,7 +441,7 @@ export function installDropBridge(ipc: TauriInternals): void {
         pendingPaths = ipc.invoke('read_clipboard_file_paths')
       }
       catch (error) {
-        pendingPaths = Promise.reject(error)
+        pendingPaths = Promise.reject(error instanceof Error ? error : new Error(String(error)))
       }
     }
     pendingPaths = pendingPaths.catch((error: unknown) => {
@@ -465,7 +473,7 @@ export function installDropBridge(ipc: TauriInternals): void {
         if (at === -1)
           return null
         const found = list.splice(at, 1)[0]
-        return found || null
+        return found
       }
       const transfer = new DataTransfer()
       // 先同步规划（take 顺序敏感），再并行压缩多图，最后按原序组装。
@@ -503,7 +511,7 @@ export function installDropBridge(ipc: TauriInternals): void {
           transfer.items.add(vessel)
           return
         }
-        const compactedFile = compacted[index] ?? null
+        const compactedFile = compacted.at(index) ?? null
         const file = compactedFile !== null ? compactedFile : entry.file
         if (file === null)
           return
@@ -519,7 +527,9 @@ export function installDropBridge(ipc: TauriInternals): void {
         return
       }
       resume(transfer)
-    }).catch((error: unknown) => console.error('[dsh-host-paths] paste failed', error))
+    }).catch((error: unknown) => {
+      console.error('[dsh-host-paths] paste failed', error)
+    })
   }
 
   // keep:effect paste takes over file payloads to resolve shell paths before the editor reads them

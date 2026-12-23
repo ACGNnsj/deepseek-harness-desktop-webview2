@@ -1,3 +1,5 @@
+import { resolve } from 'node:path'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 
@@ -15,33 +17,52 @@ const entries: InjectedEntry[] = [
 ]
 
 export async function buildInjected(): Promise<void> {
-  for (const [index, entry] of entries.entries()) {
-    await build({
-      configFile: false,
-      root: desktopRoot,
-      publicDir: false,
-      logLevel: 'warn',
-      build: {
-        outDir: 'dist.injected',
-        emptyOutDir: index === 0,
-        copyPublicDir: false,
-        target: 'es2022',
-        minify: false,
-        sourcemap: false,
-        rollupOptions: {
-          input: fileURLToPath(new URL(`../${entry.file}`, import.meta.url)),
-          output: {
-            format: 'iife',
-            entryFileNames: `${entry.name}.js`,
-            banner: [
-              '/* eslint-disable eslint-comments/no-unlimited-disable -- generated classic IIFE bundle */',
-              '/* eslint-disable -- lint TypeScript sources instead */',
-            ].join('\n'),
+  try {
+    for (const [index, entry] of entries.entries()) {
+      await build({
+        configFile: false,
+        root: desktopRoot,
+        publicDir: false,
+        logLevel: 'warn',
+        build: {
+          outDir: 'dist.injected',
+          emptyOutDir: index === 0,
+          copyPublicDir: false,
+          target: 'es2022',
+          minify: false,
+          sourcemap: false,
+          rollupOptions: {
+            input: fileURLToPath(new URL(`../${entry.file}`, import.meta.url)),
+            output: {
+              format: 'iife',
+              entryFileNames: `${entry.name}.js`,
+              banner: [
+                '/* eslint-disable eslint-comments/no-unlimited-disable -- generated classic IIFE bundle */',
+                '/* eslint-disable -- lint TypeScript sources instead */',
+              ].join('\n'),
+            },
           },
         },
-      },
-    })
+      })
+    }
+  }
+  catch (error) {
+    console.error('[build-injected] failed', error)
+    throw error
   }
 }
 
-await buildInjected()
+const entryPath = process.argv[1] ? resolve(process.argv[1]) : ''
+const selfPath = fileURLToPath(import.meta.url)
+const isMain = entryPath !== '' && (process.platform === 'win32'
+  ? entryPath.toLowerCase() === selfPath.toLowerCase()
+  : entryPath === selfPath)
+
+if (isMain) {
+  try {
+    await buildInjected()
+  }
+  catch {
+    process.exitCode = 1
+  }
+}

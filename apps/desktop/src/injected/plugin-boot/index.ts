@@ -59,10 +59,8 @@ function installPluginBootWatcher(): void {
         out.push(text)
       return out
     }
-    for (let index = 0; index < node.children.length; index++) {
-      const child = node.children[index]
-      if (child !== undefined)
-        lines(child, out)
+    for (const child of Array.from(node.children)) {
+      lines(child, out)
     }
     return out
   }
@@ -84,7 +82,9 @@ function installPluginBootWatcher(): void {
       event: 'dsh://plugin-boot:failed',
       payload: { label: shellGuest, detail },
     }).then(
-      () => stop(),
+      () => {
+        stop()
+      },
       (error: unknown) => {
         console.warn('[boot] failed to report the plugin failure page', error)
         reporting = false

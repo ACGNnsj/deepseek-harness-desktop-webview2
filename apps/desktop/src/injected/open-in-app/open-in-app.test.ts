@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const script = readFileSync(resolve(process.cwd(), 'apps/desktop/dist.injected/open_in_app.js'), 'utf8')
+const scriptPath = resolve(process.cwd(), 'apps/desktop/dist.injected/open_in_app.js')
 const originalFetch = window.fetch
 
 interface TestInternals {
@@ -12,9 +12,12 @@ interface TestInternals {
   }
 }
 
-function executeScript(): void {
-  // eslint-disable-next-line no-new-func -- run generated classic IIFE against jsdom globals
-  new Function(script)()
+let runCounter = 0
+
+async function executeScript(): Promise<void> {
+  const url = pathToFileURL(scriptPath)
+  url.searchParams.set('run', String(++runCounter))
+  await import(/* @vite-ignore */ url.href)
 }
 
 afterEach(() => {
@@ -47,7 +50,7 @@ describe('open_in_app injected bridge', () => {
       return Promise.resolve({ ok: true })
     }) as unknown as typeof window.fetch
 
-    executeScript()
+    await executeScript()
     const pending = window.fetch('/api/open-in-app/open', { method: 'POST' })
     await vi.advanceTimersByTimeAsync(39)
     expect(calls).toEqual(['allow_foreground_window'])
@@ -73,7 +76,7 @@ describe('open_in_app injected bridge', () => {
       return Promise.resolve({ ok: true, input, init })
     }) as unknown as typeof window.fetch
 
-    executeScript()
+    await executeScript()
     const pending = window.fetch('/api/open-in-app/open', { method: 'POST' })
     await vi.advanceTimersByTimeAsync(0)
     await pending

@@ -136,7 +136,8 @@ function installBrowserBridge(): void {
   // 导航与历史全部走 IPC，标签 API 原样转发，页面侧代码无需区分运行时。
   const shellDocument = typeof location !== 'undefined'
     && (location.protocol === 'tauri:' || location.hostname === 'tauri.localhost')
-  if (!shellDocument && typeof document !== 'undefined' && window.customElements && !window.customElements.get('dsh-webview')) {
+  const customElementsRegistry = (window as unknown as { customElements?: CustomElementRegistry }).customElements
+  if (!shellDocument && typeof document !== 'undefined' && customElementsRegistry && !customElementsRegistry.get('dsh-webview')) {
     installGuestElement({
       ipc: tauri,
       listenGuestState,

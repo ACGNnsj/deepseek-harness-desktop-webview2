@@ -15,7 +15,9 @@ export function installClipboardBridge(ipc: TauriInternals, subscriber: EventSub
     // 推送即最新真相：递增请求号让在途探测的旧响应失效，不能覆盖推送状态。
     nativeImageClipboardRequest += 1
     nativeImageClipboard = payload === true
-  }).catch((error: unknown) => console.warn('[dsh-host-paths] clipboard state subscription failed', error))
+  }).catch((error: unknown) => {
+    console.warn('[dsh-host-paths] clipboard state subscription failed', error)
+  })
 
   function refreshNativeImageClipboard(force = false): void {
     const now = Date.now()
@@ -37,10 +39,14 @@ export function installClipboardBridge(ipc: TauriInternals, subscriber: EventSub
   // 订阅注册完成（或失败）后才发启动探测：冷启动窗口已聚焦、不会再触发 focus，
   // 这次探测同步初始状态并拉起宿主 Win32 监听线程（见 clipboard.rs）；先探测的话，
   // 「读取后、注册前」的剪贴板变更没有监听器会丢。订阅失败也照常探测并拉起监听。
-  void clipboardStateReady.then(() => refreshNativeImageClipboard(true))
+  void clipboardStateReady.then(() => {
+    refreshNativeImageClipboard(true)
+  })
 
   function refreshNativeImageClipboardAfterCopy(): void {
-    void Promise.resolve().then(() => refreshNativeImageClipboard(true))
+    void Promise.resolve().then(() => {
+      refreshNativeImageClipboard(true)
+    })
   }
 
   async function deliverNativeImagePaste(): Promise<void> {
@@ -108,6 +114,10 @@ export function installClipboardBridge(ipc: TauriInternals, subscriber: EventSub
   // focus，应用内复制必触发 copy，探测 IPC 只在这些节点点发生。
   document.addEventListener('copy', refreshNativeImageClipboardAfterCopy, true)
   document.addEventListener('cut', refreshNativeImageClipboardAfterCopy, true)
-  document.addEventListener('visibilitychange', () => refreshNativeImageClipboard())
-  window.addEventListener('focus', () => refreshNativeImageClipboard())
+  document.addEventListener('visibilitychange', () => {
+    refreshNativeImageClipboard()
+  })
+  window.addEventListener('focus', () => {
+    refreshNativeImageClipboard()
+  })
 }
