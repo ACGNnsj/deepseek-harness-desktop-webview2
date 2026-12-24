@@ -94,7 +94,10 @@ pub fn setup(app_handle: crate::AppHandle) {
             return;
         }
         let ctx =
-            crate::service::workflow::instances::ProfileCtx::for_window(&app_for_start, MAIN_WINDOW_LABEL);
+            crate::service::workflow::instances::ProfileCtx::for_window(
+                &app_for_start,
+                MAIN_WINDOW_LABEL,
+            );
         // workflow::start 尚未迁 ctx（PR 2），临时边界 scope。
         if let Err(e) = crate::service::workflow::instances::scope(
             ctx.profile().to_owned(),

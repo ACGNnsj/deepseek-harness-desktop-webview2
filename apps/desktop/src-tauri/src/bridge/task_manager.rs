@@ -239,21 +239,25 @@ pub async fn end_task_manager_process(
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
     let _transition = workflow::acquire_core_transition().await?;
-    tauri::async_runtime::spawn_blocking(move || workflow::instances::scope_sync(ctx.profile().to_owned(), || {
-        let mut current = Monitor::default();
-        current.refresh();
-        let rows = current.rows(std::process::id(), workflow::owned_process_pid());
-        let row = rows.iter().find(|process| process.pid == pid)
-            .ok_or("TASK_MANAGER_MISSING: process exited or no longer belongs to this app")?;
-        validate_end(row, start_time)?;
-        let process = current.system.process(Pid::from_u32(pid))
-            .ok_or("TASK_MANAGER_MISSING: process exited")?;
-        if !process.kill() {
-            return Err("TASK_MANAGER_END: could not end the process; it may have exited or access was denied".into());
-        }
-        *monitor().lock().unwrap_or_else(|error| error.into_inner()) = Monitor::default();
-        Ok(())
-    })).await.map_err(|error| format!("TASK_MANAGER_END: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        workflow::instances::scope_sync(ctx.profile().to_owned(), || {
+            let mut current = Monitor::default();
+            current.refresh();
+            let rows = current.rows(std::process::id(), workflow::owned_process_pid());
+            let row = rows.iter().find(|process| process.pid == pid)
+                .ok_or("TASK_MANAGER_MISSING: process exited or no longer belongs to this app")?;
+            validate_end(row, start_time)?;
+            let process = current.system.process(Pid::from_u32(pid))
+                .ok_or("TASK_MANAGER_MISSING: process exited")?;
+            if !process.kill() {
+                return Err("TASK_MANAGER_END: could not end the process; it may have exited or access was denied".into());
+            }
+            *monitor().lock().unwrap_or_else(|error| error.into_inner()) = Monitor::default();
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|error| format!("TASK_MANAGER_END: {error}"))?
 }
 
 #[cfg(test)]

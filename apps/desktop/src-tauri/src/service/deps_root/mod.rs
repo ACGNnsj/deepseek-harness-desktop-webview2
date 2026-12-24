@@ -122,6 +122,7 @@ pub(crate) async fn migrate(
     app_handle: AppHandle,
     target: PathBuf,
     mutation: crate::service::profile::mutation::MutationGuard,
+    profile: String,
 ) -> Result<DependenciesMigrationOutcome, String> {
     let source = crate::config::dependencies::deps_root(&app_handle);
     validate_target(&source, &target)?;
@@ -137,7 +138,6 @@ pub(crate) async fn migrate(
         let _ = handle.emit(PROGRESS_EVENT, payload);
     };
     let app = app_handle.clone();
-    let profile = crate::service::profile::active_profile(&app_handle);
     mutation
         .spawn_blocking(profile, move || run(&app, &source, &target, &emit))
         .await
@@ -434,9 +434,9 @@ pub(crate) fn refresh_shims(app_handle: &AppHandle) {
 }
 
 /// 迁移后清扫旧 Harness 残留：旧根已改名，从旧路径启动的孤儿实例仍占用着文件。
-pub(crate) async fn sweep_stale_harness(app_handle: &AppHandle) {
+pub(crate) async fn sweep_stale_harness(app_handle: &AppHandle, profile: &str) {
     let handle = app_handle.clone();
-    let profile = crate::service::profile::active_profile(app_handle);
+    let profile = profile.to_owned();
     let result = tauri::async_runtime::spawn_blocking(move || {
         workflow::instances::scope_sync(profile, || {
             workflow::terminate_stale_harness_processes(&handle)

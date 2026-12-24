@@ -794,7 +794,10 @@ async fn authenticate_harness_host(
     webview: &Webview,
     url: &Url,
 ) -> Result<crate::service::workflow::auth::AuthenticatedWebHost, String> {
-    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(app, webview.window().label());
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(
+        app,
+        webview.window().label(),
+    );
     let port = ctx.port(app);
     if url.port() != Some(port) {
         return Err("HARNESS_DOCUMENT_ORIGIN_MISMATCH".into());

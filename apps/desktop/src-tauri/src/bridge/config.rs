@@ -16,7 +16,8 @@ pub async fn get_app_config(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<config::Setting, String> {
-    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.active_profile = crate::service::profile::active_profile(&app_handle);
     setting.port = ctx.port(&app_handle);
@@ -248,7 +249,8 @@ pub async fn update_app_config(
     if auto_update == Some(false) {
         update::clear_pending_installer(&app_handle);
     }
-    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mut setting = setting;
     setting.active_profile = ctx.profile().to_owned();
     setting.port = ctx.port(&app_handle);

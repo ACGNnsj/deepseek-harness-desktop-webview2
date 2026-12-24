@@ -178,7 +178,8 @@ pub async fn remote(
     payload: Option<Value>,
 ) -> Result<Value, String> {
     let (method, path) = remote_method(&method)?;
-    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let port = ctx.port(&app_handle);
     // auth 尚未迁 ctx（PR 2），临时边界 scope。
     let host = crate::service::workflow::instances::scope(ctx.profile().to_owned(),
