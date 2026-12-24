@@ -1,3 +1,4 @@
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use std::time::Duration;
 
@@ -352,7 +353,9 @@ pub async fn remote_open_window(
         let _ = existing.set_focus();
         return Ok(());
     }
-    let _transition = crate::service::workflow::acquire_core_transition().await?;
+    let services = ensure_services(&app_handle);
+    let _transition =
+        crate::service::workflow::acquire_core_transition(&services.workflow).await?;
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     let label = profile_window_label(&profile, &machine_id);
     // 已有窗口：聚焦即可（再次「打开」同一机器的语义）。

@@ -7,6 +7,9 @@
 //! （超时/读管道失败/broken shim）一律降级为 `Ok(None)`，由 [`ensure_pnpm`] 回退
 //! 捆绑版 pnpm；只有进程状态无法确认时才 fail-closed 返回 `Err`（issue #449）。
 
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{PluginServices, ensure_services};
 use crate::{AppHandle, Window};
 use crate::config;
 use crate::service::cli;
@@ -58,6 +61,7 @@ pub(super) async fn ensure_pnpm(
         let user_store = match &user_pnpm {
             Some(pnpm) => {
                 pnpm_store_path_at_bounded(
+                &ensure_services(app_handle).plugin,
                     pnpm,
                     &store_base,
                     &install_cwd,
@@ -100,7 +104,8 @@ pub(super) async fn ensure_pnpm(
         //    探测失败不构成重建依据（issue #1663：误判会把 240 个包当全新安装重建）。
         let user_major = match &user_pnpm {
             Some(pnpm) => {
-                pnpm_major_version_at_bounded(pnpm, Some(&node), Some(&bin_dir), owner).await?
+                pnpm_major_version_at_bounded(&ensure_services(app_handle).plugin, pnpm,
+                    Some(&node), Some(&bin_dir), owner).await?
             }
             None => None,
         };
@@ -147,7 +152,8 @@ pub(super) async fn ensure_pnpm(
     // 3) store 记录未知（全新档案/未装过依赖）→ 用户 pnpm ≥ 10 优先，否则捆绑版
     let user_major = match &user_pnpm {
         Some(pnpm) => {
-            pnpm_major_version_at_bounded(pnpm, Some(&node), Some(&bin_dir), owner).await?
+            pnpm_major_version_at_bounded(&ensure_services(app_handle).plugin, pnpm, Some(&node),
+                Some(&bin_dir), owner).await?
         }
         None => None,
     };
@@ -193,7 +199,7 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
     let buffer = download::download_file(&tracker, url)
         .await
         .map_err(|e| format!("PNPM_DOWNLOAD_FAILED: {e}"))?;
-    download::verify_sha256(&buffer, config::PNPM_SHA256)
+    download::verify_sha256(&ensure_services(app_handle).download, &buffer, config::PNPM_SHA256)
         .map_err(|e| format!("PNPM_INTEGRITY_FAILED: {e}"))?;
     let dest = download::Pnpm.get_install_path(app_handle);
 
@@ -213,13 +219,14 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
 }
 
 pub(crate) async fn pnpm_major_version_at_bounded(
+    services: &PluginServices,
     pnpm: &Path,
     node: Option<&Path>,
     bin_dir: Option<&Path>,
     owner: ProcessOwner,
 ) -> Result<Option<u32>, String> {
     let command = pnpm_probe_command(pnpm, &["--version"], node, bin_dir);
-    let Some(output) = pnpm_probe_at_bounded(pnpm, command, owner).await? else {
+    let Some(output) = pnpm_probe_at_bounded(services, pnpm, command, owner).await? else {
         return Ok(None);
     };
     Ok(parse_pnpm_major_output(pnpm, &output))
@@ -228,14 +235,16 @@ pub(crate) async fn pnpm_major_version_at_bounded(
 /// 带进程锁、超时与回收监控地运行一次 pnpm 探测命令；失败时按「探测不可用」
 /// 返回 `None`（调用方降级），只有清理未确认才 fail-closed 返回 `Err`。
 async fn pnpm_probe_at_bounded(
+    services: &PluginServices,
     pnpm: &Path,
     command: std::process::Command,
     owner: ProcessOwner,
 ) -> Result<Option<std::process::Output>, String> {
-    pnpm_probe_at_bounded_within(pnpm, command, owner, PNPM_PROBE_TIMEOUT).await
+    pnpm_probe_at_bounded_within(services, pnpm, command, owner, PNPM_PROBE_TIMEOUT).await
 }
 
 async fn pnpm_probe_at_bounded_within(
+    services: &PluginServices,
     pnpm: &Path,
     mut command: std::process::Command,
     owner: ProcessOwner,
@@ -247,7 +256,7 @@ async fn pnpm_probe_at_bounded_within(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let process_guard = tokio::time::timeout_at(deadline, acquire_process_lock())
+    let process_guard = tokio::time::timeout_at(deadline, acquire_process_lock(services))
         .await
         .map_err(|_| {
             "PNPM_PROBE_LOCK_TIMEOUT: timed out waiting for the process lock".to_string()
@@ -264,8 +273,9 @@ async fn pnpm_probe_at_bounded_within(
         }
     };
     let child = Arc::new(Mutex::new(child));
-    let pid_guard = PidGuard::set_child(owner, &child);
+    let pid_guard = PidGuard::set_child(services, owner, &child);
     let pending = ProbeCleanupPending {
+        services: services.clone(),
         child,
         owner,
         _process_guard: process_guard,
@@ -279,7 +289,8 @@ async fn pnpm_probe_at_bounded_within(
             tauri::async_runtime::spawn_blocking(move || wait_for_probe_output(&child));
         let (reason, waiter) = match tokio::time::timeout_at(deadline, &mut waiter).await {
             Ok(Ok(Ok(output))) => {
-                if let Some(reason) = super::super::process::process_cleanup_failure(pending.owner)
+                if let Some(reason) = super::super::process::process_cleanup_failure(&
+                    pending.services, pending.owner)
                 {
                     (reason, None)
                 } else {
@@ -311,6 +322,7 @@ async fn pnpm_probe_at_bounded_within(
 }
 
 struct ProbeCleanupPending {
+    services: PluginServices,
     child: Arc<Mutex<std::process::Child>>,
     owner: ProcessOwner,
     _process_guard: tokio::sync::OwnedMutexGuard<()>,
@@ -320,12 +332,14 @@ struct ProbeCleanupPending {
 impl ProbeCleanupPending {
     fn release(self) {
         let Self {
+            services,
             owner,
             _process_guard,
             _pid_guard,
             ..
         } = self;
-        super::super::process::release_process_cleanup(owner, _pid_guard, _process_guard);
+        super::super::process::release_process_cleanup(&services, owner, _pid_guard,
+            _process_guard);
     }
 }
 
@@ -414,7 +428,7 @@ fn monitor_probe_cleanup(
     reason: String,
     terminate_tree: fn(u32) -> bool,
 ) -> tauri::async_runtime::JoinHandle<()> {
-    super::super::process::mark_process_cleanup_failed(pending.owner, reason);
+    super::super::process::mark_process_cleanup_failed(&pending.services, pending.owner, reason);
     tauri::async_runtime::spawn(async move {
         let child = pending.child.clone();
         let killer =
@@ -432,12 +446,13 @@ fn monitor_probe_cleanup(
                 "PNPM_PROBE_TREE_CLEANUP_FAILED: pnpm version probe process tree termination was not confirmed: {killed:?}"
             );
             log::error!("{reason}");
-            super::super::process::mark_process_cleanup_failed(pending.owner, reason);
+            super::super::process::mark_process_cleanup_failed(&pending.services, pending.owner,
+                reason);
             // ponytail: 未确认整树清理仅重启恢复；需自动恢复再跟踪可靠进程树身份。
             std::future::pending::<()>().await;
         }
         wait_for_probe_cleanup(&pending).await;
-        if super::super::process::process_cleanup_failure(pending.owner)
+        if super::super::process::process_cleanup_failure(&pending.services, pending.owner)
             .is_some_and(|reason| reason.starts_with("PNPM_PROBE_TREE_CLEANUP_FAILED:"))
         {
             std::future::pending::<()>().await;
@@ -690,6 +705,7 @@ fn reset_modules_metadata_if_store_differs(
 /// store 基目录压过用户级/全局配置，探测结果就是安装子进程会用的那份 store。
 /// 返回值含 `v11` 这类 store 版本段，可直接与 `.modules.yaml` 的 `storeDir` 比对。
 async fn pnpm_store_path_at_bounded(
+    services: &PluginServices,
     pnpm: &Path,
     store_base_dir: &str,
     cwd: &Path,
@@ -700,7 +716,7 @@ async fn pnpm_store_path_at_bounded(
     let mut command = pnpm_probe_command(pnpm, &["store", "path"], node, bin_dir);
     command.current_dir(cwd);
     pin_store_probe_env(&mut command, store_base_dir);
-    let Some(output) = pnpm_probe_at_bounded(pnpm, command, owner).await? else {
+    let Some(output) = pnpm_probe_at_bounded(services, pnpm, command, owner).await? else {
         return Ok(None);
     };
     Ok(parse_pnpm_store_path_output(pnpm, &output))
@@ -708,6 +724,7 @@ async fn pnpm_store_path_at_bounded(
 
 /// 用户版 pnpm 与档案 store 记录的兼容判定；探测不可用时按 CLI 主版本兜底。
 pub(crate) async fn user_pnpm_store_compat(
+    services: &PluginServices,
     pnpm: &Path,
     recorded_store: &str,
     cli_major: Option<u32>,
@@ -717,6 +734,7 @@ pub(crate) async fn user_pnpm_store_compat(
     owner: ProcessOwner,
 ) -> Result<StoreCompat, String> {
     let resolved = pnpm_store_path_at_bounded(
+        services,
         pnpm,
         &strip_store_version(recorded_store),
         cwd,
@@ -747,7 +765,8 @@ pub(crate) async fn bundled_pnpm_store_compat(
     command.args(["store", "path"]);
     command.current_dir(cwd);
     pin_store_probe_env(&mut command, &strip_store_version(recorded_store));
-    let Some(output) = pnpm_probe_at_bounded(&bundled, command, owner).await? else {
+    let Some(output) = pnpm_probe_at_bounded(&ensure_services(app_handle).plugin, &bundled,
+        command, owner).await? else {
         return Ok(StoreCompat::Unknown);
     };
     let resolved = parse_pnpm_store_path_output(&bundled, &output);
@@ -953,6 +972,7 @@ pub(crate) async fn harness_prefer_bundled_pnpm(
     app_handle: &AppHandle,
 ) -> Result<bool, String> {
     harness_prefer_bundled_pnpm_from(
+        &ensure_services(app_handle).plugin,
         &profile_dir(app_handle, ctx.profile()),
         &config::get_pnpm_install_path(app_handle),
         &config::get_pnpm_binary_path(app_handle),
@@ -964,6 +984,7 @@ pub(crate) async fn harness_prefer_bundled_pnpm(
 }
 
 pub(crate) async fn harness_prefer_bundled_pnpm_from(
+    services: &PluginServices,
     profile_dir: &Path,
     pnpm_root: &Path,
     pnpm_binary: &Path,
@@ -980,7 +1001,8 @@ pub(crate) async fn harness_prefer_bundled_pnpm_from(
     }
     let user_major = match user_pnpm {
         Some(pnpm) => {
-            pnpm_major_version_at_bounded(pnpm, Some(node), Some(bin_dir), new_process_owner())
+            pnpm_major_version_at_bounded(services, pnpm, Some(node), Some(bin_dir),
+                new_process_owner())
                 .await?
         }
         None => None,
@@ -998,6 +1020,7 @@ mod tests {
 
     #[tokio::test]
     async fn startup_pnpm_paths_reread_metadata_and_skip_unneeded_probes() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
@@ -1021,14 +1044,14 @@ mod tests {
         );
         assert_eq!(bundled_pnpm_major_at(&pnpm_root), Some(11));
 
-        let process_guard = acquire_process_lock().await.unwrap();
+        let process_guard = acquire_process_lock(&app_services.plugin).await.unwrap();
         for present in [false, true] {
             if present {
                 std::fs::write(&binary, "").unwrap();
             }
             let prefer = tokio::time::timeout(
                 std::time::Duration::from_millis(100),
-                harness_prefer_bundled_pnpm_from(
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, 
                     &profile,
                     &pnpm_root,
                     &binary,
@@ -1053,7 +1076,7 @@ mod tests {
                 Some("/store")
             );
             assert_eq!(
-                harness_prefer_bundled_pnpm_from(
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, 
                     &profile, &pnpm_root, &binary, None, &node, &bin_dir,
                 )
                 .await
@@ -1064,7 +1087,7 @@ mod tests {
         }
         std::fs::write(&manifest, r#"{"version":"10.9.0"}"#).unwrap();
         assert_eq!(bundled_pnpm_major_at(&pnpm_root), Some(10));
-        assert!(harness_prefer_bundled_pnpm_from(
+        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin, 
             &profile, &pnpm_root, &binary, None, &node, &bin_dir,
         )
         .await
@@ -1223,6 +1246,7 @@ mod tests {
 
     #[tokio::test]
     async fn exited_probe_releases_its_pid_and_process_guard() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         #[cfg(windows)]
         let mut child = {
@@ -1241,12 +1265,13 @@ mod tests {
         let pid = child.id();
         assert!(child.wait().unwrap().success());
         let owner = super::super::super::process::new_process_owner();
-        let pid_guard = PidGuard::set(owner, pid);
+        let pid_guard = PidGuard::set(&app_services.plugin, owner, pid);
         let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
         let process_guard = lock.clone().lock_owned().await;
         assert!(lock.try_lock().is_err());
         cleanup_probe(
             ProbeCleanupPending {
+            services: app_services.plugin.clone(),
                 child: Arc::new(Mutex::new(child)),
                 owner,
                 _process_guard: process_guard,
@@ -1257,12 +1282,14 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(super::super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            None);
         assert!(lock.try_lock().is_ok());
     }
 
     #[tokio::test]
     async fn live_probe_retains_its_pid_and_process_guard_until_exit() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         #[cfg(windows)]
         let mut command = {
@@ -1287,11 +1314,12 @@ mod tests {
             .unwrap();
         let pid = child.id();
         let owner = super::super::super::process::new_process_owner();
-        let pid_guard = PidGuard::set(owner, pid);
+        let pid_guard = PidGuard::set(&app_services.plugin, owner, pid);
         let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
         let process_guard = lock.clone().lock_owned().await;
         let mut input = child.stdin.take().unwrap();
         let pending = ProbeCleanupPending {
+            services: app_services.plugin.clone(),
             child: Arc::new(Mutex::new(child)),
             owner,
             _process_guard: process_guard,
@@ -1308,7 +1336,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(
-            super::super::super::process::active_plugin_pid(owner),
+            super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
             Some(pid)
         );
         assert!(lock.try_lock().is_err());
@@ -1317,7 +1345,8 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), &mut release)
             .await
             .unwrap();
-        assert_eq!(super::super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            None);
         assert!(lock.try_lock().is_ok());
     }
 
@@ -1341,6 +1370,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn pnpm_major_version_at_probes_the_exact_selected_path() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         use std::os::unix::fs::PermissionsExt;
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -1364,7 +1394,8 @@ mod tests {
 
         for (path, major) in [(&selected, 11), (&other, 10)] {
             assert_eq!(
-                pnpm_major_version_at_bounded(path, None, None, new_process_owner())
+                pnpm_major_version_at_bounded(&app_services.plugin, path, None, None,
+                    new_process_owner())
                     .await
                     .unwrap(),
                 Some(major)
@@ -1378,6 +1409,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn pnpm_major_version_probe_injects_selected_node_for_cmd_shim() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1399,7 +1431,8 @@ mod tests {
         std::fs::write(&node, "@echo off\r\necho 11.24.0\r\n").unwrap();
 
         assert_eq!(
-            pnpm_major_version_at_bounded(&selected, Some(&node), None, new_process_owner())
+            pnpm_major_version_at_bounded(&app_services.plugin, &selected, Some(&node), None,
+                new_process_owner())
                 .await
                 .unwrap(),
             Some(11)
@@ -1410,6 +1443,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn pnpm_probe_rejects_shim_that_breaks_on_space_arguments() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let root = tempfile::tempdir().unwrap();
         let broken = root.path().join("Author Software").join("pnpm.cmd");
@@ -1420,7 +1454,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            pnpm_major_version_at_bounded(&broken, None, None, new_process_owner())
+            pnpm_major_version_at_bounded(&app_services.plugin, &broken, None, None,
+                new_process_owner())
                 .await
                 .unwrap(),
             None
@@ -1430,7 +1465,8 @@ mod tests {
         std::fs::create_dir_all(healthy.parent().unwrap()).unwrap();
         std::fs::write(&healthy, "@echo off\r\necho 12.4.2\r\n").unwrap();
         assert_eq!(
-            pnpm_major_version_at_bounded(&healthy, None, None, new_process_owner())
+            pnpm_major_version_at_bounded(&app_services.plugin, &healthy, None, None,
+                new_process_owner())
                 .await
                 .unwrap(),
             Some(12)
@@ -1439,6 +1475,7 @@ mod tests {
 
     #[tokio::test]
     async fn pnpm_version_probe_bounds_slow_shims_and_releases_the_process_lock() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let root = tempfile::tempdir().unwrap();
         #[cfg(windows)]
@@ -1461,14 +1498,16 @@ mod tests {
         };
         let started = std::time::Instant::now();
         assert_eq!(
-            pnpm_major_version_at_bounded(&pnpm, None, None, new_process_owner())
+            pnpm_major_version_at_bounded(&app_services.plugin, &pnpm, None, None,
+                new_process_owner())
                 .await
                 .unwrap(),
             None
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(18));
         let process_guard =
-            tokio::time::timeout(std::time::Duration::from_secs(1), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_secs(1),
+                acquire_process_lock(&app_services.plugin))
                 .await
                 .expect("finished probe must release the process lock")
                 .unwrap();
@@ -1477,6 +1516,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_probe_keeps_its_pid_and_lock_until_the_child_exits() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let root = tempfile::tempdir().unwrap();
         let release = root.path().join("release");
@@ -1506,14 +1546,17 @@ mod tests {
         };
         let owner = new_process_owner();
         let command = pnpm_probe_command(&pnpm, &["--version"], None, None);
+        let caller_services = app_services.plugin.clone();
         let caller = tokio::spawn(async move {
             // 本用例验证取消后的回收，不验证 10 秒探测上限；并行 E2E 下 PowerShell 启动更慢。
-            pnpm_probe_at_bounded_within(&pnpm, command, owner, std::time::Duration::from_secs(60))
+            pnpm_probe_at_bounded_within(&caller_services, &pnpm, command, owner,
+                std::time::Duration::from_secs(60))
                 .await
         });
         let pid = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
-                if let Some(pid) = super::super::super::process::active_plugin_pid(owner) {
+                if let Some(pid) = super::super::super::process::active_plugin_pid(&
+                    app_services.plugin, owner) {
                     break pid;
                 }
                 tokio::task::yield_now().await;
@@ -1523,14 +1566,17 @@ mod tests {
         .unwrap();
         caller.abort();
         assert!(caller.await.unwrap_err().is_cancelled());
-        let retained_pid = super::super::super::process::active_plugin_pid(owner);
+        let retained_pid = super::super::super::process::active_plugin_pid(&app_services.plugin,
+            owner);
         let held_lock =
-            tokio::time::timeout(std::time::Duration::from_millis(50), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_millis(50),
+                acquire_process_lock(&app_services.plugin))
                 .await;
         std::fs::write(release, "done").unwrap();
         // Windows CI 并行跑 E2E 时子进程退出较慢；等子进程退出后锁必须归还。
         let released =
-            tokio::time::timeout(std::time::Duration::from_secs(30), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_secs(30),
+                acquire_process_lock(&app_services.plugin))
                 .await
                 .unwrap()
                 .unwrap();
@@ -1539,12 +1585,14 @@ mod tests {
             held_lock.is_err(),
             "cancelled caller must not release a live probe lock"
         );
-        assert_eq!(super::super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            None);
         drop(released);
     }
 
     #[tokio::test]
     async fn cleanup_timeout_fails_closed_until_the_waiter_finishes() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         #[cfg(windows)]
         let mut child = {
@@ -1563,12 +1611,13 @@ mod tests {
         let pid = child.id();
         child.wait().unwrap();
         let owner = new_process_owner();
-        let process_guard = acquire_process_lock().await.unwrap();
+        let process_guard = acquire_process_lock(&app_services.plugin).await.unwrap();
         let pending = ProbeCleanupPending {
+            services: app_services.plugin.clone(),
             child: Arc::new(Mutex::new(child)),
             owner,
             _process_guard: process_guard,
-            _pid_guard: PidGuard::set(owner, pid),
+            _pid_guard: PidGuard::set(&app_services.plugin, owner, pid),
         };
         let (release, held) = tokio::sync::oneshot::channel::<()>();
         let waiter = tauri::async_runtime::spawn(async move {
@@ -1582,16 +1631,19 @@ mod tests {
             "PNPM_PROBE_WAIT_TASK_FAILED: held waiter".to_string(),
         )
         .await;
-        let retained_pid = super::super::super::process::active_plugin_pid(owner);
+        let retained_pid = super::super::super::process::active_plugin_pid(&app_services.plugin,
+            owner);
         let blocked =
-            tokio::time::timeout(std::time::Duration::from_millis(50), acquire_process_lock())
+            tokio::time::timeout(std::time::Duration::from_millis(50),
+                acquire_process_lock(&app_services.plugin))
                 .await;
         release.send(()).unwrap();
         let released = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while super::super::super::process::active_plugin_pid(owner).is_some() {
+            while super::super::super::process::active_plugin_pid(&app_services.plugin,
+                owner).is_some() {
                 tokio::task::yield_now().await;
             }
-            acquire_process_lock().await
+            acquire_process_lock(&app_services.plugin).await
         })
         .await
         .unwrap()
@@ -1605,12 +1657,14 @@ mod tests {
             .unwrap()
             .unwrap_err()
             .starts_with("PNPM_PROBE_WAIT_TASK_FAILED:"));
-        assert_eq!(super::super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            None);
         drop(released);
     }
 
     #[tokio::test]
     async fn failed_tree_termination_retains_guards_even_after_root_exit() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         #[cfg(windows)]
         let mut command = {
@@ -1640,10 +1694,11 @@ mod tests {
         let owner = new_process_owner();
         let lock = Arc::new(tokio::sync::Mutex::new(()));
         let pending = ProbeCleanupPending {
+            services: app_services.plugin.clone(),
             child: child.clone(),
             owner,
             _process_guard: lock.clone().lock_owned().await,
-            _pid_guard: PidGuard::set(owner, pid),
+            _pid_guard: PidGuard::set(&app_services.plugin, owner, pid),
         };
         let waiting_child = child.clone();
         let waiter =
@@ -1662,7 +1717,7 @@ mod tests {
         .await;
         let failure = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
-                if let Err(reason) = acquire_process_lock().await
+                if let Err(reason) = acquire_process_lock(&app_services.plugin).await
                     && reason.starts_with("PNPM_PROBE_TREE_CLEANUP_FAILED:")
                 {
                     break reason;
@@ -1671,7 +1726,8 @@ mod tests {
             }
         })
         .await;
-        let retained_pid = super::super::super::process::active_plugin_pid(owner);
+        let retained_pid = super::super::super::process::active_plugin_pid(&app_services.plugin,
+            owner);
         let lock_held = lock.try_lock().is_err();
         let retained = tokio::time::timeout(std::time::Duration::from_millis(50), &mut monitor)
             .await
@@ -1680,7 +1736,7 @@ mod tests {
             monitor.abort();
             let _ = monitor.await;
         }
-        super::super::super::process::clear_process_cleanup_failed(owner);
+        super::super::super::process::clear_process_cleanup_failed(&app_services.plugin, owner);
         if exited.is_err() {
             let mut child = child.lock().unwrap();
             let _ = child.kill();
@@ -1697,7 +1753,8 @@ mod tests {
         assert!(retained, "tree failure must retain the cleanup monitor");
         assert!(lock_held, "tree failure must retain the process guard");
         assert_eq!(retained_pid, Some(pid));
-        assert_eq!(super::super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            None);
         assert!(lock.try_lock().is_ok());
     }
 

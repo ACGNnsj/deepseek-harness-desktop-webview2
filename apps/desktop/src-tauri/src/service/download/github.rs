@@ -10,6 +10,7 @@
 //! releases.atom 兜底按 tag 命名跳过；但核心列表（`fetch_dsh_pkg_releases`）
 //! 仍会列出预览版供用户手动下载安装。
 
+use crate::app_services::{DownloadServices, ensure_services};
 use crate::config;
 
 /// GitHub API 地址（未认证限流 60 次/小时/IP，仅供每次启动检查一次）
@@ -46,21 +47,28 @@ fn github_client<R: tauri::Runtime>(
 /// 带 GitHub 未认证限流（403）冷却：冷却期内直接返回 Err（由调用方走兜底来源），
 /// 命中 403 时记录冷却开始。返回的 `reqwest::Response` 已通过 `error_for_status`，
 /// 403 已被拦截并标记冷却，不会作为普通错误继续向下传输。
-async fn github_api_get(client: &reqwest::Client, url: &str) -> Result<reqwest::Response, String> {
-    if crate::service::download::github_api::rate_limited() {
+async fn github_api_get(
+    services: &DownloadServices,
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<reqwest::Response, String> {
+    if crate::service::download::github_api::rate_limited(services) {
         return Err("GitHub API rate limited (cached, using fallback sources)".to_string());
     }
     let res = client.get(url).send().await.map_err(|e| e.to_string())?;
     if res.status() == reqwest::StatusCode::FORBIDDEN {
-        crate::service::download::github_api::mark_rate_limited();
+        crate::service::download::github_api::mark_rate_limited(services);
         return Err(format!("GitHub API rate limited: HTTP {}", res.status()));
     }
     res.error_for_status().map_err(|e| e.to_string())
 }
 
 /// 拉取最新 release 的 JSON（含 tag、资产、摘要）。
-async fn fetch_releases_latest(client: &reqwest::Client) -> Result<serde_json::Value, String> {
-    github_api_get(client, &format!("{DSH_PKG_GITHUB_API}/releases/latest"))
+async fn fetch_releases_latest(
+    services: &DownloadServices,
+    client: &reqwest::Client,
+) -> Result<serde_json::Value, String> {
+    github_api_get(services, client, &format!("{DSH_PKG_GITHUB_API}/releases/latest"))
         .await
         .map_err(|e| format!("Latest release request failed: {e}"))?
         .json()
@@ -107,9 +115,13 @@ fn parse_release_list_from_html(body: &str) -> Vec<DshPkgReleaseMeta> {
 }
 
 /// 通过 commits 端点把 release tag 解析为完整 commit hash。
-async fn fetch_tag_commit(client: &reqwest::Client, tag: &str) -> Result<String, String> {
+async fn fetch_tag_commit(
+    services: &DownloadServices,
+    client: &reqwest::Client,
+    tag: &str,
+) -> Result<String, String> {
     let commit: serde_json::Value =
-        github_api_get(client, &format!("{DSH_PKG_GITHUB_API}/commits/{tag}"))
+        github_api_get(services, client, &format!("{DSH_PKG_GITHUB_API}/commits/{tag}"))
             .await
             .map_err(|e| format!("Release commit request failed: {e}"))?
             .json()
@@ -254,16 +266,17 @@ async fn fetch_dsh_digest_from_expanded_assets(
 pub async fn fetch_latest_dsh_pkg_info(
     app_handle: &crate::AppHandle,
 ) -> Result<LatestDshPkg, String> {
+    let services = &ensure_services(app_handle).download;
     let client = github_client(app_handle)?;
     let core_asar = config::get_store_dat_setting(app_handle).core_asar;
     let expected_name = config::dsh_pkg_asset_name(core_asar)?;
 
     // 1. 首选 GitHub API 拉最新 release（含 tag + 资产 + 可信摘要）
-    let api_release = match fetch_releases_latest(&client).await {
+    let api_release = match fetch_releases_latest(services, &client).await {
         Ok(release) => Some(release),
         Err(e) => {
             // 限流冷却期内不重复打 403 警告（进入冷却时已提示一次），静默走兜底
-            if crate::service::download::github_api::rate_limited() {
+            if crate::service::download::github_api::rate_limited(services) {
                 log::debug!(
                     "GitHub API latest release unavailable (rate-limited), using fallback sources: {e}"
                 );
@@ -308,10 +321,10 @@ pub async fn fetch_latest_dsh_pkg_info(
     }
 
     // 3. commit：优先 API /commits/{tag}，失败用 tag 内嵌 build-id 兜底
-    let commit = match fetch_tag_commit(&client, &tag_name).await {
+    let commit = match fetch_tag_commit(services, &client, &tag_name).await {
         Ok(sha) => sha,
         Err(e) => {
-            if crate::service::download::github_api::rate_limited() {
+            if crate::service::download::github_api::rate_limited(services) {
                 log::debug!("GitHub API commit resolution rate-limited, using build-id fallback");
             } else {
                 log::warn!(
@@ -435,6 +448,7 @@ pub(crate) async fn fetch_dsh_pkg_asset<R: tauri::Runtime>(
             "CORE_APP_UNSUPPORTED: release {tag} is outside the supported core range (minimum 0.2.2-rc.1)"
         ));
     }
+    let services = &ensure_services(app_handle).download;
     let client = github_client(app_handle)?;
     let core_asar = core_asar.unwrap_or_else(|| config::get_store_dat_setting(app_handle).core_asar);
     let expected_name = config::dsh_pkg_asset_name(core_asar)?;
@@ -444,6 +458,7 @@ pub(crate) async fn fetch_dsh_pkg_asset<R: tauri::Runtime>(
     //    tag 位替换）、摘要走 expanded_assets HTML（github.com，不受未认证限流
     //    约束），保证按版本下载不因一次 API 错误而中断。
     let json: Option<serde_json::Value> = match github_api_get(
+        services,
         &client,
         &format!("{DSH_PKG_GITHUB_API}/releases/tags/{tag}"),
     )
@@ -732,12 +747,14 @@ async fn fetch_dsh_pkg_releases_from_html(
 pub async fn fetch_dsh_pkg_releases(
     app_handle: &crate::AppHandle,
 ) -> Result<Vec<DshPkgReleaseMeta>, String> {
+    let services = &ensure_services(app_handle).download;
     let client = github_client(app_handle)?;
     let mut all_releases = Vec::new();
     let mut page = 1;
     loop {
         let response = match github_api_get(
-            &client,
+        services,
+        &client,
             &format!(
                 "{DSH_PKG_GITHUB_API}/releases?per_page={GITHUB_RELEASES_PAGE_SIZE}&page={page}"
             ),
@@ -799,8 +816,10 @@ pub async fn fetch_dsh_pkg_releases(
 pub async fn fetch_dsh_pkg_tags(
     app_handle: &crate::AppHandle,
 ) -> Result<Vec<(String, String)>, String> {
+    let services = &ensure_services(app_handle).download;
     let client = github_client(app_handle)?;
     let tags: serde_json::Value = github_api_get(
+        services,
         &client,
         &format!("{}/tags?per_page=100", DSH_PKG_GITHUB_API),
     )

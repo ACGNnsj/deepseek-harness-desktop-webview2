@@ -728,7 +728,7 @@ pub async fn set_active(
     id: &str,
 ) -> Result<HarnessCore, String> {
     let transition_guard = if id == "app" || id == BUNDLED_CORE_ID || id == "local" {
-        Some(workflow::acquire_core_transition().await?)
+        Some(workflow::acquire_core_transition(&ensure_services(&app_handle).workflow).await?)
     } else {
         None
     };
@@ -852,7 +852,8 @@ async fn switch_app_version(
     app_handle: &AppHandle,
     slot: &str,
 ) -> Result<(), String> {
-    let _transition_guard = workflow::acquire_core_transition().await?;
+    let _transition_guard = workflow::acquire_core_transition(&ensure_services(&
+        app_handle).workflow).await?;
     ctx.require_exclusive()?;
     fs_guard::validate_id(slot)?;
 
@@ -1160,7 +1161,8 @@ pub(crate) async fn switch_format_to(
     asar: bool,
     requested_tag: Option<&str>,
 ) -> Result<(), String> {
-    let transition = workflow::acquire_core_transition().await?;
+    let transition = workflow::acquire_core_transition(&ensure_services(&
+        app_handle).workflow).await?;
     ctx.require_exclusive()?;
     let setting = config::get_store_dat_setting(app_handle);
     if config::dependencies::bundled_core_dir(app_handle).is_some()
@@ -1341,7 +1343,8 @@ pub async fn install_version(
     version: &str,
 ) -> Result<HarnessCore, String> {
     fs_guard::validate_id(version)?;
-    let _transition_guard = workflow::acquire_core_transition().await?;
+    let _transition_guard = workflow::acquire_core_transition(&ensure_services(&
+        app_handle).workflow).await?;
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
     if installed_npm_slot(&dest, app_handle) {
@@ -1376,7 +1379,7 @@ async fn download_core_into(
     let buffer = download::download_file_from_sources(&tracker, urls)
         .await
         .map_err(|error| format!("CORE_DOWNLOAD_FAILED: {error}"))?;
-    download::verify_sha256(&buffer, &digest)
+    download::verify_sha256(&ensure_services(app_handle).download, &buffer, &digest)
         .map_err(|error| format!("CORE_INTEGRITY_FAILED: {error}"))?;
     tracker.end_phase();
     let name = info
@@ -1408,7 +1411,8 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
                 .to_string(),
         );
     }
-    let _transition_guard = workflow::acquire_core_transition().await?;
+    let _transition_guard = workflow::acquire_core_transition(&ensure_services(&
+        app_handle).workflow).await?;
     let retired = id.strip_prefix("app-retired-");
     let Some(tag) = retired.or_else(|| id.strip_prefix("app-")) else {
         return Err(format!("CORE_INVALID_ID: {id}"));
@@ -1725,7 +1729,8 @@ pub async fn execute_cleanup(
     expected_old_slot_count: usize,
     expected_guest_dir_count: usize,
 ) -> Result<CleanupReport, String> {
-    let _transition_guard = workflow::try_acquire_core_transition()?;
+    let _transition_guard = workflow::try_acquire_core_transition(&ensure_services(&
+        app_handle).workflow)?;
     let deps = dependencies_dir(app_handle);
     let (scan, sized_candidates, guest_preview) = scan_cleanup(app_handle).await?;
     // 执行范围不得超出确认时预览的范围：以候选数量为准比对（删除集合由扫描名称决定，

@@ -5,6 +5,9 @@
 
 #[cfg(test)]
 use crate::AppHandle;
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{WorkflowServices, ensure_services};
 use crate::config;
 use std::fs;
 #[cfg(windows)]
@@ -14,7 +17,7 @@ use std::process::Command;
 #[cfg(windows)]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::instances::ProfileCtx;
 use super::status;
@@ -99,17 +102,23 @@ impl OwnedProcess {
 /// 启动期的两处清扫（setup 的 sweep_orphan_harness 与 launch 前的那次）读的是同一份
 /// 进程快照：两次之间没有任何进程由本应用拉起，结论不会变化，而 Windows 上一次全量
 /// 枚举约 0.3–0.6s，重复执行纯属浪费启动时间。
-static STARTUP_SWEEP_DONE: AtomicBool = AtomicBool::new(false);
-
 /// 取用一次清扫机会：本次启动已清扫过时返回 false，调用方跳过重复清扫。
 ///
 /// 先取后清，并发调用里只有一个真正执行。
-pub(super) fn take_startup_sweep() -> bool {
-    !STARTUP_SWEEP_DONE.swap(true, Ordering::SeqCst)
+pub(super) fn take_startup_sweep(app: &crate::AppHandle) -> bool {
+    let services = ensure_services(app);
+    !services
+        .workflow
+        .startup_sweep_done
+        .swap(true, Ordering::SeqCst)
 }
 
-pub(super) fn retry_startup_sweep() {
-    STARTUP_SWEEP_DONE.store(false, Ordering::SeqCst);
+pub(super) fn retry_startup_sweep(app: &crate::AppHandle) {
+    let services = ensure_services(app);
+    services
+        .workflow
+        .startup_sweep_done
+        .store(false, Ordering::SeqCst);
 }
 
 pub(super) fn register_owned_process<T>(
@@ -186,35 +195,43 @@ impl Drop for LaunchGuard {
 /// 守卫与登记进程之间仍存在窗口。使用同一把 Tokio mutex 后，切换从停服到目录
 /// 互换完成、launch 从最终状态检查到进程登记均保持互斥，避免 Harness 进程在
 /// `dependencies/dsh` 目录交换期间加载 DLL 并产生 Windows os error 32。
-fn core_transition_lock() -> &'static Arc<tokio::sync::Mutex<()>> {
-    static LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
-    LOCK.get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
+fn core_transition_lock(
+    services: &WorkflowServices,
+) -> &Arc<tokio::sync::Mutex<()>> {
+    &services.core_transition_lock
 }
 
 /// 获取核心目录操作互斥锁。交互调用方短等后失败，安装路径用长等版本：
 /// 完整核心安装合法占用数分钟，但不能让界面操作跟着挂 10 分钟。
-pub async fn acquire_core_transition() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    acquire_core_transition_within(std::time::Duration::from_secs(15)).await
+pub async fn acquire_core_transition(
+    services: &WorkflowServices,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    acquire_core_transition_within(services, std::time::Duration::from_secs(15)).await
 }
 
 /// 非阻塞获取核心目录操作互斥锁：已被切换/安装占用时立即失败。
 ///
 /// 供一键清理这类慢删除使用——拿不到锁说明正有核心切换在进行，
 /// 目标槽位可能即将激活，快速失败让用户稍后再试，也不让清理删除长占锁。
-pub fn try_acquire_core_transition() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    Arc::clone(core_transition_lock())
+pub fn try_acquire_core_transition(
+    services: &WorkflowServices,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    Arc::clone(core_transition_lock(services))
         .try_lock_owned()
         .map_err(|_| "CORE_TRANSITION_BUSY: another core operation is in progress".to_string())
 }
 
-pub async fn acquire_core_transition_for_install() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    acquire_core_transition_within(std::time::Duration::from_secs(600)).await
+pub async fn acquire_core_transition_for_install(
+    services: &WorkflowServices,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    acquire_core_transition_within(services, std::time::Duration::from_secs(600)).await
 }
 
 async fn acquire_core_transition_within(
+    services: &WorkflowServices,
     timeout: std::time::Duration,
 ) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    tokio::time::timeout(timeout, Arc::clone(core_transition_lock()).lock_owned())
+    tokio::time::timeout(timeout, Arc::clone(core_transition_lock(services)).lock_owned())
         .await
         .map_err(|error| {
             format!(
@@ -1848,6 +1865,7 @@ mod tests {
 
     #[test]
     fn owned_ready_url_comes_from_real_process_stdout_without_http_probes() {
+        let app_services = AppServices::default();
         use std::time::{Duration, Instant};
         let Some(node) = crate::service::workflow::test_runtime_executable() else {
             return;
@@ -1868,7 +1886,8 @@ mod tests {
             ctx.set_port(41010);
             instance.launching.store(true, Ordering::SeqCst);
             register_owned_process(&ctx, None, || {
-                let signature = super::super::utils::spawn_output_readers(&ctx, 
+                let signature = super::super::utils::spawn_output_readers(&ctx,
+                    &app_services.workflow, 
                     child.stdout.take(),
                     child.stderr.take(),
                     root.path().join("stdout.log"),
@@ -1922,6 +1941,7 @@ mod tests {
 
     #[test]
     fn old_logs_and_stderr_cannot_replace_the_current_stdout_ready_signal() {
+        let app_services = AppServices::default();
         use std::io::Cursor;
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
@@ -1937,7 +1957,8 @@ mod tests {
             ctx.set_port(41013);
             instance.launching.store(true, Ordering::SeqCst);
             let drained = register_owned_process(&ctx, None, || {
-                let drained = super::super::utils::spawn_output_readers(&ctx, 
+                let drained = super::super::utils::spawn_output_readers(&ctx,
+                    &app_services.workflow, 
                     Some(Cursor::new(b"Starting plugins...\n".to_vec())),
                     Some(Cursor::new(
                         b"dsh web: http://127.0.0.1:41013/?token=stderr\n".to_vec(),
@@ -1965,6 +1986,7 @@ mod tests {
 
     #[test]
     fn late_stdout_cannot_ready_or_replace_a_new_process_generation() {
+        let app_services = AppServices::default();
         use std::io::{Cursor, Write};
         use std::net::{TcpListener, TcpStream};
         use std::time::{Duration, Instant};
@@ -1978,7 +2000,7 @@ mod tests {
             let mut output = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (stdout, _) = listener.accept().unwrap();
             register_owned_process(&ctx, None, || {
-                super::super::utils::spawn_output_readers(&ctx, 
+                super::super::utils::spawn_output_readers(&ctx, &app_services.workflow, 
                     Some(stdout),
                     None::<Cursor<Vec<u8>>>,
                     root.path().join("old.log"),
@@ -2020,7 +2042,7 @@ mod tests {
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            super::super::utils::spawn_output_readers(&ctx, 
+            super::super::utils::spawn_output_readers(&ctx, &app_services.workflow, 
                 Some(Cursor::new(
                     b"dsh web: http://127.0.0.1:41012/?token=current\n".to_vec(),
                 )),
@@ -2407,12 +2429,13 @@ mod tests {
     /// 核心转换锁可被多个异步操作按顺序获取，避免两个切换重叠。
     #[tokio::test]
     async fn core_transition_lock_serializes_operations() {
-        let first = acquire_core_transition()
+        let app_services = AppServices::default();
+        let first = acquire_core_transition(&app_services.workflow)
             .await
             .expect("first transition lock should be acquired");
         let second = tokio::time::timeout(
             std::time::Duration::from_millis(20),
-            acquire_core_transition(),
+            acquire_core_transition(&app_services.workflow),
         )
         .await;
         assert!(second.is_err());
@@ -2420,7 +2443,7 @@ mod tests {
         assert!(
             tokio::time::timeout(
                 std::time::Duration::from_secs(2),
-                acquire_core_transition()
+                acquire_core_transition(&app_services.workflow)
             )
             .await
             .expect("transition lock should be available after release")
@@ -2431,12 +2454,13 @@ mod tests {
     /// 两个切换请求不能重叠：第一个释放转换锁后，第二个才可进入。
     #[tokio::test]
     async fn overlapping_switches_are_serialized() {
-        let first = acquire_core_transition()
+        let app_services = AppServices::default();
+        let first = acquire_core_transition(&app_services.workflow)
             .await
             .expect("first transition lock should be acquired");
         let (entered_tx, mut entered_rx) = tokio::sync::mpsc::channel(1);
         let waiter = tokio::spawn(async move {
-            let _second = acquire_core_transition().await;
+            let _second = acquire_core_transition(&app_services.workflow).await;
             entered_tx
                 .send(())
                 .await
@@ -2458,12 +2482,13 @@ mod tests {
     /// 启动请求不能在切换持锁期间进入：切换完成后启动才可进入并完成登记阶段。
     #[tokio::test]
     async fn launch_and_switch_overlap_is_serialized() {
-        let switch_guard = acquire_core_transition()
+        let app_services = AppServices::default();
+        let switch_guard = acquire_core_transition(&app_services.workflow)
             .await
             .expect("switch transition lock should be acquired");
         let (entered_tx, mut entered_rx) = tokio::sync::mpsc::channel(1);
         let launcher = tokio::spawn(async move {
-            let _launch_guard = acquire_core_transition().await;
+            let _launch_guard = acquire_core_transition(&app_services.workflow).await;
             // 模拟启动完成进程登记后才释放转换锁。
             entered_tx
                 .send(())

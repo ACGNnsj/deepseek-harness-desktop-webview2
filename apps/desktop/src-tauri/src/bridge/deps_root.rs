@@ -66,7 +66,8 @@ pub async fn migrate_dependencies_root(
 ) -> Result<deps_root::DependenciesMigrationOutcome, String> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     ctx.require_exclusive()?;
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     deps_root::sweep_stale_harness(&app_handle).await;

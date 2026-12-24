@@ -432,7 +432,8 @@ pub async fn update_local_core<R: Runtime>(
     ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: AppHandle<R>,
 ) -> Result<String, String> {
-    let _transition_guard = crate::service::workflow::acquire_core_transition().await?;
+    let _transition_guard = crate::service::workflow::acquire_core_transition(&ensure_services(&
+        app_handle).workflow).await?;
     ctx.require_exclusive()?;
     let Some(core) = local_core(&app_handle) else {
         return Err("CORE_LOCAL_NOT_FOUND: no local core to update".to_string());

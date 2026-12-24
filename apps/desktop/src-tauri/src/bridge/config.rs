@@ -3,6 +3,7 @@
 //! 桌面端自身设置（端口/自启/语言/主题/侧边栏）的读写，以及命令行集成的
 //! 状态查询；命令行集成开关的落库顺序与 CLI Link 的文件/PATH 操作绑定。
 
+use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::cli;
 use crate::service::update;
@@ -33,7 +34,8 @@ pub async fn get_app_config(
 #[specta::specta]
 pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
     let binary = crate::service::workflow::node_executable(&app_handle)?;
-    let cap = crate::service::workflow::runtime_heap_cap(&binary).await;
+    let cap = crate::service::workflow::runtime_heap_cap(&ensure_services(&app_handle).workflow,
+        &binary).await;
     Ok(crate::service::workflow::heap_limit_info(
         config::get_store_dat_setting(&app_handle).harness_max_heap_mb,
         cap,

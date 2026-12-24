@@ -1,5 +1,6 @@
 //! 备份 / 还原 Tauri 命令。
 
+use crate::app_services::{ensure_services};
 use crate::{AppHandle, Window};
 use crate::service::{backup, workflow::instances};
 
@@ -21,7 +22,8 @@ pub async fn export_recovery_backup(
     include_credentials: bool,
 ) -> Result<backup::BackupInfo, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     let source = crate::config::get_dsh_data_path(&app_handle);
     let app_data = crate::config::get_base_dir(&app_handle);
@@ -42,7 +44,8 @@ pub async fn backup_profile(
     include_credentials: bool,
 ) -> Result<backup::BackupInfo, String> {
     let current_profile = instances::window_profile(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
     let backup_profile = profile.clone();
     let result = mutation
@@ -78,7 +81,8 @@ pub async fn restore_profile(
     as_new: bool,
 ) -> Result<(), String> {
     let current_profile = instances::window_profile(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
     let ctx = instances::ProfileCtx::for_profile(profile.clone());
     let mode = if as_new {
@@ -123,7 +127,8 @@ pub(crate) async fn delete_backup_inner<R: tauri::Runtime>(
     timestamp: String,
 ) -> Result<(), String> {
     let current_profile = instances::window_profile(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
     let delete_profile = profile.clone();
     mutation
@@ -196,6 +201,7 @@ mod tests {
             .plugin(tauri_plugin_store::Builder::default().build())
             .build(context)
             .unwrap();
+        let app_services = crate::app_services::ensure_services(app.handle());
         let window = tauri::WebviewWindowBuilder::new(
             &app,
             "backup-delete-test",
@@ -241,7 +247,7 @@ mod tests {
             let manifest_path = backup_dir.join(".manifest.json");
             let original = serde_json::to_vec(&manifest).unwrap();
             std::fs::write(&manifest_path, &original).unwrap();
-            let mutation = profile::mutation::acquire().await.unwrap();
+            let mutation = profile::mutation::acquire(&app_services).await.unwrap();
             let mut deletion = Box::pin(super::delete_backup_inner(
                 app.clone(),
                 window.clone(),
@@ -315,6 +321,7 @@ mod tests {
             .plugin(tauri_plugin_store::Builder::default().build())
             .build(context)
             .unwrap();
+        let app_services = crate::app_services::ensure_services(app.handle());
         let app = app.handle();
         for id in ["profile-a", "profile-b"] {
             std::fs::create_dir_all(profile::profile_dir_of(app, id)).unwrap();

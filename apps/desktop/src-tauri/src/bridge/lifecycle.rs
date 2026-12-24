@@ -4,7 +4,7 @@
 //! Harness 服务进程的启停与状态查询，以及运行时三件套的就绪判断。
 
 
-use crate::app_services::{ensure_services};
+use crate::app_services::{AppServices, ensure_services};
 use crate::config;
 use crate::service::cli;
 use crate::service::core;
@@ -78,7 +78,7 @@ fn is_update_suppressed(latest_version: Option<&str>, active_version: Option<&st
 
 fn install_lock<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
-) -> tauri::State<'_, crate::app_services::AppServices> {
+) -> tauri::State<'_, AppServices> {
     ensure_services(app)
 }
 /// 安装失败后把状态从 Installing 复位，避免后续调用被“正在安装”卡死。
@@ -98,7 +98,8 @@ fn sync_cli_link(app_handle: &AppHandle) {
     // CLI shim 写入与核心切换/清理/迁移（core_transition）互斥：拿不到锁就跳过，
     // 下一次启动或安装收尾会补做（同步本身幂等）。
     // guard 必须绑名持有到函数结束——在 if 条件里探测的临时 guard 会在条件后立即释放。
-    let Ok(_transition) = workflow::try_acquire_core_transition() else {
+    let Ok(_transition) = workflow::try_acquire_core_transition(&ensure_services(&
+        app_handle).workflow) else {
         log::warn!("[install] cli link sync skipped: core transition in progress");
         return;
     };
@@ -150,7 +151,7 @@ pub async fn install_dependencies(
     // 本地的内核才记路径。幂等，且内容未变化时不落盘。
     // 落盘点与核心切换互斥（try 拿锁，拿不到本轮跳过、下次补做）；
     // workflow::install 的大落盘段在内部自带 transition 锁，不在此重复持有。
-    match workflow::try_acquire_core_transition() {
+    match workflow::try_acquire_core_transition(&ensure_services(&app_handle).workflow) {
         Ok(_transition) => download::record_mappings(&app_handle),
         Err(_) => log::warn!("[install] record mappings skipped: core transition in progress"),
     }
@@ -166,7 +167,8 @@ pub async fn install_dependencies(
         let setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
             // 自愈补记落盘须与核心切换互斥；拿不到锁跳过补记（下次启动再补）。
-            let Ok(_transition) = workflow::try_acquire_core_transition() else {
+            let Ok(_transition) = workflow::try_acquire_core_transition(&ensure_services(&
+                app_handle).workflow) else {
                 log::warn!("[install] heal skipped: core transition in progress");
                 return Ok(false);
             };

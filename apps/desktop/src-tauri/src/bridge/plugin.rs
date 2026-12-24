@@ -1,5 +1,8 @@
 //! 预装与已安装插件的增删改查、管理。
 
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{PluginServices, ensure_services};
 use crate::{AppHandle, Window};
 use crate::config;
 use crate::service::{plugin, workflow::instances};
@@ -158,7 +161,7 @@ pub async fn cancel_internal_plugins(
     window: Window,
 ) -> Result<(), String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::cancel_internal_plugins(&ctx).await
+    plugin::cancel_internal_plugins(&app_handle, &ctx).await
 }
 
 #[tauri::command]
@@ -298,7 +301,8 @@ pub async fn recover_plugin(
     id: String,
 ) -> Result<(), String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     mutation.spawn_blocking(move || {
         plugin::uninstall_recovery(&ctx, &app_handle, &id)?;
         plugin::watch::force_emit(&ctx, &app_handle);
@@ -347,7 +351,7 @@ pub async fn snapshot_plugin(
     id: String,
 ) -> Result<plugin::snapshot::SnapshotInfo, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock().await?;
+    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::create(&ctx, &app_handle, &id)
@@ -364,7 +368,7 @@ pub async fn snapshot_plugins(
     ids: Vec<String>,
 ) -> Result<Vec<plugin::snapshot::SnapshotResult>, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock().await?;
+    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::create_many(&ctx, &app_handle, &ids)
@@ -442,7 +446,7 @@ pub async fn delete_plugin_backup(
     id: String,
 ) -> Result<(), String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock().await?;
+    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::delete(&ctx, &app_handle, &id)
@@ -458,6 +462,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn plugin_toggle_waits_off_dispatch_thread_with_captured_profile() {
+        let app_services = AppServices::default();
         let _test_guard = plugin::TEST_PROCESS_LOCK.lock().await;
         let scratch = tempfile::tempdir().unwrap();
         let first = scratch.path().join("profile-a");
@@ -470,7 +475,7 @@ mod tests {
             )
             .unwrap();
         }
-        let operation = plugin::acquire_operation_lock().await.unwrap();
+        let operation = plugin::acquire_operation_lock(&app_services.plugin).await.unwrap();
         let dispatch_thread = std::thread::current().id();
         let root = scratch.path().to_path_buf();
         let (entered, started) = tokio::sync::oneshot::channel();
@@ -480,7 +485,8 @@ mod tests {
                 assert_ne!(std::thread::current().id(), dispatch_thread);
                 entered.send(()).unwrap();
                 let _operation =
-                    tauri::async_runtime::block_on(plugin::acquire_operation_lock())?;
+                    tauri::async_runtime::block_on(plugin::acquire_operation_lock(&
+                        app_services.plugin))?;
                 assert_eq!(ctx.profile(), "profile-a");
                 plugin::disable::disable_plugin_at(&root.join(ctx.profile()), "dsh-better-sidebar")
             },

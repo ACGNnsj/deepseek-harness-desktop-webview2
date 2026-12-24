@@ -5,6 +5,7 @@
 //! - 命令先取核心切换锁、停 Harness、持插件操作锁，再进 `spawn_blocking`；
 //! - 进度通过 `data-dir://progress` 事件推送，前端订阅渲染。
 
+use crate::app_services::{ensure_services};
 use std::path::{Path, PathBuf};
 
 use crate::AppHandle;
@@ -113,7 +114,8 @@ pub async fn migrate_data_dir(
 ) -> Result<data_dir::MigrationOutcome, String> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     ctx.require_exclusive()?;
     // 标记要在 `stop()` 之前读：停成功时它会顺手删掉标记，删掉之后就再也查不出
     // 「崩溃残留、不在 owned 注册表里的 Harness」是否还在写这个目录。
@@ -136,7 +138,8 @@ pub async fn rollback_data_dir(
 ) -> Result<data_dir::MigrationOutcome, String> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = crate::service::profile::mutation::acquire().await?;
+    let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
+        ).await?;
     ctx.require_exclusive()?;
     let recorded =
         data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));

@@ -72,16 +72,90 @@ impl RuntimeCaches {
     }
 }
 
-#[derive(Default)]
-pub struct WorkflowServices;
+#[derive(Clone, Default)]
+pub struct WorkflowServices {
+    pub startup_sweep_done: Arc<std::sync::atomic::AtomicBool>,
+    pub core_transition_lock: Arc<tokio::sync::Mutex<()>>,
+    pub heap_cap: Arc<std::sync::OnceLock<Option<crate::service::workflow::heap::RuntimeHeapCap>>>,
+    pub heap_cap_probe: Arc<tokio::sync::Mutex<()>>,
+    pub dsh_log_lock: Arc<Mutex<()>>,
+    pub service_log_clear_gate: Arc<std::sync::RwLock<()>>,
+    pub service_log_clear_epochs: Arc<Mutex<std::collections::BTreeMap<PathBuf, u64>>>,
+    pub backup_operation_lock: Arc<Mutex<()>>,
+}
 
-#[derive(Default)]
-pub struct PluginServices;
+pub(crate) type ActivePluginPids = Arc<
+    Mutex<
+        HashMap<
+            crate::service::plugin::process::ProcessOwner,
+            crate::service::plugin::process::ActivePluginProcess,
+        >,
+    >,
+>;
+pub(crate) type ActiveInstallCancels = Arc<
+    Mutex<
+        HashMap<
+            crate::service::plugin::process::ProcessOwner,
+            tokio::sync::watch::Sender<bool>,
+        >,
+    >,
+>;
+pub(crate) type CleanupFailureSender = Arc<
+    tokio::sync::watch::Sender<
+        Option<(crate::service::plugin::process::ProcessOwner, String)>,
+    >,
+>;
+pub(crate) type EnsureCoordinators = Arc<
+    Mutex<
+        HashMap<
+            String,
+            Arc<tokio::sync::Mutex<crate::service::plugin::internal::EnsureCoordinator>>,
+        >,
+    >,
+>;
+pub(crate) type PluginUpdateCache =
+    Arc<Mutex<HashMap<String, crate::service::plugin::update::CacheEntry>>>;
+pub(crate) type PluginWatchStates =
+    Arc<Mutex<HashMap<String, crate::service::plugin::watch::WatchState>>>;
 
-#[derive(Default)]
-pub struct DownloadServices;
+#[derive(Clone)]
+pub struct PluginServices {
+    pub active_pids: ActivePluginPids,
+    pub active_install_cancels: ActiveInstallCancels,
+    pub process_lock: Arc<tokio::sync::Mutex<()>>,
+    pub operation_lock: Arc<tokio::sync::Mutex<()>>,
+    pub cleanup_failure: CleanupFailureSender,
+    pub ensure_coordinators: EnsureCoordinators,
+    pub update_cache: PluginUpdateCache,
+    pub watch_states: PluginWatchStates,
+}
 
-#[allow(dead_code)]
+impl Default for PluginServices {
+    fn default() -> Self {
+        Self {
+            active_pids: Default::default(),
+            active_install_cancels: Default::default(),
+            process_lock: Default::default(),
+            operation_lock: Default::default(),
+            cleanup_failure: Arc::new(tokio::sync::watch::channel(None).0),
+            ensure_coordinators: Default::default(),
+            update_cache: Default::default(),
+            watch_states: Default::default(),
+        }
+    }
+}
+
+pub(crate) type DownloadDigests = Arc<Mutex<HashMap<usize, String>>>;
+pub(crate) type ExtractLocks = Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>;
+
+#[derive(Clone, Default)]
+pub struct DownloadServices {
+    pub download_digests: DownloadDigests,
+    pub extract_locks: ExtractLocks,
+    pub cooldown_until: Arc<Mutex<Option<std::time::Instant>>>,
+    pub update_download_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
 #[derive(Default)]
 pub struct AppServices {
     pub desktop: DesktopServices,

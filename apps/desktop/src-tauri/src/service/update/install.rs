@@ -8,6 +8,7 @@
 //! 防止第三方镜像投毒未被察觉；官方 GitHub 直连在摘要缺失时仍可按旧行为下载，
 //! 下载后若有摘要则强制校验。
 
+use crate::app_services::{DownloadServices, ensure_services};
 use crate::AppHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -530,9 +531,16 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
     let path = installer_path(app_handle, &release.asset_name)?;
     let client = download_client(app_handle)?;
     let mirrors = super::mirror_bases(app_handle);
-    download_installer(&client, &release, &mirrors, &path, |progress| {
-        let _ = app_handle.emit("desktop-update-progress", progress);
-    })
+    download_installer(
+        &ensure_services(app_handle).download,
+        &client,
+        &release,
+        &mirrors,
+        &path,
+        |progress| {
+            let _ = app_handle.emit("desktop-update-progress", progress);
+        },
+    )
     .await?;
     super::pending::set(app_handle, Some((path.as_path(), &release.version)));
     Ok(DesktopUpdateInfo {
@@ -548,14 +556,14 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
 }
 
 async fn download_installer(
+    services: &DownloadServices,
     client: &reqwest::Client,
     release: &LatestRelease,
     mirrors: &[String],
     path: &std::path::Path,
     emit: impl Fn(DesktopDownloadProgress),
 ) -> Result<(), String> {
-    static DOWNLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _download = DOWNLOAD_LOCK.lock().await;
+    let _download = services.update_download_lock.lock().await;
     let parent = path
         .parent()
         .ok_or("UPDATE_FILE: installer has no parent directory")?;
@@ -1189,7 +1197,8 @@ pub async fn open_installer(app_handle: &AppHandle, path: String) -> Result<(), 
             "UPDATE_CHANNEL_UNSUPPORTED: nightly builds do not install stable updates".into(),
         );
     }
-    let _transition = workflow::acquire_core_transition().await?;
+    let services = ensure_services(&app_handle);
+    let _transition = workflow::acquire_core_transition(&services.workflow).await?;
     let preparation_handle = app_handle.clone();
     let installer =
         tokio::task::spawn_blocking(move || prepare_installer(&preparation_handle, &path))
@@ -1356,7 +1365,8 @@ mod tests {
             .timeout(Duration::from_secs(3))
             .build()
             .unwrap();
-        download_installer(&client, &release, &[], &path, |_| {})
+        let download_services = DownloadServices::default();
+        download_installer(&download_services, &client, &release, &[], &path, |_| {})
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(3), server)
@@ -1368,7 +1378,8 @@ mod tests {
         assert!(cached_installer_is_ready(&path, Some(expected)));
         assert!(!cached_installer_is_ready(&path, Some(&"0".repeat(64))));
         release.url = "http://127.0.0.1:0".into();
-        download_installer(&client, &release, &[], &path, |_| {})
+        let download_services = DownloadServices::default();
+        download_installer(&download_services, &client, &release, &[], &path, |_| {})
             .await
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"abc");
@@ -1411,7 +1422,8 @@ mod tests {
             });
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
 
-            download_installer(&client, &release, &[], &path, |_| {})
+            let download_services = DownloadServices::default();
+            download_installer(&download_services, &client, &release, &[], &path, |_| {})
                 .await
                 .unwrap();
             server.await.unwrap();
@@ -1455,7 +1467,8 @@ mod tests {
                 .timeout(Duration::from_secs(20))
                 .build()
                 .unwrap();
-            download_installer(&client, &release, &[], &path, |_| {
+            let download_services = DownloadServices::default();
+            download_installer(&download_services, &client, &release, &[], &path, |_| {
                 use std::io::Write;
                 println!("{READY}");
                 std::io::stdout().flush().unwrap();
@@ -1505,7 +1518,9 @@ mod tests {
                 let path = path.clone();
                 async move {
                     use std::future::Future;
-                    let future = download_installer(&client, &release, &[], &path, |_| {});
+                    let download_services = DownloadServices::default();
+                    let future = download_installer(&download_services, &client, &release, &[],
+                        &path, |_| {});
                     tokio::pin!(future);
                     let mut polled = Some(polled);
                     std::future::poll_fn(|cx| {
@@ -1563,7 +1578,9 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            let mut waiting = Box::pin(download_installer(&client, &release, &[], &path, |_| {}));
+            let download_services = DownloadServices::default();
+            let mut waiting = Box::pin(download_installer(&download_services, &client, &release,
+                &[], &path, |_| {}));
             std::future::poll_fn(|cx| {
                 assert!(waiting.as_mut().poll(cx).is_pending());
                 std::task::Poll::Ready(())
@@ -1590,7 +1607,8 @@ mod tests {
                     .await
                     .unwrap();
             });
-            download_installer(&client, &release, &[], &path, |_| {})
+            let download_services = DownloadServices::default();
+            download_installer(&download_services, &client, &release, &[], &path, |_| {})
                 .await
                 .unwrap();
             server.await.unwrap();
@@ -1627,7 +1645,9 @@ mod tests {
                     started.clone(),
                 );
                 async move {
-                    download_installer(&client, &release, &[], &path, |_| started.notify_one()).await
+                    let download_services = DownloadServices::default();
+                    download_installer(&download_services, &client, &release, &[], &path,
+                        |_| started.notify_one()).await
                 }
             });
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -1644,7 +1664,9 @@ mod tests {
                 let path = path.clone();
                 async move {
                     use std::future::Future;
-                    let future = download_installer(&client, &release, &[], &path, |_| {});
+                    let download_services = DownloadServices::default();
+                    let future = download_installer(&download_services, &client, &release, &[],
+                        &path, |_| {});
                     tokio::pin!(future);
                     let mut polled = Some(polled);
                     std::future::poll_fn(|cx| {
@@ -1699,7 +1721,9 @@ mod tests {
                         .timeout(Duration::from_secs(5))
                         .build()
                         .unwrap();
-                    download_installer(&client, &release, &[], &path, |_| started.notify_one()).await
+                    let download_services = DownloadServices::default();
+                    download_installer(&download_services, &client, &release, &[], &path,
+                        |_| started.notify_one()).await
                 }
             });
             let (mut socket, _) = listener.accept().await.unwrap();
@@ -1723,9 +1747,10 @@ mod tests {
                 .build()
                 .unwrap();
             let release = local_release("http://127.0.0.1:1/unneeded".into());
+            let download_services = DownloadServices::default();
             tokio::time::timeout(
                 Duration::from_secs(5),
-                download_installer(&client, &release, &[], &path, |_| {}),
+                download_installer(&download_services, &client, &release, &[], &path, |_| {}),
             )
             .await
             .unwrap()
@@ -1764,7 +1789,9 @@ mod tests {
                 .timeout(Duration::from_secs(5))
                 .build()
                 .unwrap();
-            let result = download_installer(&client, &release, &[], &path, |_| {}).await;
+            let download_services = DownloadServices::default();
+            let result = download_installer(&download_services, &client, &release, &[], &path,
+                |_| {}).await;
             server.await.unwrap();
             assert!(result.unwrap_err().contains("INTEGRITY_CHECK_FAILED:"));
             assert!(!path.exists());
@@ -1887,7 +1914,7 @@ mod tests {
             .next()
             .unwrap();
         let transition = opening
-            .find("workflow::acquire_core_transition().await?")
+            .find("workflow::acquire_core_transition(&services.workflow).await?")
             .unwrap();
         let profiles = opening
             .find("for ctx in workflow::instances::all_contexts()")

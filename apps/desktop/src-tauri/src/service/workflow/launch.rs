@@ -1,7 +1,7 @@
 //! Harness 服务启动编排：`start` / `restart` / `launch`，含端口自愈
 //! （避让递增 + 回落、等待释放）、补丁挂点与 Windows 隐藏控制台启动。
 
-use crate::app_services::{RuntimeCaches, ensure_services};
+use crate::app_services::{PluginServices, RuntimeCaches, WorkflowServices, ensure_services};
 use crate::config;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -170,13 +170,14 @@ fn remove_marker_after_release(pid_path: &Path, pid: u32, released: bool) {
 }
 
 async fn configure_harness_heap(
+    workflow: &WorkflowServices,
     node_abs: &Path,
     configured: Option<u32>,
     envs: &mut HashMap<String, String>,
 ) -> Option<u32> {
     // 先问运行时自己：运行时 V8 的上限笼会把超出的请求静默钳住，不问就会把
     // 「已下发 15000」当成「已生效 15000」（issue #1631）。
-    let runtime_cap = super::runtime::runtime_heap_cap(node_abs).await;
+    let runtime_cap = super::runtime::runtime_heap_cap(workflow, node_abs).await;
     let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
     let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
     let requested_heap_mb = super::heap::resolve_heap_limit_mb(
@@ -356,6 +357,7 @@ fn spawn_unix_harness(
             });
         }
         let signature = super::utils::spawn_detached_output_reader(
+        &ensure_services(&app_handle).workflow,
             ctx,
             log_path.to_path_buf(),
             start_offset,
@@ -385,6 +387,7 @@ fn spawn_unix_harness(
             .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
         let pid = child.id();
         let signature = spawn_output_readers(
+        &ensure_services(&app_handle).workflow,
             ctx,
             child.stdout.take(),
             child.stderr.take(),
@@ -441,10 +444,10 @@ fn fatal_report_path(log_path: &Path) -> PathBuf {
     ))
 }
 
-fn log_fatal_report(log_path: &PathBuf, report_path: &Path) {
+fn log_fatal_report(log_path: &PathBuf, report_path: &Path, services: &WorkflowServices) {
     if report_path.is_file() {
         let line = format!("ERROR HARNESS_FATAL_REPORT: {}", report_path.display());
-        append_log(log_path, &line);
+        append_log(services, log_path, &line);
         log::error!("{line}");
     }
 }
@@ -934,7 +937,7 @@ fn supervise_harness(
             Ok(true)
         );
         if code == Some(1) && duplicate && attempt < 3 {
-            log_fatal_report(log_path, &report_path);
+            log_fatal_report(log_path, &report_path, &WorkflowServices::default());
             log::warn!(
                 "DUPLICATE_LOADER_ENTRY: dsh exited early with duplicate loader entry \
                  (pid={pid}, code=1); resetting profile root and relaunching (attempt {attempt}/3)"
@@ -975,7 +978,8 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
     };
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.port = ctx.port(&app_handle);
-    let transition = super::process::acquire_core_transition_for_install();
+    let services = ensure_services(&app_handle);
+    let transition = super::process::acquire_core_transition_for_install(&services.workflow);
     tokio::pin!(transition);
     let _transition_guard = loop {
         if launch_guard(ctx).load(Ordering::SeqCst) && has_owned_process(ctx) {
@@ -1036,10 +1040,10 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
     {
         let handle = app_handle.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if take_startup_sweep() {
+            if take_startup_sweep(&handle) {
                 let result = terminate_stale_harness_processes(&handle);
                 if result.is_err() {
-                    super::process::retry_startup_sweep();
+                    super::process::retry_startup_sweep(&handle);
                 }
                 result
             } else {
@@ -1223,6 +1227,8 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
         (_launch_guard, _transition_guard),
         notifications,
         &services.caches,
+        &services.workflow,
+        &services.plugin,
         #[cfg(windows)]
         None,
     )
@@ -1247,7 +1253,9 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 async fn configure_launch_environment(
-    caches: &RuntimeCaches,
+    #[allow(unused_variables)] caches: &RuntimeCaches,
+    #[allow(unused_variables)] workflow: &WorkflowServices,
+    plugin: &PluginServices,
     node_abs: &Path,
     bin_dir: PathBuf,
     git_dir: Option<PathBuf>,
@@ -1312,6 +1320,7 @@ async fn configure_launch_environment(
     // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
     // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
     match crate::service::plugin::harness_prefer_bundled_pnpm_from(
+        plugin,
         profile_root,
         &pnpm_root,
         &pnpm_binary,
@@ -1394,6 +1403,7 @@ async fn reconcile_and_preflight_plugins(
     dsh_home: &Path,
     dsh_binary_path: &Path,
     caches: &RuntimeCaches,
+    plugin: &PluginServices,
 ) -> Result<(), String> {
     // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
     // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
@@ -1405,8 +1415,8 @@ async fn reconcile_and_preflight_plugins(
     // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
     // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
     let reconciliation = async {
-        let _operation = crate::service::plugin::acquire_operation_lock().await?;
-        let _process = crate::service::plugin::acquire_process_lock().await?;
+        let _operation = crate::service::plugin::acquire_operation_lock(plugin).await?;
+        let _process = crate::service::plugin::acquire_process_lock(plugin).await?;
         crate::service::plugin::disable::reconcile_disabled_bundles(profile_root)
     }
     .await;
@@ -1434,6 +1444,8 @@ pub(super) async fn launch_prepared(
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
     notifications: Arc<OnceLock<crate::AppHandle>>,
     caches: &RuntimeCaches,
+    workflow: &WorkflowServices,
+    plugin: &PluginServices,
     #[cfg(windows)] job: Option<Arc<super::win_spawn::ProcessJob>>,
 ) -> Result<(), String> {
     let prepared_started = std::time::Instant::now();
@@ -1526,6 +1538,8 @@ pub(super) async fn launch_prepared(
 
     configure_launch_environment(
         caches,
+        workflow,
+        plugin,
         &node_abs,
         bin_dir,
         git_dir,
@@ -1550,11 +1564,12 @@ pub(super) async fn launch_prepared(
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
     rotate_prelaunch_service_logs(&log_path);
 
-    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path, caches).await?;
+    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path, caches,
+        plugin).await?;
     mark_phase("patch_entry_preflight", &mut phase_started);
 
     let heap_mb =
-        configure_harness_heap(&node_abs, setting.harness_max_heap_mb, &mut envs).await;
+        configure_harness_heap(workflow, &node_abs, setting.harness_max_heap_mb, &mut envs).await;
 
     // dsh 的 Loader 在插件 dispose 时会把组合后的整棵 entry 树回写进
     // `cordis.yml`（dsh-app-boot：plugin self-disposing persists the current
@@ -1601,7 +1616,8 @@ pub(super) async fn launch_prepared(
                             pid,
                             |_| {
                                 if let Some(report_path) = report_path {
-                                    log_fatal_report(&log_path, report_path);
+                                    log_fatal_report(&log_path, report_path,
+                                        &WorkflowServices::default());
                                 }
                                 code
                             },
@@ -1675,6 +1691,7 @@ pub(super) async fn launch_prepared(
                             let signature =
                                 spawn_output_readers(
                                     &ctx,
+                                    &WorkflowServices::default(),
                                     Some(stdout),
                                     Some(stderr),
                                     log_path.clone(),
@@ -1882,14 +1899,14 @@ mod tests {
         let stale = fatal_report_path(&log);
         fs::write(&stale, b"secret environment").unwrap();
         let report = fatal_report_path(&log);
-        log_fatal_report(&log, &report);
+        log_fatal_report(&log, &report, &WorkflowServices::default());
         assert_eq!(fs::read_to_string(&log).unwrap(), "existing error\n");
         fs::create_dir(&report).unwrap();
-        log_fatal_report(&log, &report);
+        log_fatal_report(&log, &report, &WorkflowServices::default());
         assert_eq!(fs::read_to_string(&log).unwrap(), "existing error\n");
         fs::remove_dir(&report).unwrap();
         fs::write(&report, b"\xffsecret environment").unwrap();
-        log_fatal_report(&log, &report);
+        log_fatal_report(&log, &report, &WorkflowServices::default());
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
             format!(
@@ -2056,7 +2073,8 @@ mod tests {
                                 pid,
                                 |_| {
                                     if let Some(report_path) = report_path {
-                                        log_fatal_report(&log, report_path);
+                                        log_fatal_report(&log, report_path,
+                                            &WorkflowServices::default());
                                     }
                                     code
                                 },
@@ -2104,6 +2122,7 @@ mod tests {
                                 *spawned_process.lock().unwrap() = Some(owned.clone());
                                 let signature = spawn_output_readers(
                                     &supervise_ctx,
+                                    &WorkflowServices::default(),
                                     Some(stdout),
                                     Some(stderr),
                                     log.clone(),
@@ -2134,6 +2153,7 @@ mod tests {
                                 *spawned_process.lock().unwrap() = Some(owned.clone());
                                 let signature = spawn_output_readers(
                                     &supervise_ctx,
+                                    &WorkflowServices::default(),
                                     child.stdout.take(),
                                     child.stderr.take(),
                                     log.clone(),

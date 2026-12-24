@@ -68,7 +68,9 @@ pub async fn install(
     mut dsh_latest: Option<download::LatestDshPkg>,
     dsh_version: Option<String>,
 ) -> Result<bool, String> {
-    let _transition = super::process::acquire_core_transition_for_install().await?;
+    let services = ensure_services(app_handle);
+    let _transition =
+        super::process::acquire_core_transition_for_install(&services.workflow).await?;
     ctx.require_exclusive()?;
     log::info!("Starting installation process");
     // dsh 任务实际下载解压时置 true
@@ -273,7 +275,7 @@ pub async fn install(
                 );
             }
         };
-        download::verify_sha256(&buffer, &expected_digest)?;
+        download::verify_sha256(&ensure_services(app_handle).download, &buffer, &expected_digest)?;
         log::info!("Download integrity verified for task {}", index + 1);
         tracker.end_phase();
 
@@ -318,7 +320,7 @@ mod tests {
             .next()
             .unwrap();
         let transition = source
-            .find("let _transition = super::process::acquire_core_transition_for_install().await?;")
+            .find("acquire_core_transition_for_install(&services.workflow).await?;")
             .unwrap();
         for effect in [
             "ctx.require_exclusive()?",

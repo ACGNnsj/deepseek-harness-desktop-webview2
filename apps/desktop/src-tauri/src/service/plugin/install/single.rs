@@ -47,7 +47,7 @@ pub async fn update_many(
     app_handle: &AppHandle,
     specs: &[String],
 ) -> Result<(), String> {
-    let _operation = super::acquire_operation_lock().await?;
+    let _operation = super::acquire_operation_lock(&ensure_services(app_handle).plugin).await?;
     let mut requested: Vec<(String, Option<String>)> =
         specs.iter().map(|spec| split_upgrade_spec(spec)).collect();
     if requested.iter().any(|(_, version)| version.is_none()) {
@@ -89,7 +89,7 @@ pub(crate) async fn upgrade_recovery(
 ) -> Result<(), String> {
     use crate::service::plugin::{ProfilePackageJson, compat, watch};
 
-    let _operation = super::acquire_operation_lock().await?;
+    let _operation = super::acquire_operation_lock(&ensure_services(app).plugin).await?;
     let runtime = core::active_version(app).ok_or("PLUGIN_RECOVERY_NO_RUNTIME")?;
     let profile = profile_dir(app, ctx.profile());
     let manifest = std::fs::read(profile.join("package.json"))
@@ -567,9 +567,9 @@ pub async fn remove_many(
     app_handle: &AppHandle,
     ids: &[String],
 ) -> Result<(), String> {
-    let _operation = super::acquire_operation_lock().await?;
+    let _operation = super::acquire_operation_lock(&ensure_services(app_handle).plugin).await?;
     let command_result = run_plugin_command(ctx, app_handle, ids, "remove", ids).await;
-    let _process = super::acquire_process_lock().await?;
+    let _process = super::acquire_process_lock(&ensure_services(&app_handle).plugin).await?;
     let mut failures = Vec::new();
     for id in ids {
         // `dsh plugin remove` 以子进程退出码为准，可能出现「命令成功但插件仍在」的

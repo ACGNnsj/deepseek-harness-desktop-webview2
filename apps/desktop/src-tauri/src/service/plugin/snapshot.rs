@@ -23,6 +23,7 @@
 //! 还原范围：仅 `is_actionable_plugin_ref`（第三方插件）；`@deepseek-ai/*`
 //! 核心/官方包拒绝还原（快照仍允许创建）。
 
+use crate::app_services::{ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use std::fs;
 use std::io::{Read, Write};
@@ -668,7 +669,7 @@ fn write_back_manifest_refs(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str, 
 
 /// 还原单个插件快照（覆盖式，内部停服务 + 三阶段切换 + 回滚）。
 pub async fn restore(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
-    let _guard = acquire_operation_lock().await?;
+    let _guard = acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     // 范围限制：仅第三方可行动插件可还原
     if !is_actionable_plugin_ref(id) {
         return Err(format!(

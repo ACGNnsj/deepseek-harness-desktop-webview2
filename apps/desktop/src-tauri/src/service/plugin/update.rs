@@ -20,10 +20,11 @@
 //! 前端由 `refresh_plugin_updates` 在挂载后补齐，因此首次展示短暂无按钮、随后自动
 //! 出现——这正好保证「不是常驻按钮」，只有确有更新（或异常修复）时才展示升级入口。
 
+use crate::app_services::ensure_services;
 use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use semver::Version as Semver;
@@ -46,15 +47,13 @@ pub struct UpdateInfo {
     pub latest: Option<String>,
 }
 
-struct CacheEntry {
+pub(crate) struct CacheEntry {
     info: UpdateInfo,
     at: Instant,
 }
 
-static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
-
-fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn cache(services: &crate::app_services::PluginServices) -> &Mutex<HashMap<String, CacheEntry>> {
+    &services.update_cache
 }
 
 /// 缓存键包含请求使用的代理，防止切换代理后复用旧失败或被旧请求回填覆盖。
@@ -83,7 +82,7 @@ pub(crate) fn known_latest(
     id: &str,
 ) -> Option<String> {
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
-    cached_latest(&cache().lock().unwrap(), id, &proxy_url)
+    cached_latest(&cache(&ensure_services(app_handle).plugin).lock().unwrap(), id, &proxy_url)
 }
 
 fn cached_latest(cache: &HashMap<String, CacheEntry>, id: &str, proxy_url: &str) -> Option<String> {
@@ -553,7 +552,8 @@ pub fn apply_cache(ctx: &ProfileCtx, app_handle: &AppHandle, plugins: &mut [DshP
     let specs = read_specs(ctx, app_handle);
     let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
-    let cache = cache().lock().unwrap();
+    let services = ensure_services(app_handle);
+    let cache = cache(&services.plugin).lock().unwrap();
     let now = Instant::now();
     for p in plugins.iter_mut() {
         let spec = specs.get(&p.id).cloned().unwrap_or_default();
@@ -593,7 +593,8 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
     let now = Instant::now();
     let mut tasks: Vec<Task> = Vec::new();
     {
-        let cache = cache().lock().unwrap();
+        let services = ensure_services(app_handle);
+    let cache = cache(&services.plugin).lock().unwrap();
         for (idx, p) in plugins.iter_mut().enumerate() {
             let spec = specs.get(&p.id).cloned().unwrap_or_default();
             let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url);
@@ -627,7 +628,8 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
     }))
     .await;
 
-    let mut cache = cache().lock().unwrap();
+    let services = ensure_services(app_handle);
+    let mut cache = cache(&services.plugin).lock().unwrap();
     for (idx, key, info) in results {
         if let Some(p) = plugins.get_mut(idx) {
             p.update_available = info.update_available;
