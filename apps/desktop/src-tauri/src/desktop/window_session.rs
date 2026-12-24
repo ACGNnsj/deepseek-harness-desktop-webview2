@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, Url};
 
 use crate::desktop::window::{
-    HarnessDocument, HarnessRestartSlot, HarnessViewParams, RemoteShellState,
+    BrowserGuestEntry, HarnessDocument, HarnessRestartSlot, HarnessViewParams, RemoteShellState,
 };
 
 /// 统一管理每个窗口实例的运行时会话。
@@ -13,6 +14,9 @@ use crate::desktop::window::{
 pub(crate) struct WindowRegistry {
     next_id: AtomicU64,
     sessions: Mutex<HashMap<String, Arc<WindowSession>>>,
+    /// 正在被一键清理删除的 guest 数据目录（跨窗口进程级状态）：acquire 在此期间
+    /// 不得为同目录登记 lease。锁序：reserved_dirs → sessions → session.state。
+    browser_guest_reserved_dirs: Mutex<HashSet<PathBuf>>,
 }
 
 impl Default for WindowRegistry {
@@ -20,6 +24,7 @@ impl Default for WindowRegistry {
         Self {
             next_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
+            browser_guest_reserved_dirs: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -36,6 +41,8 @@ pub(crate) struct WindowSession {
 #[derive(Default)]
 pub(crate) struct WindowState {
     pub intentional_close: bool,
+    /// 窗口已销毁（`destroy` 摘除后置位）：在途登记复核用，防止写入孤儿会话。
+    pub destroyed: bool,
     pub bootstrap_url: Option<Url>,
     pub hosted_origin: Option<String>,
     pub remote_shell: Option<RemoteShellState>,
@@ -43,6 +50,7 @@ pub(crate) struct WindowState {
     pub restart: HarnessRestartSlot,
     pub harness_docs: HashMap<String, Arc<Mutex<HarnessDocument>>>,
     pub view_params: HashMap<String, HarnessViewParams>,
+    pub browser_guests: HashMap<String, BrowserGuestEntry>,
 }
 
 pub(crate) struct NavigationTicket {
@@ -76,6 +84,7 @@ impl WindowSession {
                 .state
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
+            state.destroyed = true;
             state.view_params.clear();
             state.restart.clear();
             state.harness_docs.drain().map(|(_, doc)| doc).collect()
@@ -85,6 +94,28 @@ impl WindowSession {
                 .unwrap_or_else(|error| error.into_inner())
                 .closed = true;
         }
+    }
+
+    /// 取走并移除满足条件的 browser guest 条目（销毁窗口/释放宿主文档时统一复用）；
+    /// 调用方在释放 `state` 锁后再关对应 webview。
+    pub(crate) fn take_browser_guests(
+        &self,
+        matches: impl Fn(&BrowserGuestEntry) -> bool,
+    ) -> Vec<BrowserGuestEntry> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let leases: Vec<String> = state
+            .browser_guests
+            .iter()
+            .filter(|(_, entry)| matches(entry))
+            .map(|(lease, _)| lease.clone())
+            .collect();
+        leases
+            .into_iter()
+            .filter_map(|lease| state.browser_guests.remove(&lease))
+            .collect()
     }
 }
 
@@ -195,12 +226,153 @@ impl WindowRegistry {
         true
     }
 
-    /// 窗口销毁的唯一状态摘除入口。
-    pub(crate) fn destroy(&self, label: &str) -> Option<Arc<WindowSession>> {
+    fn sessions_snapshot(&self) -> Vec<Arc<WindowSession>> {
         self.sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .remove(label)
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn is_browser_guest_dir_reserved(&self, dir: &Path) -> bool {
+        self.browser_guest_reserved_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(dir)
+    }
+
+    /// 登记 lease：持保留锁复查目录未被清理保留、且 `label` 仍绑定 `session_id` 后写入。
+    pub(crate) fn register_browser_guest_lease(
+        &self,
+        label: &str,
+        session_id: u64,
+        lease: String,
+        entry: BrowserGuestEntry,
+    ) -> Result<(), &'static str> {
+        let reserved = self
+            .browser_guest_reserved_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if reserved.contains(&entry.data_directory) {
+            return Err(
+                "BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry",
+            );
+        }
+        let Some(session) = self.get(label) else {
+            return Err("BROWSER_GUEST_WINDOW_DESTROYED");
+        };
+        if session.id != session_id {
+            return Err("BROWSER_GUEST_WINDOW_DESTROYED");
+        }
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if state.destroyed {
+            return Err("BROWSER_GUEST_WINDOW_DESTROYED");
+        }
+        state.browser_guests.insert(lease, entry);
+        Ok(())
+    }
+
+    /// 为 guest 目录登记删除保留：已有 lease 或已被保留时返回 `false`。
+    /// 持保留锁快照各会话并逐个查 lease，无冲突才插入，保证与登记路径严格互斥。
+    pub(crate) fn try_reserve_browser_guest_dir(&self, dir: &Path) -> bool {
+        let mut reserved = self
+            .browser_guest_reserved_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if reserved.contains(dir) {
+            return false;
+        }
+        for session in self.sessions_snapshot() {
+            let state = session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if state
+                .browser_guests
+                .values()
+                .any(|entry| entry.data_directory == dir)
+            {
+                return false;
+            }
+        }
+        reserved.insert(dir.to_path_buf());
+        true
+    }
+
+    pub(crate) fn release_browser_guest_dir_reservation(&self, dir: &Path) {
+        self.browser_guest_reserved_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(dir);
+    }
+
+    /// 全部活跃 lease 的数据目录 + 清理保留中的目录。
+    pub(crate) fn live_browser_guest_dirs(&self) -> HashSet<PathBuf> {
+        let reserved = self
+            .browser_guest_reserved_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut dirs: HashSet<PathBuf> = reserved.iter().cloned().collect();
+        for session in self.sessions_snapshot() {
+            let state = session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            dirs.extend(
+                state
+                    .browser_guests
+                    .values()
+                    .map(|entry| entry.data_directory.clone()),
+            );
+        }
+        dirs
+    }
+
+    /// 是否有活跃 lease 正在使用该数据目录（只看 lease，不看清理保留）。
+    pub(crate) fn has_live_browser_guest_dir(&self, dir: &Path) -> bool {
+        self.sessions_snapshot().iter().any(|session| {
+            session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .browser_guests
+                .values()
+                .any(|entry| entry.data_directory == dir)
+        })
+    }
+
+    /// 界面缩放变更后使全部 guest 的 bounds 缓存失效（先快照句柄并释放表锁，再逐个清）。
+    pub(crate) fn clear_browser_guest_bounds_cache(&self) {
+        for session in self.sessions_snapshot() {
+            let mut state = session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            for entry in state.browser_guests.values_mut() {
+                entry.last_bounds = None;
+            }
+        }
+    }
+
+    /// 窗口销毁的唯一状态摘除入口。摘除后在会话锁内标记销毁，在途登记复核以此拒绝写入。
+    pub(crate) fn destroy(&self, label: &str) -> Option<Arc<WindowSession>> {
+        let removed = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(label);
+        if let Some(session) = &removed {
+            session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .destroyed = true;
+        }
+        removed
     }
 
     /// 事件循环清空后清除未被消费的关闭标记（先快照句柄并释放表锁，再逐个清标记）。
@@ -260,7 +432,9 @@ pub(crate) fn destroy_session<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::WindowRegistry;
-    use crate::desktop::window::{HarnessDocument, RemoteShellState};
+    use crate::desktop::window::{BrowserGuestEntry, HarnessDocument, RemoteShellState};
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use tauri::Url;
 
@@ -509,5 +683,95 @@ mod tests {
         let mut state = replacement.state.lock().unwrap();
         assert!(state.restart.get("profile-a").is_some());
         assert!(state.remote_shell.is_none());
+    }
+
+    fn guest_entry(lease: &str, dir: &Path) -> BrowserGuestEntry {
+        BrowserGuestEntry::new("harness-1".into(), lease.into(), dir.to_path_buf())
+    }
+
+    #[test]
+    fn reserve_dir_rejects_live_lease_dirs_and_blocks_registration() {
+        let registry = WindowRegistry::default();
+        let session = registry.get_or_create("main");
+        let dir = PathBuf::from("dsh-browser-test");
+        session
+            .state
+            .lock()
+            .unwrap()
+            .browser_guests
+            .insert("lease-1".into(), guest_entry("lease-1", &dir));
+        assert!(!registry.try_reserve_browser_guest_dir(&dir));
+
+        registry.destroy("main").expect("session should exist");
+        assert!(registry.try_reserve_browser_guest_dir(&dir));
+        assert!(registry.is_browser_guest_dir_reserved(&dir));
+        assert_eq!(registry.live_browser_guest_dirs(), HashSet::from([dir.clone()]));
+
+        let recreated = registry.get_or_create("main");
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                recreated.id,
+                "lease-2".into(),
+                guest_entry("lease-2", &dir),
+            )
+            .is_err());
+        registry.release_browser_guest_dir_reservation(&dir);
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                recreated.id,
+                "lease-2".into(),
+                guest_entry("lease-2", &dir),
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn register_lease_rejects_destroyed_or_recreated_session() {
+        let registry = WindowRegistry::default();
+        let session = registry.get_or_create("main");
+        let old_id = session.id;
+        let dir = PathBuf::from("dsh-browser-test");
+        registry.destroy("main").expect("session should exist");
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                old_id,
+                "lease-1".into(),
+                guest_entry("lease-1", &dir),
+            )
+            .is_err());
+
+        let replacement = registry.get_or_create("main");
+        assert_ne!(replacement.id, old_id);
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                old_id,
+                "lease-1".into(),
+                guest_entry("lease-1", &dir),
+            )
+            .is_err());
+        assert!(replacement.state.lock().unwrap().browser_guests.is_empty());
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                replacement.id,
+                "lease-1".into(),
+                guest_entry("lease-1", &dir),
+            )
+            .is_ok());
+
+        // 会话已标记销毁（close_harness_documents）后，即使 Arc 仍可达也拒绝登记。
+        replacement.close_harness_documents();
+        assert!(registry
+            .register_browser_guest_lease(
+                "main",
+                replacement.id,
+                "lease-2".into(),
+                guest_entry("lease-2", &dir),
+            )
+            .is_err());
     }
 }

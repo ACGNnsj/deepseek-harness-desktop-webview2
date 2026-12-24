@@ -2110,11 +2110,12 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
                 );
             if let Some(session) = destroyed {
                 session.close_harness_documents();
+                let guests = session.take_browser_guests(|_| true);
+                crate::desktop::window::close_browser_guest_entries(
+                    window.app_handle(),
+                    &guests,
+                );
             }
-            crate::desktop::window::forget_window_browser_guests(
-                window.app_handle(),
-                window.label(),
-            );
             if let Some(profile) =
                 crate::service::workflow::instances::release_window(window.label())
             {
