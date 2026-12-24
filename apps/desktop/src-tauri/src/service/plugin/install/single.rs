@@ -2,6 +2,7 @@
 //! 与安装共用环境准备（shim、pnpm 选版、停止服务）与 allowBuilds 重试；
 //! 卸载后核验 profile 清单，插件仍被引用时走离线卸载兜底（受保护包除外）。
 
+use crate::app_services::{ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle, config};
 use std::ffi::OsString;
@@ -672,7 +673,7 @@ async fn run_plugin_command(
     if !node.exists() {
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
     }
-    if !config::core_entry_exists(&dsh_bin) {
+    if !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &dsh_bin) {
         return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
     }
 

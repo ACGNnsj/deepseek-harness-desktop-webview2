@@ -4,6 +4,7 @@
 //! [`active_source`] / [`active_dsh_binary`] / [`active_core_dir`] / [`active_version`]
 //! 四个供服务启动与插件操作统一取用的入口。本地核心探测见 [`super::local`]。
 
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::AppHandle;
 use crate::config;
 use serde::Serialize;
@@ -98,8 +99,12 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
 ///
 /// 先读磁盘清单，再回落到安装记录的 tag：tag 只说明「上次下载了哪个发布」，
 /// 磁盘上那份文件才是真正会被启动的（issue #1374）。
-pub(crate) fn app_core_version(core_dir: &std::path::Path, recorded: Option<&str>) -> Option<String> {
-    config::dsh_version_at(&config::manifest_in(core_dir))
+pub(crate) fn app_core_version(
+    caches: &RuntimeCaches,
+    core_dir: &std::path::Path,
+    recorded: Option<&str>,
+) -> Option<String> {
+    config::dsh_version_at(&caches.catalogs, &config::manifest_in(core_dir))
         .filter(|version| semver::Version::parse(version).is_ok())
         .or_else(|| recorded.and_then(config::normalize_core_version))
 }
@@ -107,11 +112,12 @@ pub(crate) fn app_core_version(core_dir: &std::path::Path, recorded: Option<&str
 /// 托管核心是否可启动：只按盘上那份文件的清单判版本，归档与目录两种形态一视同仁
 /// （入口存在性由启动链路的 core_entry_exists 兜底，两处判定不重复）。
 pub(crate) fn ensure_app_core_supported(
+    caches: &RuntimeCaches,
     core_dir: &std::path::Path,
     tag: Option<&str>,
     baseline: Option<&str>,
 ) -> Result<(), String> {
-    let version = app_core_version(core_dir, tag);
+    let version = app_core_version(caches, core_dir, tag);
     if !core_supports_bundled_plugins(version.as_deref().unwrap_or_default(), baseline) {
         return Err(format!(
             "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported core range (minimum {}); {}",
@@ -238,6 +244,7 @@ pub fn active_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<St
             // 应用自动更新后它与目录里的旧文件可能不一致（issue #1374 的「自报版本与
             // 实际校验版本不一致」）。
             app_core_version(
+                &ensure_services(app_handle).caches,
                 &config::get_dsh_install_path(app_handle),
                 recorded_core_identity(app_handle).as_deref(),
             )
@@ -266,6 +273,7 @@ pub fn app_core_meets_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> 
     let baseline = config::manifest::minimum_dsh_version(app_handle);
     core_supports_bundled_plugins(
         app_core_version(
+            &ensure_services(app_handle).caches,
             &config::get_dsh_install_path(app_handle),
             recorded_core_identity(app_handle).as_deref(),
         )
@@ -280,6 +288,7 @@ pub(crate) fn installed_core_version<R: tauri::Runtime>(app_handle: &AppHandle<R
         return active_version(app_handle);
     }
     app_core_version(
+        &ensure_services(app_handle).caches,
         &config::get_dsh_install_path(app_handle),
         config::get_dsh_pkg_tag(app_handle).as_deref(),
     )
@@ -345,7 +354,8 @@ mod tests {
         std::fs::create_dir_all(package.join("lib")).unwrap();
         std::fs::write(package.join("lib/bin.js"), "directory core").unwrap();
 
-        assert!(ensure_app_core_supported(root.path(), None, None).is_ok());
+        assert!(ensure_app_core_supported(&RuntimeCaches::default(), root.path(), None,
+            None).is_ok());
 
         std::fs::write(
             root.path().join(config::DSH_MANIFEST_RELATIVE),
@@ -353,7 +363,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            ensure_app_core_supported(root.path(), None, None)
+            ensure_app_core_supported(&RuntimeCaches::default(), root.path(), None, None)
                 .unwrap_err()
                 .starts_with("CORE_APP_UNSUPPORTED:")
         );
@@ -372,12 +382,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some(&tag)).as_deref(),
+            app_core_version(&RuntimeCaches::default(), root.path(), Some(&tag)).as_deref(),
             Some(minimum.as_str())
         );
         std::fs::remove_file(manifest).unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some(&tag)).as_deref(),
+            app_core_version(&RuntimeCaches::default(), root.path(), Some(&tag)).as_deref(),
             Some(next.as_str())
         );
     }

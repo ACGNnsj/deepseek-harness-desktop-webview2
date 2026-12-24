@@ -1,6 +1,7 @@
 //! shim 落盘：生成标记识别、悬空符号链接处理、用户文件保留、按外部解析方的
 //! 代码页编码（cmd 用系统代码页、ps1 用带 BOM 的 UTF-8）与写入编排。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use crate::config;
 use std::fs;
@@ -397,7 +398,10 @@ pub fn shim_paths<R: Runtime>(
     // issue #1530 / #1731：系统信任库开关只下发给认识它的运行时（不认识会让 node
     // 以 bad option 拒绝启动），并且只落在各 shim 自己 node 的 argv 上，不经
     // NODE_OPTIONS 泄漏给 pnpm 派生的 lifecycle 子进程。
-    let system_ca = config::proxy::node_path_supports_system_ca(&node_bin);
+    let system_ca = config::proxy::node_path_supports_system_ca(
+        &ensure_services(app_handle).caches,
+        &node_bin,
+    );
     // 本机有版本兼容的原生 Node 时优先用它（issue #1739）：Electron 是 GUI 镜像、
     // 没有控制台，工具树不该落在它上面。
     #[cfg(windows)]
@@ -681,7 +685,10 @@ pub fn internal_pnpm_shim_dir<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf 
 /// 不经过工具链探测结果，避免用户 pnpm 目录/环境把实际安装带回代理。
 fn internal_pnpm_shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, String> {
     let node_bin = config::node_executable(app_handle)?;
-    let system_ca = config::proxy::node_path_supports_system_ca(&node_bin);
+    let system_ca = config::proxy::node_path_supports_system_ca(
+        &ensure_services(app_handle).caches,
+        &node_bin,
+    );
     Ok(ShimPaths {
         node_bin,
         tool_node: None,

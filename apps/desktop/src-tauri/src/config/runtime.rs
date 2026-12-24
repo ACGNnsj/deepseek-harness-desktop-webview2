@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::AppHandle;
 use serde::Serialize;
 use std::env;
@@ -131,9 +132,9 @@ pub fn asar_ancestor(path: &Path) -> Option<&Path> {
 }
 
 // issue #1377：std::fs 无法穿越 asar，按归档索引检查入口。
-pub fn core_entry_exists(path: &Path) -> bool {
+pub fn core_entry_exists(cache: &super::asar::CatalogCache, path: &Path) -> bool {
     match asar_ancestor(path) {
-        Some(_) => super::asar::contains(path),
+        Some(_) => super::asar::contains(cache, path),
         None => path.exists(),
     }
 }
@@ -235,10 +236,7 @@ fn probe_node_version(node: &Path) -> Option<(String, Option<PathBuf>)> {
     (!version.is_empty()).then(|| (version.to_string(), None))
 }
 
-type NodeVersionIdentity = (PathBuf, u64, std::time::SystemTime);
-
-static NODE_VERSION_CACHE: std::sync::Mutex<Option<(NodeVersionIdentity, String)>> =
-    std::sync::Mutex::new(None);
+pub(crate) type NodeVersionIdentity = (PathBuf, u64, std::time::SystemTime);
 
 fn cached_node_version(
     node: &Path,
@@ -278,8 +276,11 @@ fn cached_node_version(
 /// 获取指定可执行文件的 Node 版本号（例如 "24.21.0"）
 ///
 /// Electron 在 Node 模式下报告的是它内置的 Node 版本，探测方式与独立 node 相同。
-pub fn get_node_version_of_path(node: &Path) -> Option<String> {
-    cached_node_version(node, &NODE_VERSION_CACHE, || probe_node_version(node))
+pub fn get_node_version_of_path(
+    cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,
+    node: &Path,
+) -> Option<String> {
+    cached_node_version(node, cache, || probe_node_version(node))
 }
 
 /// 可执行文件的运行时身份：Node 版本号与是否 Electron 内核。
@@ -598,20 +599,24 @@ pub(crate) fn service_log_path_from(base: &Path, profile: Option<&str>) -> PathB
 pub fn get_active_node_version<R: Runtime>(app_handle: &AppHandle<R>) -> String {
     node_executable(app_handle)
         .ok()
-        .and_then(|node| get_node_version_of_path(&node))
+        .and_then(|node| {
+            get_node_version_of_path(&ensure_services(app_handle).caches.node_version_cache, &node)
+        })
         .unwrap_or_default()
 }
 
 /// 从打包的 Harness 清单读取 dsh 版本（界面展示用）
 pub fn get_dsh_version<R: Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
-    dsh_version_at(&get_dsh_package_json_path(app_handle))
+    dsh_version_at(&ensure_services(app_handle).caches.catalogs,
+        &get_dsh_package_json_path(app_handle))
 }
 
-pub(crate) fn dsh_version_at(manifest_path: &Path) -> Option<String> {
+pub(crate) fn dsh_version_at(cache: &super::asar::CatalogCache,
+    manifest_path: &Path) -> Option<String> {
     // 归档内的路径必须经 asar 解析：`std::fs` 对 `<核心>.asar/node_modules/...` 一律
     // ENOENT，直接读会让每次版本判定都落到 tag 兜底，甚至误报「版本未安装」。
     let read = |path: &Path| {
-        super::asar::read_json(path)
+        super::asar::read_json(cache, path)
             .or_else(|| serde_json::from_slice::<serde_json::Value>(&fs::read(path).ok()?).ok())
     };
     let manifest = read(manifest_path);
@@ -898,7 +903,8 @@ mod tests {
             serde_json::to_vec(&("22.19.0", &actual)).unwrap(),
         )
         .unwrap();
-        let first = get_node_version_of_path(&node).unwrap();
+        let first = get_node_version_of_path(&RuntimeCaches::default().node_version_cache,
+            &node).unwrap();
         assert_eq!(first, "22.19.0");
         fs::write(root.path().join("version"), "v23.0.0\n").unwrap();
         fs::write(
@@ -906,7 +912,8 @@ mod tests {
             serde_json::to_vec(&("23.0.0", &actual)).unwrap(),
         )
         .unwrap();
-        let second = get_node_version_of_path(&node).unwrap();
+        let second = get_node_version_of_path(&RuntimeCaches::default().node_version_cache,
+            &node).unwrap();
         assert_eq!(second, "23.0.0");
         let after = fs::metadata(&node).unwrap();
         assert_eq!(before.len(), after.len());
@@ -914,7 +921,8 @@ mod tests {
         fs::write(root.path().join("identity"), b"invalid JSON").unwrap();
         for version in ["22.19.0", "23.0.0"] {
             fs::write(root.path().join("version"), format!("v{version}\n")).unwrap();
-            assert_eq!(get_node_version_of_path(&node).as_deref(), Some(version));
+            assert_eq!(get_node_version_of_path(&RuntimeCaches::default().node_version_cache,
+                &node).as_deref(), Some(version));
         }
     }
 

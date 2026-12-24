@@ -2,6 +2,7 @@
 //! shim/node/git 目录；并检测用户 git 配置里「GitHub HTTPS → SSH」改写规则，
 //! 按需隔离子进程 git 配置强制 HTTPS（桌面机无 SSH 密钥时 git+ssh 必然失败）。
 
+use crate::app_services::{RuntimeCaches};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use crate::AppHandle;
@@ -221,8 +222,11 @@ pub(crate) fn build_plugin_envs(
 /// 包都装不上。开关落在 argv 上只约束这一个进程，孩子不再继承。
 ///
 /// 门槛与核心进程同一处：[`config::proxy::node_supports_system_ca`]。
-pub(crate) fn system_ca_args(node: &Path) -> &'static [&'static str] {
-    if config::proxy::node_path_supports_system_ca(node) {
+pub(crate) fn system_ca_args(
+    caches: &RuntimeCaches,
+    node: &Path,
+) -> &'static [&'static str] {
+    if config::proxy::node_path_supports_system_ca(caches, node) {
         &[config::proxy::NODE_SYSTEM_CA_FLAG]
     } else {
         &[]

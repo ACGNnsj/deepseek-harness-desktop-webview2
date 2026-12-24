@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::fs::File;
@@ -14,7 +15,7 @@ struct Entry {
     unpacked: bool,
 }
 
-struct Catalog {
+pub(crate) struct Catalog {
     tree: Value,
     data_start: u64,
 }
@@ -22,9 +23,7 @@ struct Catalog {
 const CATALOG_CACHE_LIMIT: usize = 4;
 
 type CachedCatalog = (u64, u64, std::sync::Arc<Catalog>);
-type CatalogCache = Mutex<Option<HashMap<PathBuf, CachedCatalog>>>;
-
-static CATALOGS: CatalogCache = Mutex::new(None);
+pub(crate) type CatalogCache = Mutex<Option<HashMap<PathBuf, CachedCatalog>>>;
 
 fn stamp(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -91,9 +90,9 @@ fn valid_entries(node: &Value, data_length: u64) -> bool {
         })
 }
 
-fn catalog(path: &Path) -> Option<std::sync::Arc<Catalog>> {
+fn catalog(cache: &CatalogCache, path: &Path) -> Option<std::sync::Arc<Catalog>> {
     let key = stamp(path)?;
-    let mut guard = CATALOGS.lock().unwrap_or_else(|error| error.into_inner());
+    let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
     let cache = guard.get_or_insert_with(HashMap::new);
     if let Some((length, modified, catalog)) = cache.get(path)
         && (*length, *modified) == key
@@ -143,16 +142,16 @@ fn split_asar_path(path: &Path) -> Option<(PathBuf, String)> {
     Some((archive.to_path_buf(), inner))
 }
 
-pub fn contains(path: &Path) -> bool {
+pub fn contains(cache: &CatalogCache, path: &Path) -> bool {
     let Some((archive, inner)) = split_asar_path(path) else {
         return false;
     };
-    catalog(&archive).is_some_and(|catalog| entry_at(&catalog.tree, &inner).is_some())
+    catalog(cache, &archive).is_some_and(|catalog| entry_at(&catalog.tree, &inner).is_some())
 }
 
-pub fn read_file(path: &Path) -> Option<Vec<u8>> {
+pub fn read_file(cache: &CatalogCache, path: &Path) -> Option<Vec<u8>> {
     let (archive, inner) = split_asar_path(path)?;
-    let catalog = catalog(&archive)?;
+    let catalog = catalog(cache, &archive)?;
     let entry = entry_at(&catalog.tree, &inner)?;
     if entry.unpacked {
         return None;
@@ -168,8 +167,8 @@ pub fn read_file(path: &Path) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
-pub fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&read_file(path)?).ok()
+pub fn read_json(cache: &CatalogCache, path: &Path) -> Option<Value> {
+    serde_json::from_slice(&read_file(cache, path)?).ok()
 }
 
 #[cfg(test)]
@@ -292,15 +291,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("deepseek-harness-pkg-linux-arm64.asar");
         write_linux_arm_archive(&archive);
-        let manifest = read_json(&archive.join("node_modules/@deepseek-ai/dsh/package.json"))
+        let manifest = read_json(
+            &RuntimeCaches::default().catalogs,
+            &archive.join("node_modules/@deepseek-ai/dsh/package.json"),
+        )
             .expect("regular manifest beside Linux package symlinks");
         assert_eq!(manifest["version"], "0.2.2-rc.1");
         let entry = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-        assert!(contains(&entry));
-        assert_eq!(read_file(&entry).unwrap(), b"entry");
+        assert!(contains(&RuntimeCaches::default().catalogs, &entry));
+        assert_eq!(read_file(&RuntimeCaches::default().catalogs, &entry).unwrap(), b"entry");
         let link = archive.join("node_modules/.bin/dsh");
-        assert!(!contains(&link));
-        assert!(read_file(&link).is_none());
+        assert!(!contains(&RuntimeCaches::default().catalogs, &link));
+        assert!(read_file(&RuntimeCaches::default().catalogs, &link).is_none());
     }
 
     #[test]
@@ -309,15 +311,21 @@ mod tests {
         let archive = dir.path().join("deepseek-harness-pkg-linux-arm64.asar");
         write_linux_arm_archive(&archive);
         let entry = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-        assert!(contains(&entry));
+        assert!(contains(&RuntimeCaches::default().catalogs, &entry));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(&archive)
             .unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
-        assert!(!contains(&entry));
-        assert!(read_file(&entry).is_none());
-        assert!(read_json(&archive.join("node_modules/@deepseek-ai/dsh/package.json")).is_none());
+        assert!(!contains(&RuntimeCaches::default().catalogs, &entry));
+        assert!(read_file(&RuntimeCaches::default().catalogs, &entry).is_none());
+        assert!(
+            read_json(
+                &RuntimeCaches::default().catalogs,
+                &archive.join("node_modules/@deepseek-ai/dsh/package.json"),
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -332,14 +340,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("core.asar");
         write_archive(&archive, &[("package.json", b"{}"), ("bin.js", b"entry")]);
-        assert!(contains(&archive.join("bin.js")));
+        assert!(contains(&RuntimeCaches::default().catalogs, &archive.join("bin.js")));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(&archive)
             .unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
-        assert!(!contains(&archive.join("bin.js")));
-        assert!(!contains(&archive.join("package.json")));
+        assert!(!contains(&RuntimeCaches::default().catalogs, &archive.join("bin.js")));
+        assert!(!contains(&RuntimeCaches::default().catalogs, &archive.join("package.json")));
     }
 
     #[test]
@@ -358,11 +366,17 @@ mod tests {
         );
 
         let inside = archive.join("node_modules/@deepseek-ai/dsh/package.json");
-        assert_eq!(read_json(&inside).unwrap()["version"], "0.2.2-rc.1");
-        assert!(contains(&inside));
-        assert!(!contains(
+        assert_eq!(
+            read_json(&RuntimeCaches::default().catalogs, &inside).unwrap()["version"],
+            "0.2.2-rc.1"
+        );
+        assert!(contains(&RuntimeCaches::default().catalogs, &inside));
+        assert!(!contains(&RuntimeCaches::default().catalogs, 
             &archive.join("node_modules/missing/package.json")
         ));
-        assert!(read_file(&dir.path().join("package.json")).is_none());
+        assert!(
+            read_file(&RuntimeCaches::default().catalogs, &dir.path().join("package.json"))
+                .is_none()
+        );
     }
 }

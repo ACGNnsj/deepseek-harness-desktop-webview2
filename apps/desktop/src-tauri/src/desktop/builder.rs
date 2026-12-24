@@ -1,4 +1,5 @@
 #[cfg(target_os = "macos")]
+use crate::app_services::{ensure_services};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,9 +19,6 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 
 #[cfg(target_os = "macos")]
 use tauri::menu::Submenu;
-
-#[cfg(target_os = "macos")]
-static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<tauri::Wry>>>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
 const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
@@ -630,8 +628,10 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
     let _ = app.set_menu(menu)?;
     window_menu.set_as_windows_menu_for_nsapp()?;
     help_menu.set_as_help_menu_for_nsapp()?;
-    *MACOS_FULLSCREEN_MENU_ITEM
-        .get_or_init(|| Mutex::new(None))
+    let services = ensure_services(app);
+    *services
+        .desktop
+        .macos_fullscreen_menu_item
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(fullscreen);
     app.emit("macos-menu-rebuilt", ())?;
@@ -778,8 +778,10 @@ fn sync_macos_fullscreen_menu(window: &crate::Window) {
         return;
     };
     let label = crate::config::i18n::t(fullscreen_menu_label_key(is_fullscreen));
-    let item = MACOS_FULLSCREEN_MENU_ITEM
-        .get_or_init(|| Mutex::new(None))
+    let services = ensure_services(&window.app_handle());
+    let item = services
+        .desktop
+        .macos_fullscreen_menu_item
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
@@ -2161,8 +2163,9 @@ fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri::WebviewEv
     let grant_label = webview.label().to_string();
     let grant_paths = paths.to_vec();
     let announce_webview = webview.clone();
+    let grant_app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::bridge::drop::grant_dropped_paths(&grant_label, &grant_paths);
+        crate::bridge::drop::grant_dropped_paths(&grant_app, &grant_label, &grant_paths);
         let items: Vec<serde_json::Value> = grant_paths
             .iter()
             .map(|path| {
@@ -2243,7 +2246,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
     let in_app_bundle = true;
     let builder = builder
         .manage(NativeNotificationsAvailable(in_app_bundle))
-        .manage(crate::desktop::window_session::WindowRegistry::default());
+        .manage(crate::desktop::window_session::WindowRegistry::default())
+        .manage(crate::app_services::AppServices::default());
     let builder = if in_app_bundle {
         builder.plugin(tauri_plugin_notifications::init())
     } else {

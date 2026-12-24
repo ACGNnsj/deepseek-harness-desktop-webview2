@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches};
 use super::*;
 use crate::config;
 use crate::service::core::source::{CoreSource, active_source};
@@ -259,7 +260,10 @@ fn local_update_isolation_child() {
     // 入口形状按磁盘事实解析：归档落盘后才能拿到归档内的入口路径。
     let entry = config::get_dsh_binary_path(app.handle());
     assert!(entry.starts_with(&managed));
-    assert_eq!(config::core_entry_exists(&entry), case != "missing-app");
+    assert_eq!(
+        config::core_entry_exists(&RuntimeCaches::default().catalogs, &entry),
+        case != "missing-app"
+    );
     assert_eq!(
         config::get_dsh_version(app.handle()).as_deref(),
         match case.as_str() {

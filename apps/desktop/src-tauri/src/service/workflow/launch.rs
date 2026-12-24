@@ -1,6 +1,7 @@
 //! Harness 服务启动编排：`start` / `restart` / `launch`，含端口自愈
 //! （避让递增 + 回落、等待释放）、补丁挂点与 Windows 隐藏控制台启动。
 
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::config;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -671,7 +672,7 @@ pub async fn start(
         log::debug!("Harness not installed, skipping startup");
         return Ok(());
     }
-    if !config::core_entry_exists(&dsh_binary_path) {
+    if !config::core_entry_exists(&ensure_services(&app_handle).caches.catalogs, &dsh_binary_path) {
         // Windows RedirectionGuard(448)：安装器继承的强制执行上下文永不自行恢复，
         // 先尝试通过 explorer 逃逸重拉（见 relaunch_via_shell_escape 注释），
         // 成功则本进程退出；未命中（重拉未逃逸/非 448）才走常规缺失处理。
@@ -989,7 +990,7 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
 
     log::debug!("Checking Harness path: {:?}", dsh_binary_path);
     // 托管核心是 asar 归档，入口在归档内部：std::fs 看不到它，只能按归档判定。
-    if !config::core_entry_exists(&dsh_binary_path) {
+    if !config::core_entry_exists(&ensure_services(&app_handle).caches.catalogs, &dsh_binary_path) {
         log::error!("Harness not installed");
         return Err("HARNESS_NOT_FOUND: Harness not installed".to_string());
     }
@@ -999,7 +1000,7 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
             .then(|| crate::service::core::recorded_core_identity(&app_handle))
             .flatten();
         let baseline = config::manifest::minimum_dsh_version(&app_handle);
-        crate::service::core::ensure_app_core_supported(
+        crate::service::core::ensure_app_core_supported(&ensure_services(&app_handle).caches,
             &core_dir,
             tag.as_deref(),
             baseline.as_deref(),
@@ -1215,11 +1216,13 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
         requested_port,
     };
     let notifications = Arc::new(OnceLock::new());
-    let _ = notifications.set(app_handle);
+    let services = ensure_services(&app_handle);
+    let _ = notifications.set(app_handle.clone());
     launch_prepared(
         plan,
         (_launch_guard, _transition_guard),
         notifications,
+        &services.caches,
         #[cfg(windows)]
         None,
     )
@@ -1244,6 +1247,7 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 async fn configure_launch_environment(
+    #[allow(unused_variables)] caches: RuntimeCaches,
     node_abs: &Path,
     bin_dir: PathBuf,
     git_dir: Option<PathBuf>,
@@ -1389,6 +1393,7 @@ async fn reconcile_and_preflight_plugins(
     profile_root: &Path,
     dsh_home: &Path,
     dsh_binary_path: &Path,
+    caches: &RuntimeCaches,
 ) -> Result<(), String> {
     // 补丁层悬空 insert 预检：手写的 `insert` 条目在包被卸载（市场会拒绝卸载
     // 「仍被用户补丁引用」的插件，用户于是改走手工删依赖 / pnpm remove）或本地
@@ -1416,6 +1421,7 @@ async fn reconcile_and_preflight_plugins(
         profile_root,
         dsh_home,
         Some(dsh_binary_path),
+        caches,
     ) {
         log::error!("patch layer entry preflight failed: {e}");
         return Err(e);
@@ -1427,6 +1433,7 @@ pub(super) async fn launch_prepared(
     plan: LaunchPlan,
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
     notifications: Arc<OnceLock<crate::AppHandle>>,
+    caches: &RuntimeCaches,
     #[cfg(windows)] job: Option<Arc<super::win_spawn::ProcessJob>>,
 ) -> Result<(), String> {
     let prepared_started = std::time::Instant::now();
@@ -1518,6 +1525,7 @@ pub(super) async fn launch_prepared(
     envs.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
 
     configure_launch_environment(
+        caches.clone(),
         &node_abs,
         bin_dir,
         git_dir,
@@ -1542,7 +1550,7 @@ pub(super) async fn launch_prepared(
         .map_err(|e| format!("LOG_DIR_MKDIR_FAILED: create log dir failed: {e}"))?;
     rotate_prelaunch_service_logs(&log_path);
 
-    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path).await?;
+    reconcile_and_preflight_plugins(&profile_root, &dsh_home, &dsh_binary_path, caches).await?;
     mark_phase("patch_entry_preflight", &mut phase_started);
 
     let heap_mb =
@@ -1578,6 +1586,7 @@ pub(super) async fn launch_prepared(
     let port = setting.port;
     mark_phase("pre_spawn_setup", &mut phase_started);
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let node_version_cache = caches.node_version_cache.clone();
     std::thread::Builder::new()
         .name("harness-startup".into())
         .spawn(move || {
@@ -1615,7 +1624,11 @@ pub(super) async fn launch_prepared(
                     |report_path| {
                         let use_system_ca = should_use_system_ca(
                             &node_abs,
-                            config::get_node_version_of_path(&node_abs).as_deref(),
+                            config::get_node_version_of_path(
+                                &node_version_cache,
+                                &node_abs,
+                            )
+                            .as_deref(),
                         );
                         let mut args = build_harness_args(
                             &dsh_binary_path,

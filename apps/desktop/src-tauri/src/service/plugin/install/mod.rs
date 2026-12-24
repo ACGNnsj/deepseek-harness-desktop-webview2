@@ -31,6 +31,7 @@
 //! - [`diagnose`]：失败输出解析（网络 / git 传输层 / ANSI 清洗与消息挑选）
 //! - [`artifact`]：安装产物落盘核验（防「假成功」）+ 声明入口就地补构建
 
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use crate::service::cli;
 use crate::service::core;
@@ -95,7 +96,11 @@ use diagnose::{
 /// 由 carrier 以 `runCli({ manageDesktopProfile: true })` 进入 CLI。目录型核心
 /// 没有 asar 桥接需求，但同样不能直接执行 bin.js，否则上游 CLI 会拒绝管理
 /// Electron 持有的 `desktop` profile。
-fn plugin_cli_carrier_args(native_bridge: Option<&Path>, node: &Path) -> Vec<OsString> {
+fn plugin_cli_carrier_args(
+    caches: &RuntimeCaches,
+    native_bridge: Option<&Path>,
+    node: &Path,
+) -> Vec<OsString> {
     let mut args = Vec::new();
     if let Some(bridge) = native_bridge {
         args.extend([
@@ -104,7 +109,12 @@ fn plugin_cli_carrier_args(native_bridge: Option<&Path>, node: &Path) -> Vec<OsS
         ]);
     }
     args.extend(crate::service::profile::carrier_node_args(false));
-    args.extend(env::system_ca_args(node).iter().copied().map(OsString::from));
+    args.extend(
+        env::system_ca_args(caches, node)
+            .iter()
+            .copied()
+            .map(OsString::from),
+    );
     args
 }
 
@@ -119,7 +129,7 @@ fn plugin_cli_prefix(
         .is_some()
         .then(|| core::prepare_native_bridge(&cli::get_bin_dir(app_handle)))
         .transpose()?;
-    Ok(plugin_cli_carrier_args(native_bridge.as_deref(), node))
+    Ok(plugin_cli_carrier_args(&ensure_services(app_handle).caches, native_bridge.as_deref(), node))
 }
 use pnpm::ensure_pnpm;
 use single::single_plugin_args;
@@ -657,7 +667,7 @@ async fn install_with_guard(
     let (targets, dsh_bin, cwd) =
         resolve_install_targets(app_handle, &requested, cancel.as_ref()).await?;
     ensure_not_cancelled(cancel.as_ref())?;
-    if !config::core_entry_exists(&dsh_bin) {
+    if !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &dsh_bin) {
         return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
     }
     let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
@@ -930,7 +940,7 @@ pub async fn allow_version_exemptions(
     if !node.exists() {
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
     }
-    if !config::core_entry_exists(&dsh_bin) {
+    if !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &dsh_bin) {
         return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
     }
 
@@ -1300,7 +1310,7 @@ mod tests {
     fn plugin_cli_carrier_is_used_for_directory_and_asar_cores() {
         let node = Path::new("node");
         for bridge in [None, Some(Path::new("asar-native.cjs"))] {
-            let args = plugin_cli_carrier_args(bridge, node);
+            let args = plugin_cli_carrier_args(&RuntimeCaches::default(), bridge, node);
             let values: Vec<String> = args
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())

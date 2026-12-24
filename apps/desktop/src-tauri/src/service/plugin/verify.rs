@@ -17,6 +17,7 @@
 //! 全程最佳努力：任何失败只记日志/错误标记，不阻断启动——最终启动失败场景仍
 //! 由前端 recovery 对话框（`recovery.rs`）兜底定位与卸载。
 
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -206,8 +207,12 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 /// - store 未知（全新档案/未装过依赖）→ 捆绑版优先，否则用户版；
 /// - 全不匹配时仍退回捆绑版尽力一试（失败由调用方记录错误标记）。
 ///
-fn bundled_pnpm_args(node: &Path, bundled: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = super::install::system_ca_args(node)
+fn bundled_pnpm_args(
+    caches: &RuntimeCaches,
+    node: &Path,
+    bundled: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = super::install::system_ca_args(caches, node)
         .iter()
         .copied()
         .map(OsString::from)
@@ -239,7 +244,8 @@ pub(crate) async fn pnpm_direct(
     let Some(recorded) = profile_store_dir(ctx, app_handle) else {
         if bundled_ready {
             let node = crate::service::workflow::node_executable(app_handle)?;
-            return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
+            return Ok(Some((node.clone(), bundled_pnpm_args(&ensure_services(app_handle).caches,
+                &node, &bundled))));
         }
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
@@ -252,7 +258,8 @@ pub(crate) async fn pnpm_direct(
             == StoreCompat::Matches
     {
         let node = crate::service::workflow::node_executable(app_handle)?;
-        return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
+        return Ok(Some((node.clone(), bundled_pnpm_args(&ensure_services(app_handle).caches,
+            &node, &bundled))));
     }
 
     if let Some(user) = user_pnpm {
@@ -282,7 +289,8 @@ pub(crate) async fn pnpm_direct(
     // 都不匹配：退回捆绑版尽力一试（pnpm 会因 store 不兼容失败，由调用方记录）
     if bundled_ready {
         let node = crate::service::workflow::node_executable(app_handle)?;
-        return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
+        return Ok(Some((node.clone(), bundled_pnpm_args(&ensure_services(app_handle).caches,
+            &node, &bundled))));
     }
     Ok(None)
 }

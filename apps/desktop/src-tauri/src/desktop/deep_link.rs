@@ -1,9 +1,9 @@
 //! 正式版使用官方 `dsh://open`；夜间版单独注册 `dsh-nightly`，不覆盖正式版协议。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Mutex, OnceLock,
 };
 use tauri::Emitter;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -30,9 +30,10 @@ pub fn is_oauth_callback(url: &str) -> bool {
         || rest.starts_with("oauth/callback/")
 }
 
-fn pending_oauth() -> &'static Mutex<Vec<(u64, String)>> {
-    static PENDING: OnceLock<Mutex<Vec<(u64, String)>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(Vec::new()))
+fn pending_oauth<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> tauri::State<'_, crate::app_services::AppServices> {
+    ensure_services(app)
 }
 
 fn emit_oauth(app: &AppHandle, webview_label: &str, entries: &[(u64, String)]) {
@@ -48,7 +49,9 @@ fn emit_oauth(app: &AppHandle, webview_label: &str, entries: &[(u64, String)]) {
 fn queue_oauth(app: &AppHandle, url: &str) {
     static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
     let entry = (NEXT_SEQ.fetch_add(1, Ordering::Relaxed), url.to_owned());
-    pending_oauth()
+    pending_oauth(app)
+        .desktop
+        .pending_oauth
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .push(entry.clone());
@@ -56,8 +59,11 @@ fn queue_oauth(app: &AppHandle, url: &str) {
 }
 
 pub fn drain_pending_oauth(app: &AppHandle, webview_label: &str) {
+    let services = pending_oauth(app);
     let entries = std::mem::take(
-        &mut *pending_oauth()
+        &mut *services
+            .desktop
+            .pending_oauth
             .lock()
             .unwrap_or_else(|error| error.into_inner()),
     );

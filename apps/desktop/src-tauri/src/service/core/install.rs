@@ -1,3 +1,4 @@
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use crate::config;
 use crate::service::download::{self, npm};
@@ -248,7 +249,8 @@ pub(crate) async fn install_into_with_registry(
     }
 
     tracker.update(90.0, format!("Core {version} installed"), String::default());
-    if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
+    if !config::core_entry_exists(&ensure_services(app).caches.catalogs,
+        &config::dsh_binary_at(dir, app)) {
         return Err(format!(
             "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
         ));
@@ -275,7 +277,8 @@ pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<Str
 
 pub fn format_pending(app: &AppHandle) -> bool {
     config::dependencies::bundled_core_dir(app).is_none()
-        && config::core_entry_exists(&config::get_dsh_binary_path(app))
+        && config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::get_dsh_binary_path(app))
         && crate::service::core::app_core_meets_baseline(app)
         && (config::core_archive_in(&config::get_dsh_install_path(app)).is_some()
             != config::get_store_dat_setting(app).core_asar)

@@ -1,5 +1,5 @@
+use crate::app_services::{ensure_services};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -38,7 +38,7 @@ struct CpuSample {
 }
 
 #[derive(Default)]
-struct Monitor {
+pub(crate) struct Monitor {
     system: System,
     sampled_at: Option<Instant>,
     cpu_samples: HashMap<ProcessIdentity, CpuSample>,
@@ -72,9 +72,10 @@ fn cpu_percent(previous_ms: u64, current_ms: u64, elapsed: Duration, cores: usiz
     Some((used_ms / (elapsed.as_secs_f64() * 1000.0) * 100.0 / cores as f64) as f32)
 }
 
-fn monitor() -> &'static Mutex<Monitor> {
-    static MONITOR: OnceLock<Mutex<Monitor>> = OnceLock::new();
-    MONITOR.get_or_init(|| Mutex::new(Monitor::default()))
+fn monitor<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> tauri::State<'_, crate::app_services::AppServices> {
+    ensure_services(app)
 }
 
 fn ensure_shell(webview: &crate::Webview) -> Result<(), String> {
@@ -216,8 +217,14 @@ pub async fn get_task_manager_processes(
     ensure_shell(&webview)?;
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
+    let app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut monitor = monitor().lock().unwrap_or_else(|error| error.into_inner());
+        let services = monitor(&app);
+        let mut monitor = services
+            .desktop
+            .monitor
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         monitor.refresh();
         Ok(monitor.rows(std::process::id(), workflow::owned_process_pid(&ctx)))
     })
@@ -236,6 +243,7 @@ pub async fn end_task_manager_process(
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
     let _transition = workflow::acquire_core_transition().await?;
+    let app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut current = Monitor::default();
         current.refresh();
@@ -251,7 +259,12 @@ pub async fn end_task_manager_process(
                     .into(),
             );
         }
-        *monitor().lock().unwrap_or_else(|error| error.into_inner()) = Monitor::default();
+        let services = monitor(&app);
+        *services
+            .desktop
+            .monitor
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Monitor::default();
         Ok(())
     })
     .await

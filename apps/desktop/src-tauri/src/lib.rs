@@ -12,6 +12,7 @@ pub(crate) static EXIT_REQUESTED: std::sync::atomic::AtomicBool =
 pub(crate) static WINDOW_DESTROYED_STOP_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+mod app_services;
 mod bridge;
 mod config;
 pub mod desktop;

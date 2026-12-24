@@ -5,6 +5,7 @@
 //! - 复制/校验失败：目标留着（可能只是磁盘满），源目录原样不动；
 //! - 改名之后失败：把源目录改回来，环境变量与记录文件同步复原。
 
+use crate::app_services::{ensure_services};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use crate::AppHandle;
@@ -175,6 +176,7 @@ pub(super) fn run(
     // 本进程立刻生效：后续 get_dsh_data_path / shim 生成 / 拉起的 Harness 都读新值
     unsafe { std::env::set_var(env::DATA_DIR_ENV, &text); }
     refresh_shims(app_handle, target);
+    ensure_services(app_handle).caches.invalidate_all();
 
     emit(step("migrate", "done", copied.files, copied.bytes, expected.files, expected.bytes));
     Ok(MigrationOutcome {
@@ -274,6 +276,7 @@ pub(super) fn rollback(
         log::warn!("DATA_DIR_STATE_CLEAR: {error}");
     }
     refresh_shims(app_handle, &restore_to);
+    ensure_services(app_handle).caches.invalidate_all();
 
     let mut stats = TreeStats::default();
     if let Err(error) = fs_ops::scan_tree(&restore_to, &mut stats) {

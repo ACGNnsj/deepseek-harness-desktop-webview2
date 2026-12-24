@@ -11,6 +11,7 @@
 //! 与数据目录迁移的关键差异：这里不碰用户级环境变量，切换只发生在应用自己的 store
 //! 里，因此回滚就是「把记录改回旧值」——旧根此时还没动过。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use std::path::{Component, Path, PathBuf};
 use tauri::Emitter as _;
@@ -261,6 +262,7 @@ pub(super) fn run(
                     })
                     .err()
                 };
+                ensure_services(app_handle).caches.invalidate_all();
                 let mut message = format!("DEPS_ROOT_TASK: {error}");
                 if let Some(rollback) = mapping_rollback {
                     message.push_str(&format!("; MAPPING_ROLLBACK_FAILED: {rollback}"));
@@ -328,6 +330,7 @@ pub(super) fn run(
                     })
                     .err()
                 };
+                ensure_services(app_handle).caches.invalidate_all();
                 let mut message = error;
                 if let Some(restore) = &restore_error {
                     message.push_str(&format!("; NPM_RESTORE_FAILED: {restore}"));

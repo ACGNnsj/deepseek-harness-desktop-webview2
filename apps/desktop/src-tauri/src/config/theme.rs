@@ -1,7 +1,7 @@
+use crate::app_services::{ensure_services};
 use crate::{AppHandle};
 use std::fs;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri::{ Emitter};
@@ -23,8 +23,6 @@ pub enum DshTheme {
 /// 首次进入（两代设置文件都不存在）或偏好值缺失/非法时都走这里；回退成固定
 /// 深色会让「跟随系统」的默认体验失效（浅色系统上启动即深色）。
 const DEFAULT_THEME: DshTheme = DshTheme::System;
-
-static LAST_EMITTED: OnceLock<Mutex<Option<DshTheme>>> = OnceLock::new();
 
 /// 读取 dsh 主题偏好；两代存放位置都缺失或解析失败时回退为跟随系统。
 pub fn get_dsh_theme(app_handle: &AppHandle) -> DshTheme {
@@ -160,10 +158,12 @@ pub fn apply_window_theme(app_handle: &AppHandle, theme: DshTheme) {
 /// 变化时同步 macOS 原生窗口外观，与前端 `data-theme` 保持同源。
 pub fn check_and_emit_theme(app_handle: &AppHandle) {
     let theme = get_dsh_theme(app_handle);
-    let mut last = LAST_EMITTED
-        .get_or_init(|| Mutex::new(None))
+    let services = ensure_services(app_handle);
+    let mut last = services
+        .desktop
+        .last_emitted_theme
         .lock()
-        .unwrap();
+        .unwrap_or_else(|error| error.into_inner());
     if *last == Some(theme) {
         return;
     }

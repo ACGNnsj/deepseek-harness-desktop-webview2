@@ -16,6 +16,7 @@
 //! issue #1285，见 [`crate::service::deps_root`]）优先，其次才是
 //! `<AppData>/dependencies`。两者都只决定**托管根的默认位置**，不覆盖单键映射。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -37,9 +38,6 @@ pub const DEP_NPM: &str = "npm";
 pub const DEP_PNPM: &str = "pnpm";
 pub const DEP_DSH: &str = "dsh";
 pub const DEP_GIT: &str = "git";
-
-/// 读-改-写映射表的进程内互斥：多处（安装、检测、核心切换）都会写同一文件
-static MAPPING_LOCK: Mutex<()> = Mutex::new(());
 
 /// 映射表内容：键 → 安装根（`null` = 系统环境）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -70,33 +68,44 @@ pub fn mapping_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
 
 /// 解析缓存：映射表在解析热路径上被反复读取（每个 `get_*_install_path`），按
 /// 「路径 + mtime」命中即复用；写盘后由 [`write_mapping`] 直接刷新缓存。
-static CACHE: Mutex<Option<(PathBuf, u64, DependencyMapping)>> = Mutex::new(None);
-
-fn cached(path: &Path, stamp: u64) -> Option<DependencyMapping> {
-    let guard = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+fn cached(
+    cache: &Mutex<Option<(PathBuf, u64, DependencyMapping)>>,
+    path: &Path,
+    stamp: u64,
+) -> Option<DependencyMapping> {
+    let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
     guard
         .as_ref()
         .filter(|(cached_path, cached_stamp, _)| cached_path == path && *cached_stamp == stamp)
         .map(|(_, _, mapping)| mapping.clone())
 }
 
-fn store_cache(path: &Path, stamp: u64, mapping: &DependencyMapping) {
-    let mut guard = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+fn store_cache(
+    cache: &Mutex<Option<(PathBuf, u64, DependencyMapping)>>,
+    path: &Path,
+    stamp: u64,
+    mapping: &DependencyMapping,
+) {
+    let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
     *guard = Some((path.to_path_buf(), stamp, mapping.clone()));
 }
 
 /// 读取映射表；缺失/损坏时返回空表（解析失败只告警，绝不阻断启动）
 pub fn read_mapping<R: Runtime>(app: &AppHandle<R>) -> DependencyMapping {
-    read_mapping_cached(&mapping_path(app))
+    let cache = &ensure_services(app).caches.dependency_cache;
+    read_mapping_cached(cache, &mapping_path(app))
 }
 
-fn read_mapping_cached(path: &Path) -> DependencyMapping {
+fn read_mapping_cached(
+    cache: &Mutex<Option<(PathBuf, u64, DependencyMapping)>>,
+    path: &Path,
+) -> DependencyMapping {
     let stamp = super::file_stamp(path);
-    if let Some(mapping) = cached(path, stamp) {
+    if let Some(mapping) = cached(cache, path, stamp) {
         return mapping;
     }
     let mapping = read_mapping_at(path);
-    store_cache(path, stamp, &mapping);
+    store_cache(cache, path, stamp, &mapping);
     mapping
 }
 
@@ -138,7 +147,12 @@ pub fn write_mapping<R: Runtime>(
         format!("DEPENDENCY_MAPPING_WRITE_FAILED: {error}")
     })?;
     // 同一秒内的写入可能不改变 mtime 粒度，这里显式刷新缓存而不是依赖文件时间。
-    store_cache(&path, super::file_stamp(&path), mapping);
+    store_cache(
+        &ensure_services(app).caches.dependency_cache,
+        &path,
+        super::file_stamp(&path),
+        mapping,
+    );
     Ok(())
 }
 
@@ -170,7 +184,10 @@ pub fn relocate_mapping<R: Runtime>(
     from: &Path,
     to: &Path,
 ) -> Result<Vec<String>, String> {
-    let _guard = MAPPING_LOCK
+    let services = ensure_services(app);
+    let _guard = services
+        .caches
+        .mapping_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (next, changed) = relocate_in(&read_mapping(app), from, to);
@@ -189,7 +206,10 @@ pub fn restore_mapping<R: Runtime>(
     if entries.is_empty() {
         return Ok(());
     }
-    let _guard = MAPPING_LOCK
+    let services = ensure_services(app);
+    let _guard = services
+        .caches
+        .mapping_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let mut next = read_mapping(app);
@@ -205,7 +225,10 @@ pub fn try_record<R: Runtime>(
     key: &str,
     value: Option<PathBuf>,
 ) -> Result<(), String> {
-    let _guard = MAPPING_LOCK
+    let services = ensure_services(app);
+    let _guard = services
+        .caches
+        .mapping_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let current = read_mapping(app);
@@ -237,7 +260,10 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
 
 /// 移除不再使用的依赖映射键（例如已废弃的独立 Node 运行时）。
 pub fn remove<R: Runtime>(app: &AppHandle<R>, key: &str) {
-    let _guard = MAPPING_LOCK
+    let services = ensure_services(app);
+    let _guard = services
+        .caches
+        .mapping_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let current = read_mapping(app);

@@ -1,8 +1,9 @@
+use crate::app_services::{ensure_services};
 use super::constants::*;
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use tauri::{Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
 
@@ -406,11 +407,6 @@ fn resolve_store_dat_file(e2e: bool, debug: bool) -> &'static str {
     }
 }
 
-fn setting_write_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
 /// 首装检测结果（进程内缓存）：`true` = 本次启动时 store 持久化文件尚不存在，
 /// 即桌面端首次安装/首次启动（无论是否装过 dsh CLI——后者正是需要隔离的
 /// 场景：CLI 侧的大量插件/补丁不应涌入桌面端档案）。
@@ -514,7 +510,10 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
 /// 插件热重载等持久字段，避免长流程用陈旧 `Setting` 覆盖精确更新路径刚写入的值（丢更新）。
 pub fn set_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>, mut setting: Setting) {
     let value = {
-        let _guard = setting_write_lock()
+        let services = ensure_services(app_handle);
+        let _guard = services
+            .caches
+            .setting_lock
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let current = read_store_dat_setting(app_handle);
@@ -555,7 +554,10 @@ where
     F: FnOnce(&mut Setting),
 {
     let (setting, value) = {
-        let _guard = setting_write_lock()
+        let services = ensure_services(app_handle);
+        let _guard = services
+            .caches
+            .setting_lock
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let mut setting = read_store_dat_setting(app_handle);
@@ -694,7 +696,10 @@ pub fn rollback_changed_setting_fields<R: Runtime>(
 }
 
 pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
-    let _guard = setting_write_lock()
+    let services = ensure_services(app_handle);
+    let _guard = services
+        .caches
+        .setting_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     read_store_dat_setting(app_handle)

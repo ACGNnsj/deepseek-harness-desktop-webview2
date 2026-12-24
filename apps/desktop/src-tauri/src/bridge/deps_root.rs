@@ -5,6 +5,7 @@
 //! - 命令先取核心切换锁、停 Harness、持插件操作锁，再进 `spawn_blocking`；
 //! - 进度通过 `deps-root://progress` 事件推送，前端订阅渲染。
 
+use crate::app_services::{ensure_services};
 use std::path::{Path, PathBuf};
 
 use crate::AppHandle;
@@ -73,5 +74,6 @@ pub async fn migrate_dependencies_root(
     let outcome = deps_root::migrate(app, PathBuf::from(path), mutation)
     .await?;
     deps_root::refresh_shims(&app_handle);
+    ensure_services(&app_handle).caches.invalidate_all();
     Ok(outcome)
 }
