@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use super::local::{local_core, local_core_package_dir};
 
 /// 核心来源
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum CoreSource {
     /// 用户通过 CLI 安装的本地核心
@@ -40,7 +40,7 @@ impl CoreSource {
 }
 
 /// 核心列表项（序列化 camelCase 给前端）
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessCore {
     /// `local` | `app`（无 tag 记录的旧激活行）| `app-<tag>`

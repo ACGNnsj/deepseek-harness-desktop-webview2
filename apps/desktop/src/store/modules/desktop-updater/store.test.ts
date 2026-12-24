@@ -16,9 +16,9 @@ const UPDATE: DesktopUpdateInfo = {
   version: '0.22.4',
   currentVersion: '0.22.3',
   tag: 'v0.22.4',
-  published_at: '2026-10-08T00:00:00Z',
+  publishedAt: '2026-10-08T00:00:00Z',
   url: 'https://example.test/v0.22.4',
-  asset_name: 'desktop-installer.exe',
+  assetName: 'desktop-installer.exe',
   path: 'C:/desktop-installer.exe',
   downloaded: true,
 }

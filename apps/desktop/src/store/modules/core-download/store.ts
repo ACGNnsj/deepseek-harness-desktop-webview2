@@ -1,13 +1,12 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { InstallProgress } from '../harness'
 import type { CoreDownloadTask } from './types'
-import type { HarnessCore } from '@/types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { queryClient } from '@/config/client'
 import { queryKeys } from '@/config/query-keys'
+import { commands, unwrapIpc } from '@/ipc'
 import { installPercent } from '@/utils/install-percent'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
@@ -98,8 +97,8 @@ export const coreDownload = defineStore({
           this.syncProgress()
         })
         const core = pending.tag
-          ? await invoke<HarnessCore>('download_core', { tag: pending.tag })
-          : await invoke<HarnessCore>('install_core', { version: pending.version })
+          ? await unwrapIpc(commands.downloadCore(pending.tag))
+          : await unwrapIpc(commands.installCore(pending.version))
         const current = this.task
         if (current && taskIdentity(current) === taskIdentity(pending)) {
           this.hideProgress()
@@ -172,7 +171,7 @@ export const coreDownload = defineStore({
         return false
       this.task = { ...current, status: 'switching' }
       try {
-        await invoke<HarnessCore>('set_active_core', { id: current.coreId })
+        await unwrapIpc(commands.setActiveCore(current.coreId))
       }
       catch (error) {
         console.error('[CoreDownload] switch failed:', error)

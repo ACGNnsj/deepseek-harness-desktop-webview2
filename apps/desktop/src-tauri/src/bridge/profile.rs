@@ -11,6 +11,7 @@ use crate::AppHandle;
 
 /// 档案列表（$DSH_HOME/profiles 下的目录，含 active/default 标记）
 #[tauri::command]
+#[specta::specta]
 pub async fn get_profiles(
     window: crate::Window,
     app_handle: AppHandle,
@@ -25,6 +26,7 @@ pub async fn get_profiles(
 
 /// 新建档案（初始化 $DSH_HOME/profiles/<id>，web 模板）
 #[tauri::command]
+#[specta::specta]
 pub async fn create_profile(
     app_handle: AppHandle,
     name: String,
@@ -40,6 +42,7 @@ pub async fn create_profile(
 /// 切换当前窗口的档案。只有主窗口的切换会持久化成下次启动档案；额外窗口的
 /// 切换只在本次会话生效，否则退出前在额外窗口选过的档案会顶替主窗口档案。
 #[tauri::command]
+#[specta::specta]
 pub async fn set_active_profile(
     app_handle: AppHandle,
     window: crate::Window,
@@ -66,6 +69,7 @@ pub async fn set_active_profile(
 
 /// 删除档案（默认档案与使用中的档案不可删除）
 #[tauri::command]
+#[specta::specta]
 pub async fn remove_profile(
     window: crate::Window,
     app_handle: AppHandle,
@@ -92,6 +96,7 @@ pub async fn remove_profile(
 
 /// 重置档案（清空档案目录并按模板重新初始化；会话数据在档案目录之外，保留）
 #[tauri::command]
+#[specta::specta]
 pub async fn reset_profile(
     app_handle: AppHandle,
     window: crate::Window,
@@ -118,6 +123,7 @@ pub async fn reset_profile(
 /// 避免阻塞 Tauri 异步运行时导致 UI 卡顿。内部 `copy_dir_tree` 已用 rayon
 /// 并行处理同级条目。
 #[tauri::command]
+#[specta::specta]
 pub async fn clone_profile(
     app_handle: AppHandle,
     source_id: String,
@@ -135,6 +141,7 @@ pub async fn clone_profile(
 
 /// 分析源档案的可迁移插件与档案级数据（只读，判定基准 = 当前核心版本）
 #[tauri::command]
+#[specta::specta]
 pub async fn analyze_profile_migration(
     window: crate::Window,
     app_handle: AppHandle,
@@ -149,6 +156,7 @@ pub async fn analyze_profile_migration(
 
 /// 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
 #[tauri::command]
+#[specta::specta]
 pub async fn migrate_profile_data(
     window: crate::Window,
     app_handle: AppHandle,

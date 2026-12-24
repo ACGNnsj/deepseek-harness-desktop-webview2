@@ -263,7 +263,7 @@ fn installer_path(app_handle: &AppHandle, asset_name: &str) -> Result<PathBuf, S
 }
 
 /// 检查是否有桌面端新版本。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopUpdateInfo {
     /// 最新可用版本号（无 `v` 前缀）

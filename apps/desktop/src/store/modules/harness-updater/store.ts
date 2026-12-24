@@ -1,14 +1,14 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { DshUpdateInfo } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import i18next, { t } from 'i18next'
 import { defineStore } from 'valtio-define'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
 
 async function readCoreFormat(): Promise<boolean | null> {
   try {
-    return await invoke<boolean>('get_core_asar')
+    return await commands.getCoreAsar()
   }
   catch (error) {
     console.warn('[Harness] read core format failed:', error)
@@ -33,7 +33,7 @@ export const harnessUpdater = defineStore({
     /** 后台静默检查是否有新版 Harness（后端失败原因见 DSH_UPDATE_CHECK_FAILED 日志） */
     async checkForUpdate() {
       try {
-        const info = await invoke<DshUpdateInfo | null>('check_dsh_update')
+        const info = await unwrapIpc(commands.checkDshUpdate())
         // 同一版本不重复写回：引用变化会让界面层重复弹提示，而定时复查每轮都会
         // 拿到内容相同的新对象。null 必须写回，否则会留下已经过期的更新入口。
         if (info === null || info.version !== this.updateInfo?.version) {
@@ -72,7 +72,7 @@ export const harnessUpdater = defineStore({
         // 返回是否真正落盘更新：false 表示未发生安装（已是最新，或 GitHub
         // 限流拿不到可信摘要而保持本地安装）。此时绝不重启页面、也不丢弃
         // “有新版本”提示——否则用户会看到“页面刷新了、版本却没变、提示也没了”。
-        const changed = await invoke<boolean>('install_dependencies')
+        const changed = await unwrapIpc(commands.installDependencies())
         installed = changed
         if (!changed) {
           // 回到就绪态（若当前停在安装/更新界面，则恢复到原 webview 视图）

@@ -20,6 +20,7 @@ import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { useListen } from '@/hooks/use-listen'
 import { loadRemoteMachines } from '@/hooks/use-remote'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { compareVersions, isCoreUnsupported, MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { formatBytes } from '@/utils/format-bytes'
@@ -143,11 +144,11 @@ export function ConfigCore() {
   const queryClient = useQueryClient()
   const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
     queryKey: queryKeys.cores,
-    queryFn: () => invoke<HarnessCore[]>('get_cores'),
+    queryFn: () => commands.getCores(null),
   })
   const { data: coreAsar, isPending: asarLoading } = useQuery({
     queryKey: queryKeys.coreAsar,
-    queryFn: () => invoke<boolean>('get_core_asar'),
+    queryFn: () => commands.getCoreAsar(),
   })
   const { data: depsRoot } = useQuery({
     queryKey: queryKeys.dependenciesRoot,
@@ -160,7 +161,7 @@ export function ConfigCore() {
     refetch: refetchCleanupPreview,
   } = useQuery({
     queryKey: queryKeys.cleanupPreview,
-    queryFn: () => invoke<CleanupPreview>('get_cleanup_preview'),
+    queryFn: () => unwrapIpc(commands.getCleanupPreview()),
     // 全盘体积统计很贵：缓存 5 分钟且不在窗口聚焦时重拉（执行清理后由 onCleanup 失效重拉）。
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
@@ -186,28 +187,25 @@ export function ConfigCore() {
   }
 
   const activate = useMutation({
-    mutationFn: (id: string) => invoke<HarnessCore>('set_active_core', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.setActiveCore(id)),
     onSuccess: invalidate,
   })
   const uninstall = useMutation({
-    mutationFn: (id: string) => invoke<void>('remove_core', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.removeCore(id)),
     onSuccess: invalidate,
   })
   const cleanup = useMutation({
     // 执行范围以确认时预览的数量为准；后端实时扫描数量不一致即拒绝执行（CLEANUP_SCOPE_CHANGED）。
     // 字节数只作展示/回执不做比对（guest 目录在面板关闭后仍会被 WebView2 写入）。
-    mutationFn: (expected: CleanupPreview) => invoke<CleanupReport>('execute_cleanup', {
-      expectedOldSlotCount: expected.oldSlotCount,
-      expectedGuestDirCount: expected.guestDirCount,
-    }),
+    mutationFn: (expected: CleanupPreview) => unwrapIpc(commands.executeCleanup(expected.oldSlotCount, expected.guestDirCount)),
     onSuccess: invalidate,
   })
   const updateLocal = useMutation({
-    mutationFn: () => invoke<string>('update_local_core'),
+    mutationFn: () => unwrapIpc(commands.updateLocalCore()),
     onSuccess: invalidate,
   })
   const setCoreAsar = useMutation({
-    mutationFn: (payload: { enabled: boolean, tag?: string }) => invoke<void>('set_core_asar', payload),
+    mutationFn: (payload: { enabled: boolean, tag?: string }) => unwrapIpc(commands.setCoreAsar(payload.enabled, payload.tag ?? null)),
     onSuccess: (_data, payload) => {
       queryClient.setQueryData(queryKeys.coreAsar, payload.enabled)
       setAsarDraft(null)

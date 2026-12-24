@@ -1582,7 +1582,7 @@ async fn delete_core_slots<R: tauri::Runtime>(
 }
 
 /// 一键清理预览：旧核心槽位与 WebView（browser guest）缓存的可回收量。
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupPreview {
     /// 非激活旧核心槽位数量（含与当前格式不一致的历史槽位）。
@@ -1597,7 +1597,7 @@ pub struct CleanupPreview {
 }
 
 /// 一键清理执行结果。
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupReport {
     pub removed_slots: usize,

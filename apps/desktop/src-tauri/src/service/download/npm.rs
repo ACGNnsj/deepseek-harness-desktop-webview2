@@ -52,7 +52,7 @@ pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String
     parsed.into_iter().map(|(_, version)| version).collect()
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct UpdateInfo {
     pub version: String,
     pub core_asar: bool,

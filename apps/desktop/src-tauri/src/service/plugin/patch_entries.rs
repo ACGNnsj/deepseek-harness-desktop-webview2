@@ -46,7 +46,7 @@ pub struct UnresolvedPatchEntry {
 }
 
 /// 一个被清理过的补丁层。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct StrippedPatchLayer {
     /// 原始补丁文件路径。
     pub original: String,
@@ -57,7 +57,7 @@ pub struct StrippedPatchLayer {
 }
 
 /// 一次清理动作的结果：逐层列出备份路径与移除数量。
-#[derive(Debug, Default, Clone, serde::Serialize)]
+#[derive(Debug, Default, Clone, serde::Serialize, specta::Type)]
 pub struct PatchEntryStripReport {
     pub layers: Vec<StrippedPatchLayer>,
 }

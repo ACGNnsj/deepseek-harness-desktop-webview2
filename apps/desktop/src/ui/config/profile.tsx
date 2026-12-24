@@ -4,11 +4,10 @@ import { AlertDialog, Button, Checkbox, Chip, Description, Input, Label, ListBox
 import { useOverlay } from '@overlastic/react'
 import { useToggle, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-
 import { If } from 'react-if-lite'
+
 import { Ellipsis } from '@/components/ellipsis'
 import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
@@ -16,7 +15,7 @@ import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { loadRemoteMachines } from '@/hooks/use-remote'
-import { commands } from '@/ipc'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { waitForHarnessStopped } from '@/store/modules/harness'
 import { ConfigBackup } from '@/ui/config/backup'
@@ -50,7 +49,7 @@ export function ConfigProfile() {
   const queryClient = useQueryClient()
   const { data: profileList, isLoading, error: profileError, refetch } = useQuery({
     queryKey: queryKeys.profiles,
-    queryFn: () => invoke<Profile[]>('get_profiles'),
+    queryFn: () => unwrapIpc(commands.getProfiles()),
   })
   // 切换档案会写桌面端 store（触发 `setting_updated`），监听该事件一并失效重拉，
   // 保证面板列表与后端设置始终一致。
@@ -61,7 +60,7 @@ export function ConfigProfile() {
   }
 
   const create = useMutation({
-    mutationFn: (name: string) => invoke<Profile>('create_profile', { name }),
+    mutationFn: (name: string) => unwrapIpc(commands.createProfile(name)),
     onSuccess: invalidate,
   })
   const activate = useMutation({
@@ -69,15 +68,15 @@ export function ConfigProfile() {
     onSuccess: invalidate,
   })
   const remove = useMutation({
-    mutationFn: (id: string) => invoke<void>('remove_profile', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.removeProfile(id)),
     onSuccess: invalidate,
   })
   const reset = useMutation({
-    mutationFn: (id: string) => invoke<void>('reset_profile', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.resetProfile(id)),
     onSuccess: invalidate,
   })
   const clone = useMutation({
-    mutationFn: (params: { sourceId: string, name: string }) => invoke<Profile>('clone_profile', params),
+    mutationFn: (params: { sourceId: string, name: string }) => unwrapIpc(commands.cloneProfile(params.sourceId, params.name)),
     onSuccess: invalidate,
   })
 
@@ -350,7 +349,7 @@ export function ConfigProfile() {
     if (target.active) {
       toast(t('profiles.reset_stopped_toast'), { variant: 'accent' })
       try {
-        await invoke('shutdown_harness')
+        await unwrapIpc(commands.shutdownHarness())
       }
       catch (e) {
         console.warn('[ConfigProfile] shutdown_harness failed (may already be stopped):', e)
@@ -360,7 +359,7 @@ export function ConfigProfile() {
     try {
       await resetProfile(id)
       if (target.active) {
-        invoke('launch_harness').catch((e) => {
+        unwrapIpc(commands.launchHarness()).catch((e) => {
           console.warn('[ConfigProfile] launch_harness failed:', e)
         })
       }
