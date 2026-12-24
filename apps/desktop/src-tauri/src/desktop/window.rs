@@ -1,6 +1,7 @@
 use crate::{AppHandle, Webview};
 use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 use tauri::Manager;
+use tauri_specta::Event as _;
 use tauri::{Emitter, Runtime, Url, webview::DownloadEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -100,6 +101,7 @@ fn harness_guest_url(value: &str) -> Result<Url, String> {
 /// 只组合官方窗口 API：最小化先还原，再 show + set_focus。前端做同样几步会因为拿不到
 /// 窗口状态而漏掉还原，也可能在文档切换中途被丢弃（issue #1462）。
 #[tauri::command]
+#[specta::specta]
 pub fn activate_window(webview: Webview) -> Result<(), String> {
     require_shell(&webview)?;
     crate::desktop::activation::bring_to_front(&webview.window());
@@ -144,7 +146,7 @@ pub(crate) fn require_shell(webview: &Webview) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Default, serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize, specta::Type)]
 pub(crate) struct HarnessDocument {
     label: String,
     loaded: bool,
@@ -157,6 +159,10 @@ pub(crate) struct HarnessDocument {
     #[serde(skip)]
     pub(crate) closed: bool,
 }
+
+/// `harness-webview-state` 事件载荷；ts 类型与 Rust 侧同名导出（specta）。
+#[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
+pub(crate) struct HarnessWebviewState(pub HarnessDocument);
 
 /// `update_harness_webview` 上次已应用参数（x/y/w/h/visible/zoom），按窗口会话存放。
 pub(crate) type HarnessViewParams = (f64, f64, f64, f64, bool, f64);
@@ -200,32 +206,32 @@ impl HarnessDocument {
 
     fn emit(&self, app: &AppHandle) {
         if !self.closed {
-            let _ = app.emit_to(
+            let _ = HarnessWebviewState(self.clone()).emit_to(
+                app,
                 tauri::EventTarget::window(&self.owner),
-                "harness-webview-state",
-                self,
             );
         }
     }
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteShellState {
     pub machine_id: String,
     pub trusted_origin: String,
 }
 
-/// 壳层远端目标状态变更事件；状态写入后推给对应窗口。
-const REMOTE_SHELL_STATE_EVENT: &str = "remote-shell-state-changed";
+/// 壳层远端目标状态变更事件；状态写入后推给对应窗口，前端挂载时先拉初值。
+#[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
+pub(crate) struct RemoteShellStateChanged(pub Option<RemoteShellState>);
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct HarnessRestartOperation {
     id: String,
     phase: HarnessRestartPhase,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 enum HarnessRestartPhase {
     Leaving,
@@ -233,7 +239,7 @@ enum HarnessRestartPhase {
     Loading,
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, Copy, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessRestartOutcome {
     Success,
@@ -449,6 +455,7 @@ pub(crate) fn forget_harness_restart<R: Runtime>(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<HarnessRestartOperation, String> {
     require_shell(&webview)?;
     let source_url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
@@ -464,6 +471,7 @@ pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<Harness
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<HarnessRestartOperation>, String> {
     require_shell(&webview)?;
     let window = webview.window();
@@ -483,6 +491,7 @@ pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<Ha
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, String> {
     require_shell(&webview)?;
     remember_harness_bootstrap(&app, &webview)?;
@@ -522,6 +531,7 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, String> {
     require_shell(&webview)?;
     let label = webview.window().label().to_owned();
@@ -590,6 +600,7 @@ pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn finish_harness_restart(
     app: AppHandle,
     webview: Webview,
@@ -649,7 +660,7 @@ pub(crate) fn set_remote_shell<R: Runtime>(
     }
     // 状态变更即时推给该窗口的壳层；前端挂载时先拉一次初值，之后不再轮询。
     let snapshot = remote_shell_state(app, label);
-    let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
+    let _ = RemoteShellStateChanged(snapshot).emit_to(app, label);
 }
 
 /// 旧窗口实例的异步导航只能写回仍属于它的会话，避免销毁重建同 label 后被旧请求覆盖。
@@ -664,7 +675,7 @@ pub(crate) fn set_remote_shell_if_current<R: Runtime>(
         return false;
     }
     let snapshot = remote_shell_state(app, label);
-    let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
+    let _ = RemoteShellStateChanged(snapshot).emit_to(app, label);
     true
 }
 
@@ -690,6 +701,7 @@ pub(crate) fn close_browser_guest_entries(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn host_harness_document(
     app: AppHandle,
     webview: Webview,
@@ -818,6 +830,7 @@ fn register_harness_document(
 /// 同步命令：命令体没有 await，直接在主线程按 IPC 到达顺序执行；改成异步任务后
 /// 连续派发的窗口缩放/拖拽更新可能乱序完成，旧矩形晚到会把子视图写回旧坐标。
 #[tauri::command]
+#[specta::specta]
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments mirror the documented invoke payload, so folding them into a struct would only add a mirror type"
@@ -920,6 +933,7 @@ pub fn update_harness_webview(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn prepare_harness_webview(
     app: AppHandle,
     webview: Webview,
@@ -1063,23 +1077,23 @@ pub async fn prepare_harness_webview(
     Ok(label)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserGuestReservation {
     pub lease: String,
     pub partition: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct BrowserGuestError {
+pub(crate) struct BrowserGuestError {
     code: i32,
     description: String,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-struct BrowserGuestStatus {
+pub(crate) struct BrowserGuestStatus {
     lease: String,
     url: String,
     title: String,
@@ -1088,6 +1102,10 @@ struct BrowserGuestStatus {
     can_go_forward: bool,
     error: Option<BrowserGuestError>,
 }
+
+/// `dsh-browser-guest-state` 事件载荷。
+#[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
+pub(crate) struct DshBrowserGuestState(pub BrowserGuestStatus);
 
 pub(crate) struct BrowserGuestEntry {
     owner: String,
@@ -1345,11 +1363,7 @@ fn browser_guest_update(
     if !registry.is_current(window_label, session_id) {
         return;
     }
-    let _ = app.emit_to(
-        tauri::EventTarget::webview(owner),
-        "dsh-browser-guest-state",
-        status,
-    );
+    let _ = DshBrowserGuestState(status).emit_to(app, tauri::EventTarget::webview(owner));
 }
 
 fn browser_guest_label(
@@ -1417,6 +1431,7 @@ fn watch_browser_guest_navigation(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn acquire_browser_guest(
     webview: Webview,
     workspace: String,
@@ -1565,6 +1580,7 @@ fn browser_guest_navigation_allowed(url: &Url) -> bool {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn navigate_browser_guest(
     webview: Webview,
     lease: String,
@@ -1582,6 +1598,7 @@ pub async fn navigate_browser_guest(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn browser_guest_history(
     webview: Webview,
     lease: String,
@@ -1629,6 +1646,7 @@ pub async fn browser_guest_history(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn update_browser_guest(
     webview: Webview,
     lease: String,
@@ -1723,6 +1741,7 @@ pub(crate) fn clear_browser_guest_bounds_cache(app: &AppHandle) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
     let app = webview.app_handle().clone();
     let window_label = webview.window().label().to_owned();
@@ -1817,6 +1836,7 @@ pub(super) fn grant_shell_origin_capability(app: &crate::AppHandle, label: &str,
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn release_harness_webview(
     app: AppHandle,
     webview: Webview,
@@ -2172,6 +2192,7 @@ const PRESENTATION_FULL_SIDEBAR: &str = "full-sidebar";
 /// 异步命令（不占用主线程）是唯一安全的调用侧：`WebviewWindowBuilder::build()`
 /// 需要主线程事件循环回包，主线程调用会死锁（与窗口创建路径同约束）。
 #[tauri::command]
+#[specta::specta]
 pub async fn create_app_window(
     app_handle: AppHandle,
     webview: Webview,
@@ -2500,11 +2521,13 @@ mod browser_guest_tests {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn quit_app(app_handle: AppHandle) {
     app_handle.exit(0);
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn toggle_devtools(window: Webview) {
     if window.is_devtools_open() {
         window.close_devtools();

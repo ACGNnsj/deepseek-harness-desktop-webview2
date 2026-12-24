@@ -5,6 +5,7 @@ import { getIdentifier } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 import { queryKeys } from '@/config/query-keys'
 import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
+import { commands } from '@/ipc'
 import { store } from '@/store'
 import { DesktopAboutDialog } from '@/ui/dialog/about'
 import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
@@ -95,7 +96,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
 
   async function toggleDevtools() {
     try {
-      await invoke('toggle_devtools')
+      await commands.toggleDevtools()
     }
     catch (error) {
       console.error('[Navbar] failed to toggle devtools:', error)

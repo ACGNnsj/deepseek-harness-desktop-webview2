@@ -654,6 +654,7 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let handle = app.handle().clone();
+        crate::bridge::bindings::mount_events(&handle);
         assert!(ensure_local_login_document(&handle, "main").is_ok());
         set_remote_shell(
             &handle,
@@ -690,6 +691,7 @@ mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let handle = app.handle().clone();
+        crate::bridge::bindings::mount_events(&handle);
         set_remote_shell(
             &handle,
             "main",

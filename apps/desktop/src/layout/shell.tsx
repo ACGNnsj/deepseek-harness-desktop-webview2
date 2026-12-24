@@ -16,6 +16,7 @@ import { useListen } from '@/hooks/use-listen'
 import { useNativeNotifications } from '@/hooks/use-native-notifications'
 import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { LazyConfigDialog } from '@/ui/dialog/lazy'
 import { Recovery } from '@/ui/plugin/recovery'
@@ -111,7 +112,7 @@ export function Shell() {
     // 拿它去 fail 会把已经就绪的新页面推进错误态。
     const navigation = { generation: processGeneration, url: webviewSrc }
     hostedNavigationRef.current = navigation
-    void invoke('host_harness_document', { url: webviewSrc })
+    void unwrapIpc(commands.hostHarnessDocument(webviewSrc))
       .catch((error) => {
         if (hostedNavigationRef.current !== navigation || navigation.generation !== store.harness.processGeneration)
           return
@@ -172,7 +173,7 @@ export function Shell() {
   function openLocalSettingsTab(tab: string) {
     if (remoteMode) {
       pendingSettingsTabRef.current = tab
-      void invoke('navigate_remote_harness', { machineId: null, seq: nextRemoteNavigationSeq() }).catch((error) => {
+      void unwrapIpc(commands.navigateRemoteHarness(null, nextRemoteNavigationSeq())).catch((error) => {
         console.error('[remote] local settings navigation failed:', error)
       })
       return

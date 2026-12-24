@@ -22,6 +22,7 @@ import { defineStore } from 'valtio-define'
 import { queryClient } from '@/config/client'
 import { hooks } from '@/config/hooks'
 import { queryKeys } from '@/config/query-keys'
+import { commands, unwrapIpc } from '@/ipc'
 import { installPercent } from '@/utils/install-percent'
 import { toast } from '@/utils/toast'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
@@ -189,7 +190,7 @@ export const harness = defineStore({
         if (restartOperationId !== undefined)
           return true
         try {
-          const operation = await invoke<{ id: string, phase: 'leaving' | 'stopping' | 'loading' } | null>('get_harness_restart')
+          const operation = await unwrapIpc(commands.getHarnessRestart())
           if (restartOperationId !== undefined)
             return true
           if (!operation)
@@ -218,7 +219,7 @@ export const harness = defineStore({
         if (id === undefined)
           return false
         try {
-          const accepted = await invoke<boolean>('finish_harness_restart', { id, outcome })
+          const accepted = await unwrapIpc(commands.finishHarnessRestart(id, outcome))
           if (!accepted || restartOperationId !== id)
             return false
           restartOperationId = undefined
@@ -264,7 +265,7 @@ export const harness = defineStore({
       if (restartOperationId !== undefined && (restartPhase === 'leaving' || restartPhase === 'stopping')) {
         this.busyAction = 'restart'
         try {
-          if (!await invoke<boolean>('resume_harness_restart', { id: restartOperationId }))
+          if (!await unwrapIpc(commands.resumeHarnessRestart(restartOperationId)))
             throw new Error('HARNESS_RESTART_RESUME_REJECTED')
           restartPhase = 'loading'
         }
@@ -327,7 +328,7 @@ export const harness = defineStore({
         return
       }
 
-      if (isHostedServiceDocument() && await invoke('get_remote_shell_state') !== null)
+      if (isHostedServiceDocument() && await unwrapIpc(commands.getRemoteShellState()) !== null)
         return
 
       const probe = await checkHealthViaProxy()
@@ -1030,7 +1031,7 @@ export const harness = defineStore({
         const previouslyHealthy = this.serviceHealthy
         this.serviceHealthy = false
         try {
-          const operation = await invoke<{ id: string }>('begin_harness_restart')
+          const operation = await unwrapIpc(commands.beginHarnessRestart())
           restartOperationId = operation.id
           this.restartPending = true
         }
@@ -1057,11 +1058,11 @@ export const harness = defineStore({
         const leaving = isHostedServiceDocument()
         try {
           void hooks['config.dialog.hidden'].trigger()
-          if (!await invoke<boolean>('prepare_harness_restart', { id: restartOperationId }))
+          if (!await unwrapIpc(commands.prepareHarnessRestart(restartOperationId)))
             throw new Error('HARNESS_RESTART_PREPARE_REJECTED')
           if (leaving)
             return
-          if (!await invoke<boolean>('resume_harness_restart', { id: restartOperationId }))
+          if (!await unwrapIpc(commands.resumeHarnessRestart(restartOperationId)))
             throw new Error('HARNESS_RESTART_RESUME_REJECTED')
           restartPhase = 'loading'
           this.serviceRunning = false

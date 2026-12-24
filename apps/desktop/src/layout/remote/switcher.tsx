@@ -1,12 +1,12 @@
 import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, Power, Server } from '@gravity-ui/icons'
 import { Button, Description, Dropdown, Label } from '@heroui/react'
 import { useWatch } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
 import { dotClassOf, useRemote } from '@/hooks/use-remote'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
@@ -46,7 +46,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
           return
         }
       }
-      await invoke('remote_open_window', { machineId: machine.id })
+      await unwrapIpc(commands.remoteOpenWindow(machine.id))
     }
     catch (err) {
       handleOpenWindowError(err)

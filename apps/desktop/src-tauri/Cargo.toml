@@ -92,9 +92,13 @@ sysinfo = { version = "0.39.6", default-features = false, features = [ "system" 
 tempfile = "3"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-global-shortcut = "2.4.1"
+specta = { version = "=2.0.0-rc.22", features = ["serde_json"] }
+tauri-specta = { version = "=2.0.0-rc.21", features = ["derive"] }
 
 [dev-dependencies]
 auto-launch = "0.5"
+specta-typescript = "=0.0.9"
+tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 tauri = { version = "2", default-features = false, features = [ "test" ] }
 tempfile = "3"
 

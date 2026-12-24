@@ -416,6 +416,11 @@ jobs:
           done
           exit "$status"
 
+      # export_ts_bindings 测试在 nextest 期间已重写 generated.ts；与入库版本比对即漂移门禁。
+      - name: IPC bindings drift check
+        if: ${{ always() && matrix.runner == 'ubuntu-24.04' }}
+        run: git diff --exit-code -- apps/desktop/src/ipc/generated.ts
+
   ci-gate:
     # 无关标签事件下全部 job 跳过；但被跳过的 job 仍生成一枚 skipped 检查运行，
     # 必需检查会把它判为通过并覆盖同 SHA 上真实的 CI Gate 结果（实测 97f0f255：

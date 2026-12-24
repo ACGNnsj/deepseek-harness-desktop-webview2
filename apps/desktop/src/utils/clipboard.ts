@@ -1,5 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
 import i18next from 'i18next'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from './toast'
 
 /**
@@ -17,7 +17,7 @@ import { toast } from './toast'
  */
 export async function writeClipboardText(text: string, message?: string): Promise<void> {
   try {
-    await invoke<void>('write_clipboard_text', { text })
+    await unwrapIpc(commands.writeClipboardText(text))
     toast(message ?? i18next.t('messages.clipboard_copied'))
   }
   catch (error) {

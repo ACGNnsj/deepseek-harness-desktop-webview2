@@ -6,8 +6,8 @@ import { useToggle, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
-
 import { useTranslation } from 'react-i18next'
+
 import { If } from 'react-if-lite'
 import { Ellipsis } from '@/components/ellipsis'
 import { Item } from '@/components/item'
@@ -16,6 +16,7 @@ import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { loadRemoteMachines } from '@/hooks/use-remote'
+import { commands } from '@/ipc'
 import { store } from '@/store'
 import { waitForHarnessStopped } from '@/store/modules/harness'
 import { ConfigBackup } from '@/ui/config/backup'
@@ -253,7 +254,7 @@ export function ConfigProfile() {
   /** 用该档案另开一个窗口：新窗口自己拉起该档案的服务，当前窗口不受影响 */
   async function openProfileWindow(profile: { id: string, name: string }) {
     try {
-      await invoke('create_app_window', { profile: profile.id })
+      await commands.createAppWindow(null, null, null, profile.id)
     }
     catch (err) {
       console.error('[ConfigProfile] open window failed:', err)
