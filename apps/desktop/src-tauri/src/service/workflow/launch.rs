@@ -1711,7 +1711,7 @@ pub(super) async fn launch_prepared(
                         {
                             spawn_unix_harness(
                                 &ctx,
-                                workflow,
+                                &workflow,
                                 &node_abs,
                                 args,
                                 &envs,
