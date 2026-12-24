@@ -1255,7 +1255,7 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
 )]
 async fn configure_launch_environment(
     #[allow(unused_variables)] caches: &RuntimeCaches,
-    #[allow(unused_variables)] workflow: &WorkflowServices,
+    #[allow(unused_variables)] workflow: WorkflowServices,
     plugin: &PluginServices,
     node_abs: &Path,
     bin_dir: PathBuf,
@@ -1539,7 +1539,7 @@ pub(super) async fn launch_prepared(
 
     configure_launch_environment(
         caches,
-        workflow,
+        workflow.clone(),
         plugin,
         &node_abs,
         bin_dir,
@@ -1603,6 +1603,7 @@ pub(super) async fn launch_prepared(
     mark_phase("pre_spawn_setup", &mut phase_started);
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let node_version_cache = caches.node_version_cache.clone();
+    let workflow = workflow.clone();
     std::thread::Builder::new()
         .name("harness-startup".into())
         .spawn(move || {
