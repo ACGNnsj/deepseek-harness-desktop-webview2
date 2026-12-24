@@ -68,14 +68,9 @@ pub async fn migrate_dependencies_root(
     let mutation = crate::service::profile::mutation::acquire().await?;
     ctx.require_exclusive()?;
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
-    deps_root::sweep_stale_harness(&app_handle, ctx.profile()).await;
+    deps_root::sweep_stale_harness(&app_handle).await;
     let app = app_handle.clone();
-    let outcome = deps_root::migrate(
-        app,
-        PathBuf::from(path),
-        mutation,
-        ctx.profile().to_owned(),
-    )
+    let outcome = deps_root::migrate(app, PathBuf::from(path), mutation)
     .await?;
     deps_root::refresh_shims(&app_handle);
     Ok(outcome)

@@ -2,6 +2,7 @@
 //! （防「假成功」），并就地补构建缺失的声明入口（`ensure_plugin_entry_built`，
 //! 见 `dsh.plugin.json` / `package.json` 的 `main`/`exports` 解析）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle, Window};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -19,11 +20,12 @@ use super::InstallTarget;
 use super::{new_process_owner, run_plugin_process, PreinstallLogPayload, PREINSTALL_LOG_EVENT};
 
 pub(super) fn verify_installed_products(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: &[InstallTarget],
     command_output: &str,
 ) -> Result<(), String> {
-    let node_modules = profile_dir(app_handle).join("node_modules");
+    let node_modules = profile_dir(app_handle, ctx.profile()).join("node_modules");
     let mut missing = Vec::new();
     for target in targets {
         // 无法静态得知包名的 spec（git / 任意 URL）跳过核验：把整条 spec 当目录名会
@@ -184,11 +186,15 @@ fn declared_main_entry(pkg_dir: &Path) -> Option<PathBuf> {
 /// 优先；找不到预设时按 profile 清单 `dependencies` 键的 basename 匹配
 /// （覆盖 `@scope/name` 形态，如 `dsh-session-context-menu` →
 /// `@baihejiangnan/dsh-session-context-menu`）。
-pub(super) fn installed_package_name(app_handle: &AppHandle, id: &str) -> Option<String> {
+pub(super) fn installed_package_name(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> Option<String> {
     if let Some(preset) = load_presets(app_handle).iter().find(|p| p.id == id) {
         return Some(installed_name(preset).to_string());
     }
-    let manifest_path = profile_dir(app_handle).join("package.json");
+    let manifest_path = profile_dir(app_handle, ctx.profile()).join("package.json");
     let text = std::fs::read_to_string(&manifest_path).ok()?;
     let value = serde_json::from_str::<JsonValue>(&text).ok()?;
     value
@@ -217,6 +223,7 @@ pub(super) fn installed_package_name(app_handle: &AppHandle, id: &str) -> Option
 /// `pkg_dir` 由调用方解析（install 用预设的 `installed_name`，update 用
 /// `installed_package_name`），本函数不再假设 id 即包名。
 pub(super) async fn ensure_plugin_entry_built(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     id: &str,
     pkg_dir: &Path,
@@ -241,7 +248,7 @@ pub(super) async fn ensure_plugin_entry_built(
     // 与 verify 修复路径同一套 store 主版本感知 pnpm 选择（捆绑版优先，不匹配
     // 时回落用户 pnpm.exe），不硬编码单一 pnpm，避免「装了用户版却没捆绑版」
     // 或 v10/v11 store 不兼容的假失败。
-    let Some((program, pre_args)) = super::super::verify::pnpm_direct(app_handle).await? else {
+    let Some((program, pre_args)) = super::super::verify::pnpm_direct(ctx, app_handle).await? else {
         return Err(format!(
             "PNPM_NOT_FOUND: no usable pnpm (bundled or user) to rebuild plugin {id}"
         ));

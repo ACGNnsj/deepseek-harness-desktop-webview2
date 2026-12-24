@@ -19,15 +19,14 @@ pub fn shell_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
     })
 }
 
-pub fn operation_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
+pub fn operation_window<R: Runtime>(app: &AppHandle<R>, profile: &str) -> Option<Window<R>> {
     use crate::service::workflow::instances;
-    let profile = instances::current_profile()?;
     app.get_window("main")
-        .filter(|window| instances::window_uses_profile(window.label(), &profile))
+        .filter(|window| instances::window_uses_profile(window.label(), profile))
         .or_else(|| {
             app.windows().into_values().find(|window| {
                 (window.label().starts_with("window-") || window.label().starts_with("remote-"))
-                    && instances::window_uses_profile(window.label(), &profile)
+                    && instances::window_uses_profile(window.label(), profile)
             })
         })
 }
@@ -523,7 +522,7 @@ mod tests {
         instances::bind_window("main", "operation-main-profile");
         instances::bind_window("window-operation-test", "operation-extra-profile");
         instances::bind_window("remote-operation-test", "operation-remote-profile");
-        assert!(super::operation_window(app.handle()).is_none());
+        assert!(super::operation_window(app.handle(), "operation-missing-profile").is_none());
         for (profile, expected) in [
             ("operation-main-profile", Some("main")),
             ("operation-extra-profile", Some("window-operation-test")),
@@ -531,7 +530,7 @@ mod tests {
             ("operation-missing-profile", None),
         ] {
             instances::scope(profile.into(), async {
-                let window = super::operation_window(app.handle());
+                let window = super::operation_window(app.handle(), profile);
                 assert_eq!(window.as_ref().map(|window| window.label()), expected);
             })
             .await;

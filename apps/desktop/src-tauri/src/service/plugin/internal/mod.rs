@@ -14,6 +14,7 @@
 //! 模块划分：协调/飞行（本文件）、profile 清单/入口文件操作（[`manifest`]）与
 //! pnpm 失败后的离线自建链接兜底（[`materialize`]）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use crate::AppHandle;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -317,10 +318,14 @@ fn repair_loader_state(
 /// 文件（档案根 `cordis.yml` 与两层 patch 层）：只盯 `package.json` 的话，patch 被改或
 /// 根被写脏时指纹不变，复用就会连修复一起跳过，把脏状态留在档案里。内置插件按元组排序
 /// 后整体喂入，避免清单条目顺序抖动造成假失效。
-fn ensure_fingerprint(app_handle: &AppHandle, internal: &[PreinstallPluginInfo]) -> u64 {
+fn ensure_fingerprint(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    internal: &[PreinstallPluginInfo],
+) -> u64 {
     use std::hash::{Hash, Hasher};
 
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     let dsh_home = config::get_dsh_data_path(app_handle);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     profile.to_string_lossy().as_ref().hash(&mut hasher);
@@ -351,27 +356,23 @@ fn ensure_fingerprint(app_handle: &AppHandle, internal: &[PreinstallPluginInfo])
     hasher.finish()
 }
 
-pub(crate) async fn ensure(app_handle: &AppHandle) -> Result<(), String> {
-    let profile = crate::service::profile::active_profile(app_handle);
-    crate::service::workflow::instances::scope(profile, ensure_scoped(app_handle)).await
-}
-
-async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
-    let lock = ensure_lock(&crate::service::profile::active_profile(app_handle));
+pub(crate) async fn ensure(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+) -> Result<(), String> {
+    let lock = ensure_lock(ctx.profile());
     let presets = load_presets(app_handle);
     let core_version = crate::service::core::active_version(app_handle);
     let internal: Vec<_> = presets
         .into_iter()
         .filter(|p| p.internal && !p.unsupported_on(core_version.as_deref()))
         .collect();
-    if crate::service::workflow::has_owned_process(
-        &crate::service::workflow::instances::current_or_default(),
-    ) {
+    if crate::service::workflow::has_owned_process(ctx) {
         if config::manifest::read(app_handle).is_none() {
             return Err("INTERNAL_PLUGIN_RESTART_REQUIRED: 内置插件清单不可读；请恢复应用资源后通过正常启动重试。".into());
         }
         let refs: Vec<_> = internal.iter().collect();
-        let profile = profile_dir(app_handle);
+        let profile = profile_dir(app_handle, ctx.profile());
         let check = prepare_internal_plugins(
             &profile,
             &config::get_dsh_data_path(app_handle),
@@ -379,7 +380,7 @@ async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
             false,
             |entry: &str| {
                 emit_phase(
-                    app_handle,
+                    ctx, app_handle,
                     "progress",
                     InternalPluginPhaseDetail::Checking,
                     0,
@@ -393,7 +394,7 @@ async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
     }
     // 同一次启动的两路调用：后到的一路输入未变、且前一路刚成功，直接复用结论，
     // 连下面的失效链接清理、可写性预检与 loader 状态修复一起跳过（issue #766）。
-    let fingerprint = ensure_fingerprint(app_handle, &internal);
+    let fingerprint = ensure_fingerprint(ctx, app_handle, &internal);
     let reused = if internal.is_empty() {
         false
     } else {
@@ -406,23 +407,23 @@ async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let outcome =
-        receive_current_or_next_flight(|| subscribe_or_start(app_handle, &internal)).await;
+        receive_current_or_next_flight(|| subscribe_or_start(ctx, app_handle, &internal)).await;
     if outcome.is_ok() {
         // 记「完成后的」指纹：本轮自己写回的状态（去重/修复/安装）就是已被核对过的
         // 状态，后到的那一路按同一状态算指纹即可命中，不会白跑第二轮。
         lock.lock()
             .await
-            .record(ensure_fingerprint(app_handle, &internal));
+            .record(ensure_fingerprint(ctx, app_handle, &internal));
     }
     outcome
 }
 
 async fn subscribe_or_start(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     internal: &[PreinstallPluginInfo],
 ) -> EnsureSubscription {
-    let profile = crate::service::profile::active_profile(app_handle);
-    let lock = ensure_lock(&profile);
+    let lock = ensure_lock(ctx.profile());
     let mut coordinator = lock.lock().await;
     match coordinator.subscribe() {
         Some(subscription) => subscription,
@@ -431,12 +432,11 @@ async fn subscribe_or_start(
             let app_handle = app_handle.clone();
             let internal = internal.to_vec();
             let lock = lock.clone();
-            tauri::async_runtime::spawn(crate::service::workflow::instances::scope(
-                profile,
-                async move {
-                    let mut outcome =
-                        run_ensure_operation(&app_handle, &internal, owner, cancel_tx, cancel_rx)
-                            .await;
+            let ctx = ctx.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut outcome =
+                    run_ensure_operation(&ctx, &app_handle, &internal, owner, cancel_tx, cancel_rx)
+                        .await;
                     // 强杀返回不等于持有句柄的 wait 已完成；必须等精确 owner 的 PID
                     // 守卫随 wait 退出，才能发布结果并允许 Retry 创建下一次 flight。
 
@@ -459,8 +459,7 @@ async fn subscribe_or_start(
                     }
                     lock.lock().await.finish(id);
                     let _ = result_tx.send(Some(outcome));
-                },
-            ));
+            });
             EnsureSubscription::Running(result_rx)
         }
     }
@@ -534,11 +533,9 @@ async fn receive_flight_result(
 }
 
 /// 取消共享的内置插件安装并等待拥有者完成清理，确保 Retry 不会叠加新进程。
-pub(crate) async fn cancel() -> Result<(), String> {
+pub(crate) async fn cancel(ctx: &ProfileCtx) -> Result<(), String> {
     let mut result = {
-        let profile = crate::service::workflow::instances::current_profile()
-            .unwrap_or_else(|| crate::service::profile::DEFAULT_PROFILE.into());
-        let lock = ensure_lock(&profile);
+        let lock = ensure_lock(ctx.profile());
         let mut coordinator = lock.lock().await;
         let Some(active) = &coordinator.active else {
             return Ok(());
@@ -558,6 +555,7 @@ pub(crate) async fn cancel() -> Result<(), String> {
 }
 
 async fn run_ensure_operation(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     internal: &[PreinstallPluginInfo],
     owner: ProcessOwner,
@@ -566,7 +564,7 @@ async fn run_ensure_operation(
 ) -> Result<(), String> {
     let total = internal.len();
     emit_phase(
-        app_handle,
+        ctx, app_handle,
         "loading",
         InternalPluginPhaseDetail::Waiting,
         0,
@@ -574,14 +572,16 @@ async fn run_ensure_operation(
         None,
     );
     let refs: Vec<_> = internal.iter().collect();
-    let operation = ensure_inner(app_handle, &refs, cancel.clone(), owner);
+    let operation = ensure_inner(ctx, app_handle, &refs, cancel.clone(), owner);
     wait_for_ensure_operation(
         operation,
         total,
         owner,
         cancel_tx,
         cancel,
-        |phase, detail, completed| emit_phase(app_handle, phase, detail, completed, total, None),
+        |phase, detail, completed| {
+            emit_phase(ctx, app_handle, phase, detail, completed, total, None)
+        },
     )
     .await
 }
@@ -641,6 +641,7 @@ async fn wait_for_ensure_operation(
 }
 
 fn emit_phase(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     phase: &'static str,
     detail: InternalPluginPhaseDetail,
@@ -648,7 +649,7 @@ fn emit_phase(
     total: usize,
     entry: Option<&str>,
 ) {
-    crate::service::workflow::instances::emit(
+    ctx.emit(
         app_handle,
         "internal-plugins-phase",
         InternalPluginsPhase {
@@ -887,6 +888,7 @@ async fn prepare_internal_plugins_for_install(
 }
 
 async fn ensure_inner(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     internal: &[&PreinstallPluginInfo],
     cancel: tokio::sync::watch::Receiver<bool>,
@@ -898,7 +900,7 @@ async fn ensure_inner(
     let (operation, profile, check) = prepare_internal_plugins_for_install(
         || {
             (
-                profile_dir(app_handle),
+                profile_dir(app_handle, ctx.profile()),
                 config::get_dsh_data_path(app_handle),
             )
         },
@@ -906,7 +908,7 @@ async fn ensure_inner(
         &cancel,
         &|entry: &str| {
             emit_phase(
-                app_handle,
+                ctx, app_handle,
                 "progress",
                 InternalPluginPhaseDetail::Checking,
                 0,
@@ -949,7 +951,7 @@ async fn ensure_inner(
                 log::warn!("INTERNAL_PLUGIN_ORPHAN_SKIPPED: {name}（核心/官方包不执行孤儿卸载）");
                 continue;
             }
-            match super::uninstall_recovery(app_handle, name) {
+            match super::uninstall_recovery(ctx, app_handle, name) {
                 Ok(()) => {
                     if let Some(value) = manifest.as_mut() {
                         remove_internal_plugins_from_manifest(
@@ -1038,7 +1040,7 @@ async fn ensure_inner(
         // pnpm 把整批 id 一次性交给子进程，逐条上报是为了让启动页在整个安装
         // 期间都有条目可指名；heartbeat 会沿用最后一条原因（issue #1503）。
         emit_phase(
-            app_handle,
+            ctx, app_handle,
             "progress",
             InternalPluginPhaseDetail::Installing,
             0,
@@ -1062,7 +1064,7 @@ async fn ensure_inner(
     }
     // 复用常规安装编排（环境准备/补齐 pnpm/`dsh plugin add file:<dir>`）；
     // 启动阶段无持有进程，install 内部不会停服务。失败同样交给调用方告警。
-    let install_result = install_internal(app_handle, &ids, cancel, owner, &operation).await;
+    let install_result = install_internal(ctx, app_handle, &ids, cancel, owner, &operation).await;
     let (_process, install_result) = match finish_internal_install(install_result).await {
         Ok(result) => result,
         Err(error) => return Err(error),
@@ -1088,7 +1090,7 @@ async fn ensure_inner(
             None
         };
         if let Some(line) = offline_reason {
-            crate::service::workflow::instances::emit(
+            ctx.emit(
                 app_handle,
                 PREINSTALL_LOG_EVENT,
                 PreinstallLogPayload {
@@ -1602,7 +1604,7 @@ mod tests {
         let mut reset = Box::pin(async {
             let mutation = crate::service::profile::mutation::acquire().await.unwrap();
             mutation
-                .spawn_blocking("profile".into(), move || {
+                .spawn_blocking(move || {
                     crate::service::profile::reset_with_root(&root, "profile")
                 })
                 .await

@@ -191,6 +191,7 @@ async fn nearest(app_handle: &AppHandle, id: &str, runtime: Option<&str>) -> Opt
 
 /// 分析源档案：列出可迁移的 registry 插件与源档案里实际存在的档案级数据。
 pub async fn analyze(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     source_id: &str,
 ) -> Result<MigrationAnalysis, String> {
@@ -200,7 +201,7 @@ pub async fn analyze(
         return Err("PROFILE_MIGRATION_SOURCE_MISSING: source profile does not exist".to_string());
     }
     let entries = candidates(app_handle, &dir);
-    let target = fs_guard::join_safe(&root, &super::active_profile(app_handle))?;
+    let target = fs_guard::join_safe(&root, ctx.profile())?;
     let specs: Vec<String> = entries
         .iter()
         .map(|(id, version)| format!("{id}@{version}"))
@@ -243,6 +244,7 @@ pub async fn analyze(
 ///
 /// 逐项独立执行：一项失败不影响其余项，结果里逐项报告。
 pub fn apply(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     source_id: &str,
     kinds: &[MigrationDataKind],
@@ -252,7 +254,7 @@ pub fn apply(
     if !source.is_dir() {
         return Err("PROFILE_MIGRATION_SOURCE_MISSING: source profile does not exist".to_string());
     }
-    let active = super::active_profile(app_handle);
+    let active = ctx.profile().to_owned();
     if active == source_id {
         return Err("PROFILE_MIGRATION_SAME_PROFILE: source is the active profile".to_string());
     }

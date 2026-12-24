@@ -37,12 +37,13 @@ const PNPM_PROBE_REAP_RETRY_INTERVAL: std::time::Duration = std::time::Duration:
 const PNPM_PROBE_LIVENESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub(super) async fn ensure_pnpm(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     window: &Window,
     owner: ProcessOwner,
 ) -> Result<bool, String> {
     // 档案 node_modules 由哪份 pnpm store 创建（.modules.yaml 的 storeDir 原文）
-    let recorded_store = profile_store_dir(app_handle);
+    let recorded_store = profile_store_dir(ctx, app_handle);
     let node = crate::service::workflow::node_executable(app_handle)?;
     let bin_dir = cli::get_bin_dir(app_handle);
     let user_pnpm = cli::find_user_pnpm(app_handle);
@@ -129,10 +130,12 @@ pub(super) async fn ensure_pnpm(
                 bundled_compat =
                     bundled_pnpm_store_compat(app_handle, recorded, &install_cwd, owner).await?;
             }
-            reset_modules_metadata_if_store_differs(app_handle, window, recorded, bundled_compat);
+            reset_modules_metadata_if_store_differs(
+                ctx, app_handle, window, recorded, bundled_compat,
+            );
             return Ok(true);
         }
-        reset_modules_metadata_if_store_differs(app_handle, window, recorded, user_compat);
+        reset_modules_metadata_if_store_differs(ctx, app_handle, window, recorded, user_compat);
         if user_compat == StoreCompat::Unknown {
             log::warn!(
                 "Could not confirm the user pnpm store matches the profile record {recorded}; keeping profile modules metadata"
@@ -580,8 +583,11 @@ fn pnpm_probe_path(pnpm: &Path, node: Option<&Path>, bin_dir: Option<&Path>) -> 
 /// 这是 pnpm 自己写下的安装布局事实，兼容性判断必须拿它与候选 pnpm 实际解析出的
 /// store 路径比对，不能拿 CLI 主版本去对 store 目录号：pnpm 12 的 store 版本仍是
 /// v11，两者早已不是一一对应（issue #1663）。
-pub(crate) fn profile_store_dir(app_handle: &AppHandle) -> Option<String> {
-    profile_store_dir_at(&profile_dir(app_handle))
+pub(crate) fn profile_store_dir(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> Option<String> {
+    profile_store_dir_at(&profile_dir(app_handle, ctx.profile()))
 }
 
 pub(crate) fn profile_store_dir_at(profile_dir: &Path) -> Option<String> {
@@ -656,6 +662,7 @@ fn parse_store_version_from_store_dir(store_dir: &str) -> Option<u32> {
 /// 探测不可用的组合绝不删除元数据，否则一次误判就会把整个档案当全新安装重建
 /// （issue #1663）。
 fn reset_modules_metadata_if_store_differs(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     window: &Window,
     recorded_store: &str,
@@ -667,7 +674,7 @@ fn reset_modules_metadata_if_store_differs(
     log::warn!(
         "the pnpm in use resolves a different store than the profile record ({recorded_store}); resetting profile modules metadata"
     );
-    if reset_incompatible_modules_metadata(app_handle) {
+    if reset_incompatible_modules_metadata(ctx, app_handle) {
         let _ = window.emit(
             PREINSTALL_LOG_EVENT,
             PreinstallLogPayload {
@@ -820,8 +827,11 @@ pub(crate) fn profile_store_major_at(profile_dir: &Path) -> Option<u32> {
 ///
 /// 下传的必须是基目录而非记录原文（含版本段）：版本段由 pnpm 按自身主版本追加，见
 /// [`strip_store_version`]。
-pub(crate) fn profile_store_base_dir(app_handle: &AppHandle) -> Option<String> {
-    profile_store_base_dir_at(&profile_dir(app_handle))
+pub(crate) fn profile_store_base_dir(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> Option<String> {
+    profile_store_base_dir_at(&profile_dir(app_handle, ctx.profile()))
 }
 
 pub(crate) fn profile_store_base_dir_at(profile_dir: &Path) -> Option<String> {
@@ -858,8 +868,11 @@ fn strip_store_version(store_dir: &str) -> String {
 /// `ERR_PNPM_UNEXPECTED_STORE` 失败 —— 档案本身健康，用户看到的却只是「插件安装
 /// 失败」。该文件是纯元数据，删掉后 pnpm 跳过校验、按当前 pnpm 的 store 布局重新
 /// 链接（与 `service::migrate` 处理 `ERR_PNPM_UNEXPECTED_VIRTUAL_STORE` 的做法一致）。
-pub(crate) fn reset_incompatible_modules_metadata(app_handle: &AppHandle) -> bool {
-    let modules_yaml = profile_dir(app_handle)
+pub(crate) fn reset_incompatible_modules_metadata(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> bool {
+    let modules_yaml = profile_dir(app_handle, ctx.profile())
         .join("node_modules")
         .join(".modules.yaml");
     if !modules_yaml.is_file() {
@@ -935,9 +948,12 @@ pub(crate) fn bundled_pnpm_major_at(pnpm_root: &Path) -> Option<u32> {
 /// 匹配且用户版不匹配时强制捆绑版（否则用户版会 `ERR_PNPM_UNEXPECTED_STORE`）；
 /// store 未知时用户 pnpm ≥ 10 优先，否则强制捆绑版。启动阶段绝不触发下载，
 /// 捆绑版未安装即返回 false（交由用户 pnpm）。
-pub(crate) async fn harness_prefer_bundled_pnpm(app_handle: &AppHandle) -> Result<bool, String> {
+pub(crate) async fn harness_prefer_bundled_pnpm(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> Result<bool, String> {
     harness_prefer_bundled_pnpm_from(
-        &profile_dir(app_handle),
+        &profile_dir(app_handle, ctx.profile()),
         &config::get_pnpm_install_path(app_handle),
         &config::get_pnpm_binary_path(app_handle),
         cli::find_user_pnpm(app_handle).as_deref(),

@@ -427,9 +427,12 @@ fn local_core_uses_pnpm_bin(bin: &Path) -> bool {
     !npm_layout && pnpm_layout
 }
 
-pub async fn update_local_core<R: Runtime>(app_handle: AppHandle<R>) -> Result<String, String> {
+pub async fn update_local_core<R: Runtime>(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: AppHandle<R>,
+) -> Result<String, String> {
     let _transition_guard = crate::service::workflow::acquire_core_transition().await?;
-    crate::service::workflow::instances::current_or_default().require_exclusive()?;
+    ctx.require_exclusive()?;
     let Some(core) = local_core(&app_handle) else {
         return Err("CORE_LOCAL_NOT_FOUND: no local core to update".to_string());
     };

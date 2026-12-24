@@ -7,9 +7,11 @@
 //! 该条目，其余条目与用户注释以外的结构原样保留。
 //!
 //! `git_bash_bin_dirs` 供服务启动时的 PATH 注入使用（与版本无关）。
+use crate::service::workflow::instances::ProfileCtx;
 
 #[cfg(windows)]
 mod imp {
+    use crate::service::workflow::instances::ProfileCtx;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -27,11 +29,11 @@ mod imp {
     ];
 
     /// 当前档案的 profile 目录：`<DSH_HOME>/profiles/<当前档案>`。
-    fn profile_dir(app_handle: &crate::AppHandle) -> PathBuf {
-        crate::service::profile::profile_dir_of(
-            app_handle,
-            &crate::service::profile::active_profile(app_handle),
-        )
+    fn profile_dir(
+        app_handle: &crate::AppHandle,
+        ctx: &ProfileCtx,
+    ) -> PathBuf {
+        crate::service::profile::profile_dir_of(app_handle, ctx.profile())
     }
 
     /// 写入一个文件及其父目录，返回错误信息。
@@ -132,8 +134,8 @@ mod imp {
     }
 
     /// 清理 profile 的遗留注入行（幂等）。
-    pub fn apply(app_handle: &crate::AppHandle) -> Result<(), String> {
-        apply_at(&profile_dir(app_handle))
+    pub fn apply(ctx: &ProfileCtx, app_handle: &crate::AppHandle) -> Result<(), String> {
+        apply_at(&profile_dir(app_handle, ctx))
     }
 
     #[cfg(test)]
@@ -242,8 +244,9 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    use crate::service::workflow::instances::ProfileCtx;
     /// 非 Windows 平台无操作：补丁文件由 dsh 自身管理。
-    pub fn apply(_app_handle: &crate::AppHandle) -> Result<(), String> {
+    pub fn apply(_ctx: &ProfileCtx, _app_handle: &crate::AppHandle) -> Result<(), String> {
         Ok(())
     }
 
@@ -254,8 +257,8 @@ mod imp {
 }
 
 /// 清理 profile 中遗留的 Windows 终端检查插件注入行（仅 Windows 生效，幂等）。
-pub fn apply(app_handle: &crate::AppHandle) -> Result<(), String> {
-    imp::apply(app_handle)
+pub fn apply(ctx: &ProfileCtx, app_handle: &crate::AppHandle) -> Result<(), String> {
+    imp::apply(ctx, app_handle)
 }
 
 /// 本机 Git Bash 的 bin 目录（供服务 PATH 注入）。

@@ -200,9 +200,12 @@ pub(crate) fn quarantine_patch_layers_in(
 /// 隔离「当前档案层 + home 层」里解析失败的补丁文件。
 ///
 /// 由错误页的「隔离损坏的补丁文件并重启」入口调用：只动当前档案层与 home 层。
-pub(crate) fn quarantine_active_patch_layers(app_handle: &AppHandle) -> PatchQuarantineReport {
+pub(crate) fn quarantine_active_patch_layers(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> PatchQuarantineReport {
     quarantine_patch_layers_in(
-        &profile_dir(app_handle),
+        &profile_dir(app_handle, ctx.profile()),
         &config::get_dsh_data_path(app_handle),
     )
 }

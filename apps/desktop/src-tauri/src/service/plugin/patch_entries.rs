@@ -73,9 +73,10 @@ pub(crate) fn unresolved_entries_message(entries: &[UnresolvedPatchEntry]) -> St
 
 /// 从「当前档案层 + home 层」移除解析不到的 `insert` 条目并返回备份路径。
 pub(crate) fn strip_active_unresolved_entries(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
 ) -> Result<PatchEntryStripReport, String> {
-    let profile = super::installed::profile_dir(app_handle);
+    let profile = super::installed::profile_dir(app_handle, ctx.profile());
     let dsh_home = crate::config::get_dsh_data_path(app_handle);
     let install_anchor = crate::service::core::active_dsh_binary(app_handle);
     strip_unresolved_entries_in(&profile, &dsh_home, Some(&install_anchor))

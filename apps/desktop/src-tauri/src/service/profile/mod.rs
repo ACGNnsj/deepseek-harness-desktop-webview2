@@ -148,15 +148,15 @@ pub(crate) fn parse_workspace_document(content: &str) -> Result<(Value, bool), S
 }
 
 /// 保证档案具备桌面端预设所需的发布时长策略豁免（见 [`PROFILE_MINIMUM_RELEASE_AGE_EXCLUDES`]）。
-pub(crate) fn ensure_profile_pnpm_policy(app_handle: &AppHandle) -> Result<(), String> {
+pub(crate) fn ensure_profile_pnpm_policy(
+    app_handle: &AppHandle,
+    profile: &str,
+) -> Result<(), String> {
     let entries: Vec<String> = PROFILE_MINIMUM_RELEASE_AGE_EXCLUDES
         .iter()
         .map(|package| (*package).to_string())
         .collect();
-    release_age_excludes_at(
-        &profile_dir_of(app_handle, &active_profile(app_handle)),
-        &entries,
-    )
+    release_age_excludes_at(&profile_dir_of(app_handle, profile), &entries)
 }
 
 /// 档案的 `minimumReleaseAgeExclude` 里是否已经有这个精确 `包名@版本`。
@@ -164,8 +164,12 @@ pub(crate) fn ensure_profile_pnpm_policy(app_handle: &AppHandle) -> Result<(), S
 /// 用来区分「升级没落地」的两种成因：已经授权过这个版本还是不动，说明瓶颈不是发布时长
 /// 策略（而是档案把来源钉死），界面就不该再提供「授权」这个没用的动作。档案缺失或读不出
 /// 来时返回 false（宁可多给一次授权机会，也不替用户判定成钉死）。
-pub(crate) fn profile_release_age_excluded(app_handle: &AppHandle, entry: &str) -> bool {
-    let path = profile_dir_of(app_handle, &active_profile(app_handle)).join("pnpm-workspace.yaml");
+pub(crate) fn profile_release_age_excluded(
+    app_handle: &AppHandle,
+    entry: &str,
+    profile: &str,
+) -> bool {
+    let path = profile_dir_of(app_handle, profile).join("pnpm-workspace.yaml");
     let Ok(content) = fs::read_to_string(&path) else {
         return false;
     };
@@ -233,6 +237,7 @@ fn normalize_release_age_excludes(sequence: &[Value]) -> Vec<Value> {
 }
 
 pub(crate) fn allow_profile_release_age(
+    profile: &str,
     app_handle: &AppHandle,
     entries: &[String],
     expected_profile: Option<&str>,
@@ -240,13 +245,12 @@ pub(crate) fn allow_profile_release_age(
     if entries.is_empty() {
         return Err("PROFILE_RELEASE_AGE_EMPTY: no release-age exemption to record".to_string());
     }
-    let profile = active_profile(app_handle);
     if expected_profile.is_some_and(|expected| expected != profile) {
         return Err(
             "PROFILE_RELEASE_AGE_CHANGED: active profile changed before authorization".to_string(),
         );
     }
-    release_age_excludes_at(&profile_dir_of(app_handle, &profile), entries)
+    release_age_excludes_at(&profile_dir_of(app_handle, profile), entries)
 }
 
 /// 把 `entries` 并入**指定档案目录** `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`
@@ -346,8 +350,7 @@ fn manifest_display_name(dir: &Path, id: &str) -> String {
 }
 
 /// 档案列表（含 active/default 标记）。
-pub fn list<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Vec<Profile> {
-    let active = active_profile(app_handle);
+pub fn list<R: tauri::Runtime>(app_handle: &AppHandle<R>, active: &str) -> Vec<Profile> {
     let profiles_root = config::get_dsh_data_path(app_handle).join("profiles");
     let mut out: Vec<Profile> = Vec::new();
     if let Ok(entries) = fs::read_dir(&profiles_root) {
@@ -446,7 +449,7 @@ pub fn create(app_handle: &AppHandle, name: &str) -> Result<Profile, String> {
 /// 校验档案可切换并返回它在列表中的镜像，但不写入下次启动档案。
 pub fn select<R: tauri::Runtime>(app_handle: &AppHandle<R>, id: &str) -> Result<Profile, String> {
     ensure_selectable(app_handle, id)?;
-    list(app_handle)
+    list(app_handle, id)
         .into_iter()
         .find(|p| p.id == id)
         .ok_or_else(|| "PROFILE_NOT_FOUND: profile disappeared after switch".to_string())
@@ -495,13 +498,13 @@ pub fn ensure_desktop_profile(app_handle: &AppHandle) {
 }
 
 /// 删除档案（默认档案与使用中的档案不可删除）。
-pub fn remove(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+pub fn remove(app_handle: &AppHandle, id: &str, active: &str) -> Result<(), String> {
     if id == DEFAULT_PROFILE {
         return Err(
             "PROFILE_DEFAULT_NOT_REMOVABLE: the default profile cannot be removed".to_string(),
         );
     }
-    if id == active_profile(app_handle) || crate::service::workflow::instances::is_attached(id) {
+    if id == active || crate::service::workflow::instances::is_attached(id) {
         return Err(
             "PROFILE_ACTIVE_NOT_REMOVABLE: the active profile cannot be removed".to_string(),
         );
@@ -997,11 +1000,11 @@ fn atomic_write(path: &Path, content: &str, code: &str) -> Result<(), String> {
 /// 不抢先建目录）；档案已存在但缺核心层（issue #452 的「只有 dsh-base + 插件」
 /// 形态：宿主不提供 webServer/connection，内置插件恒为 pending，服务必然启动
 /// 失败）时补齐并写回，令本轮启动即可恢复。
-pub fn ensure_active_profile_core_bundles(app_handle: &AppHandle) -> Result<bool, String> {
-    prepare_at(
-        &config::get_dsh_data_path(app_handle),
-        &active_profile(app_handle),
-    )
+pub fn ensure_active_profile_core_bundles(
+    app_handle: &AppHandle,
+    profile: &str,
+) -> Result<bool, String> {
+    prepare_at(&config::get_dsh_data_path(app_handle), profile)
 }
 
 pub(crate) fn prepare_at(data_home: &Path, id: &str) -> Result<bool, String> {

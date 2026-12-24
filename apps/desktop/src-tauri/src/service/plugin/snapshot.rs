@@ -23,6 +23,7 @@
 //! 还原范围：仅 `is_actionable_plugin_ref`（第三方插件）；`@deepseek-ai/*`
 //! 核心/官方包拒绝还原（快照仍允许创建）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -343,14 +344,14 @@ fn verify_archive_integrity(path: &Path, manifest: &SnapshotManifest) -> Result<
 
 /// 解析安装 spec：预设清单命中用 `spec`，否则回落 profile 清单 `dependencies[id]`，
 /// 再不行回落 id 本身（作为还原重装的依赖形式）。
-fn resolve_spec(app_handle: &AppHandle, id: &str) -> String {
+fn resolve_spec(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> String {
     if let Some(preset) = super::preset::load_presets(app_handle)
         .iter()
         .find(|p| p.id == id)
     {
         return preset.spec.clone();
     }
-    let manifest_path = profile_dir(app_handle).join("package.json");
+    let manifest_path = profile_dir(app_handle, ctx.profile()).join("package.json");
     if let Ok(text) = fs::read_to_string(&manifest_path)
         && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
         && let Some(spec) = value
@@ -366,8 +367,8 @@ fn resolve_spec(app_handle: &AppHandle, id: &str) -> String {
 /// 创建单个插件的快照（手动 / 覆盖式：已存在则整体替换）。
 ///
 /// 快照对核心/官方包同样允许（只读操作），范围限制只作用于还原。
-pub fn create(app_handle: &AppHandle, id: &str) -> Result<SnapshotInfo, String> {
-    let node_modules = profile_dir(app_handle).join("node_modules");
+pub fn create(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<SnapshotInfo, String> {
+    let node_modules = profile_dir(app_handle, ctx.profile()).join("node_modules");
     let real = resolve_real_target(&node_modules, id)?;
 
     let (entry_count, archive_size) = count_tree(&real);
@@ -376,7 +377,7 @@ pub fn create(app_handle: &AppHandle, id: &str) -> Result<SnapshotInfo, String> 
         plugin_id: id.to_string(),
         created: created.clone(),
         include_config: false,
-        spec: resolve_spec(app_handle, id),
+        spec: resolve_spec(ctx, app_handle, id),
         patches: Vec::new(),
         entry_count,
         archive_size,
@@ -415,9 +416,13 @@ pub fn create(app_handle: &AppHandle, id: &str) -> Result<SnapshotInfo, String> 
 }
 
 /// 批量创建快照（自动升级前置用）：单项失败只记录在结果里，不阻断其它项。
-pub fn create_many(app_handle: &AppHandle, ids: &[String]) -> Vec<SnapshotResult> {
+pub fn create_many(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    ids: &[String],
+) -> Vec<SnapshotResult> {
     ids.iter()
-        .map(|id| match create(app_handle, id) {
+        .map(|id| match create(ctx, app_handle, id) {
             Ok(_) => SnapshotResult {
                 id: id.clone(),
                 ok: true,
@@ -433,14 +438,18 @@ pub fn create_many(app_handle: &AppHandle, ids: &[String]) -> Vec<SnapshotResult
 }
 
 /// 自动快照（安装/升级前置，失败仅告警不阻断操作）。
-pub fn create_best_effort(app_handle: &AppHandle, id: &str) {
-    if let Err(e) = create(app_handle, id) {
+pub fn create_best_effort(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) {
+    if let Err(e) = create(ctx, app_handle, id) {
         log::warn!("SNAPSHOT_AUTO_FAILED: {id}: {e}");
     }
 }
 
 /// 快照是否存在（watch 列表轻量探测，只查文件存在性）。
-pub fn has_snapshot(app_handle: &AppHandle, id: &str) -> bool {
+pub fn has_snapshot(
+    _ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> bool {
     let Ok(filename) = snapshot_filename(id) else {
         return false;
     };
@@ -448,7 +457,11 @@ pub fn has_snapshot(app_handle: &AppHandle, id: &str) -> bool {
 }
 
 /// 查询快照信息（存在性 + 元数据）。
-pub fn get(app_handle: &AppHandle, id: &str) -> PluginBackupInfo {
+pub fn get(
+    _ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> PluginBackupInfo {
     let Ok(filename) = snapshot_filename(id) else {
         return PluginBackupInfo {
             exists: false,
@@ -484,7 +497,11 @@ pub fn get(app_handle: &AppHandle, id: &str) -> PluginBackupInfo {
 }
 
 /// 删除快照（卸载级联清理 / 手动删除）：幂等，文件不存在视为成功。
-pub fn delete(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+pub fn delete(
+    _ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> Result<(), String> {
     let filename = snapshot_filename(id)?;
     let path = snapshot_dir(app_handle).join(filename);
     match fs::remove_file(&path) {
@@ -495,8 +512,8 @@ pub fn delete(app_handle: &AppHandle, id: &str) -> Result<(), String> {
 }
 
 /// 卸载级联清理快照（best-effort，不阻断卸载）。
-pub fn delete_best_effort(app_handle: &AppHandle, id: &str) {
-    if let Err(e) = delete(app_handle, id) {
+pub fn delete_best_effort(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) {
+    if let Err(e) = delete(ctx, app_handle, id) {
         log::warn!("SNAPSHOT_CASCADE_DELETE_FAILED: {id}: {e}");
     }
 }
@@ -643,12 +660,14 @@ fn write_back_manifest_refs_at(manifest_path: &Path, id: &str, spec: &str) {
 }
 
 /// AppHandle 包装：把引用写回 profile 清单（best-effort）。
-fn write_back_manifest_refs(app_handle: &AppHandle, id: &str, spec: &str) {
-    write_back_manifest_refs_at(&profile_dir(app_handle).join("package.json"), id, spec);
+fn write_back_manifest_refs(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str, spec: &str) {
+    write_back_manifest_refs_at(
+        &profile_dir(app_handle, ctx.profile()).join("package.json"), id, spec,
+    );
 }
 
 /// 还原单个插件快照（覆盖式，内部停服务 + 三阶段切换 + 回滚）。
-pub async fn restore(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+pub async fn restore(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
     let _guard = acquire_operation_lock().await?;
     // 范围限制：仅第三方可行动插件可还原
     if !is_actionable_plugin_ref(id) {
@@ -666,20 +685,13 @@ pub async fn restore(app_handle: &AppHandle, id: &str) -> Result<(), String> {
     verify_archive_integrity(&archive_path, &manifest)?;
 
     // 操作锁 + 停止服务（与安装/卸载一致，还原期间避免资源竞争）
-    if crate::service::workflow::has_owned_process(
-        &crate::service::workflow::instances::current_or_default(),
-    ) && let Err(e) = crate::service::workflow::stop(
-        &crate::service::workflow::instances::ProfileCtx::for_profile(
-            crate::service::profile::active_profile(&app_handle),
-        ),
-        app_handle.clone(),
-    )
-    .await
+    if crate::service::workflow::has_owned_process(ctx)
+        && let Err(e) = crate::service::workflow::stop(ctx, app_handle.clone()).await
     {
         log::warn!("failed to stop harness before plugin restore: {e}");
     }
 
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     let node_modules = profile.join("node_modules");
     let dest = resolve_restore_target(&node_modules, id)?;
     let staging_parent = dest
@@ -746,8 +758,8 @@ pub async fn restore(app_handle: &AppHandle, id: &str) -> Result<(), String> {
 
     // 直铺还原的一致性：插件被移除时写回清单引用（使其可加载）；
     // 删除 pnpm-lock.yaml 让 pnpm 重建干净依赖图（best-effort）。
-    if !is_installed(app_handle, id) {
-        write_back_manifest_refs(app_handle, id, &manifest.spec);
+    if !is_installed(ctx, app_handle, id) {
+        write_back_manifest_refs(ctx, app_handle, id, &manifest.spec);
     }
     if let Err(e) = fs::remove_file(profile.join("pnpm-lock.yaml"))
         && e.kind() != std::io::ErrorKind::NotFound

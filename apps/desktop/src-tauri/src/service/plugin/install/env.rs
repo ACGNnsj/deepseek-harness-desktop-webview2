@@ -64,6 +64,7 @@ fn resolve_internal_pnpm_shim(
 /// 子进程（dsh 或 pnpm）都按同一套桌面端环境策略运行，保证 $DSH_HOME / PATH
 /// 布局一致。
 pub(crate) fn build_plugin_envs(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     prefer_bundled_pnpm: bool,
     require_pnpm_shim: bool,
@@ -138,7 +139,7 @@ pub(crate) fn build_plugin_envs(
     // 版本段（主版本与档案一致时即等于 `.modules.yaml` 里的记录，见
     // [`super::pnpm::profile_store_base_dir`]）。
     // 全新档案（没有 node_modules）不注入：让 pnpm 按用户配置自行决定并写回记录。
-    if let Some(store_dir) = super::pnpm::profile_store_base_dir(app_handle) {
+    if let Some(store_dir) = super::pnpm::profile_store_base_dir(ctx, app_handle) {
         log::info!("pinning plugin install pnpm store to the profile record: {store_dir}");
         // pnpm 11 起不再读取 `npm_config_*`：`config/reader` 的 `parseEnvVars` 只认
         // `pnpm_config_` / `PNPM_CONFIG_` 前缀，其余按键静默 `continue`（见
@@ -167,7 +168,7 @@ pub(crate) fn build_plugin_envs(
     if let Ok(joined) = std::env::join_paths(paths) {
         envs.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
     }
-    let scope = crate::service::profile::active_profile(app_handle);
+    let scope = ctx.profile().to_owned();
     crate::service::toolchain::apply_to_env(app_handle, Some(&scope), &mut envs);
     // ensure_pnpm 已按 PATH 选出并校验过实际 pnpm；工具链 override 的 pnpm 路由
     // 必须让位，否则 shim 会执行另一份没做过 store 检查的 pnpm。

@@ -24,8 +24,9 @@ pub async fn set_active_core(
     app_handle: AppHandle,
     id: String,
 ) -> Result<core::HarnessCore, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::set_active(&app_handle, &id)).await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    core::set_active(&ctx, &app_handle, &id).await
 }
 
 /// 下载指定 tag 的预打包核心到历史槽位（不激活；切换由 `set_active_core` 完成）
@@ -36,9 +37,9 @@ pub async fn download_core(
     app_handle: AppHandle,
     tag: String,
 ) -> Result<core::HarnessCore, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::download_version(&app_handle, &tag))
-        .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    core::download_version(&ctx, &app_handle, &tag).await
 }
 
 #[tauri::command]
@@ -48,9 +49,9 @@ pub async fn install_core(
     app_handle: AppHandle,
     version: String,
 ) -> Result<core::HarnessCore, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::install_version(&app_handle, &version))
-        .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    core::install_version(&ctx, &app_handle, &version).await
 }
 
 /// 卸载已下载的历史版本（激活中的版本不可卸载）
@@ -94,12 +95,9 @@ pub async fn set_core_asar(
     enabled: bool,
     tag: Option<String>,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(
-        profile,
-        core::switch_format_to(&app_handle, enabled, tag.as_deref()),
-    )
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    core::switch_format_to(&ctx, &app_handle, enabled, tag.as_deref()).await
 }
 
 #[tauri::command]
@@ -108,9 +106,7 @@ pub async fn update_local_core(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<String, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        core::update_local_core(app_handle).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    core::update_local_core(&ctx, app_handle).await
 }

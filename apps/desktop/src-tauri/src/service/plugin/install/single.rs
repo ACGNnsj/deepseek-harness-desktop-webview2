@@ -2,13 +2,13 @@
 //! 与安装共用环境准备（shim、pnpm 选版、停止服务）与 allowBuilds 重试；
 //! 卸载后核验 profile 清单，插件仍被引用时走离线卸载兜底（受保护包除外）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle, config};
 use std::ffi::OsString;
 use std::path::Path;
 
 use crate::service::cli;
 use crate::service::core;
-use crate::service::profile::active_profile;
 use crate::service::workflow;
 
 use super::artifact::{ensure_plugin_entry_built, installed_package_name};
@@ -41,12 +41,16 @@ use crate::service::profile::profile_release_age_excluded;
 ///
 /// 逐项核验的结果汇总成一条错误消息（见 [`update_failure_payload`]）：两个阶段各自的结算都
 /// 保留下来，前一段装上的目标不会被后一段的一般错误抹掉（见 [`UpdateFailure`]）。
-pub async fn update_many(app_handle: &AppHandle, specs: &[String]) -> Result<(), String> {
+pub async fn update_many(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    specs: &[String],
+) -> Result<(), String> {
     let _operation = super::acquire_operation_lock().await?;
     let mut requested: Vec<(String, Option<String>)> =
         specs.iter().map(|spec| split_upgrade_spec(spec)).collect();
     if requested.iter().any(|(_, version)| version.is_none()) {
-        resolve_missing_targets(app_handle, &mut requested).await;
+        resolve_missing_targets(ctx, app_handle, &mut requested).await;
     }
     let explicit: Vec<(String, String)> = requested
         .iter()
@@ -59,10 +63,10 @@ pub async fn update_many(app_handle: &AppHandle, specs: &[String]) -> Result<(),
         .collect();
     let mut failures = Vec::new();
     if !explicit.is_empty() {
-        failures.extend(install_targets(app_handle, &explicit).await);
+        failures.extend(install_targets(ctx, app_handle, &explicit).await);
     }
     if !implicit.is_empty() {
-        failures.extend(update_to_latest(app_handle, &implicit).await);
+        failures.extend(update_to_latest(ctx, app_handle, &implicit).await);
     }
     match update_failure_payload(failures) {
         Some(message) => Err(message),
@@ -77,17 +81,21 @@ fn registry_dependency(spec: &str) -> bool {
             && super::super::compat::range_matches(spec, "0.0.0").is_some())
 }
 
-pub(crate) async fn upgrade_recovery(app: &AppHandle, ids: &[String]) -> Result<(), String> {
+pub(crate) async fn upgrade_recovery(
+    ctx: &ProfileCtx,
+    app: &AppHandle,
+    ids: &[String],
+) -> Result<(), String> {
     use crate::service::plugin::{ProfilePackageJson, compat, watch};
 
     let _operation = super::acquire_operation_lock().await?;
     let runtime = core::active_version(app).ok_or("PLUGIN_RECOVERY_NO_RUNTIME")?;
-    let profile = profile_dir(app);
+    let profile = profile_dir(app, ctx.profile());
     let manifest = std::fs::read(profile.join("package.json"))
         .map_err(|e| format!("PLUGIN_RECOVERY_READ: {e}"))?;
     let profile_manifest: ProfilePackageJson = serde_json::from_slice(&manifest)
         .map_err(|e| format!("PLUGIN_RECOVERY_PARSE: {e}"))?;
-    let installed = watch::list(app);
+    let installed = watch::list(ctx, app);
     let mut targets = Vec::new();
     for id in ids {
         let unavailable = || format!("NO_COMPATIBLE_PLUGIN_UPGRADE: {id}");
@@ -108,12 +116,12 @@ pub(crate) async fn upgrade_recovery(app: &AppHandle, ids: &[String]) -> Result<
     }
     if targets.is_empty()
         || core::active_version(app).as_ref() != Some(&runtime)
-        || profile_dir(app) != profile
+        || profile_dir(app, ctx.profile()) != profile
         || std::fs::read(profile.join("package.json")).ok() != Some(manifest)
     {
         return Err("PLUGIN_RECOVERY_STALE".into());
     }
-    if let Some(message) = update_failure_payload(install_targets(app, &targets).await) {
+    if let Some(message) = update_failure_payload(install_targets(ctx, app, &targets).await) {
         return Err(message);
     }
     for (id, target) in targets {
@@ -131,19 +139,20 @@ pub(crate) async fn upgrade_recovery(app: &AppHandle, ids: &[String]) -> Result<
 /// 宿主这里补一次探测（带 TTL 缓存，命中时零请求），把「确实有更新」的条目升级成
 /// 精确目标，让升级结果不再取决于某一次 UI 快照。
 async fn resolve_missing_targets(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     requested: &mut [(String, Option<String>)],
 ) {
-    if let Err(e) = crate::service::plugin::update::refresh(app_handle).await {
+    if let Err(e) = crate::service::plugin::update::refresh(ctx, app_handle).await {
         log::warn!("failed to probe plugin updates before upgrading: {e}");
         return;
     }
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     for (id, version) in requested.iter_mut() {
         if version.is_some() {
             continue;
         }
-        let Some(latest) = known_latest(app_handle, id) else {
+        let Some(latest) = known_latest(ctx, app_handle, id) else {
             continue;
         };
         if !is_registry_version(&latest)
@@ -162,10 +171,11 @@ async fn resolve_missing_targets(
 /// 升级却始终停在旧版本」的唯一出路。
 ///
 async fn install_targets(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: &[(String, String)],
 ) -> Vec<UpdateFailure> {
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     let specs: Vec<String> = targets
         .iter()
         .map(|(id, version)| format!("{id}@{version}"))
@@ -175,13 +185,13 @@ async fn install_targets(
         .iter()
         .map(|id| dependency_fingerprint(&profile, id))
         .collect();
-    if let Err(e) = run_plugin_command(app_handle, &ids, "add", &specs).await {
+    if let Err(e) = run_plugin_command(ctx, app_handle, &ids, "add", &specs).await {
         return UpdateFailure::stage(&specs, e);
     }
     let mut failures = Vec::new();
     for (index, (id, version)) in targets.iter().enumerate() {
         if let Err(e) =
-            verify_update_landed(app_handle, id, before[index].as_deref(), Some(version)).await
+            verify_update_landed(ctx, app_handle, id, before[index].as_deref(), Some(version)).await
         {
             failures.push(UpdateFailure::new(id, e));
         }
@@ -192,20 +202,24 @@ async fn install_targets(
 /// 没有目标版本的条目：`dsh plugin update <id> --latest` 让 pnpm 在声明范围内挑最新，
 /// 逐项核验没落地的那些再尝试一次显式安装（见 [`force_upgrade_spec`]，只对已授权过的目标
 /// 动手；未授权的先由前端走授权流程）。
-async fn update_to_latest(app_handle: &AppHandle, ids: &[String]) -> Vec<UpdateFailure> {
-    let profile = profile_dir(app_handle);
+async fn update_to_latest(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    ids: &[String],
+) -> Vec<UpdateFailure> {
+    let profile = profile_dir(app_handle, ctx.profile());
     let before: Vec<Option<String>> = ids
         .iter()
         .map(|id| dependency_fingerprint(&profile, id))
         .collect();
     let args = update_pnpm_args(ids);
-    if let Err(e) = run_plugin_command(app_handle, ids, "update", &args).await {
+    if let Err(e) = run_plugin_command(ctx, app_handle, ids, "update", &args).await {
         return UpdateFailure::stage(ids, e);
     }
     let mut failures = Vec::new();
     let mut forced = Vec::new();
     for (index, id) in ids.iter().enumerate() {
-        match verify_update_landed(app_handle, id, before[index].as_deref(), None).await {
+        match verify_update_landed(ctx, app_handle, id, before[index].as_deref(), None).await {
             Ok(()) => {}
             Err(e) => match force_upgrade_spec(id, &e) {
                 Some(spec) => forced.push(spec),
@@ -221,7 +235,7 @@ async fn update_to_latest(app_handle: &AppHandle, ids: &[String]) -> Vec<UpdateF
         .iter()
         .map(|spec| split_upgrade_spec(spec).0)
         .collect();
-    if let Err(e) = run_plugin_command(app_handle, &forced_ids, "add", &forced).await {
+    if let Err(e) = run_plugin_command(ctx, app_handle, &forced_ids, "add", &forced).await {
         failures.extend(UpdateFailure::stage(&forced, e));
         return failures;
     }
@@ -230,7 +244,11 @@ async fn update_to_latest(app_handle: &AppHandle, ids: &[String]) -> Vec<UpdateF
         if !forced.iter().any(|spec| spec.starts_with(&target)) {
             continue;
         }
-        if let Err(e) = verify_update_landed(app_handle, id, before[index].as_deref(), None).await {
+        if let Err(e) = verify_update_landed(
+            ctx, app_handle, id, before[index].as_deref(), None,
+        )
+        .await
+        {
             failures.push(UpdateFailure::new(id, e));
         }
     }
@@ -543,9 +561,13 @@ fn installed_package_version(profile: &Path, id: &str) -> Option<String> {
 
 /// 批量卸载：单次 `dsh plugin remove <id1> <id2> ...`，随后逐项核验 profile 清单，
 /// 仍被引用时走离线卸载兜底（第三方可卸载插件），最后级联清理各自的单插件快照。
-pub async fn remove_many(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
+pub async fn remove_many(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    ids: &[String],
+) -> Result<(), String> {
     let _operation = super::acquire_operation_lock().await?;
-    let command_result = run_plugin_command(app_handle, ids, "remove", ids).await;
+    let command_result = run_plugin_command(ctx, app_handle, ids, "remove", ids).await;
     let _process = super::acquire_process_lock().await?;
     let mut failures = Vec::new();
     for id in ids {
@@ -555,7 +577,7 @@ pub async fn remove_many(app_handle: &AppHandle, ids: &[String]) -> Result<(), S
         // 直接失败。两种情形统一核验 profile 清单：只要插件仍被引用就回落离线卸载
         // （直接改清单 + 删目录 + 清 lockfile），确保插件真正移除
         // （参考 dsh-market 的「卸载后核验」约定：确认插件离开 profile 才算成功）。
-        if is_installed(app_handle, id) {
+        if is_installed(ctx, app_handle, id) {
             // 第三方可卸载插件才允许离线兜底；核心/官方等受保护包即使残留也不强删
             // （`uninstall_recovery` 对它们会拒绝）。
             if is_actionable_plugin_ref(id) {
@@ -566,7 +588,7 @@ pub async fn remove_many(app_handle: &AppHandle, ids: &[String]) -> Result<(), S
                 log::warn!(
                     "dsh plugin remove {outcome} but {id} is still referenced by profile manifest; forcing offline uninstall"
                 );
-                match uninstall_recovery(app_handle, id) {
+                match uninstall_recovery(ctx, app_handle, id) {
                     Ok(()) => {
                         // 离线兜底成功：插件已真正从 profile 移除，清除历史错误，避免
                         // 前端残留异常标记（best-effort）。
@@ -589,8 +611,8 @@ pub async fn remove_many(app_handle: &AppHandle, ids: &[String]) -> Result<(), S
         // 卸载级联清理单插件快照（best-effort）：只有插件确实离开 profile 才删。
         // 离线兜底失败或受保护包残留时插件仍在，快照是用户唯一的回滚手段，必须保留
         // （issue #303：插件已移除则快照随之失效，避免残留孤儿快照占用存储）。
-        if !is_installed(app_handle, id) {
-            super::super::snapshot::delete_best_effort(app_handle, id);
+        if !is_installed(ctx, app_handle, id) {
+            super::super::snapshot::delete_best_effort(ctx, app_handle, id);
         }
     }
     // 与单插件卸载的原语义一致：以「条目是否真的离开 profile」为准。命令以非 0
@@ -631,6 +653,7 @@ pub(super) fn single_plugin_args(
 /// （`dsh plugin` 把动词之后的参数原样转发 pnpm，一次调用即可处理多个依赖）→
 /// 失败逐项记录错误、成功逐项清除错误。
 async fn run_plugin_command(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     ids: &[String],
     action: &str,
@@ -639,7 +662,7 @@ async fn run_plugin_command(
     if ids.is_empty() {
         return Err("PLUGIN_EMPTY_ID: plugin id is empty".to_string());
     }
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
 
     cli::ensure_shims(app_handle)?;
@@ -654,25 +677,25 @@ async fn run_plugin_command(
     }
 
     let owner = new_process_owner();
-    let prefer_bundled_pnpm = ensure_pnpm(app_handle, &window, owner).await?;
+    let prefer_bundled_pnpm = ensure_pnpm(ctx, app_handle, &window, owner).await?;
     // `.npmrc` 可能在服务启动后被删除；升级/卸载同样可能触发 pnpm 非交互清理。
-    super::ensure_profile_npmrc(app_handle)?;
+    super::ensure_profile_npmrc(ctx, app_handle)?;
     // 与批量安装保持一致：旧档案也必须具备精确的 release-age 例外，
     // 否则升级/卸载触发 pnpm lockfile 校验时同样会被 issue #222 的问题阻断。
-    super::ensure_profile_pnpm_policy(app_handle)?;
+    super::ensure_profile_pnpm_policy(app_handle, ctx.profile())?;
     // 升级前自动快照当前版本（覆盖式），失败仅告警不阻断升级
     // （issue #303：自动快照失败不阻塞主流程；还原入口在插件面板）。
     // 与批量安装一致，这里**不再**停掉运行中的服务：插件包只会被随后的 pnpm 改写，
     // 先停服对快照一致性没有帮助，反而让用户在升级中途失去服务。
     if action == "update" {
         for id in ids {
-            super::super::snapshot::create_best_effort(app_handle, id);
+            super::super::snapshot::create_best_effort(ctx, app_handle, id);
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm, true)?;
+    let envs = build_plugin_envs(ctx, app_handle, prefer_bundled_pnpm, true)?;
 
-    let profile = active_profile(app_handle);
+    let profile = ctx.profile().to_owned();
     let profile_path = crate::service::profile::profile_dir_of(app_handle, &profile);
     let mut args = super::plugin_cli_prefix(app_handle, &dsh_bin, &node)?;
     args.push(dsh_bin.as_os_str().to_os_string());
@@ -681,14 +704,14 @@ async fn run_plugin_command(
     let cwd = crate::service::core::active_core_dir(app_handle);
     log::info!("Running dsh plugin {action} for {ids:?}");
     let (exit_code, output, last_attempt) = run_plugin_with_allow_build_retry(
-        app_handle, &node, &args, &cwd, &envs, &window, action, None, owner,
+        ctx, app_handle, &node, &args, &cwd, &envs, &window, action, None, owner,
     )
     .await?;
 
     let (exit_code, output, last_attempt) =
         if exit_code != 0 && super::heal_locked_release_age(&profile_path, &last_attempt) {
             run_plugin_with_allow_build_retry(
-                app_handle, &node, &args, &cwd, &envs, &window, action, None, owner,
+                ctx, app_handle, &node, &args, &cwd, &envs, &window, action, None, owner,
             )
             .await?
         } else {
@@ -773,7 +796,7 @@ async fn run_plugin_command(
     }
     if action == "remove"
         && ids.iter().any(|id| id == "dsh-win-terminal-inspector")
-        && let Err(e) = workflow::win_inspector::apply(app_handle)
+        && let Err(e) = workflow::win_inspector::apply(ctx, app_handle)
     {
         log::warn!("win inspector patch prune failed after remove: {e}");
     }
@@ -805,21 +828,22 @@ async fn run_plugin_command(
 /// 「版本已达目标」只跳过 [`update_verify_step`] 的指纹判定，**不**跳过入口核验：
 /// 版本正确而声明入口缺失同样是坏态（见该函数说明）。
 async fn verify_update_landed(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     id: &str,
     before: Option<&str>,
     expected: Option<&str>,
 ) -> Result<(), String> {
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     match update_verify_step(&profile, id, before, expected, || {
-        known_latest(app_handle, id)
+        known_latest(ctx, app_handle, id)
     }) {
         UpdateVerifyStep::Hold { detail, latest } => {
             // 只有「新版本太新」这一种成因有出路（授权那个精确版本即可过闸），因此把
             // 目标版本与「是否已在豁免清单里」一并带出去：已经授权过还是不动，说明成因
             // 是档案把来源钉死，界面就别再给按钮——否则用户只会反复点一个没用的动作。
             let retryable = latest.as_deref().is_some_and(|latest| {
-                !profile_release_age_excluded(app_handle, &format!("{id}@{latest}"))
+                !profile_release_age_excluded(app_handle, &format!("{id}@{latest}"), ctx.profile())
             });
             log::warn!(
                 "dsh plugin update made no change for {id}, still at {detail}, newest {latest:?}, actionable {retryable}"
@@ -836,15 +860,17 @@ async fn verify_update_landed(
         }
         UpdateVerifyStep::Entry => {}
     }
-    let Some(name) = installed_package_name(app_handle, id) else {
+    let Some(name) = installed_package_name(ctx, app_handle, id) else {
         log::warn!("plugin {id} not resolvable to a package name, skipping entry verify");
         return Ok(());
     };
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
-    let envs = build_plugin_envs(app_handle, harness_prefer_bundled_pnpm(app_handle).await?, true)?;
-    let pkg_dir = profile_dir(app_handle).join("node_modules").join(name);
-    if let Err(e) = ensure_plugin_entry_built(app_handle, id, &pkg_dir, &envs, &window).await {
+    let envs = build_plugin_envs(
+        ctx, app_handle, harness_prefer_bundled_pnpm(ctx, app_handle).await?, true,
+    )?;
+    let pkg_dir = profile_dir(app_handle, ctx.profile()).join("node_modules").join(name);
+    if let Err(e) = ensure_plugin_entry_built(ctx, app_handle, id, &pkg_dir, &envs, &window).await {
         if let Err(err) = errors::record(app_handle, id, "update", &e) {
             log::warn!("failed to record plugin error for {id}: {err}");
         }

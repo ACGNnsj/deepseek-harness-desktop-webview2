@@ -16,10 +16,9 @@ pub async fn get_profiles(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<Vec<profile::Profile>, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::service::workflow::instances::scope_sync(profile, || profile::list(&app_handle))
-    })
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    tauri::async_runtime::spawn_blocking(move || profile::list(&app_handle, ctx.profile()))
     .await
     .map_err(|e| format!("PROFILE_LIST_TASK: {e}"))
 }
@@ -31,10 +30,9 @@ pub async fn create_profile(
     app_handle: AppHandle,
     name: String,
 ) -> Result<profile::Profile, String> {
-    let profile_id = profile::active_profile(&app_handle);
     let mutation = profile::mutation::acquire().await?;
     mutation
-        .spawn_blocking(profile_id, move || profile::create(&app_handle, &name))
+        .spawn_blocking(move || profile::create(&app_handle, &name))
         .await
         .map_err(|e| format!("PROFILE_CREATE_TASK: {e}"))?
 }
@@ -87,7 +85,7 @@ pub async fn remove_profile(
     let remove_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(id.clone());
     crate::service::workflow::stop(&remove_ctx, app_handle.clone()).await?;
     mutation
-        .spawn_blocking(current, move || profile::remove(&app_handle, &id))
+        .spawn_blocking(move || profile::remove(&app_handle, &id, &current))
         .await
         .map_err(|e| format!("PROFILE_REMOVE_TASK: {e}"))?
 }
@@ -105,16 +103,12 @@ pub async fn reset_profile(
     if crate::service::workflow::instances::attached_elsewhere(&id, window.label()) {
         return Err("PROFILE_IN_USE: stop and detach profile before reset".into());
     }
-    // profile::reset 尚未迁 ctx（PR 3），保留边界 scope；stop 已显式传 ctx。
-    crate::service::workflow::instances::scope(id.clone(), async move {
-        let reset_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(id.clone());
-        crate::service::workflow::stop(&reset_ctx, app_handle.clone()).await?;
-        mutation
-            .spawn_blocking(id.clone(), move || profile::reset(&app_handle, &id))
-            .await
-            .map_err(|e| format!("PROFILE_RESET_TASK: {e}"))?
-    })
-    .await
+    let reset_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(id.clone());
+    crate::service::workflow::stop(&reset_ctx, app_handle.clone()).await?;
+    mutation
+        .spawn_blocking(move || profile::reset(&app_handle, &id))
+        .await
+        .map_err(|e| format!("PROFILE_RESET_TASK: {e}"))?
 }
 
 /// 克隆档案（全量复制源档案目录，自动递增命名或指定名称）。
@@ -132,7 +126,7 @@ pub async fn clone_profile(
     let mutation = profile::mutation::acquire().await?;
     let profiles_root = config::get_dsh_data_path(&app_handle).join("profiles");
     mutation
-        .spawn_blocking(source_id.clone(), move || {
+        .spawn_blocking(move || {
             profile::clone_with_root(&profiles_root, &source_id, name.as_deref())
         })
         .await
@@ -147,11 +141,9 @@ pub async fn analyze_profile_migration(
     app_handle: AppHandle,
     source_id: String,
 ) -> Result<MigrationAnalysis, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        profile::migrate::analyze(&app_handle, &source_id).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    profile::migrate::analyze(&ctx, &app_handle, &source_id).await
 }
 
 /// 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
@@ -164,12 +156,10 @@ pub async fn migrate_profile_data(
     items: Vec<MigrationDataKind>,
 ) -> Result<MigrateReport, String> {
     let handle = app_handle.clone();
-    let profile_id =
-        crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = profile::mutation::acquire().await?;
-    mutation.spawn_blocking(profile_id, move || {
-        profile::migrate::apply(&handle, &source_id, &items)
-    })
+    mutation.spawn_blocking(move || profile::migrate::apply(&ctx, &handle, &source_id, &items))
     .await
     .map_err(|e| format!("PROFILE_MIGRATION_TASK: {e}"))?
 }

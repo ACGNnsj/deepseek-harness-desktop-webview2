@@ -123,9 +123,8 @@ pub async fn install_dependencies(
     app_handle: AppHandle,
 ) -> Result<bool, String> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
-    crate::service::workflow::instances::scope(profile, async move {
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
 
     // 并发/重入防护：使用独立互斥锁而非依赖 Status::Installing——
     // 失败路径会复位状态，若用状态判断则一次失败后所有后续调用都会被
@@ -380,8 +379,6 @@ pub async fn install_dependencies(
     config::update_store_dat_setting(&app_handle, |setting| setting.installed = true);
     sync_cli_link(&app_handle);
     Ok(updated)
-
-    }).await
 }
 
 /// 静默检查是否有新版 Harness 可用（只查不装，供进入页面后后台调用）。
@@ -552,15 +549,13 @@ pub async fn quarantine_broken_patch_layers(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<crate::service::plugin::PatchQuarantineReport, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let report = crate::service::plugin::quarantine_active_patch_layers(&app_handle);
-        if report.has_failures() {
-            return Err(crate::service::plugin::quarantine_failure_message(&report));
-        }
-        Ok(report)
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let report = crate::service::plugin::quarantine_active_patch_layers(&ctx, &app_handle);
+    if report.has_failures() {
+        return Err(crate::service::plugin::quarantine_failure_message(&report));
+    }
+    Ok(report)
 }
 
 /// 移除补丁层里解析不到包的 `insert` 条目（错误页「移除悬空条目」入口）。
@@ -578,11 +573,9 @@ pub async fn strip_unresolved_patch_entries(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<crate::service::plugin::PatchEntryStripReport, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        crate::service::plugin::strip_active_unresolved_entries(&app_handle)
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    crate::service::plugin::strip_active_unresolved_entries(&ctx, &app_handle)
 }
 
 /// 获取当前 Harness 服务状态

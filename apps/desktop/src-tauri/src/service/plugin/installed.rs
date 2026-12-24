@@ -1,6 +1,7 @@
 //! 已安装插件检测：强类型解析 profile 下 package.json 的 `dependencies` 键与
 //! `dsh.profile.bundles` 列表，得到已安装插件 id 集合，并组装前端渲染列表。
 
+use crate::service::workflow::instances::ProfileCtx;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,23 +32,19 @@ pub(crate) struct ProfileInner {
     pub(crate) bundles: Vec<String>,
 }
 
-/// 插件所在的 profile 目录（$DSH_HOME/profiles/<当前档案>）。
+/// 插件所在的 profile 目录（$DSH_HOME/profiles/<档案>）。
 ///
-/// 档案由桌面端设置（`active_profile`）决定，不再写死 web；启动服务与插件
-/// 操作都以同一份「当前档案」为准（见 service::profile::active_profile）。
-pub(crate) fn profile_dir(app_handle: &AppHandle) -> PathBuf {
-    crate::service::profile::profile_dir_of(
-        app_handle,
-        &crate::service::profile::active_profile(app_handle),
-    )
+/// 档案由调用方显式传入（窗口 ctx 的 profile），启动服务与插件操作以同一档案为准。
+pub(crate) fn profile_dir(app_handle: &AppHandle, profile: &str) -> PathBuf {
+    crate::service::profile::profile_dir_of(app_handle, profile)
 }
 
 /// 已安装的插件 id 集合：通过强类型反序列化读取 package.json 的 `dependencies` 键与 `bundles` 列表。
 ///
 /// 供「插件是否已安装」的单点判定（[`is_installed`]）等需要的全量清单场景共用：
 /// 后者要的是整份清单，而非逐个 id 的探测。
-pub(crate) fn list_installed(app_handle: &AppHandle) -> HashSet<String> {
-    declared_packages(app_handle).unwrap_or_default()
+pub(crate) fn list_installed(ctx: &ProfileCtx, app_handle: &AppHandle) -> HashSet<String> {
+    declared_packages(ctx, app_handle).unwrap_or_default()
 }
 
 /// 档案清单声明的包名；清单缺失、不可读或结构不合法时返回 `None`。
@@ -55,8 +52,11 @@ pub(crate) fn list_installed(app_handle: &AppHandle) -> HashSet<String> {
 /// 与 [`list_installed`] 的区别是区分「确实没有声明任何包」与「读不到声明」：
 /// 删除类操作必须把后者当未知状态处理，否则一次解析失败会让所有已声明的包
 /// 变成「未声明」，进而被误删。
-pub(crate) fn declared_packages(app_handle: &AppHandle) -> Option<HashSet<String>> {
-    declared_packages_at(&profile_dir(app_handle))
+pub(crate) fn declared_packages(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+) -> Option<HashSet<String>> {
+    declared_packages_at(&profile_dir(app_handle, ctx.profile()))
 }
 
 /// 指定档案目录声明的包名（纯路径版，供启动快路径与常规启动共用）。
@@ -80,8 +80,8 @@ pub(crate) fn declared_packages_at(profile: &Path) -> Option<HashSet<String>> {
 /// 退出码为准，可能出现「命令成功但插件仍在」的边界（如 bundle 层残留、pnpm 静默
 /// 失败），校验不过时由调用方回落到离线卸载，确保插件真正从 profile 移除
 /// （参考 dsh-market 的「卸载后核验」约定）。
-pub(crate) fn is_installed(app_handle: &AppHandle, id: &str) -> bool {
-    list_installed(app_handle).contains(id)
+pub(crate) fn is_installed(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> bool {
+    list_installed(ctx, app_handle).contains(id)
 }
 
 /// 预装插件列表项（含已安装检测结果），序列化给前端
@@ -111,8 +111,8 @@ pub(crate) fn installed_name(p: &PreinstallPluginInfo) -> &str {
 }
 
 /// 预装插件列表（含 installed 状态），前端渲染用
-pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
-    let installed = list_installed(app_handle);
+pub fn list(ctx: &ProfileCtx, app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
+    let installed = list_installed(ctx, app_handle);
     let is_windows = cfg!(windows);
     let deprecated_ids = load_deprecated_ids(app_handle);
     // 当前活动核心版本：按预设声明的（插件版本 ↔ 核心版本）矩阵判定兼容性。
@@ -191,8 +191,8 @@ pub(crate) fn ensure_npmrc_at(npmrc_path: &PathBuf) -> Result<(), String> {
 /// 在 profile 目录写入 `confirmModulesPurge=false` 让 pnpm 跳过该确认、直接执行，
 /// 从根源上避免这类更新失败。幂等合并：若已存在相同配置或另有其它配置内容，
 /// 一律原样保留，绝不覆盖用户已有的 `.npmrc`。最佳努力调用方不应让失败阻断启动。
-pub(crate) fn ensure_profile_npmrc(app_handle: &AppHandle) -> Result<(), String> {
-    ensure_npmrc_at(&profile_dir(app_handle).join(".npmrc"))
+pub(crate) fn ensure_profile_npmrc(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<(), String> {
+    ensure_npmrc_at(&profile_dir(app_handle, ctx.profile()).join(".npmrc"))
 }
 
 #[cfg(test)]

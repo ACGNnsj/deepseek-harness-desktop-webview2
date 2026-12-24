@@ -683,15 +683,13 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
 }
 
 /// 停止并清扫旧核心进程，确保核心来源变更时不会继续使用旧入口。
-async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), String> {
-    workflow::instances::current_or_default().require_exclusive()?;
-    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
-        workflow::stop(
-            &workflow::instances::ProfileCtx::for_profile(
-                crate::service::profile::active_profile(app_handle),
-            ),
-            app_handle.clone(),
-        )
+async fn stop_harness_for_core_switch(
+    ctx: &workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> Result<(), String> {
+    ctx.require_exclusive()?;
+    if workflow::has_owned_process(ctx) {
+        workflow::stop(ctx, app_handle.clone())
         .await?;
     }
     let handle = app_handle.clone();
@@ -706,7 +704,11 @@ async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), Stri
 /// 切换活动核心（持久化 + 预打包版本目录互换；服务重启由前端负责）。
 ///
 /// `id` 取值：`local` | `app`（无 tag 记录的旧激活行）| `app-bundled`（随包内核）| `app-<tag>`。
-pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore, String> {
+pub async fn set_active(
+    ctx: &workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> Result<HarnessCore, String> {
     let transition_guard = if id == "app" || id == BUNDLED_CORE_ID || id == "local" {
         Some(workflow::acquire_core_transition().await?)
     } else {
@@ -725,7 +727,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
                 core.version,
             ));
         }
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::Local.as_str().to_string());
         });
@@ -744,7 +746,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
             None,
             config::manifest::minimum_dsh_version(app_handle).as_deref(),
         )?;
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
             setting.dsh_pkg_tag = None;
@@ -761,7 +763,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
         if !config::core_entry_exists(&config::get_dsh_binary_path(app_handle)) {
             return Err("CORE_APP_NOT_FOUND: bundled core is not installed".to_string());
         }
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
         });
@@ -776,7 +778,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
                 .to_string(),
         );
     } else if let Some(tag) = id.strip_prefix("app-") {
-        switch_app_version(app_handle, tag).await?;
+        switch_app_version(ctx, app_handle, tag).await?;
     } else {
         return Err(format!("CORE_INVALID_ID: {id}"));
     }
@@ -822,21 +824,25 @@ fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str
             .is_some()
 }
 
-async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
+async fn switch_app_version(
+    ctx: &workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+    slot: &str,
+) -> Result<(), String> {
     let _transition_guard = workflow::acquire_core_transition().await?;
-    workflow::instances::current_or_default().require_exclusive()?;
+    ctx.require_exclusive()?;
     fs_guard::validate_id(slot)?;
 
     let active_asar_dir = dependencies_dir(app_handle).join("dsh");
     if active_asar_in_place(app_handle, slot) {
-        return switch_asar_version(app_handle, slot, &active_asar_dir).await;
+        return switch_asar_version(ctx, app_handle, slot, &active_asar_dir).await;
     }
 
     if let Some(target_dir) = existing_slot_dir(app_handle, slot) {
         if !installed_asar_slot(&target_dir, app_handle) {
             return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"));
         }
-        return switch_asar_version(app_handle, slot, &target_dir).await;
+        return switch_asar_version(ctx, app_handle, slot, &target_dir).await;
     }
     let Some(target_dir) = existing_npm_slot_dir(app_handle, slot) else {
         return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"));
@@ -862,11 +868,11 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         return Ok(());
     }
     let old_entry = super::active_dsh_binary(app_handle);
-    let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
+    let was_running = workflow::has_owned_process(ctx);
     let previous_root =
         config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
     let result = async {
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::dependencies::try_record(
             app_handle,
             config::dependencies::DEP_DSH,
@@ -888,10 +894,10 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         )
         .map_err(|rollback_error| format!("CORE_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         if was_running
-            && !workflow::has_owned_process(&workflow::instances::current_or_default())
+            && !workflow::has_owned_process(ctx)
             && config::core_entry_exists(&old_entry)
             && let Err(restart) = workflow::start(
-                &workflow::instances::current_or_default(),
+                ctx,
                 app_handle.clone(),
             )
             .await
@@ -912,6 +918,7 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
 }
 
 async fn switch_asar_version(
+    ctx: &workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     slot: &str,
     target_dir: &Path,
@@ -936,7 +943,7 @@ async fn switch_asar_version(
     }
 
     if config::dependencies::bundled_core_dir(app_handle).is_some() {
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         let commit = resolve_tag_commit(app_handle, slot, true).await;
         record_switch_identity(app_handle, slot, &target_version, true, commit);
         config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(target_dir.to_path_buf()));
@@ -946,7 +953,7 @@ async fn switch_asar_version(
     let active_matches_slot = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(slot)
         && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
     if active_matches_slot {
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
         });
@@ -955,13 +962,8 @@ async fn switch_asar_version(
     }
 
     // 切换前停止运行中的服务，避免目录被进程句柄锁定
-    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
-        workflow::stop(
-            &workflow::instances::ProfileCtx::for_profile(
-                crate::service::profile::active_profile(app_handle),
-            ),
-            app_handle.clone(),
-        )
+    if workflow::has_owned_process(ctx) {
+        workflow::stop(ctx, app_handle.clone())
         .await
         .map_err(|e| {
             format!(
@@ -1122,12 +1124,13 @@ fn validate_format_switch<R: tauri::Runtime>(
 /// 执行基线的 ASAR 开关切换：目标为 ASAR 时走原来的 pkg 归档下载与目录替换；
 /// 目标为 npm 通道时用 pnpm 安装对应版本到 `dependencies.npm/<version>` 并切活动根。
 pub(crate) async fn switch_format_to(
+    ctx: &workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     asar: bool,
     requested_tag: Option<&str>,
 ) -> Result<(), String> {
     let transition = workflow::acquire_core_transition().await?;
-    workflow::instances::current_or_default().require_exclusive()?;
+    ctx.require_exclusive()?;
     let setting = config::get_store_dat_setting(app_handle);
     if config::dependencies::bundled_core_dir(app_handle).is_some()
         || active_source(app_handle) != CoreSource::App
@@ -1155,24 +1158,24 @@ pub(crate) async fn switch_format_to(
             .tempdir_in(&deps)
             .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
         let staged_core = staging.path().join("core");
-        download_core_into(app_handle, tag, &staged_core).await?;
+        download_core_into(ctx, app_handle, tag, &staged_core).await?;
         validate_format_switch(&staged_core, app_handle, tag, true)?;
         let target = deps.join("dsh");
         let backup = target.with_file_name(".dsh.backup");
         let old_entry = super::active_dsh_binary(app_handle);
-        let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
+        let was_running = workflow::has_owned_process(ctx);
         let result = async {
-            stop_harness_for_core_switch(app_handle).await?;
+            stop_harness_for_core_switch(ctx, app_handle).await?;
             download::commit_staged_install(&staged_core, &target, &backup).await
         }
         .await;
         if let Err(error) = result {
             drop(transition);
             if was_running
-                && !workflow::has_owned_process(&workflow::instances::current_or_default())
+                && !workflow::has_owned_process(ctx)
                 && config::core_entry_exists(&old_entry)
                 && let Err(restart) = workflow::start(
-                &workflow::instances::current_or_default(),
+                ctx,
                 app_handle.clone(),
             )
             .await
@@ -1213,7 +1216,7 @@ pub(crate) async fn switch_format_to(
     let root = config::dependencies::npm_deps_root(app_handle);
     let dest = safe_slot_path(&root, &version)?;
     if !installed_npm_slot(&dest, app_handle) {
-        let window = crate::utils::operation_window(app_handle)
+        let window = crate::utils::operation_window(app_handle, ctx.profile())
             .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
         let mut tracker = download::ProgressTracker::new(&window, 1);
         super::install_into(app_handle, &dest, &version, &mut tracker).await?;
@@ -1226,9 +1229,9 @@ pub(crate) async fn switch_format_to(
     let old_entry = super::active_dsh_binary(app_handle);
     let previous_root =
         config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
-    let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
+    let was_running = workflow::has_owned_process(ctx);
     let result = async {
-        stop_harness_for_core_switch(app_handle).await?;
+        stop_harness_for_core_switch(ctx, app_handle).await?;
         config::dependencies::try_record(
             app_handle,
             config::dependencies::DEP_DSH,
@@ -1252,10 +1255,10 @@ pub(crate) async fn switch_format_to(
         .map_err(|rollback_error| format!("CORE_ASAR_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         drop(transition);
         if was_running
-            && !workflow::has_owned_process(&workflow::instances::current_or_default())
+            && !workflow::has_owned_process(ctx)
             && config::core_entry_exists(&old_entry)
             && let Err(restart) = workflow::start(
-                &workflow::instances::current_or_default(),
+                ctx,
                 app_handle.clone(),
             )
             .await
@@ -1275,7 +1278,11 @@ pub(crate) async fn switch_format_to(
     Ok(())
 }
 
-pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<HarnessCore, String> {
+pub async fn download_version(
+    ctx: &workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+    tag: &str,
+) -> Result<HarnessCore, String> {
     if !config::get_store_dat_setting(app_handle).core_asar {
         return Err(
             "CORE_ASAR_DISABLED: pkg releases are not downloaded while ASAR is disabled"
@@ -1289,11 +1296,15 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
         return Ok(row_for_tag(app_handle, tag, &dest));
     }
 
-    download_core_into(app_handle, tag, &dest).await?;
+    download_core_into(ctx, app_handle, tag, &dest).await?;
     Ok(row_for_tag(app_handle, tag, &dest))
 }
 
-pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<HarnessCore, String> {
+pub async fn install_version(
+    ctx: &workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+    version: &str,
+) -> Result<HarnessCore, String> {
     fs_guard::validate_id(version)?;
     let _transition_guard = workflow::acquire_core_transition().await?;
     let root = npm_dependencies_dir(app_handle);
@@ -1301,7 +1312,7 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
     if installed_npm_slot(&dest, app_handle) {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
     super::install_into(app_handle, &dest, version, &mut tracker).await?;
@@ -1310,6 +1321,7 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
 }
 
 async fn download_core_into(
+    ctx: &workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
     tag: &str,
     dest: &Path,
@@ -1320,7 +1332,7 @@ async fn download_core_into(
     let digest = info.digest.ok_or_else(|| {
         format!("CORE_INTEGRITY_UNAVAILABLE: trusted SHA-256 unavailable for {tag}, cannot download safely")
     })?;
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 2);
     tracker.start_phase("download", &format!("Downloading core version {tag}"));

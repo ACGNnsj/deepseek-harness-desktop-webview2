@@ -3,6 +3,7 @@
 //! `pnpm-workspace.yaml`（pnpm 10 的 list 与 11 的 map 双写），并自愈旧版
 //! 字符串拼接遗留的「重复映射键」损坏文件（issue #49）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use crate::AppHandle;
@@ -156,8 +157,8 @@ fn dep_path_to_name(key: &str) -> String {
 /// 构建放行项必须写进**当前活动档案**的工作区配置：`dsh plugin --profile <档案>`
 /// 驱动的 pnpm 只读取该档案目录下的 `pnpm-workspace.yaml`，写错路径（如全局或其它
 /// 档案）会让放行项失效，安装/升级仍会被 pnpm 的构建门禁拦截。
-fn profile_workspace_path(app_handle: &AppHandle) -> PathBuf {
-    profile_dir(app_handle).join("pnpm-workspace.yaml")
+fn profile_workspace_path(app_handle: &AppHandle, profile: &str) -> PathBuf {
+    profile_dir(app_handle, profile).join("pnpm-workspace.yaml")
 }
 
 /// 把新的构建放行键合并写回 profile 的 `pnpm-workspace.yaml`，同时写入
@@ -175,8 +176,12 @@ fn profile_workspace_path(app_handle: &AppHandle) -> PathBuf {
 /// （最多见的是 `node-pty: set this to true or false` 占位行与真正的
 /// `'node-pty': true` 并存，见 issue #49）。此处解析失败时先做一次
 /// `allowBuilds` 同键去重再解析，把损坏文件自愈回合法 YAML。
-pub(super) fn add_allow_build_keys(app_handle: &AppHandle, keys: &[String]) -> Result<(), String> {
-    let path = profile_workspace_path(app_handle);
+pub(super) fn add_allow_build_keys(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    keys: &[String],
+) -> Result<(), String> {
+    let path = profile_workspace_path(app_handle, ctx.profile());
     let dir = path
         .parent()
         .ok_or("PREINSTALL_BAD_PROFILE_DIR: no profile dir")?;

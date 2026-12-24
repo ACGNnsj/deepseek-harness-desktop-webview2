@@ -295,7 +295,8 @@ fn local_update_isolation_child() {
         if case == "transition-reread" {
             let guard = workflow::acquire_core_transition().await.unwrap();
             let handle = app.handle().clone();
-            let task = tokio::spawn(async move { update_local_core(handle).await });
+            let ctx = crate::service::workflow::instances::ProfileCtx::for_profile("default");
+            let task = tokio::spawn(async move { update_local_core(&ctx, handle).await });
             tokio::time::sleep(Duration::from_millis(40)).await;
             assert!(
                 !task.is_finished(),
@@ -318,7 +319,8 @@ fn local_update_isolation_child() {
             assert!(!marker.exists());
         } else if case == "holds-transition" {
             let handle = app.handle().clone();
-            let task = tokio::spawn(async move { update_local_core(handle).await });
+            let ctx = crate::service::workflow::instances::ProfileCtx::for_profile("default");
+            let task = tokio::spawn(async move { update_local_core(&ctx, handle).await });
             tokio::time::timeout(Duration::from_secs(5), async {
                 while !scratch.join("pm-started").exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -358,7 +360,11 @@ fn local_update_isolation_child() {
                     .unwrap();
             assert_eq!(active_source(app.handle()), CoreSource::App);
         } else {
-            let result = update_local_core(app.handle().clone()).await;
+            let result = update_local_core(
+                &crate::service::workflow::instances::ProfileCtx::for_profile("default"),
+                app.handle().clone(),
+            )
+            .await;
             if matches!(
                 case.as_str(),
                 "active-local"

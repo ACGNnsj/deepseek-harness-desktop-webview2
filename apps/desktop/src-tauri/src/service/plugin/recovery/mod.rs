@@ -14,6 +14,7 @@
 //! 卸载成功后由前端 `restart()` 重启并重新检测；若仍有问题，启动失败再次触发
 //! 定位，形成「继续检测」循环。
 
+use crate::service::workflow::instances::ProfileCtx;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use crate::AppHandle;
@@ -116,8 +117,12 @@ pub struct PluginRecoveryInfo {
 }
 
 /// 定位启动失败的问题插件：给定日志行，返回恢复信息（未定位到则 plugins 为空）。
-pub fn detect(app_handle: &AppHandle, log_lines: &[String]) -> PluginRecoveryInfo {
-    detect_at(&profile_dir(app_handle), &log_lines.join("\n"))
+pub fn detect(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    log_lines: &[String],
+) -> PluginRecoveryInfo {
+    detect_at(&profile_dir(app_handle, ctx.profile()), &log_lines.join("\n"))
 }
 
 fn detect_at(profile: &std::path::Path, text: &str) -> PluginRecoveryInfo {
@@ -178,13 +183,13 @@ fn refs_text(text: &str) -> String {
 }
 
 /// 修复模式卸载：精准删除指定插件（离线、不破坏其它插件）。
-pub fn uninstall(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+pub fn uninstall(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
     if !is_actionable_plugin_ref(id) {
         return Err(format!(
             "PLUGIN_RECOVERY_REFUSED: refusing to remove core/official package {id}"
         ));
     }
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     let manifest_path = profile.join("package.json");
     if !manifest_path.exists() {
         return Err("PLUGIN_RECOVERY_NO_MANIFEST: profile package.json missing".to_string());
