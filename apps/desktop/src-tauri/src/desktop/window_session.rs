@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Manager, Url};
+
+use crate::desktop::window::RemoteShellState;
 
 /// 统一管理每个窗口实例的运行时会话。
 /// 锁序约束：`sessions` 表锁只用于查/插/删并克隆 `Arc<WindowSession>`，
@@ -25,14 +27,23 @@ pub(crate) struct WindowSession {
     #[allow(dead_code)]
     pub label: String,
     pub state: Mutex<WindowState>,
-    /// 供后续 PR 2 迁入远端导航串行闸门；与 `state` 平级，避免跨 `.await` 持同步锁。
-    #[allow(dead_code)]
+    /// 远端导航串行闸门；与 `state` 平级，避免跨 `.await` 持同步锁。
     pub nav_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
 pub(crate) struct WindowState {
     pub intentional_close: bool,
+    pub bootstrap_url: Option<Url>,
+    pub hosted_origin: Option<String>,
+    pub remote_shell: Option<RemoteShellState>,
+    pub remote_nav_seq: u64,
+}
+
+pub(crate) struct NavigationTicket {
+    pub session_id: u64,
+    pub seq: u64,
+    pub gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl WindowSession {
@@ -54,7 +65,6 @@ impl WindowSession {
 }
 
 impl WindowRegistry {
-    #[allow(dead_code)]
     pub(crate) fn get(&self, label: &str) -> Option<Arc<WindowSession>> {
         self.sessions
             .lock()
@@ -78,13 +88,85 @@ impl WindowRegistry {
     }
 
     /// 校验在途异步操作是否仍属于当前存活的同一窗口实例（防销毁后同 label 重建 ABA）。
-    #[allow(dead_code)]
     pub(crate) fn is_current(&self, label: &str, session_id: u64) -> bool {
         self.sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(label)
             .is_some_and(|session| session.id == session_id)
+    }
+
+    /// 登记某窗口的远端导航序号；已有更晚序号时返回 None。
+    /// 严格遵守锁序：先取 `Arc<WindowSession>` 并释放 `sessions` 表锁，再锁 `session.state`。
+    pub(crate) fn register_remote_navigation(
+        &self,
+        label: &str,
+        seq: Option<u64>,
+    ) -> Option<NavigationTicket> {
+        let session = self.get_or_create(label);
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let ticket_seq = match seq {
+            Some(seq) => {
+                if seq < state.remote_nav_seq {
+                    return None;
+                }
+                state.remote_nav_seq = seq;
+                seq
+            }
+            None => {
+                state.remote_nav_seq += 1;
+                state.remote_nav_seq
+            }
+        };
+        Some(NavigationTicket {
+            session_id: session.id,
+            seq: ticket_seq,
+            gate: Arc::clone(&session.nav_gate),
+        })
+    }
+
+    /// 票据仍是最新且属于同一窗口实例（`session.id` 防销毁重建同 label 复用票据号）。
+    pub(crate) fn is_current_remote_navigation(
+        &self,
+        label: &str,
+        ticket: &NavigationTicket,
+    ) -> bool {
+        let Some(session) = self.get(label) else {
+            return false;
+        };
+        if session.id != ticket.session_id {
+            return false;
+        }
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_nav_seq
+            == ticket.seq
+    }
+
+    /// 仅当 `label` 仍绑定 `session_id` 时写入远端壳层状态，避免销毁重建同 label 被旧请求覆盖。
+    pub(crate) fn set_remote_shell_if_current(
+        &self,
+        label: &str,
+        session_id: u64,
+        state: Option<RemoteShellState>,
+    ) -> bool {
+        let Some(session) = self.get(label) else {
+            return false;
+        };
+        if session.id != session_id {
+            return false;
+        }
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_shell = state;
+        true
     }
 
     /// 窗口销毁的唯一状态摘除入口。
@@ -112,6 +194,16 @@ impl WindowRegistry {
                 .intentional_close = false;
         }
     }
+}
+
+/// 复用已注册的 `WindowRegistry`；仅 `mock_builder()` 单测等未注册场景惰性创建。
+pub(crate) fn ensure_registry<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> tauri::State<'_, WindowRegistry> {
+    if app.try_state::<WindowRegistry>().is_none() {
+        app.manage(WindowRegistry::default());
+    }
+    app.state::<WindowRegistry>()
 }
 
 pub(crate) fn mark_intentional_close<R: tauri::Runtime>(app: &crate::AppHandle<R>, label: &str) {
@@ -177,5 +269,126 @@ mod tests {
         registry.clear_intentional_closes();
         assert!(!s2.intentional_close());
         assert!(registry.is_current("extra-2", s2.id));
+    }
+
+    #[test]
+    fn navigation_tickets_keep_only_latest_seq_per_window() {
+        let registry = WindowRegistry::default();
+        let first = registry
+            .register_remote_navigation("main", Some(1))
+            .expect("first ticket");
+        assert_eq!(first.seq, 1);
+        let second = registry
+            .register_remote_navigation("main", Some(3))
+            .expect("second ticket");
+        assert_eq!(second.seq, 3);
+        assert_eq!(second.session_id, first.session_id);
+        assert!(Arc::ptr_eq(&first.gate, &second.gate));
+        // 比已登记最新序号旧：直接过期，不进入导航。
+        assert!(
+            registry
+                .register_remote_navigation("main", Some(2))
+                .is_none()
+        );
+        assert!(registry.is_current_remote_navigation("main", &second));
+        assert!(!registry.is_current_remote_navigation("main", &first));
+        // 不同窗口的序号与闸门各自独立。
+        let fourth = registry
+            .register_remote_navigation("main", Some(4))
+            .expect("fourth ticket");
+        let other = registry
+            .register_remote_navigation("remote-1", Some(2))
+            .expect("other ticket");
+        assert_eq!(other.seq, 2);
+        assert!(!Arc::ptr_eq(&second.gate, &other.gate));
+        assert!(Arc::ptr_eq(&second.gate, &fourth.gate));
+        assert!(registry.is_current_remote_navigation("main", &fourth));
+        assert!(registry.is_current_remote_navigation("remote-1", &other));
+        // 同号票据来自其它窗口实例时也不放行。
+        let other_four = registry
+            .register_remote_navigation("remote-1", Some(4))
+            .expect("other fourth ticket");
+        assert_eq!(other_four.seq, fourth.seq);
+        assert_ne!(other_four.session_id, fourth.session_id);
+        assert!(!registry.is_current_remote_navigation("main", &other_four));
+        assert!(registry.is_current_remote_navigation("remote-1", &other_four));
+        let fifth = registry
+            .register_remote_navigation("main", Some(5))
+            .expect("fifth ticket");
+        assert!(Arc::ptr_eq(&second.gate, &fifth.gate));
+        assert!(registry.is_current_remote_navigation("main", &fifth));
+        // 不带序号的旧调用方按此刻最新处理，后续更大的真实序号仍可覆盖。
+        let legacy = registry
+            .register_remote_navigation("main", None)
+            .expect("legacy ticket");
+        assert_eq!(legacy.seq, 6);
+        assert!(Arc::ptr_eq(&second.gate, &legacy.gate));
+        assert!(registry.is_current_remote_navigation("main", &legacy));
+        let seventh = registry
+            .register_remote_navigation("main", Some(7))
+            .expect("seventh ticket");
+        assert_eq!(seventh.seq, 7);
+        assert!(
+            registry
+                .register_remote_navigation("main", Some(6))
+                .is_none()
+        );
+        assert!(!registry.is_current_remote_navigation("main", &legacy));
+        assert!(registry.is_current_remote_navigation("main", &seventh));
+    }
+
+    #[test]
+    fn destroying_window_drops_its_navigation_entry_and_invalidates_inflight_tickets() {
+        let registry = WindowRegistry::default();
+        let ticket = registry
+            .register_remote_navigation("remote-1", Some(10))
+            .expect("remote-1 ticket");
+        let other = registry
+            .register_remote_navigation("remote-2", Some(1))
+            .expect("remote-2 ticket");
+        // 同一窗口实例内登记了更新请求：旧票据不再最新，但闸门身份不变。
+        let newer = registry
+            .register_remote_navigation("remote-1", Some(11))
+            .expect("newer remote-1 ticket");
+        assert_eq!(newer.session_id, ticket.session_id);
+        assert!(Arc::ptr_eq(&ticket.gate, &newer.gate));
+        assert!(!registry.is_current_remote_navigation("remote-1", &ticket));
+        assert!(registry.is_current_remote_navigation("remote-1", &newer));
+        assert!(registry.is_current("remote-1", ticket.session_id));
+        let removed = registry.destroy("remote-1").expect("session should exist");
+        assert_eq!(removed.id, ticket.session_id);
+        // 已销毁窗口的在途请求不再是最新，也不再属于任何窗口实例。
+        assert!(!registry.is_current("remote-1", ticket.session_id));
+        assert!(!registry.is_current_remote_navigation("remote-1", &newer));
+        // 其它窗口的条目不受影响。
+        assert!(registry.is_current_remote_navigation("remote-2", &other));
+        // 同 label 重新创建（新窗口实例）从空条目开始，拿到新的闸门。
+        let fresh = registry
+            .register_remote_navigation("remote-1", Some(1))
+            .expect("fresh remote-1 ticket");
+        assert_eq!(fresh.seq, 1);
+        assert_ne!(fresh.session_id, ticket.session_id);
+        assert!(!Arc::ptr_eq(&ticket.gate, &fresh.gate));
+        assert!(!registry.is_current_remote_navigation("remote-1", &newer));
+        assert!(registry.is_current_remote_navigation("remote-1", &fresh));
+    }
+
+    #[test]
+    fn legacy_seq_old_request_is_stale_after_window_recreation_with_same_ticket_number() {
+        let registry = WindowRegistry::default();
+        let old = registry
+            .register_remote_navigation("main", None)
+            .expect("old ticket");
+        assert_eq!(old.seq, 1);
+        registry.destroy("main").expect("session should exist");
+        let new = registry
+            .register_remote_navigation("main", None)
+            .expect("new ticket");
+        // 无序号调用在新实例上复用票据号 1；仅比数值会误放行旧请求。
+        assert_eq!(new.seq, old.seq);
+        assert_ne!(new.session_id, old.session_id);
+        assert!(!Arc::ptr_eq(&old.gate, &new.gate));
+        assert!(!registry.is_current_remote_navigation("main", &old));
+        assert!(registry.is_current_remote_navigation("main", &new));
     }
 }
