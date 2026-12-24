@@ -1,12 +1,9 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
-import { listen } from '@tauri-apps/api/event'
+import type { RemoteShellStateChanged } from '@/ipc/generated'
 import { useEffect, useState } from 'react'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 
-/** 与 Rust `desktop/window.rs` 的 `REMOTE_SHELL_STATE_EVENT` 保持一致。 */
-const REMOTE_SHELL_STATE_EVENT = 'remote-shell-state-changed'
-
-type RemoteShellState = { machineId: string } | null
+type RemoteShellState = RemoteShellStateChanged
 
 export function useRemoteShellMachine(): string | null | undefined {
   const [machineId, setMachineId] = useState<string | null | undefined>(undefined)
@@ -24,7 +21,7 @@ export function useRemoteShellMachine(): string | null | undefined {
     const subscribeAndLoad = async (): Promise<void> => {
       try {
         // 先完成事件订阅再拉初值：订阅建立期间发生的变更不会漏，初值也不会覆盖更新的推送。
-        const unlisten = await listen<RemoteShellState>(REMOTE_SHELL_STATE_EVENT, (event) => {
+        const unlisten = await events.remoteShellStateChanged.listen((event) => {
           pushed = true
           apply(event.payload)
         })
