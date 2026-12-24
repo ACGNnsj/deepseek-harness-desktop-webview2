@@ -4,7 +4,6 @@ import { Button, Chip, Description, Input, Spinner, Switch, Tooltip } from '@her
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -121,7 +120,7 @@ export function ConfigPlugin() {
     const externalUrl = validExternalUrl(plugin.repoUrl) ?? npmPackageUrl(plugin.id)
     if (externalUrl) {
       try {
-        await invoke('open_external_url', { url: externalUrl })
+        await unwrapIpc(commands.openExternalUrl(externalUrl))
         return
       }
       catch (error) {
@@ -130,7 +129,7 @@ export function ConfigPlugin() {
     }
     if (plugin.path) {
       try {
-        await invoke('open_dir', { path: plugin.path })
+        await unwrapIpc(commands.openDir(plugin.path))
         return
       }
       catch (error) {

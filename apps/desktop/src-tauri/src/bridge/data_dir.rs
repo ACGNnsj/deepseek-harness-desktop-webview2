@@ -48,6 +48,7 @@ fn confirm_harness_stopped(
 
 /// 当前数据目录状态（注册表/目录探测放阻塞线程，避免卡主线程事件循环）。
 #[tauri::command]
+#[specta::specta]
 pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::DataDirStatus, String> {
     tauri::async_runtime::spawn_blocking(move || data_dir::status(&app_handle))
         .await
@@ -61,6 +62,7 @@ pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::Data
 /// Linux 上用 xdg-desktop-portal 后端；没有 portal 的会话（纯 X11、无 DBus）会
 /// 失败，前端据此提示用户手填路径。
 #[tauri::command]
+#[specta::specta]
 pub async fn pick_data_dir(app_handle: AppHandle) -> Result<Option<String>, String> {
     let start = crate::config::get_dsh_data_path(&app_handle);
     let picked = rfd::AsyncFileDialog::new()
@@ -73,6 +75,7 @@ pub async fn pick_data_dir(app_handle: AppHandle) -> Result<Option<String>, Stri
 
 /// 数据目录下的顶层条目及占用空间（遍历目录树，脱离异步运行时）。
 #[tauri::command]
+#[specta::specta]
 pub async fn list_data_dir_entries(
     app_handle: AppHandle,
 ) -> Result<Vec<data_dir::DataDirEntry>, String> {
@@ -84,6 +87,7 @@ pub async fn list_data_dir_entries(
 
 /// 迁移预检：目标合法性、体积、磁盘空间（遍历目录树，脱离异步运行时）。
 #[tauri::command]
+#[specta::specta]
 pub async fn preview_data_dir_migration(
     app_handle: AppHandle,
     parent: String,
@@ -100,6 +104,7 @@ pub async fn preview_data_dir_migration(
 /// 顺序与 `export_recovery_backup` 一致：先停 Harness 再动文件，锁守卫活到
 /// 任务结束，期间任何安装 / 备份 / 核心切换请求都会排队等待。
 #[tauri::command]
+#[specta::specta]
 pub async fn migrate_data_dir(
     window: crate::Window,
     app_handle: AppHandle,
@@ -125,6 +130,7 @@ pub async fn migrate_data_dir(
 
 /// 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
 #[tauri::command]
+#[specta::specta]
 pub async fn rollback_data_dir(
     window: crate::Window,
     app_handle: AppHandle,

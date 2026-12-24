@@ -8,7 +8,7 @@ use tauri::Manager;
 
 use crate::service::workflow;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 pub struct TaskManagerProcess {
     pid: u32,
     parent_pid: Option<u32>,
@@ -200,6 +200,7 @@ fn validate_end(process: &TaskManagerProcess, start_time: u64) -> Result<(), Str
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_task_manager_processes(
     webview: crate::Webview,
 ) -> Result<Vec<TaskManagerProcess>, String> {
@@ -218,6 +219,7 @@ pub async fn get_task_manager_processes(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn end_task_manager_process(
     webview: crate::Webview,
     pid: u32,

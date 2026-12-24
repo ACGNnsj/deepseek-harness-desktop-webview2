@@ -2,7 +2,6 @@ import type { ReadinessPollResult, ReadinessProbeResult, StartupPhase } from './
 import type { InternalPluginsPhasePayload, StartupError } from './types'
 import type { PatchEntryStripReport, PatchQuarantineReport } from '@/types/plugin'
 import { promiseTimeout } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import Anser from 'anser'
 import i18next from 'i18next'
 import { containsHeapOomError, containsInotifyLimitError, containsPortInUseError, heapPeakFromLogs, pickErrorLines } from '@/components/logs.utils'
@@ -38,7 +37,7 @@ export async function waitForHarnessStopped(timeoutMs = 10_000, intervalMs = 500
     if (remaining <= 0)
       break
     try {
-      await Promise.race([invoke('proxy_health_check'), promiseTimeout(remaining, true, 'probe timeout')])
+      await Promise.race([unwrapIpc(commands.proxyHealthCheck()), promiseTimeout(remaining, true, 'probe timeout')])
     }
     catch (e) {
       if (e instanceof Error && e.message === 'probe timeout')
@@ -52,7 +51,7 @@ export async function waitForHarnessStopped(timeoutMs = 10_000, intervalMs = 500
 
 async function readOutputProgress(): Promise<number | undefined> {
   try {
-    return await invoke<number>('harness_output_progress')
+    return await commands.harnessOutputProgress()
   }
   catch {
     return undefined
@@ -65,9 +64,9 @@ export async function checkHealthViaProxy(): Promise<ReadinessProbeResult> {
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => reject(new Error('health check timeout')), 8000)
     })
-    const resultPromise = invoke<string | { status: string, boot_html: string, service_url: string }>('proxy_health_check')
+    const resultPromise = unwrapIpc(commands.proxyHealthCheck())
     const result = await Promise.race([resultPromise, timeoutPromise])
-    const status = typeof result === 'string' ? result : result.status
+    const status = result.status
     const lower = status.toLowerCase()
     if (lower.startsWith('healthy')) {
       return {
@@ -75,7 +74,7 @@ export async function checkHealthViaProxy(): Promise<ReadinessProbeResult> {
         notOwned: false,
         phase: 'client-modules',
         reason: status,
-        ...(typeof result === 'string' ? {} : { bootHtml: result.boot_html, bootOrigin: result.service_url }),
+        ...({ bootHtml: result.boot_html, bootOrigin: result.service_url }),
       }
     }
     console.warn('[Harness] health check returned:', status)
@@ -174,7 +173,7 @@ export function pollHarnessReadiness(
 
 export async function readServiceLogTail(): Promise<string[]> {
   try {
-    const raw = await invoke<string>('read_service_logs', { maxBytes: LOG_TAIL_MAX_BYTES })
+    const raw = await unwrapIpc(commands.readServiceLogs(LOG_TAIL_MAX_BYTES))
     return raw
       .split(/\r?\n/)
       .map(line => Anser.ansiToText(line).trim())

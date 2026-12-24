@@ -641,7 +641,7 @@ pub(crate) fn dsh_version_at(manifest_path: &Path) -> Option<String> {
 }
 
 /// 侧边栏展示的运行时/版本/诊断信息
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct RuntimeInfo {
     pub app_version: String,
     pub dsh_version: Option<String>,

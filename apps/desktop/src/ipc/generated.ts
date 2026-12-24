@@ -1023,6 +1023,410 @@ async setForceXwayland(enabled: boolean) : Promise<Result<boolean, string>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * 健康检查（通过 Rust 代理，避免 WebView CORS 问题）
+ */
+async proxyHealthCheck() : Promise<Result<HealthCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("proxy_health_check") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
+ */
+async harnessOutputProgress() : Promise<number> {
+    return await TAURI_INVOKE("harness_output_progress");
+},
+/**
+ * 就绪提交窗口的 ownership 复核：只读后端进程槽位与启动守卫，不发 HTTP。
+ * 
+ * 失败时返回与探测路径同一条 `HARNESS_NOT_OWNED` 信号，错误页据此识别进程退出。
+ */
+async harnessOwnership() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("harness_ownership") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 运行时/版本/诊断信息（侧边栏展示）
+ */
+async getRuntimeInfo() : Promise<Result<RuntimeInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_runtime_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
+ */
+async openInBrowser() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_in_browser") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
+ */
+async copyLoginLink() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("copy_login_link") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 复制 Harness 服务地址到剪贴板
+ * 
+ * 走 `bridge::clipboard::write_clipboard_text`（原生 X11 由持久所有者持有，
+ * 其它环境使用惰性短期句柄），规避 Wayland 合成器不支持 data-control 时
+ * 长生命周期单例剪贴板导致的崩溃/挂死（同「复制日志」）。
+ */
+async copyServiceUrl() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("copy_service_url") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 「打开方式」请求发出前让出前台激活权（issue #1346 的前置一半）。
+ * 
+ * 时机关键：必须在页面发 `POST /api/open-in-app/open` 之前调用——此时 DSH 正是
+ * 前台进程，`AllowSetForegroundWindow(ASFW_ANY)` 合法地把激活权移交给接下来由
+ * Core spawn 的目标应用（VS Code/Cursor/终端等），它们随即能合法置顶，不再被
+ * DSH 窗口压住、也不必等请求返回。非 Windows 平台为空操作。
+ * 放权故意无条件且短时：目标进程此时尚未知晓（Core 还没 spawn），只能先行移交；
+ * 系统在下一个窗口成为前台时自然失效，不会长期敞开。
+ * 
+ * 调用方守卫与 `open_in_app` 相同：只接受壳内嵌的本地 Harness guest
+ * （label 形如 `harness-N`）或已认证的 hosted shell。
+ */
+async allowForegroundWindow() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("allow_foreground_window") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 「打开方式」受理成功后的守卫端点（issue #1346 的后置一半）。
+ * 
+ * 目标程序由 Core 按用户选择的 appId 拉起；前台放权已在请求发出前由
+ * `allow_foreground_window` 完成，目标窗口能合法置顶到 DSH 之上，壳不再
+ * 做任何动作（旧实现同步 `open_path` 重开默认程序、再无条件 `minimize()`
+ * 收起主窗口，既误开程序又破坏分屏对照场景，均已删除）。只有 Core 受理
+ * 成功才会调到本命令，失败时页面保留窗口与错误。
+ * 
+ * 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
+ * 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
+ */
+async openInApp() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_in_app") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 在系统文件管理器中定位指定文件（Session 日志下载完成后的"在文件夹中显示"）
+ */
+async revealInFolder(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reveal_in_folder", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 在系统文件管理器中打开指定目录（核心版本「打开目录」按钮；目录用 open 而非
+ * reveal——reveal 是定位父目录，open 是直接打开该目录本身）。
+ */
+async openDir(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_dir", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 在系统文件管理器中打开数据目录（官方 $DSH_HOME，即 ~/.dsh）
+ */
+async revealDataDir() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reveal_data_dir") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 前端日志透传：前端 `console.*` 劫持经此命令落盘到 `desktop.frontdesk.log`
+ * （与持有后端 + `dsh` target 的 `desktop.log` 分离），见 `logger/mod.rs`。
+ */
+async logFrontend(level: string, target: string, message: string) : Promise<void> {
+    await TAURI_INVOKE("log_frontend", { level, target, message });
+},
+/**
+ * 批量版本：前端已按 120ms 窗口合并，一次 IPC 落一批。
+ */
+async logFrontendBatch(entries: FrontendLogEntry[]) : Promise<void> {
+    await TAURI_INVOKE("log_frontend_batch", { entries });
+},
+async readServiceLogs(maxBytes: number | null) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_service_logs", { maxBytes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async clearServiceLogs() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clear_service_logs") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async readRunLogs() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("read_run_logs") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 在系统浏览器中打开任意 http(s) 链接（更新说明 / 关于对话框仓库链接等）。
+ * 
+ * 交接前台发生在交给系统之前：浏览器被拉起时前台处置权已在它手上，窗口才会真的
+ * 顶到最前，而不是被壳窗口挡住（issue #1462）。
+ */
+async openExternalUrl(url: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_external_url", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前数据目录状态（注册表/目录探测放阻塞线程，避免卡主线程事件循环）。
+ */
+async getDataDirStatus() : Promise<Result<DataDirStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_data_dir_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
+ * 
+ * 选目录走 `rfd`：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自己起线程
+ * （macOS 后端会把对话框派发到主线程），因此可以直接在异步命令里 `.await`。
+ * Linux 上用 xdg-desktop-portal 后端；没有 portal 的会话（纯 X11、无 DBus）会
+ * 失败，前端据此提示用户手填路径。
+ */
+async pickDataDir() : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_data_dir") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 数据目录下的顶层条目及占用空间（遍历目录树，脱离异步运行时）。
+ */
+async listDataDirEntries() : Promise<Result<DataDirEntry[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_data_dir_entries") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 迁移预检：目标合法性、体积、磁盘空间（遍历目录树，脱离异步运行时）。
+ */
+async previewDataDirMigration(parent: string, leaf: string) : Promise<Result<MigrationPlan, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_data_dir_migration", { parent, leaf }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 把数据目录迁到 `<parent>\<leaf>`。
+ * 
+ * 顺序与 `export_recovery_backup` 一致：先停 Harness 再动文件，锁守卫活到
+ * 任务结束，期间任何安装 / 备份 / 核心切换请求都会排队等待。
+ */
+async migrateDataDir(parent: string, leaf: string) : Promise<Result<MigrationOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("migrate_data_dir", { parent, leaf }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
+ */
+async rollbackDataDir(backup: string | null) : Promise<Result<MigrationOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rollback_data_dir", { backup }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async exportRecoveryBackup(includeCredentials: boolean) : Promise<Result<BackupInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_recovery_backup", { includeCredentials }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async backupProfile(profileId: string | null, includeCredentials: boolean) : Promise<Result<BackupInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("backup_profile", { profileId, includeCredentials }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async restoreProfile(profileId: string | null, timestamp: string, asNew: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_profile", { profileId, timestamp, asNew }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async listBackups(profileId: string | null) : Promise<Result<BackupInfo[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_backups", { profileId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * `delete_backup` 的泛型实现保留给单测（mock runtime）；specta 收集需要具体签名，
+ * 故命令层用 Wry 具体包装转发，注册名不变。
+ */
+async deleteBackup(profileId: string | null, timestamp: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_backup", { profileId, timestamp }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
+ * 
+ * 与 `pick_data_dir` 同款：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自带线程
+ * （macOS 会派发到主线程），可以直接在异步命令里 `.await`。
+ */
+async pickDependenciesRoot() : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_dependencies_root") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前依赖根状态（只读：会扫一遍文件数，脱离异步运行时）。
+ */
+async getDependenciesRootStatus() : Promise<Result<DependenciesRootStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_dependencies_root_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 迁移预检：目标合法性、体积、磁盘空间（遍历目标与源，脱离异步运行时）。
+ */
+async previewDependenciesRootMigration(path: string) : Promise<Result<DependenciesRootPreview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_dependencies_root_migration", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 把依赖根迁到 `path`（绝对路径；目标必须为空或不存在）。
+ * 
+ * 顺序与 `migrate_data_dir` 一致：先停 Harness 再动文件，锁守卫活到任务结束，期间
+ * 任何安装 / 备份 / 核心切换请求都会排队等待。
+ */
+async migrateDependenciesRoot(path: string) : Promise<Result<DependenciesMigrationOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("migrate_dependencies_root", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getTaskManagerProcesses() : Promise<Result<TaskManagerProcess[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_task_manager_processes") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async endTaskManagerProcess(pid: number, startTime: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("end_task_manager_process", { pid, startTime }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async showDropError(message: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_drop_error", { message }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async syncViewMenu(entries: ViewMenuEntry[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("sync_view_menu", { entries }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -1062,6 +1466,26 @@ remoteShellStateChanged: "remote-shell-state-changed"
  */
 export type AppConfigPatch = { proxyUrl: string | null; appearance: Appearance | null; port: number | null; zoomFactor: number | null; harnessMaxHeapMb: number | null; autoStart: boolean | null; autoUpdate: boolean | null; updateMirror: string | null; cliLinkEnabled: boolean | null; closeAction: string | null; backupRetentionCount: number | null; backupIncludeCredentials: boolean | null; pluginRegistry: string | null; coreNpmRegistry: string | null }
 export type Appearance = { palette: string; terminal: boolean; transparency: boolean; opacity: number; blur: boolean; sidebarOnly: boolean }
+/**
+ * 备份信息（序列化 camelCase 给前端）。
+ */
+export type BackupInfo = { 
+/**
+ * 快照时间戳（文件名主体，如 `2026-08-30T12-00-00`）。
+ */
+timestamp: string; 
+/**
+ * 归档文件完整路径。
+ */
+path: string; 
+/**
+ * 归档文件大小（字节）。
+ */
+size: number; 
+/**
+ * 是否包含凭据。
+ */
+includeCredentials: boolean }
 export type BrowserGuestError = { code: number; description: string }
 export type BrowserGuestReservation = { lease: string; partition: string }
 export type BrowserGuestStatus = { lease: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: BrowserGuestError | null }
@@ -1131,6 +1555,71 @@ export type CoreSource =
  * 桌面端预打包核心
  */
 "app"
+/**
+ * 数据目录下的一个顶层条目，附占用空间（面板用来展示「要搬走的是什么」）。
+ */
+export type DataDirEntry = { name: string; path: string; files: number; bytes: number }
+/**
+ * 数据目录状态（`supported` 为 false 时前端只展示说明、不展示任何动作）。
+ */
+export type DataDirStatus = { supported: boolean; 
+/**
+ * 当前生效的数据目录
+ */
+dataDir: string; 
+/**
+ * 未设置 `DSH_HOME` 时使用的默认目录（回滚目标可能是它）
+ */
+defaultDir: string; 
+/**
+ * 用户级 `DSH_HOME`（未设置时为空字符串）
+ */
+envOverride: string; 
+/**
+ * 最近一次迁移是否仍可回滚（旧目录还在）
+ */
+rollbackAvailable: boolean; 
+/**
+ * 已发现的旧目录备份，按「会话数优先、时间戳其次」排序
+ */
+backups: MigrationBackup[]; 
+/**
+ * debug 构建忽略 `DSH_HOME`，面板据此解释「为什么这里改不了」
+ */
+debugBuild: boolean }
+/**
+ * 迁移结果。
+ */
+export type DependenciesMigrationOutcome = { source: string; target: string; 
+/**
+ * 旧根改名后的备份目录（空串 = 旧根本就是空的、已直接删掉）
+ */
+movedTo: string; files: number; bytes: number }
+/**
+ * 迁移预检结果。
+ */
+export type DependenciesRootPreview = { source: string; target: string; totalFiles: number; totalBytes: number; targetFreeBytes: number; enoughSpace: boolean }
+/**
+ * 依赖根状态。
+ */
+export type DependenciesRootStatus = { 
+/**
+ * 当前生效的依赖根
+ */
+root: string; 
+/**
+ * 未自定义时使用的位置（`<AppData>[/dev]/dependencies`）
+ */
+defaultRoot: string; 
+/**
+ * 是否已被用户自定义
+ */
+custom: boolean; 
+/**
+ * 是否可迁移：随包资源根与本地核心都不是桌面端下载产物，搬走只会让升级覆盖与
+ * CLI 安装失效
+ */
+movable: boolean }
 /**
  * 关于对话框信息。
  */
@@ -1222,6 +1711,7 @@ error?: PluginError | null }
  * `config.preference`；更早的核心是 `$DSH_HOME/settings.yaml`）
  */
 export type DshTheme = "dark" | "light" | "system"
+export type FrontendLogEntry = { level: string; target: string; message: string }
 /**
  * 核心列表项（序列化 camelCase 给前端）
  */
@@ -1283,6 +1773,7 @@ export type HarnessRestartPhase = "leaving" | "stopping" | "loading"
  * `harness-webview-state` 事件载荷；ts 类型与 Rust 侧同名导出（specta）。
  */
 export type HarnessWebviewState = HarnessDocument
+export type HealthCheck = { status: string; boot_html: string; service_url: string }
 /**
  * 当前设置下进程实际会拿到的上限、是否被运行时钳制与运行时上限（设置页与崩溃提示共用）。
  */
@@ -1331,6 +1822,14 @@ export type MigrateReport = { applied: MigrationDataKind[];
 skipped: MigrationDataKind[]; failures: MigrationFailure[] }
 export type MigrationAnalysis = { plugins: MigrationEntry[]; data: MigrationDataItem[] }
 /**
+ * 一个可回滚的旧目录备份。
+ */
+export type MigrationBackup = { path: string; stamp: string; 
+/**
+ * 其中的会话数（备份价值的主要指标，`sessions` 为 0 时面板要给出警告）
+ */
+sessions: number }
+/**
  * 档案级数据项：`covered` = 目标档案已完全包含（迁移无意义，界面据此禁用勾选）。
  */
 export type MigrationDataItem = { kind: MigrationDataKind; 
@@ -1375,6 +1874,26 @@ spec: string; verdict: MigrationVerdict;
  */
 targetVersion?: string | null }
 export type MigrationFailure = { kind: MigrationDataKind; message: string }
+/**
+ * 迁移/回滚结果。
+ */
+export type MigrationOutcome = { source: string; target: string; 
+/**
+ * 旧位置：迁移时是改名后的备份目录，回滚时是「被挪到一边的当前目录」
+ */
+movedTo: string; files: number; bytes: number; links: number; sessions: number }
+/**
+ * 迁移预检结果（磁盘空间、目标来源、需要重建的链接数）。
+ */
+export type MigrationPlan = { source: string; target: string; totalFiles: number; totalBytes: number; links: number; targetFreeBytes: number; enoughSpace: boolean; 
+/**
+ * 目标所在目录已存在（父目录已建好，创建可能失败）
+ */
+parentExists: boolean; 
+/**
+ * 目标取自用户在上次迁移中记录过的位置（提示「回到旧位置」）
+ */
+remembered: boolean }
 /**
  * 迁移条目的兼容性判定结果（判定基准 = 当前核心版本）。
  */
@@ -1542,6 +2061,10 @@ export type RemoteShellState = { machineId: string; trustedOrigin: string }
  * 壳层远端目标状态变更事件；状态写入后推给对应窗口，前端挂载时先拉初值。
  */
 export type RemoteShellStateChanged = RemoteShellState | null
+/**
+ * 侧边栏展示的运行时/版本/诊断信息
+ */
+export type RuntimeInfo = { app_version: string; dsh_version: string | null; node_version: string; service_url: string; data_dir: string; log_path: string; platform: string; arch: string }
 export type Setting = { proxy_url?: string; appearance?: Appearance; installed: boolean; port: number; harness_max_heap_mb?: number | null; auto_start: boolean; 
 /**
  * 是否自动更新桌面应用：开启时启动后轮询检查、发现新版本即静默下载，并在
@@ -1704,12 +2227,14 @@ backup: string;
  * 移除的条目数。
  */
 removed: number }
+export type TaskManagerProcess = { pid: number; parent_pid: number | null; name: string; kind: string; cpu_percent: number | null; memory_bytes: number; run_time: number; start_time: number; can_end: boolean }
 export type ToolInfo = { tool: string; path: string | null; node_path: string | null; version: string | null; source: ToolSource; compatible: boolean; reason: string | null; user_detected: boolean; user_path: string | null; native?: boolean; takeover_enabled: boolean; takeover_available: boolean; takeover_disabled: boolean; takeover_reason: string | null; candidates_checked: CandidateCheck[]; stderr: string | null; last_effective_at: string | null }
 export type ToolSource = "override" | "user_env" | "user_selected" | "bundled" | "missing"
 export type ToolTakeoverSetting = { node: boolean; npm: boolean; pnpm: boolean }
 export type ToolchainOverrideSetting = { node?: string | null; npm?: string | null; pnpm?: string | null }
 export type ToolchainStatus = { mode: string; override_paths: ToolchainOverrideSetting; node: ToolInfo; npm: ToolInfo; pnpm: ToolInfo; node_path: string | null; npm_cli: string | null; pnpm_cli: string | null; compatible: boolean; modified_local_commands: boolean; bin_dir: string; cli_link_enabled: boolean; path_registered: boolean; managed_commands: string[]; last_applied_at: string | null; migration_diffs: string[]; diagnostics: Partial<{ [key in string]: string }> }
 export type UpdateInfo = { version: string; core_asar: boolean }
+export type ViewMenuEntry = { id: string; enabled: boolean; shortcut: string | null }
 
 /** tauri-specta globals **/
 

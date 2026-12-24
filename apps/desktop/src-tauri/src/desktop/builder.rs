@@ -713,7 +713,7 @@ mod tray_tests {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 pub struct ViewMenuEntry {
     id: String,
     enabled: bool,
@@ -721,6 +721,7 @@ pub struct ViewMenuEntry {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn sync_view_menu(window: crate::Window, entries: Vec<ViewMenuEntry>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {

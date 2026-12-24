@@ -16,6 +16,7 @@ use crate::service::deps_root;
 /// 与 `pick_data_dir` 同款：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自带线程
 /// （macOS 会派发到主线程），可以直接在异步命令里 `.await`。
 #[tauri::command]
+#[specta::specta]
 pub async fn pick_dependencies_root(app_handle: AppHandle) -> Result<Option<String>, String> {
     let start = crate::config::dependencies::deps_root(&app_handle);
     let picked = rfd::AsyncFileDialog::new()
@@ -28,6 +29,7 @@ pub async fn pick_dependencies_root(app_handle: AppHandle) -> Result<Option<Stri
 
 /// 当前依赖根状态（只读：会扫一遍文件数，脱离异步运行时）。
 #[tauri::command]
+#[specta::specta]
 pub async fn get_dependencies_root_status(
     app_handle: AppHandle,
 ) -> Result<deps_root::DependenciesRootStatus, String> {
@@ -39,6 +41,7 @@ pub async fn get_dependencies_root_status(
 
 /// 迁移预检：目标合法性、体积、磁盘空间（遍历目标与源，脱离异步运行时）。
 #[tauri::command]
+#[specta::specta]
 pub async fn preview_dependencies_root_migration(
     app_handle: AppHandle,
     path: String,
@@ -54,6 +57,7 @@ pub async fn preview_dependencies_root_migration(
 /// 顺序与 `migrate_data_dir` 一致：先停 Harness 再动文件，锁守卫活到任务结束，期间
 /// 任何安装 / 备份 / 核心切换请求都会排队等待。
 #[tauri::command]
+#[specta::specta]
 pub async fn migrate_dependencies_root(
     window: crate::Window,
     app_handle: AppHandle,

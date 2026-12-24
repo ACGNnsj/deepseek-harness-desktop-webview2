@@ -1,7 +1,6 @@
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
 import { useOverlay } from '@overlastic/react'
 import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type } from '@tauri-apps/plugin-os'
@@ -125,13 +124,11 @@ export function Shell() {
   function syncViewMenu() {
     if (type() !== 'macos')
       return
-    void invoke('sync_view_menu', {
-      entries: DSH_VIEW_COMMANDS.map(item => ({
-        id: item.action,
-        enabled: live && shortcutRows.some(row => row.id === item.command && row.available === true),
-        shortcut: shortcutHint(shortcutRows, item.command) ?? null,
-      })),
-    }).catch(error => console.error('[Shell] failed to sync View menu:', error))
+    void unwrapIpc(commands.syncViewMenu(DSH_VIEW_COMMANDS.map(item => ({
+      id: item.action,
+      enabled: live && shortcutRows.some(row => row.id === item.command && row.available === true),
+      shortcut: shortcutHint(shortcutRows, item.command) ?? null,
+    })))).catch(error => console.error('[Shell] failed to sync View menu:', error))
   }
 
   useWatch([shortcutRows, live], syncViewMenu, { immediate: true })

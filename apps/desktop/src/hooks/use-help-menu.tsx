@@ -2,10 +2,9 @@ import type { TFunction } from 'i18next'
 import { useOverlay } from '@overlastic/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getIdentifier } from '@tauri-apps/api/app'
-import { invoke } from '@tauri-apps/api/core'
 import { queryKeys } from '@/config/query-keys'
 import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
-import { commands } from '@/ipc'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { DesktopAboutDialog } from '@/ui/dialog/about'
 import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
@@ -33,7 +32,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
 
   async function openHelpLink(key: keyof typeof HELP_LINKS) {
     try {
-      await invoke('open_external_url', { url: HELP_LINKS[key] })
+      await unwrapIpc(commands.openExternalUrl(HELP_LINKS[key]))
     }
     catch (error) {
       console.error(`[Navbar] failed to open ${key}:`, error)
@@ -54,7 +53,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
 
   async function copyRunLogs() {
     try {
-      const logs = await invoke<string>('read_run_logs')
+      const logs = await unwrapIpc(commands.readRunLogs())
       await writeClipboardText(logs, t('messages.logs_copied'))
     }
     catch (err) {
@@ -70,7 +69,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
         staleTime: Infinity,
       })
       if (identifier === 'dsh-tauri-nightly') {
-        await invoke('open_external_url', { url: 'https://github.com/dsh-tauri/deepseek-harness-desktop/releases/tag/nightly' })
+        await unwrapIpc(commands.openExternalUrl('https://github.com/dsh-tauri/deepseek-harness-desktop/releases/tag/nightly'))
         return
       }
       if (await queryClient.ensureQueryData(DISTRO_MANAGED_QUERY)) {

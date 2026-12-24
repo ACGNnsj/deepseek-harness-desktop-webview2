@@ -25,7 +25,7 @@ pub const PROGRESS_EVENT: &str = "deps-root://progress";
 const SPACE_MARGIN_PERCENT: u64 = 5;
 
 /// 依赖根状态。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DependenciesRootStatus {
     /// 当前生效的依赖根
@@ -40,7 +40,7 @@ pub struct DependenciesRootStatus {
 }
 
 /// 迁移预检结果。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DependenciesRootPreview {
     pub source: String,
@@ -52,7 +52,7 @@ pub struct DependenciesRootPreview {
 }
 
 /// 迁移结果。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DependenciesMigrationOutcome {
     pub source: String,

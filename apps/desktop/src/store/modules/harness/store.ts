@@ -11,7 +11,6 @@ import type {
   SidebarBusyAction,
   StartupError,
 } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import i18next from 'i18next'
@@ -586,7 +585,7 @@ export const harness = defineStore({
       // 确认就绪，故只有 ownership 丢失才推翻结果，短暂 IPC 失败不降级。
       let ownershipFailure: string | null = null
       try {
-        await invoke('harness_ownership')
+        await unwrapIpc(commands.harnessOwnership())
       }
       catch (err) {
         ownershipFailure = String(err)
@@ -598,7 +597,7 @@ export const harness = defineStore({
         throw startupError('process-boot', ownershipFailure, 'exited')
       }
 
-      const readyInfo = await invoke<{ service_url: string }>('get_runtime_info')
+      const readyInfo = await unwrapIpc(commands.getRuntimeInfo())
       if (token !== bootToken)
         return false
 
@@ -674,7 +673,7 @@ export const harness = defineStore({
         this.startupPhase = 'process-boot'
         this.startupReason = i18next.t('status.loading_process')
         // 后端遇到端口占用时会自动递增并持久化端口，启动后重新读取真实地址。
-        const runtimeInfo = await invoke<{ service_url: string }>('get_runtime_info')
+        const runtimeInfo = await unwrapIpc(commands.getRuntimeInfo())
         if (launchToken !== bootToken)
           return
         this.serviceUrl = runtimeInfo.service_url
@@ -780,7 +779,7 @@ export const harness = defineStore({
         catch (err) {
           console.error('[Harness] failed to listen install-progress:', err)
         }
-        const runtimeInfo = await invoke<{ service_url: string }>('get_runtime_info')
+        const runtimeInfo = await unwrapIpc(commands.getRuntimeInfo())
         this.serviceUrl = runtimeInfo.service_url
         this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
         mark('runtime-info')
@@ -1172,7 +1171,7 @@ export const harness = defineStore({
         return
       this.busyAction = 'openBrowser'
       try {
-        await invoke('open_in_browser')
+        await unwrapIpc(commands.openInBrowser())
       }
       catch (err) {
         console.error('[Harness] open in browser failed:', err)

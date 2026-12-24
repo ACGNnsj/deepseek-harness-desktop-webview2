@@ -74,7 +74,7 @@ beforeEach(async () => {
       case 'launch_harness': return launch()
       case 'skip_preinstall_plugins':
       case 'harness_ownership': return
-      case 'proxy_health_check': return 'healthy'
+      case 'proxy_health_check': return { status: 'healthy', boot_html: '', service_url: 'http://127.0.0.1:3080' }
       case 'read_service_logs': return ''
       default: throw new Error(`Unexpected command: ${command}`)
     }

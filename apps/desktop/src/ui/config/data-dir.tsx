@@ -1,9 +1,8 @@
-import type { DataDirEntry, DataDirProgress, DataDirStatus, MigrationBackup, MigrationOutcome, MigrationPlan } from '@/types'
+import type { DataDirProgress, MigrationBackup, MigrationPlan } from '@/types'
 import { Folder } from '@gravity-ui/icons'
 import { Alert, Button, Description, Input, Spinner } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -67,11 +66,11 @@ export function ConfigDataDir() {
 
   const statusQuery = useQuery({
     queryKey: queryKeys.dataDir,
-    queryFn: () => invoke<DataDirStatus>('get_data_dir_status'),
+    queryFn: () => unwrapIpc(commands.getDataDirStatus()),
   })
   const entriesQuery = useQuery({
     queryKey: queryKeys.dataDirEntries,
-    queryFn: () => invoke<DataDirEntry[]>('list_data_dir_entries'),
+    queryFn: () => unwrapIpc(commands.listDataDirEntries()),
   })
   useInvalidateOnSettingUpdated(queryKeys.dataDir)
   useInvalidateOnSettingUpdated(queryKeys.dataDirEntries)
@@ -125,7 +124,7 @@ export function ConfigDataDir() {
   }
 
   const preview = useMutation({
-    mutationFn: (vars: { parent: string, leaf: string }) => invoke<MigrationPlan>('preview_data_dir_migration', vars),
+    mutationFn: (vars: { parent: string, leaf: string }) => unwrapIpc(commands.previewDataDirMigration(vars.parent, vars.leaf)),
     onSuccess: (value, vars) => {
       setPlan(value)
       setPlanKey(`${vars.parent}::${vars.leaf}`)
@@ -133,12 +132,12 @@ export function ConfigDataDir() {
   })
 
   const migrate = useMutation({
-    mutationFn: (vars: { parent: string, leaf: string }) => invoke<MigrationOutcome>('migrate_data_dir', vars),
+    mutationFn: (vars: { parent: string, leaf: string }) => unwrapIpc(commands.migrateDataDir(vars.parent, vars.leaf)),
     onSuccess: invalidate,
   })
 
   const rollback = useMutation({
-    mutationFn: (backup: string) => invoke<MigrationOutcome>('rollback_data_dir', { backup }),
+    mutationFn: (backup: string) => unwrapIpc(commands.rollbackDataDir(backup)),
     onSuccess: invalidate,
   })
 
@@ -149,7 +148,7 @@ export function ConfigDataDir() {
 
   async function handleReveal(path: string) {
     try {
-      await invoke('reveal_in_folder', { path })
+      await unwrapIpc(commands.revealInFolder(path))
     }
     catch (err) {
       toast(String(err), { variant: 'danger' })
@@ -158,7 +157,7 @@ export function ConfigDataDir() {
 
   async function handlePick() {
     try {
-      const picked = await invoke<string | null>('pick_data_dir')
+      const picked = await unwrapIpc(commands.pickDataDir())
       if (picked != null) {
         setParent(picked)
         setPlanKey('')

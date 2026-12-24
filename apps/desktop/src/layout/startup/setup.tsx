@@ -1,12 +1,12 @@
 import type { IconComponent } from './loadable'
 import type { SetupStatus } from '@/store/modules/harness'
 import { ArrowRightFromSquare, CircleCheck, CircleExclamation, CircleInfo, Copy, Magnifier, Rocket } from '@gravity-ui/icons'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If, Then } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { button } from '@/components/primitives'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { containsPatchEntryUnresolved } from '@/store/modules/harness'
 import { writeClipboardText } from '@/utils/clipboard'
@@ -27,7 +27,7 @@ const STATUS_ICONS: Record<SetupStatus, IconComponent> = {
 async function copyLogsHandler(t: (key: string) => string) {
   let logs: string
   try {
-    logs = await invoke<string>('read_run_logs')
+    logs = await unwrapIpc(commands.readRunLogs())
   }
   catch (err) {
     // 读取失败必须可见：静默 catch 会让「复制日志」看起来毫无反应

@@ -19,7 +19,7 @@ pub(crate) fn mount_events<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     events_builder::<R>().mount_events(app);
 }
 
-/// 导出前端 IPC 绑定：命令与事件清单随迁移 PR 逐步补齐（PR 1：remote/clipboard/window；PR 2：lifecycle/core/profile/updater）。
+/// 导出前端 IPC 绑定：命令与事件清单随迁移 PR 逐步补齐（PR 1：remote/clipboard/window；PR 2：lifecycle/core/profile/updater；PR 3：plugin/config；PR 4：system_os/data_dir/backup/deps_root/task_manager/drop/builder）。
 #[cfg(test)]
 #[test]
 fn export_ts_bindings() {
@@ -137,6 +137,43 @@ fn export_ts_bindings() {
         crate::bridge::config::get_dsh_theme,
         crate::bridge::config::get_force_xwayland,
         crate::bridge::config::set_force_xwayland,
+        crate::bridge::system_os::proxy_health_check,
+        crate::bridge::system_os::harness_output_progress,
+        crate::bridge::system_os::harness_ownership,
+        crate::bridge::system_os::get_runtime_info,
+        crate::bridge::system_os::open_in_browser,
+        crate::bridge::system_os::copy_login_link,
+        crate::bridge::system_os::copy_service_url,
+        crate::bridge::system_os::allow_foreground_window,
+        crate::bridge::system_os::open_in_app,
+        crate::bridge::system_os::reveal_in_folder,
+        crate::bridge::system_os::open_dir,
+        crate::bridge::system_os::reveal_data_dir,
+        crate::bridge::system_os::log_frontend,
+        crate::bridge::system_os::log_frontend_batch,
+        crate::bridge::system_os::read_service_logs,
+        crate::bridge::system_os::clear_service_logs,
+        crate::bridge::system_os::read_run_logs,
+        crate::bridge::system_os::open_external_url,
+        crate::bridge::data_dir::get_data_dir_status,
+        crate::bridge::data_dir::pick_data_dir,
+        crate::bridge::data_dir::list_data_dir_entries,
+        crate::bridge::data_dir::preview_data_dir_migration,
+        crate::bridge::data_dir::migrate_data_dir,
+        crate::bridge::data_dir::rollback_data_dir,
+        crate::bridge::backup::export_recovery_backup,
+        crate::bridge::backup::backup_profile,
+        crate::bridge::backup::restore_profile,
+        crate::bridge::backup::list_backups,
+        crate::bridge::backup::delete_backup,
+        crate::bridge::deps_root::pick_dependencies_root,
+        crate::bridge::deps_root::get_dependencies_root_status,
+        crate::bridge::deps_root::preview_dependencies_root_migration,
+        crate::bridge::deps_root::migrate_dependencies_root,
+        crate::bridge::task_manager::get_task_manager_processes,
+        crate::bridge::task_manager::end_task_manager_process,
+        crate::bridge::drop::show_drop_error,
+        crate::desktop::builder::sync_view_menu,
     ]);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/generated.ts");

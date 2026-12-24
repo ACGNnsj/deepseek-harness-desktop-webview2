@@ -14,7 +14,6 @@ import type {
 } from './types'
 import type { DshPlugin } from '@/types'
 import type { ToastCloseReason } from '@/utils/toast'
-import { invoke } from '@tauri-apps/api/core'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { commands, unwrapIpc } from '@/ipc'
@@ -605,9 +604,9 @@ export const plugins = defineStore({
         if (!refusal)
           continue
         try {
-          await invoke<void>(refusal.kind === 'incompatible' ? 'allow_plugin_versions' : 'allow_plugin_policy_versions', {
-            versions: refusal.versions,
-          })
+          await unwrapIpc(refusal.kind === 'incompatible'
+            ? commands.allowPluginVersions(refusal.versions)
+            : commands.allowPluginPolicyVersions(refusal.versions, null))
         }
         catch (error) {
           const message = errorMessage(error)

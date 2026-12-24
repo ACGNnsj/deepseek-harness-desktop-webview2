@@ -2,11 +2,11 @@ import { ArrowUpRightFromSquare, Copy, Gear, Smartphone, TriangleExclamation } f
 import { Button, Description, Label, Popover, ProgressBar, Spinner, Tabs } from '@heroui/react'
 import { useIntervalFn, useUnmount, useUnmountedRef, useWatch } from '@reause/core'
 import { useMutation } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { deleteAccessTunnel, getAccess, postAccess, postAccessTunnel } from '@/apis/remote'
+import { commands, unwrapIpc } from '@/ipc'
 import { writeClipboardText } from '@/utils/clipboard'
 
 interface AccessPairing {
@@ -322,9 +322,7 @@ export function RemoteShare({ onManage }: { onManage?: () => void }) {
             <Button
               className="h-auto w-full justify-between py-2 text-left"
               variant="ghost"
-              onPress={() => void invoke('open_external_url', {
-                url: 'https://github.com/dsh-tauri/deepseek-harness-desktop/releases',
-              }).catch(err => setError(String(err)))}
+              onPress={() => void unwrapIpc(commands.openExternalUrl('https://github.com/dsh-tauri/deepseek-harness-desktop/releases')).catch(err => setError(String(err)))}
             >
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-xs text-ink">{t('remote.share.mobile')}</span>

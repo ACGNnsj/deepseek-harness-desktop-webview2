@@ -130,7 +130,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
       case 'runtime_ready': return true
       case 'get_profiles': return [{ id: 'test', active: true }]
       case 'get_preinstall_pending': return false
-      case 'proxy_health_check': return 'healthy'
+      case 'proxy_health_check': return { status: 'healthy', boot_html: '', service_url: 'http://127.0.0.1:3080' }
       case 'ensure_internal_plugins':
       case 'launch_harness':
       case 'harness_ownership':

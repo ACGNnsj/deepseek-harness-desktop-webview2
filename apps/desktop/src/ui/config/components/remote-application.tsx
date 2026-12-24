@@ -2,7 +2,6 @@ import type { RemoteCoreTarget } from './remote-core.rows'
 import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, Copy, Power } from '@gravity-ui/icons'
 import { Button, Chip, Description, Input, Spinner } from '@heroui/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { getCoreCurrent, postMachinesDisconnect, postMachinesRestart } from '@/apis/remote'
@@ -58,7 +57,7 @@ export function RemoteApplication({ machineId }: { machineId: string }) {
   })
 
   const openInBrowser = useMutation({
-    mutationFn: () => invoke('open_external_url', { url: address }),
+    mutationFn: () => unwrapIpc(commands.openExternalUrl(address)),
     onError: (err: unknown) => {
       console.error('[RemoteApplication] open in browser failed:', err)
       toast(t('remote.application_open_failed'), { variant: 'danger' })
