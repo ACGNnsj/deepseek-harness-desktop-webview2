@@ -14,6 +14,7 @@ fn target_profile<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn export_recovery_backup(
     app_handle: AppHandle,
     window: Window,
@@ -36,6 +37,7 @@ pub async fn export_recovery_backup(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn backup_profile(
     app_handle: AppHandle,
     window: Window,
@@ -68,6 +70,7 @@ pub async fn backup_profile(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn restore_profile(
     app_handle: AppHandle,
     window: Window,
@@ -99,6 +102,7 @@ pub async fn restore_profile(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn list_backups(
     app_handle: AppHandle,
     window: Window,
@@ -116,8 +120,7 @@ pub async fn list_backups(
     .map_err(|e| format!("BACKUP_LIST_TASK: {e}"))?
 }
 
-#[tauri::command]
-pub async fn delete_backup<R: tauri::Runtime>(
+pub(crate) async fn delete_backup_inner<R: tauri::Runtime>(
     app_handle: AppHandle<R>,
     window: Window<R>,
     profile_id: Option<String>,
@@ -132,6 +135,19 @@ pub async fn delete_backup<R: tauri::Runtime>(
         })
         .await
         .map_err(|e| format!("BACKUP_DELETE_TASK: {e}"))?
+}
+
+/// `delete_backup` 的泛型实现保留给单测（mock runtime）；specta 收集需要具体签名，
+/// 故命令层用 Wry 具体包装转发，注册名不变。
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_backup(
+    app_handle: AppHandle,
+    window: Window,
+    profile_id: Option<String>,
+    timestamp: String,
+) -> Result<(), String> {
+    delete_backup_inner(app_handle, window, profile_id, timestamp).await
 }
 
 #[cfg(test)]
@@ -229,7 +245,7 @@ mod tests {
             let original = serde_json::to_vec(&manifest).unwrap();
             std::fs::write(&manifest_path, &original).unwrap();
             let mutation = profile::mutation::acquire().await.unwrap();
-            let mut deletion = Box::pin(super::delete_backup(
+            let mut deletion = Box::pin(super::delete_backup_inner(
                 app.clone(),
                 window.clone(),
                 selected,

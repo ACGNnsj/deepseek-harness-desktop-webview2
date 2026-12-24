@@ -1,30 +1,21 @@
 import type { PropsWithOverlays } from '@overlastic/react'
+import type { TaskManagerProcess } from '@/ipc/generated'
 import { ArrowRotateRight, ChevronRight } from '@gravity-ui/icons'
 import { AlertDialog, Button, Input, Modal, Spinner } from '@heroui/react'
 import { useDisclosure } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { Logs } from '@/components/logs'
 import { queryKeys } from '@/config/query-keys'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { toast } from '@/utils/toast'
 
-interface TaskProcess {
-  pid: number
-  parent_pid: number | null
-  name: string
-  kind: 'desktop' | 'harness' | 'child'
-  cpu_percent: number | null
-  memory_bytes: number
-  run_time: number
-  start_time: number
-  can_end: boolean
-}
+type TaskProcess = TaskManagerProcess
 
 type SortKey = 'name' | 'pid' | 'cpu_percent' | 'memory_bytes' | 'run_time'
 
@@ -55,14 +46,14 @@ export function TaskManagerDialog(props: PropsWithOverlays) {
   const [sort, setSort] = useState<{ key: SortKey, ascending: boolean }>({ key: 'memory_bytes', ascending: false })
   const processes = useQuery({
     queryKey: queryKeys.taskManager,
-    queryFn: () => invoke<TaskProcess[]>('get_task_manager_processes'),
+    queryFn: () => unwrapIpc(commands.getTaskManagerProcesses()),
     enabled: disclosure.visible,
     refetchInterval: disclosure.visible && autoRefresh ? 2000 : false,
     retry: false,
   })
   const logs = useQuery({
     queryKey: queryKeys.taskManagerLogs,
-    queryFn: () => invoke<string>('read_run_logs'),
+    queryFn: () => unwrapIpc(commands.readRunLogs()),
     enabled: disclosure.visible && showLogs,
     staleTime: 0,
     retry: false,
@@ -91,7 +82,7 @@ export function TaskManagerDialog(props: PropsWithOverlays) {
   const totalCpu = all.reduce((sum, process) => sum + (process.cpu_percent ?? 0), 0)
   const cpuReady = all.length > 0 && all.every(process => process.cpu_percent !== null)
   const endProcess = useMutation({
-    mutationFn: (process: TaskProcess) => invoke('end_task_manager_process', { pid: process.pid, startTime: process.start_time }),
+    mutationFn: (process: TaskProcess) => unwrapIpc(commands.endTaskManagerProcess(process.pid, process.start_time)),
     onSuccess: async () => {
       setSelection(null)
       toast(t('task_manager.ended'), { variant: 'success' })

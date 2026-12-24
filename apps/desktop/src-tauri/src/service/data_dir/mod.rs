@@ -47,7 +47,7 @@ pub fn restore_process_env() {
 pub const PROGRESS_EVENT: &str = "data-dir://progress";
 
 /// 数据目录状态（`supported` 为 false 时前端只展示说明、不展示任何动作）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DataDirStatus {
     pub supported: bool,
@@ -66,7 +66,7 @@ pub struct DataDirStatus {
 }
 
 /// 一个可回滚的旧目录备份。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationBackup {
     pub path: String,
@@ -76,7 +76,7 @@ pub struct MigrationBackup {
 }
 
 /// 数据目录下的一个顶层条目，附占用空间（面板用来展示「要搬走的是什么」）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DataDirEntry {
     pub name: String,
@@ -86,7 +86,7 @@ pub struct DataDirEntry {
 }
 
 /// 迁移预检结果（磁盘空间、目标来源、需要重建的链接数）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationPlan {
     pub source: String,
@@ -103,7 +103,7 @@ pub struct MigrationPlan {
 }
 
 /// 迁移/回滚结果。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationOutcome {
     pub source: String,

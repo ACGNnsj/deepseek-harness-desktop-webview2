@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
+import { commands, unwrapIpc } from '@/ipc'
 
 /** Rust 侧 service::backup::BackupInfo 的序列化形态（camelCase） */
 export interface BackupInfo {
@@ -42,7 +42,7 @@ export function useBackups(profileId: string): UseBackupsResult {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.profileBackups(profileId),
-    queryFn: () => invoke<BackupInfo[]>('list_backups', { profileId }),
+    queryFn: () => unwrapIpc(commands.listBackups(profileId)),
   })
 
   // 后端设置变更（配置变化触发备份等）后刷新备份列表
@@ -54,21 +54,21 @@ export function useBackups(profileId: string): UseBackupsResult {
 
   const create = useMutation({
     mutationFn: (includeCredentials: boolean) =>
-      invoke<BackupInfo>('backup_profile', { profileId, includeCredentials }),
+      unwrapIpc(commands.backupProfile(profileId, includeCredentials)),
     onSuccess: invalidate,
   })
   const restore = useMutation({
     mutationFn: ({ timestamp, asNew }: { timestamp: string, asNew: boolean }) =>
-      invoke<void>('restore_profile', { profileId, timestamp, asNew }),
+      unwrapIpc(commands.restoreProfile(profileId, timestamp, asNew)),
     onSuccess: invalidate,
   })
   const remove = useMutation({
-    mutationFn: (timestamp: string) => invoke<void>('delete_backup', { profileId, timestamp }),
+    mutationFn: (timestamp: string) => unwrapIpc(commands.deleteBackup(profileId, timestamp)),
     onSuccess: invalidate,
   })
   const recovery = useMutation({
     mutationFn: (includeCredentials: boolean) =>
-      invoke<BackupInfo>('export_recovery_backup', { includeCredentials }),
+      unwrapIpc(commands.exportRecoveryBackup(includeCredentials)),
   })
   return {
     backups: data ?? [],

@@ -21,7 +21,7 @@ pub struct BackupOptions {
 }
 
 /// 备份信息（序列化 camelCase 给前端）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupInfo {
     /// 快照时间戳（文件名主体，如 `2026-08-30T12-00-00`）。

@@ -39,7 +39,7 @@ beforeEach(async () => {
       case 'proxy_health_check':
         if (!owned)
           throw new Error('HARNESS_NOT_OWNED')
-        return 'healthy'
+        return { status: 'healthy', boot_html: '', service_url: 'http://127.0.0.1:3080' }
       case 'read_service_logs': return ''
       case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3080' }
       case 'runtime_ready': return true

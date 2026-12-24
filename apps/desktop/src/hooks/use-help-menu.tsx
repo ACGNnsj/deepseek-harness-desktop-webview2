@@ -2,10 +2,9 @@ import type { TFunction } from 'i18next'
 import { useOverlay } from '@overlastic/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getIdentifier } from '@tauri-apps/api/app'
-import { invoke } from '@tauri-apps/api/core'
 import { queryKeys } from '@/config/query-keys'
 import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
-import { commands } from '@/ipc'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { DesktopAboutDialog } from '@/ui/dialog/about'
 import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
@@ -13,13 +12,15 @@ import { writeClipboardText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 
 /** 帮助菜单里的外部链接。 */
-export const HELP_LINKS = {
-  'documentation': 'https://dshtauri.mintlify.site',
-  'desktop-feedback': 'https://github.com/dsh-tauri/deepseek-harness-desktop/issues',
-  'harness-feedback': 'https://trtgsjkv6r.feishu.cn/share/base/form/shrcnlCoGElW7MQznGy9r3YYXcg?hide_uid=1&hide_device_info=1&hide_harness_version=1',
-}
+export const HELP_LINKS = new Map([
+  ['documentation', 'https://dshtauri.mintlify.site'],
+  ['desktop-feedback', 'https://github.com/dsh-tauri/deepseek-harness-desktop/issues'],
+  ['harness-feedback', 'https://trtgsjkv6r.feishu.cn/share/base/form/shrcnlCoGElW7MQznGy9r3YYXcg?hide_uid=1&hide_device_info=1&hide_harness_version=1'],
+] as const)
 
-export type HelpAction = 'toggle-devtools' | 'task-manager' | 'keyboard-shortcuts' | 'copy-run-logs' | 'check-update' | 'about' | keyof typeof HELP_LINKS
+export type HelpLinkKey = 'documentation' | 'desktop-feedback' | 'harness-feedback'
+
+export type HelpAction = 'toggle-devtools' | 'task-manager' | 'keyboard-shortcuts' | 'copy-run-logs' | 'check-update' | 'about' | HelpLinkKey
 
 export interface HelpMenuActions {
   openUpdateDialog: () => void
@@ -31,20 +32,20 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
   const openTaskManager = useOverlay(LazyTaskManagerDialog)
   const openAboutDialog = useOverlay(DesktopAboutDialog)
 
-  async function openHelpLink(key: keyof typeof HELP_LINKS) {
+  async function openHelpLink(key: HelpLinkKey) {
     try {
-      await invoke('open_external_url', { url: HELP_LINKS[key] })
+      await unwrapIpc(commands.openExternalUrl(HELP_LINKS.get(key) ?? ''))
     }
     catch (error) {
       console.error(`[Navbar] failed to open ${key}:`, error)
       toast(t('messages.open_link_failed'), {
         variant: 'danger',
-        description: <span className="break-all">{HELP_LINKS[key]}</span>,
+        description: <span className="break-all">{HELP_LINKS.get(key)}</span>,
         timeout: 10_000,
         actionProps: {
           children: t('buttons.copy_link'),
           onPress: () => {
-            void writeClipboardText(HELP_LINKS[key], t('messages.copy_success'))
+            void writeClipboardText(HELP_LINKS.get(key) ?? '', t('messages.copy_success'))
               .catch(copyError => console.error('[Navbar] failed to copy help link:', copyError))
           },
         },
@@ -54,7 +55,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
 
   async function copyRunLogs() {
     try {
-      const logs = await invoke<string>('read_run_logs')
+      const logs = await unwrapIpc(commands.readRunLogs())
       await writeClipboardText(logs, t('messages.logs_copied'))
     }
     catch (err) {
@@ -70,7 +71,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
         staleTime: Infinity,
       })
       if (identifier === 'dsh-tauri-nightly') {
-        await invoke('open_external_url', { url: 'https://github.com/dsh-tauri/deepseek-harness-desktop/releases/tag/nightly' })
+        await unwrapIpc(commands.openExternalUrl('https://github.com/dsh-tauri/deepseek-harness-desktop/releases/tag/nightly'))
         return
       }
       if (await queryClient.ensureQueryData(DISTRO_MANAGED_QUERY)) {

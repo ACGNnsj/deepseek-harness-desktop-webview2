@@ -2,7 +2,6 @@ import { ArrowLeft, Delete } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, Spinner } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { Item } from '@/components/item'
@@ -72,7 +71,7 @@ export function ConfigBackup({ profileId, active, onBack }: ConfigBackupProps) {
     if (!recoveryBackup)
       return
     try {
-      await invoke('reveal_in_folder', { path: recoveryBackup.path })
+      await unwrapIpc(commands.revealInFolder(recoveryBackup.path))
     }
     catch (err) {
       toast(String(err), { variant: 'danger' })

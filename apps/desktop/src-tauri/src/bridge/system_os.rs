@@ -12,6 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 
 /// 健康检查（通过 Rust 代理，避免 WebView CORS 问题）
 #[tauri::command]
+#[specta::specta]
 pub async fn proxy_health_check(
     window: crate::Window,
     app_handle: AppHandle,
@@ -26,6 +27,7 @@ pub async fn proxy_health_check(
 
 /// Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
 #[tauri::command]
+#[specta::specta]
 pub fn harness_output_progress(app_handle: AppHandle, window: crate::Window) -> u64 {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope_sync(
@@ -38,6 +40,7 @@ pub fn harness_output_progress(app_handle: AppHandle, window: crate::Window) -> 
 ///
 /// 失败时返回与探测路径同一条 `HARNESS_NOT_OWNED` 信号，错误页据此识别进程退出。
 #[tauri::command]
+#[specta::specta]
 pub fn harness_ownership(
     app_handle: AppHandle,
     window: crate::Window,
@@ -51,6 +54,7 @@ pub fn harness_ownership(
 
 /// 运行时/版本/诊断信息（侧边栏展示）
 #[tauri::command]
+#[specta::specta]
 pub async fn get_runtime_info(
     window: crate::Window,
     app_handle: AppHandle,
@@ -67,6 +71,7 @@ pub async fn get_runtime_info(
 
 /// 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
 #[tauri::command]
+#[specta::specta]
 pub async fn open_in_browser(
     window: crate::Window,
     app_handle: AppHandle,
@@ -81,6 +86,7 @@ pub async fn open_in_browser(
 
 /// 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
 #[tauri::command]
+#[specta::specta]
 pub async fn copy_login_link(
     window: crate::Window,
     app_handle: AppHandle,
@@ -121,6 +127,7 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
 /// 其它环境使用惰性短期句柄），规避 Wayland 合成器不支持 data-control 时
 /// 长生命周期单例剪贴板导致的崩溃/挂死（同「复制日志」）。
 #[tauri::command]
+#[specta::specta]
 pub async fn copy_service_url(
     window: crate::Window,
     app_handle: AppHandle,
@@ -147,6 +154,7 @@ pub async fn copy_service_url(
 /// 调用方守卫与 `open_in_app` 相同：只接受壳内嵌的本地 Harness guest
 /// （label 形如 `harness-N`）或已认证的 hosted shell。
 #[tauri::command]
+#[specta::specta]
 pub fn allow_foreground_window(
     webview: crate::Webview,
     app_handle: AppHandle,
@@ -189,6 +197,7 @@ fn allow_any_foreground() {}
 /// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
 /// 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
 #[tauri::command]
+#[specta::specta]
 pub async fn open_in_app(
     webview: crate::Webview,
     app_handle: AppHandle,
@@ -211,6 +220,7 @@ fn open_in_app_source_allowed(shell_or_guest_allowed: bool, is_remote: bool) -> 
 }
 /// 在系统文件管理器中定位指定文件（Session 日志下载完成后的"在文件夹中显示"）
 #[tauri::command]
+#[specta::specta]
 pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界：只允许定位允许根目录（下载目录/数据目录/$DSH_HOME）内的文件，
@@ -227,6 +237,7 @@ pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(),
 /// 在系统文件管理器中打开指定目录（核心版本「打开目录」按钮；目录用 open 而非
 /// reveal——reveal 是定位父目录，open 是直接打开该目录本身）。
 #[tauri::command]
+#[specta::specta]
 pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界同 reveal_in_folder：仅允许打开允许根目录内的目录
@@ -241,6 +252,7 @@ pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String>
 
 /// 在系统文件管理器中打开数据目录（官方 $DSH_HOME，即 ~/.dsh）
 #[tauri::command]
+#[specta::specta]
 pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
     let dsh_home = config::get_dsh_data_path(&app_handle);
     tauri::async_runtime::spawn_blocking(move || {
@@ -255,12 +267,13 @@ pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
 /// 前端日志透传：前端 `console.*` 劫持经此命令落盘到 `desktop.frontdesk.log`
 /// （与持有后端 + `dsh` target 的 `desktop.log` 分离），见 `logger/mod.rs`。
 #[tauri::command]
+#[specta::specta]
 pub fn log_frontend(level: String, target: String, message: String) {
     let lvl = logger::FrontendLevel::from_str(&level);
     logger::log_frontend(lvl, &target, &message);
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 pub struct FrontendLogEntry {
     level: String,
     target: String,
@@ -269,6 +282,7 @@ pub struct FrontendLogEntry {
 
 /// 批量版本：前端已按 120ms 窗口合并，一次 IPC 落一批。
 #[tauri::command]
+#[specta::specta]
 pub fn log_frontend_batch(entries: Vec<FrontendLogEntry>) {
     let entries: Vec<_> = entries
         .into_iter()
@@ -417,6 +431,7 @@ fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn read_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
@@ -434,6 +449,7 @@ pub async fn read_service_logs(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn clear_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
@@ -479,6 +495,7 @@ fn format_env_info(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn read_run_logs(
     window: crate::Window,
     app_handle: AppHandle,
@@ -616,6 +633,7 @@ fn is_frontend_log_line(line: &str) -> bool {
 /// 交接前台发生在交给系统之前：浏览器被拉起时前台处置权已在它手上，窗口才会真的
 /// 顶到最前，而不是被壳窗口挡住（issue #1462）。
 #[tauri::command]
+#[specta::specta]
 pub async fn open_external_url(app_handle: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(format!("EXTERNAL_URL_INVALID: {url}"));

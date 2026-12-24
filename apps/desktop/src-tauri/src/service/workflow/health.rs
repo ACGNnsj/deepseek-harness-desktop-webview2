@@ -4,7 +4,7 @@ use crate::config;
 
 use super::process::{has_owned_process, launch_guard};
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, specta::Type)]
 pub struct HealthCheck {
     pub status: String,
     pub boot_html: String,

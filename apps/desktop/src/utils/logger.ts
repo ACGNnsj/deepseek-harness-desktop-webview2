@@ -8,7 +8,7 @@
  * - 浏览器与 Rust 日志分离：前端 `console.*` → `desktop.frontdesk.log`（`target: "frontend"` 标识，类 `dsh` 的 `target: "dsh"`），后端 `log::*` → `desktop.log`
  */
 
-import { invoke } from '@tauri-apps/api/core'
+import { commands } from '@/ipc'
 
 // 保存原始 console，避免劫持后递归；本模块职责即劫持 console，需要引用原始方法
 /* eslint-disable no-console -- 有意引用原始 console 方法 */
@@ -89,7 +89,7 @@ function flush(): void {
     return
   const entries = pending.splice(0, pending.length)
   try {
-    void invoke('log_frontend_batch', { entries }).catch(() => {})
+    void commands.logFrontendBatch(entries).catch(() => {})
   }
   catch {
     // Tauri 未就绪时忽略

@@ -8,12 +8,21 @@ use tauri::Manager;
 
 use crate::service::workflow;
 
-#[derive(Clone, Serialize)]
+/// 进程归类：序列化为小写字符串，specta 生成字面量联合与前端旧手写类型对齐。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskProcessKind {
+    Desktop,
+    Harness,
+    Child,
+}
+
+#[derive(Clone, Serialize, specta::Type)]
 pub struct TaskManagerProcess {
     pid: u32,
     parent_pid: Option<u32>,
     name: String,
-    kind: &'static str,
+    kind: TaskProcessKind,
     cpu_percent: Option<f32>,
     memory_bytes: u64,
     run_time: u64,
@@ -98,18 +107,18 @@ fn process_kind(
     desktop: u32,
     harness: Option<u32>,
     parents: &HashMap<u32, (Option<u32>, u64)>,
-) -> Option<(&'static str, bool)> {
+) -> Option<(TaskProcessKind, bool)> {
     if !descends_from(pid, desktop, parents) {
         return None;
     }
     if pid == desktop {
-        return Some(("desktop", false));
+        return Some((TaskProcessKind::Desktop, false));
     }
     if Some(pid) == harness {
-        return Some(("harness", false));
+        return Some((TaskProcessKind::Harness, false));
     }
     let can_end = harness.is_some_and(|root| descends_from(pid, root, parents));
-    Some(("child", can_end))
+    Some((TaskProcessKind::Child, can_end))
 }
 
 impl Monitor {
@@ -200,6 +209,7 @@ fn validate_end(process: &TaskManagerProcess, start_time: u64) -> Result<(), Str
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_task_manager_processes(
     webview: crate::Webview,
 ) -> Result<Vec<TaskManagerProcess>, String> {
@@ -218,6 +228,7 @@ pub async fn get_task_manager_processes(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn end_task_manager_process(
     webview: crate::Webview,
     pid: u32,
@@ -260,22 +271,22 @@ mod tests {
         ]);
         assert_eq!(
             process_kind(10, 10, Some(20), &parents),
-            Some(("desktop", false))
+            Some((TaskProcessKind::Desktop, false))
         );
         assert_eq!(
             process_kind(20, 10, Some(20), &parents),
-            Some(("harness", false))
+            Some((TaskProcessKind::Harness, false))
         );
         assert_eq!(
             process_kind(40, 10, Some(20), &parents),
-            Some(("child", true))
+            Some((TaskProcessKind::Child, true))
         );
         assert_eq!(
             process_kind(50, 10, Some(20), &parents),
-            Some(("child", false))
+            Some((TaskProcessKind::Child, false))
         );
         assert_eq!(process_kind(60, 10, Some(20), &parents), None);
-        assert_eq!(process_kind(40, 10, None, &parents), Some(("child", false)));
+        assert_eq!(process_kind(40, 10, None, &parents), Some((TaskProcessKind::Child, false)));
     }
 
     #[test]
@@ -299,7 +310,7 @@ mod tests {
             pid: 30,
             parent_pid: Some(20),
             name: "worker".into(),
-            kind: "child",
+            kind: TaskProcessKind::Child,
             cpu_percent: None,
             memory_bytes: 0,
             run_time: 1,
@@ -334,7 +345,7 @@ mod tests {
             .iter()
             .find(|process| process.pid == std::process::id())
             .unwrap();
-        assert_eq!(desktop.kind, "desktop");
+        assert_eq!(desktop.kind, TaskProcessKind::Desktop);
         assert!(desktop.memory_bytes > 0);
         assert!(desktop.start_time > 0);
         assert_eq!(desktop.cpu_percent, None);

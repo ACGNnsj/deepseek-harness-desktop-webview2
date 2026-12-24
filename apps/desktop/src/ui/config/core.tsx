@@ -1,13 +1,12 @@
 import type { TFunction } from 'i18next'
 import type { ModalProps } from '@/components/modal'
 import type { InstallProgress } from '@/store/modules/harness'
-import type { CleanupPreview, CleanupReport, DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { CleanupPreview, CleanupReport, DependenciesRootProgress, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { Fragment, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -152,7 +151,7 @@ export function ConfigCore() {
   })
   const { data: depsRoot } = useQuery({
     queryKey: queryKeys.dependenciesRoot,
-    queryFn: () => invoke<DependenciesRootStatus>('get_dependencies_root_status'),
+    queryFn: () => unwrapIpc(commands.getDependenciesRootStatus()),
   })
   const {
     data: cleanupPreview,
@@ -292,7 +291,7 @@ export function ConfigCore() {
   const migrateDepsRoot = useMutation({
     mutationFn: async (path: string) => {
       // 阶段 A: 预检目标（体积 / 空间 / 合法性），不合格时不必搬
-      const plan = await invoke<DependenciesRootPreview>('preview_dependencies_root_migration', { path })
+      const plan = await unwrapIpc(commands.previewDependenciesRootMigration(path))
       if (!plan.enoughSpace) {
         throw new Error(t('core.deps_root_no_space', {
           needed: formatBytes(plan.totalBytes),
@@ -300,7 +299,7 @@ export function ConfigCore() {
         }))
       }
       // 阶段 B: 停服 + 复制校验 + 记录新根 + 旧根改名（后端命令内部完成）
-      return invoke('migrate_dependencies_root', { path })
+      return unwrapIpc(commands.migrateDependenciesRoot(path))
     },
     onSuccess: () => {
       setDepsProgress(null)
@@ -353,7 +352,7 @@ export function ConfigCore() {
       return
     let picked: string | null = null
     try {
-      picked = await invoke<string | null>('pick_dependencies_root')
+      picked = await unwrapIpc(commands.pickDependenciesRoot())
     }
     catch (err) {
       console.error('[ConfigCore] pick dependencies root failed:', err)
@@ -458,7 +457,7 @@ export function ConfigCore() {
     if (!core.dir || busy)
       return
     try {
-      await invoke('open_dir', { path: core.dir })
+      await unwrapIpc(commands.openDir(core.dir))
     }
     catch (err) {
       console.error('[ConfigCore] open dir failed:', err)

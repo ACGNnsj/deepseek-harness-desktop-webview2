@@ -1,7 +1,6 @@
 import type { DshPlugin } from '@/types'
 import { useEventListener, useIntervalFn, useMount, useWatch } from '@reause/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -12,6 +11,7 @@ import { useRestartSettlement } from '@/hooks/use-restart-settlement'
 import { useThemeAdaptive } from '@/hooks/use-theme-adaptive'
 import { useWakelockRelease } from '@/hooks/use-wakelock-release'
 import { useFrameChrome } from '@/hooks/use-window-chrome'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { store } from '../store'
 import { Recovery } from '../ui/plugin/recovery'
@@ -107,7 +107,7 @@ export function App() {
             onPress: () => {
               if (toastKeyRef.current)
                 toast.close(toastKeyRef.current)
-              void invoke('reveal_in_folder', { path }).catch((err) => {
+              void unwrapIpc(commands.revealInFolder(path)).catch((err) => {
                 console.error('[Harness] reveal_in_folder failed:', err)
               })
             },

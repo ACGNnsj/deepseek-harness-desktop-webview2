@@ -1,8 +1,6 @@
-import type { RuntimeInfo } from '@/types'
 import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Link as LinkIcon, Power, TriangleExclamation } from '@gravity-ui/icons'
 import { Button, Chip, Description, Input, InputGroup, Link, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -63,7 +61,7 @@ function LocalApplication() {
 
   const { data: info, refetch: refreshInfo } = useQuery({
     queryKey: queryKeys.info,
-    queryFn: () => invoke<RuntimeInfo>('get_runtime_info'),
+    queryFn: () => unwrapIpc(commands.getRuntimeInfo()),
   })
 
   const { data: heapLimit, refetch: refreshHeapLimit } = useQuery({
@@ -111,7 +109,7 @@ function LocalApplication() {
 
   const { mutate: onCopyServiceUrl } = useMutation({
     mutationFn: async () => {
-      await invoke('copy_service_url')
+      await unwrapIpc(commands.copyServiceUrl())
       toast(t('messages.copy_success'))
     },
     onError: (err: unknown) => {
@@ -122,7 +120,7 @@ function LocalApplication() {
 
   const { mutate: onCopyLoginLink, isPending: copyingLoginLink } = useMutation({
     mutationFn: async () => {
-      await invoke('copy_login_link')
+      await unwrapIpc(commands.copyLoginLink())
       toast(t('messages.login_link_copied'), {
         description: t('messages.login_link_warning'),
         timeout: 8_000,

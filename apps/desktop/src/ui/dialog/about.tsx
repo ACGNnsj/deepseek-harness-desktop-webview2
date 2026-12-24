@@ -3,10 +3,10 @@ import { ArrowUpRightFromSquare } from '@gravity-ui/icons'
 import { Button, Description, Modal } from '@heroui/react'
 import { useDisclosure } from '@overlastic/react'
 import { useWhenever } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'valtio-define'
 import { Info } from '@/components/info'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { silence } from '@/utils/silence'
 
@@ -56,7 +56,7 @@ export function DesktopAboutDialog(props: DesktopAboutDialogProps) {
                     className="h-8"
                     onPress={() => {
                       if (about?.repo) {
-                        void invoke('open_external_url', { url: about.repo })
+                        void unwrapIpc(commands.openExternalUrl(about.repo))
                           .catch(error => console.error('[About] open repo failed:', error))
                       }
                     }}
