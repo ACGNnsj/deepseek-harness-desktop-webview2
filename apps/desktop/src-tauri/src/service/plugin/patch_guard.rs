@@ -15,6 +15,7 @@
 //! 执行，绝不自动发生；普通启动路径仍然按上游契约大声失败，
 //! 由前端给出「哪个文件、哪一行、怎么改」的针对性提示。
 
+use crate::app_services::{RuntimeCaches};
 use std::path::{Path, PathBuf};
 
 use crate::AppHandle;
@@ -83,8 +84,9 @@ pub(crate) fn preflight_at(
     profile: &Path,
     data_home: &Path,
     install_anchor: Option<&Path>,
+    caches: &RuntimeCaches,
 ) -> Result<(), String> {
-    let entries = scan_unresolved_entries_in(profile, data_home, install_anchor);
+    let entries = scan_unresolved_entries_in(profile, data_home, install_anchor, caches);
     if entries.is_empty() {
         return Ok(());
     }
@@ -264,7 +266,7 @@ mod tests {
             std::fs::write(path, layer).unwrap();
         }
 
-        let error = preflight_at(&profile, &home, None).unwrap_err();
+        let error = preflight_at(&profile, &home, None, &RuntimeCaches::default()).unwrap_err();
         let payload: serde_json::Value = serde_json::from_str(
             error
                 .strip_prefix("PATCH_LAYER_ENTRY_UNRESOLVED: ")
@@ -286,9 +288,9 @@ mod tests {
         std::fs::create_dir_all(&installed).unwrap();
         let package = installed.join("package.json");
         std::fs::write(&package, "{}\n").unwrap();
-        assert_eq!(preflight_at(&profile, &home, Some(&anchor)), Ok(()));
+        assert_eq!(preflight_at(&profile, &home, Some(&anchor), &RuntimeCaches::default()), Ok(()));
         std::fs::remove_file(package).unwrap();
-        assert!(preflight_at(&profile, &home, Some(&anchor))
+        assert!(preflight_at(&profile, &home, Some(&anchor), &RuntimeCaches::default())
             .unwrap_err()
             .starts_with("PATCH_LAYER_ENTRY_UNRESOLVED: "));
     }

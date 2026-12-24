@@ -1,6 +1,7 @@
 //! 安装环境（打包的 Harness 发行版 + pnpm + 私有 npm CLI；Windows 缺失
 //! 系统 Git 时再自动安装免安装 MinGit）。原 `workflow::install`。
 
+use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::download;
 use crate::service::download::Installable;
@@ -19,6 +20,7 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
     // 活动的本地版本反复判定过期，每轮都重新下载同一个托管核心。
     let installed_version = if local_active {
         crate::service::core::app_core_version(
+            &ensure_services(app_handle).caches,
             &config::get_dsh_install_path(app_handle),
             config::get_dsh_pkg_tag(app_handle).as_deref(),
         )
@@ -195,7 +197,7 @@ pub async fn install(
             )
             .await?;
             tracker.skip_phases(1);
-            crate::service::core::ensure_app_core_supported(
+            crate::service::core::ensure_app_core_supported(&ensure_services(app_handle).caches, 
                 &dest,
                 Some(&version),
                 config::manifest::minimum_dsh_version(app_handle).as_deref(),

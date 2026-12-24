@@ -7,6 +7,8 @@
 //! `bring_to_front` 是托盘、`RunEvent::Reopen`、single-instance、通知点击四条
 //! 恢复路径的唯一入口，只组合官方窗口 API（unminimize / show / set_focus）。
 
+#[cfg(target_os = "macos")]
+use crate::app_services::ensure_services;
 use crate::{AppHandle, Window};
 pub use crate::config::{CLOSE_ACTION_QUIT, CLOSE_ACTION_TRAY};
 
@@ -85,7 +87,7 @@ pub fn should_switch_to_accessory(is_fullscreen: bool, close_action: &str) -> bo
 /// 无法直接放进缓存比较，因此用本地枚举承载，只在真正调用前映射一次。
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PolicyState {
+pub(crate) enum PolicyState {
     Regular,
     Accessory,
 }
@@ -94,25 +96,24 @@ enum PolicyState {
 ///
 /// 缓存的目的不是省一次调用，而是防抖动：每次 show/hide 都无条件调
 /// `set_activation_policy` 会让 Dock 图标反复增删并抢焦点。
-#[cfg(target_os = "macos")]
-static CURRENT_POLICY: OnceLock<Mutex<Option<PolicyState>>> = OnceLock::new();
-
-/// 全屏期间被推迟的 Accessory 切换（D-04），退出全屏后由 `Resized` 补做。
-#[cfg(target_os = "macos")]
-static PENDING_ACCESSORY: Mutex<bool> = Mutex::new(false);
-
 /// 记录/清除「全屏期间推迟的切换」。
 #[cfg(target_os = "macos")]
-fn set_pending_accessory(pending: bool) {
-    *PENDING_ACCESSORY
+fn set_pending_accessory<R: Runtime>(app: &AppHandle<R>, pending: bool) {
+    let services = ensure_services(app);
+    *services
+        .desktop
+        .pending_accessory
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = pending;
 }
 
 /// 取出并清除推迟标志，保证补做只发生一次（连续 Resized 幂等吸收）。
 #[cfg(target_os = "macos")]
-fn take_pending_accessory() -> bool {
-    let mut pending = PENDING_ACCESSORY
+fn take_pending_accessory<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let services = ensure_services(app);
+    let mut pending = services
+        .desktop
+        .pending_accessory
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     std::mem::replace(&mut *pending, false)
@@ -124,8 +125,10 @@ fn take_pending_accessory() -> bool {
 /// 「从托盘恢复主窗口」这条成功标准，因此本模块只使用 regular / accessory 两者。
 #[cfg(target_os = "macos")]
 fn apply_policy<R: Runtime>(app: &AppHandle<R>, state: PolicyState) {
-    let mut cached = CURRENT_POLICY
-        .get_or_init(|| Mutex::new(None))
+    let services = ensure_services(app);
+    let mut cached = services
+        .desktop
+        .current_policy
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if *cached == Some(state) {
@@ -160,7 +163,7 @@ pub fn on_window_hidden<R: Runtime>(window: &Window<R>, close_action: &str) {
             return;
         }
         if is_fullscreen {
-            set_pending_accessory(true);
+            set_pending_accessory(window.app_handle(), true);
             log::warn!("[activation] 全屏态关窗，推迟到退出全屏后再切 Accessory");
         }
     }
@@ -177,7 +180,7 @@ pub fn on_window_resized<R: Runtime>(window: &Window<R>) {
         let Ok(false) = window.is_fullscreen() else {
             return;
         };
-        if take_pending_accessory() {
+        if take_pending_accessory(window.app_handle()) {
             apply_policy(window.app_handle(), PolicyState::Accessory);
         }
     }
@@ -194,7 +197,7 @@ pub fn on_window_resized<R: Runtime>(window: &Window<R>) {
 pub fn set_regular_policy<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "macos")]
     {
-        set_pending_accessory(false);
+        set_pending_accessory(app, false);
         apply_policy(app, PolicyState::Regular);
     }
 }
@@ -219,7 +222,7 @@ pub fn rearm_pending_accessory_if_fullscreen<R: Runtime>(window: &Window<R>) {
         }
         let close_action = crate::config::get_store_dat_setting(&window.app_handle()).close_action;
         if should_switch_to_accessory(false, &close_action) {
-            set_pending_accessory(true);
+            set_pending_accessory(window.app_handle(), true);
         }
     }
 }

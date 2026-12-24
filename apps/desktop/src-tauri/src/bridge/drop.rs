@@ -1,8 +1,9 @@
+use crate::app_services::{ensure_services};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 const DROP_GRANT_TTL: Duration = Duration::from_secs(30);
 const DROP_GRANT_MAX_ENTRIES: usize = 256;
@@ -81,7 +82,7 @@ fn handle_identity(file: &std::fs::File) -> Option<GrantIdentity> {
 }
 
 #[derive(Default)]
-struct DropGrantStore {
+pub(crate) struct DropGrantStore {
     // 值：(过期时间, 文件身份, 剩余可消费次数)。默认 1 次；同一文件被重复拖放时累加，
     // 避免先发起的拖放 announce 在处理完慢速前置文件后因授权被第二次拖放覆盖而误拒。
     entries: HashMap<(String, PathBuf), (Instant, Option<GrantIdentity>, u32)>,
@@ -203,17 +204,22 @@ impl DropGrantStore {
     }
 }
 
-fn drop_grants() -> &'static Mutex<DropGrantStore> {
-    static STORE: OnceLock<Mutex<DropGrantStore>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(DropGrantStore::default()))
+fn drop_grants<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> tauri::State<'_, crate::app_services::AppServices> {
+    ensure_services(app)
 }
 
 /// 在系统级 `DragDropEvent::Drop` 触发时登记允许读取的拖放文件路径。
-pub(crate) fn grant_dropped_paths(webview_label: &str, paths: &[PathBuf]) {
+pub(crate) fn grant_dropped_paths<R: tauri::Runtime>(app: &crate::AppHandle<R>,
+    webview_label: &str, paths: &[PathBuf]) {
     // 先在锁外完成 canonicalize/open 等文件 I/O，再短暂持锁插入；
     // 锁内不做 I/O，消费轮询不会被慢速签发饿死误判未授权。
     let prepared = prepare_grants(paths);
-    let mut store = drop_grants()
+    let services = drop_grants(app);
+    let mut store = services
+        .desktop
+        .drop_grants
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     store.insert_grants(webview_label, prepared, Instant::now());
@@ -229,8 +235,10 @@ enum ConsumeAttempt {
     Locked,
 }
 
-fn try_consume_dropped_path(webview_label: &str, canonical: &Path) -> ConsumeAttempt {
-    let mut store = match drop_grants().try_lock() {
+fn try_consume_dropped_path<R: tauri::Runtime>(app: &crate::AppHandle<R>, webview_label: &str,
+    canonical: &Path) -> ConsumeAttempt {
+    let services = drop_grants(app);
+    let mut store = match services.desktop.drop_grants.try_lock() {
         Ok(store) => store,
         Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return ConsumeAttempt::Locked,
@@ -248,21 +256,23 @@ fn try_consume_dropped_path(webview_label: &str, canonical: &Path) -> ConsumeAtt
 const GRANT_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 const GRANT_WAIT_POLL: Duration = Duration::from_millis(50);
 
-fn consume_dropped_path_waiting(
+fn consume_dropped_path_waiting<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
     webview_label: &str,
     canonical: &Path,
 ) -> Option<Option<GrantIdentity>> {
-    consume_dropped_path_waiting_until(webview_label, canonical, GRANT_WAIT_TIMEOUT)
+    consume_dropped_path_waiting_until(app, webview_label, canonical, GRANT_WAIT_TIMEOUT)
 }
 
-fn consume_dropped_path_waiting_until(
+fn consume_dropped_path_waiting_until<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
     webview_label: &str,
     canonical: &Path,
     timeout: Duration,
 ) -> Option<Option<GrantIdentity>> {
     let deadline = Instant::now() + timeout;
     loop {
-        match try_consume_dropped_path(webview_label, canonical) {
+        match try_consume_dropped_path(app, webview_label, canonical) {
             ConsumeAttempt::Consumed(identity) => return Some(identity),
             ConsumeAttempt::NotGranted | ConsumeAttempt::Locked => {}
         }
@@ -400,10 +410,11 @@ pub async fn read_dropped_file_bytes(
         return Err("DROP_BYTES_UNAUTHORIZED".to_string());
     }
     let label = webview.label().to_string();
+    let app = webview.app_handle().clone();
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let canonical =
             dunce::canonicalize(&path).map_err(|error| format!("DROP_BYTES_STAT: {error}"))?;
-        let Some(identity) = consume_dropped_path_waiting(&label, &canonical) else {
+        let Some(identity) = consume_dropped_path_waiting(&app, &label, &canonical) else {
             return Err("DROP_BYTES_UNAUTHORIZED".to_string());
         };
 
@@ -627,11 +638,13 @@ mod tests {
         std::fs::write(&file, b"png").unwrap();
         let canonical = dunce::canonicalize(&file).unwrap();
         let late_file = file.clone();
+        let granter_app = tauri::test::mock_app().handle().clone();
+        let app = granter_app.clone();
         let granter = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(120));
-            grant_dropped_paths("test-async-grant", &[late_file]);
+            grant_dropped_paths(&granter_app, "test-async-grant", &[late_file]);
         });
-        let consumed = consume_dropped_path_waiting("test-async-grant", &canonical);
+        let consumed = consume_dropped_path_waiting(&app, "test-async-grant", &canonical);
         granter.join().unwrap();
         assert!(consumed.is_some());
     }
@@ -642,15 +655,19 @@ mod tests {
         let file = dir.path().join("locked.png");
         std::fs::write(&file, b"png").unwrap();
         let canonical = dunce::canonicalize(&file).unwrap();
-        grant_dropped_paths("test-locked-grant", &[file]);
+        let app = tauri::test::mock_app().handle().clone();
+        grant_dropped_paths(&app, "test-locked-grant", &[file]);
 
         // 占用全局锁模拟临界区被占用：等待期限内消费不了，超时放弃本次
         // 请求，但授权条目本身不被消费掉，解锁后仍可正常读取。
-        let _guard = drop_grants().lock().unwrap();
+        let services = drop_grants(&app);
+        let _guard = services.desktop.drop_grants.lock().unwrap();
         let label = "test-locked-grant".to_string();
         let waited_canonical = canonical.clone();
+        let app_handle = app.clone();
         let blocked = std::thread::spawn(move || {
             consume_dropped_path_waiting_until(
+                &app_handle,
                 &label,
                 &waited_canonical,
                 Duration::from_millis(300),
@@ -659,7 +676,7 @@ mod tests {
         assert!(blocked.join().unwrap().is_none());
         drop(_guard);
 
-        let consumed = consume_dropped_path_waiting("test-locked-grant", &canonical);
+        let consumed = consume_dropped_path_waiting(&app, "test-locked-grant", &canonical);
         assert!(consumed.is_some());
     }
 }

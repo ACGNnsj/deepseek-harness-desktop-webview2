@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::service::fs_guard;
 use crate::{AppHandle, config};
 use std::path::Path;
@@ -10,13 +11,13 @@ pub(crate) fn is_directory_core(root: &Path) -> bool {
             || root.join("lib/bin.js").is_file())
 }
 
-fn legacy_identity(root: &Path, recorded_tag: Option<&str>) -> String {
+fn legacy_identity(root: &Path, recorded_tag: Option<&str>, caches: &RuntimeCaches) -> String {
     if let Some(tag) = recorded_tag.filter(|tag| {
         (tag.starts_with("dsh-") || tag.starts_with("src-")) && fs_guard::validate_id(tag).is_ok()
     }) {
         return tag.to_string();
     }
-    let version = config::dsh_version_at(&config::manifest_in(root))
+    let version = config::dsh_version_at(&caches.catalogs, &config::manifest_in(root))
         .filter(|version| semver::Version::parse(version).is_ok())
         .unwrap_or_else(|| "unknown".to_string());
     format!("dsh-{version}")
@@ -95,6 +96,7 @@ pub fn retire_directory_core<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<()
                 (root == &active)
                     .then_some(recorded_tag.as_deref())
                     .flatten(),
+                &ensure_services(app).caches,
             );
             preserve_directory_core(root, &deps, &tag)?;
         }

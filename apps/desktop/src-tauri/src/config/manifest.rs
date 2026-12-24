@@ -5,6 +5,7 @@
 //! release 优先随安装包分发的资源目录，两者互为兜底。清单缺失/损坏只记日志并回落
 //! 空清单——插件目录不是启动硬依赖；依赖映射的读写见 [`super::dependencies`]。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -387,8 +388,6 @@ pub(crate) fn manifest_path_from(
 
 /// 解析结果缓存：清单是热路径（核心来源判定、插件清单、宠物列表、依赖映射都要读），
 /// 按「路径 + mtime」命中即复用解析结果；debug 下编辑清单会因 mtime 变化而重载。
-static CACHE: std::sync::Mutex<Option<(PathBuf, u64, Manifest)>> = std::sync::Mutex::new(None);
-
 /// 在缓存命中的清单上取值；缺失/损坏时返回 None。
 ///
 /// 缓存锁在闭包执行期间持有，因此闭包内**不得**再次调用本模块的读取接口
@@ -405,7 +404,12 @@ pub fn with_manifest<R: Runtime, T>(
         }
     };
     let stamp = super::file_stamp(&path);
-    let mut guard = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    let services = ensure_services(app);
+    let mut guard = services
+        .caches
+        .manifest_cache
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let fresh = matches!(
         guard.as_ref(),
         Some((cached_path, cached_stamp, _)) if cached_path == &path && *cached_stamp == stamp

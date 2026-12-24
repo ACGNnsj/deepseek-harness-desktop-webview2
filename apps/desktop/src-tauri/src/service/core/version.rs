@@ -8,6 +8,7 @@
 //! （`$Resources/dsh`，见 [`config::dependencies::bundled_core_dir`]），它在面板里
 //! 作为固定置顶的「本地」行存在，切换只是把 `dsh` 依赖根指向目标槽位或指回随包内核。
 
+use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use crate::config;
 use crate::service::{download, fs_guard, workflow};
@@ -76,17 +77,20 @@ fn running_asar<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
 /// 是目录树），且入口存在。切换核心格式后旧槽位因此判为「未下载」，让安装流程重下。
 fn installed_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_some() == config::get_store_dat_setting(app).core_asar
-        && config::core_entry_exists(&config::dsh_binary_at(dir, app))
+        && config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::dsh_binary_at(dir, app))
 }
 
 fn installed_asar_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_some()
-        && config::core_entry_exists(&config::dsh_binary_at(dir, app))
+        && config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::dsh_binary_at(dir, app))
 }
 
 fn installed_npm_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_none()
-        && config::core_entry_exists(&config::dsh_binary_at(dir, app))
+        && config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::dsh_binary_at(dir, app))
 }
 
 /// 槽位在盘上是否是一个完整安装（不限 asar / 目录形态），供过期槽位回收判定使用：
@@ -94,7 +98,8 @@ fn installed_npm_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool
 /// 属于可回收的历史槽位，而不是「未安装」。`dsh_binary_at` 本身两种形态都兼容，
 /// 归档入口走 asar 索引校验、目录入口走存在性校验。
 fn any_installed_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
-    config::core_entry_exists(&config::dsh_binary_at(dir, app))
+    config::core_entry_exists(&ensure_services(app).caches.catalogs, &config::dsh_binary_at(dir,
+        app))
 }
 
 fn existing_slot_dir_in(root: &Path, slot: &str) -> Option<PathBuf> {
@@ -125,8 +130,11 @@ fn safe_slot_path(deps: &Path, tag: &str) -> Result<PathBuf, String> {
 }
 
 /// 读取发行版目录 `package.json` 中 `@deepseek-ai/dsh` 依赖版本（历史槽位展示用）。
-fn read_manifest_dsh_version(dir: &Path) -> Option<String> {
-    config::dsh_version_at(&config::manifest_in(dir))
+fn read_manifest_dsh_version(
+    cache: &crate::config::asar::CatalogCache,
+    dir: &Path,
+) -> Option<String> {
+    config::dsh_version_at(cache, &config::manifest_in(dir))
 }
 
 /// 核心列表：本地核心 + deepseek-harness-pkg 各发布版本（按版本去重）。
@@ -241,7 +249,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
     let bundled_active = active_is_bundled(app_handle);
     if let Some(dir) = &bundled_dir {
-        let version = read_manifest_dsh_version(dir).unwrap_or_default();
+        let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+            dir).unwrap_or_default();
         let dir_str = dir.to_string_lossy().into_owned();
         rows.insert(
             0,
@@ -252,7 +261,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
                 tag: String::default(),
                 path: dir_str.clone(),
                 dir: dir_str,
-                present: config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)),
+                present: config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+                    &config::dsh_binary_at(dir, app_handle)),
                 active: bundled_active && !(core_asar && is_directory_core(dir)),
                 removable: false,
                 preview: false,
@@ -270,7 +280,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     let active_dir = dependencies_dir(app_handle).join("dsh");
     let actual_active = config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
     let active_running = source == CoreSource::App && same_dir(&actual_active, &active_dir);
-    let active_present = config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
+    let active_present = config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+        &config::dsh_binary_at(&active_dir, app_handle));
     // 激活核心按「版本」而非 tag 匹配版本行：pkg 仓库会对同一版本重打包/打
     // 测试 tag，版本行去重后保留的 tag 未必等于本机安装时的记录 tag。按 tag
     // 精确匹配会让激活版本行误标「未下载」并在列表底部多出一条重复激活行。
@@ -278,7 +289,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     // 引擎版本（版本行的版本号就是它），顶层 `version` 还滞后一个发行版。旧记录没有版本
     // 号时从激活目录兜底读取。
     let manifest_version = active_present
-        .then(|| read_manifest_dsh_version(&active_dir))
+        .then(|| read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+            &active_dir))
         .flatten()
         .or_else(|| config::get_dsh_version(app_handle));
     // 就地安装的激活副本（`dependencies/dsh` 那一份目录）的 release 身份只认 store 里的
@@ -424,7 +436,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             if !entry.path().is_dir() {
                 continue;
             }
-            let version = read_manifest_dsh_version(&entry.path())
+            let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+                &entry.path())
                 .or_else(|| download::parse_version_from_tag(&tag))
                 .unwrap_or_default();
             let dir = entry.path();
@@ -519,7 +532,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
     let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
     let bundled_active = active_is_bundled(app_handle);
     if let Some(dir) = &bundled_dir {
-        let version = read_manifest_dsh_version(dir).unwrap_or_default();
+        let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+            dir).unwrap_or_default();
         let dir_str = dir.to_string_lossy().into_owned();
         rows.insert(
             0,
@@ -530,7 +544,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
                 tag: String::default(),
                 path: dir_str.clone(),
                 dir: dir_str,
-                present: config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)),
+                present: config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+                    &config::dsh_binary_at(dir, app_handle)),
                 active: bundled_active,
                 removable: false,
                 preview: false,
@@ -613,9 +628,11 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
 
     if !npm_running && source == CoreSource::App && !bundled_active {
         let active_dir = config::get_dsh_install_path(app_handle);
-        if config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle)) {
+        if config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(&active_dir, app_handle)) {
             let tag = config::get_store_dat_setting(app_handle).dsh_pkg_tag.unwrap_or_default();
-            let version = read_manifest_dsh_version(&active_dir).unwrap_or_else(|| {
+            let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+                &active_dir).unwrap_or_else(|| {
                 download::parse_version_from_tag(&tag).unwrap_or_default()
             });
             let dir = active_dir.to_string_lossy().into_owned();
@@ -651,7 +668,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
                 continue;
             }
             let dir = entry.path();
-            let version = read_manifest_dsh_version(&dir).unwrap_or_default();
+            let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+                &dir).unwrap_or_default();
             if version.is_empty() {
                 continue;
             }
@@ -738,10 +756,11 @@ pub async fn set_active(
         let Some(bundled) = config::dependencies::bundled_core_dir(app_handle) else {
             return Err("CORE_BUNDLED_NOT_FOUND: this install ships no bundled core".to_string());
         };
-        if !config::core_entry_exists(&config::dsh_binary_at(&bundled, app_handle)) {
+        if !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(&bundled, app_handle)) {
             return Err("CORE_BUNDLED_NOT_FOUND: bundled core files are missing".to_string());
         }
-        ensure_app_core_supported(
+        ensure_app_core_supported(&ensure_services(app_handle).caches, 
             &bundled,
             None,
             config::manifest::minimum_dsh_version(app_handle).as_deref(),
@@ -755,12 +774,13 @@ pub async fn set_active(
         });
         config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(bundled));
     } else if id == "app" {
-        ensure_app_core_supported(
+        ensure_app_core_supported(&ensure_services(app_handle).caches, 
             &config::get_dsh_install_path(app_handle),
             None,
             config::manifest::minimum_dsh_version(app_handle).as_deref(),
         )?;
-        if !config::core_entry_exists(&config::get_dsh_binary_path(app_handle)) {
+        if !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::get_dsh_binary_path(app_handle)) {
             return Err("CORE_APP_NOT_FOUND: bundled core is not installed".to_string());
         }
         stop_harness_for_core_switch(ctx, app_handle).await?;
@@ -819,8 +839,11 @@ async fn rename_active_with_resweep(
 fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str) -> bool {
     let active_dir = dependencies_dir(app_handle).join("dsh");
     config::get_store_dat_setting(app_handle).dsh_pkg_tag.as_deref() == Some(slot)
-        && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle))
-        && trusted_release_version(Some(slot), read_manifest_dsh_version(&active_dir).as_deref())
+        && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(&active_dir, app_handle))
+        && trusted_release_version(Some(slot),
+            read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+                &active_dir).as_deref())
             .is_some()
 }
 
@@ -850,8 +873,9 @@ async fn switch_app_version(
     if !installed_npm_slot(&target_dir, app_handle) {
         return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"));
     }
-    let target_version = read_manifest_dsh_version(&target_dir).unwrap_or_else(|| slot.to_string());
-    ensure_app_core_supported(
+    let target_version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+        &target_dir).unwrap_or_else(|| slot.to_string());
+    ensure_app_core_supported(&ensure_services(app_handle).caches, 
         &target_dir,
         Some(target_version.as_str()),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
@@ -895,7 +919,7 @@ async fn switch_app_version(
         .map_err(|rollback_error| format!("CORE_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         if was_running
             && !workflow::has_owned_process(ctx)
-            && config::core_entry_exists(&old_entry)
+            && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &old_entry)
             && let Err(restart) = workflow::start(
                 ctx,
                 app_handle.clone(),
@@ -925,8 +949,9 @@ async fn switch_asar_version(
 ) -> Result<(), String> {
     let deps = dependencies_dir(app_handle);
     let active_dir = deps.join("dsh");
-    let target_version = read_manifest_dsh_version(target_dir).unwrap_or_else(|| slot.to_string());
-    ensure_app_core_supported(
+    let target_version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+        target_dir).unwrap_or_else(|| slot.to_string());
+    ensure_app_core_supported(&ensure_services(app_handle).caches, 
         target_dir,
         Some(target_version.as_str()),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
@@ -934,7 +959,8 @@ async fn switch_asar_version(
 
     let running_this_slot = running_asar(app_handle)
         && config::get_dsh_pkg_tag(app_handle).as_deref() == Some(slot)
-        && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
+        && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(&active_dir, app_handle));
     if running_this_slot {
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
@@ -951,7 +977,8 @@ async fn switch_asar_version(
     }
 
     let active_matches_slot = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(slot)
-        && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
+        && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(&active_dir, app_handle));
     if active_matches_slot {
         stop_harness_for_core_switch(ctx, app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
@@ -1054,7 +1081,8 @@ fn asar_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
     config::get_dsh_pkg_tag(app_handle).unwrap_or_else(|| {
         format!(
             "dsh-{}",
-            read_manifest_dsh_version(active_dir).unwrap_or_else(|| "unknown".to_string())
+            read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs, active_dir)
+                .unwrap_or_else(|| "unknown".to_string())
         )
     })
 }
@@ -1107,14 +1135,17 @@ fn validate_format_switch<R: tauri::Runtime>(
     asar: bool,
 ) -> Result<(), String> {
     if config::core_archive_in(core).is_some() != asar
-        || !config::core_entry_exists(&config::dsh_binary_at(core, app_handle))
-        || trusted_release_version(Some(tag), read_manifest_dsh_version(core).as_deref()).is_none()
+        || !config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(core, app_handle))
+        || trusted_release_version(Some(tag),
+            read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
+                core).as_deref()).is_none()
     {
         return Err(format!(
             "CORE_ASAR_SWITCH_FAILED: the downloaded core does not match {tag} and the requested format"
         ));
     }
-    ensure_app_core_supported(
+    ensure_app_core_supported(&ensure_services(app_handle).caches, 
         core,
         Some(tag),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
@@ -1173,7 +1204,8 @@ pub(crate) async fn switch_format_to(
             drop(transition);
             if was_running
                 && !workflow::has_owned_process(ctx)
-                && config::core_entry_exists(&old_entry)
+                && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
+                    &old_entry)
                 && let Err(restart) = workflow::start(
                 ctx,
                 app_handle.clone(),
@@ -1205,7 +1237,10 @@ pub(crate) async fn switch_format_to(
         download::parse_version_from_tag(tag)
             .filter(|version| fs_guard::validate_id(version).is_ok())
     } else {
-        read_manifest_dsh_version(&dependencies_dir(app_handle).join("dsh"))
+        read_manifest_dsh_version(
+            &ensure_services(app_handle).caches.catalogs,
+            &dependencies_dir(app_handle).join("dsh"),
+        )
             .or_else(|| config::get_dsh_version(app_handle))
             .filter(|version| fs_guard::validate_id(version).is_ok())
     }
@@ -1221,7 +1256,7 @@ pub(crate) async fn switch_format_to(
         let mut tracker = download::ProgressTracker::new(&window, 1);
         super::install_into(app_handle, &dest, &version, &mut tracker).await?;
     }
-    ensure_app_core_supported(
+    ensure_app_core_supported(&ensure_services(app_handle).caches, 
         &dest,
         Some(&version),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
@@ -1256,7 +1291,7 @@ pub(crate) async fn switch_format_to(
         drop(transition);
         if was_running
             && !workflow::has_owned_process(ctx)
-            && config::core_entry_exists(&old_entry)
+            && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &old_entry)
             && let Err(restart) = workflow::start(
                 ctx,
                 app_handle.clone(),
@@ -2112,7 +2147,7 @@ mod tests {
             rows.iter()
                 .any(|row| row.id == format!("app-retired-.retired-{tag}") && row.orphaned)
         );
-        assert!(ensure_app_core_supported(
+        assert!(ensure_app_core_supported(&ensure_services(app).caches, 
             &deps.join(tag),
             Some(tag),
             Some(core_version.as_str())
@@ -2126,7 +2161,8 @@ mod tests {
         config::dependencies::record(app, config::dependencies::DEP_DSH, Some(default.clone()));
         super::super::legacy::retire_directory_core(app).unwrap();
         assert!(is_directory_core(&default));
-        assert!(config::core_entry_exists(&config::dsh_binary_at(&default, app)));
+        assert!(config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::dsh_binary_at(&default, app)));
         let directory_rows = rows_with_release_catalog(app, Vec::new(), false);
         let active_row = directory_rows
             .iter()

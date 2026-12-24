@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches, ensure_services};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -18,17 +19,20 @@ struct RuntimePreparationPaths<'a> {
     profile: &'a Path,
 }
 
-fn prepare_active_runtime_at(paths: &RuntimePreparationPaths<'_>) -> Result<(), String> {
+fn prepare_active_runtime_at(
+    paths: &RuntimePreparationPaths<'_>,
+    caches: &RuntimeCaches,
+) -> Result<(), String> {
     if paths.source != CoreSource::App {
         return Ok(());
     }
-    if !crate::config::core_entry_exists(paths.core_binary) {
+    if !crate::config::core_entry_exists(&caches.catalogs, paths.core_binary) {
         return Err(format!(
             "CORE_RUNTIME_ENTRY_NOT_FOUND: core entry is unavailable: {}",
             paths.core_binary.display()
         ));
     }
-    if let Err(error) = prune_stale_core_packages_at(paths.profile, paths.core_root) {
+    if let Err(error) = prune_stale_core_packages_at(paths.profile, paths.core_root, caches) {
         log::warn!("{error}");
     }
     Ok(())
@@ -45,15 +49,23 @@ pub(crate) async fn prepare_active_runtime(
     let core_root = crate::config::get_dsh_install_path(app_handle);
     let core_binary = crate::config::get_dsh_binary_path(app_handle);
     let profile = crate::service::plugin::profile_dir(app_handle, ctx.profile());
-    prepare_active_runtime_at(&RuntimePreparationPaths {
-        source: CoreSource::App,
-        core_root: &core_root,
-        core_binary: &core_binary,
-        profile: &profile,
-    })
+    let caches = &ensure_services(app_handle).caches;
+    prepare_active_runtime_at(
+        &RuntimePreparationPaths {
+            source: CoreSource::App,
+            core_root: &core_root,
+            core_binary: &core_binary,
+            profile: &profile,
+        },
+        caches,
+    )
 }
 
-fn prune_stale_core_packages_at(profile: &Path, core_root: &Path) -> Result<(), String> {
+fn prune_stale_core_packages_at(
+    profile: &Path,
+    core_root: &Path,
+    caches: &RuntimeCaches,
+) -> Result<(), String> {
     let declared = std::fs::read_to_string(profile.join("package.json"))
         .ok()
         .and_then(|raw| {
@@ -70,10 +82,11 @@ fn prune_stale_core_packages_at(profile: &Path, core_root: &Path) -> Result<(), 
     if let Some(profile) = manifest.dsh.and_then(|dsh| dsh.profile) {
         declared.extend(profile.bundles);
     }
-    prune_stale_core_entries(profile, &core_root.join("node_modules"), &declared)
+    prune_stale_core_entries(caches, profile, &core_root.join("node_modules"), &declared)
 }
 
 fn prune_stale_core_entries(
+    caches: &RuntimeCaches,
     profile_root: &Path,
     anchor_node_modules: &Path,
     declared: &HashSet<String>,
@@ -128,7 +141,7 @@ fn prune_stale_core_entries(
         let Some(profile_version) = read_package_version(&path.join("package.json")) else {
             continue;
         };
-        let Some(anchor_version) = read_anchor_version(anchor_node_modules, &name) else {
+        let Some(anchor_version) = read_anchor_version(anchor_node_modules, &name, caches) else {
             continue;
         };
         if profile_version == anchor_version {
@@ -192,7 +205,11 @@ fn entry_is_contained(path: &Path, scope_root: &Path) -> bool {
     }
 }
 
-fn read_anchor_version(anchor_node_modules: &Path, name: &str) -> Option<String> {
+fn read_anchor_version(
+    anchor_node_modules: &Path,
+    name: &str,
+    caches: &RuntimeCaches,
+) -> Option<String> {
     let direct = anchor_node_modules.join(name).join("package.json");
     if let Some(version) = read_package_version(&direct) {
         return Some(version);
@@ -200,7 +217,7 @@ fn read_anchor_version(anchor_node_modules: &Path, name: &str) -> Option<String>
     let core_root = anchor_node_modules.parent()?;
     let archive = crate::config::core_archive_in(core_root)?;
     let inner = archive.join("node_modules").join(name).join("package.json");
-    crate::config::asar::read_json(&inner)?
+    crate::config::asar::read_json(&caches.catalogs, &inner)?
         .get("version")?
         .as_str()
         .map(str::to_string)
@@ -425,7 +442,7 @@ mod tests {
             core_root: &missing,
             core_binary: &missing,
             profile: &missing,
-        })
+        }, &RuntimeCaches::default())
         .unwrap();
         assert!(!missing.exists());
     }
@@ -444,11 +461,11 @@ mod tests {
         };
         std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
         std::fs::write(&binary, "directory core").unwrap();
-        prepare_active_runtime_at(&paths).unwrap();
+        prepare_active_runtime_at(&paths, &RuntimeCaches::default()).unwrap();
 
         std::fs::remove_file(&binary).unwrap();
         assert!(
-            prepare_active_runtime_at(&paths)
+            prepare_active_runtime_at(&paths, &RuntimeCaches::default())
                 .unwrap_err()
                 .starts_with("CORE_RUNTIME_ENTRY_NOT_FOUND:")
         );
@@ -463,12 +480,12 @@ mod tests {
             profile: root.path(),
         };
         assert!(
-            prepare_active_runtime_at(&archived_paths)
+            prepare_active_runtime_at(&archived_paths, &RuntimeCaches::default())
                 .unwrap_err()
                 .starts_with("CORE_RUNTIME_ENTRY_NOT_FOUND:")
         );
         write_core_archive(&core);
-        prepare_active_runtime_at(&archived_paths).unwrap();
+        prepare_active_runtime_at(&archived_paths, &RuntimeCaches::default()).unwrap();
         assert!(!core.join("node_modules/dsh-tauri").exists());
     }
 
@@ -488,7 +505,7 @@ mod tests {
             core_root: &core,
             core_binary: &core_binary,
             profile: &profile,
-        })
+        }, &RuntimeCaches::default())
         .unwrap();
         assert_eq!(
             std::fs::read_to_string(modules).unwrap(),
@@ -511,12 +528,17 @@ mod tests {
             core_root: &core,
             core_binary: &core_binary,
             profile: &profile,
-        })
+        }, &RuntimeCaches::default())
         .unwrap();
         assert!(!profile.join("node_modules/@deepseek-ai/dsh-api").exists());
         assert!(!core.join("node_modules").exists());
         assert_eq!(
-            read_anchor_version(&core.join("node_modules"), "@deepseek-ai/dsh-api").as_deref(),
+            read_anchor_version(
+                &core.join("node_modules"),
+                "@deepseek-ai/dsh-api",
+                &RuntimeCaches::default(),
+            )
+            .as_deref(),
             Some("2.0.0")
         );
     }
@@ -638,7 +660,7 @@ mod tests {
         write_package_version(&profile_modules, "dsh-settings", "0.1.5-rc.2");
         write_package_version(&anchor_modules, "dsh-settings", "0.1.7-rc.2");
 
-        prune_stale_core_entries(
+        prune_stale_core_entries(&RuntimeCaches::default(), 
             &root.join("profiles/tauri"),
             &anchor_modules,
             &HashSet::new(),
@@ -676,7 +698,13 @@ mod tests {
         std::fs::create_dir_all(profile_modules.join("@deepseek-ai/dsh-orphan")).unwrap();
 
         let declared = HashSet::from(["@deepseek-ai/dsh-tools".to_string()]);
-        prune_stale_core_entries(&root.join("profiles/tauri"), &anchor_modules, &declared).unwrap();
+        prune_stale_core_entries(
+            &RuntimeCaches::default(),
+            &root.join("profiles/tauri"),
+            &anchor_modules,
+            &declared,
+        )
+        .unwrap();
 
         assert!(
             profile_modules
@@ -716,7 +744,7 @@ mod tests {
             write_package_version(&anchor_modules, name, "0.1.7-rc.2");
         }
 
-        prune_stale_core_entries(
+        prune_stale_core_entries(&RuntimeCaches::default(), 
             &root.join("profiles/tauri"),
             &anchor_modules,
             &HashSet::new(),
@@ -750,7 +778,7 @@ mod tests {
             .unwrap();
         write_package_version(&anchor_modules, "dsh-settings", "0.1.7-rc.2");
 
-        prune_stale_core_entries(
+        prune_stale_core_entries(&RuntimeCaches::default(), 
             &root.join("profiles/tauri"),
             &anchor_modules,
             &HashSet::new(),
@@ -783,7 +811,7 @@ mod tests {
         std::fs::create_dir_all(&profile_modules).unwrap();
         std::os::unix::fs::symlink(&outside, profile_modules.join("@deepseek-ai")).unwrap();
 
-        prune_stale_core_entries(
+        prune_stale_core_entries(&RuntimeCaches::default(), 
             &root.join("profiles/tauri"),
             &anchor_modules,
             &HashSet::new(),
@@ -811,7 +839,8 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         std::os::unix::fs::symlink(&outside_modules, profile.join("node_modules")).unwrap();
 
-        prune_stale_core_entries(&profile, &anchor_modules, &HashSet::new()).unwrap();
+        prune_stale_core_entries(&RuntimeCaches::default(), &profile, &anchor_modules,
+            &HashSet::new()).unwrap();
 
         assert!(
             outside_modules

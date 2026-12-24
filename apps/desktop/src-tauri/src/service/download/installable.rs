@@ -1,3 +1,4 @@
+use crate::app_services::ensure_services;
 use crate::AppHandle;
 use crate::config;
 use crate::service::core::CoreSource;
@@ -114,10 +115,12 @@ pub fn record_mappings(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{tasks, InstallKind};
+    use crate::app_services::ensure_services;
 
     fn dsh_core_installed<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> bool {
         let dsh = super::Dsh;
-        crate::config::core_entry_exists(&crate::service::core::active_dsh_binary(app))
+        crate::config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &crate::service::core::active_dsh_binary(app))
             && crate::service::core::app_core_meets_baseline(app)
             && !dsh.format_mismatch(app)
     }
@@ -316,7 +319,8 @@ impl Installable for Dsh {
         // 还是升级前的旧文件。此时判为「未安装」才能让安装流程按记录 tag 重新下载，
         // 否则启动永远停在校验失败，重试也走同一条链路（issue #1374）。
         // 核心入口可能在 asar 归档内部（std::fs 看不到），必须走归档感知的判定。
-        config::core_entry_exists(&crate::service::core::active_dsh_binary(app))
+        config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &crate::service::core::active_dsh_binary(app))
             && crate::service::core::app_core_meets_baseline(app)
             && !self.format_mismatch(app)
     }
@@ -324,7 +328,8 @@ impl Installable for Dsh {
         // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
         // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
         let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
-        if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
+        if config::core_entry_exists(&ensure_services(app).caches.catalogs,
+            &config::get_dsh_binary_path(app)) {
             config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
         } else if crate::service::core::active_version(app).is_some() {
             // 只有系统（本地）核心可用：该依赖由系统环境满足。

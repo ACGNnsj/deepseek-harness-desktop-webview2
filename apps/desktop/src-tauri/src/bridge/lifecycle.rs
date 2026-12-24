@@ -3,8 +3,8 @@
 //! 覆盖三块：依赖（打包 Harness / pnpm / npm CLI）的安装与「记录滞后」自愈、
 //! Harness 服务进程的启停与状态查询，以及运行时三件套的就绪判断。
 
-use std::sync::OnceLock;
 
+use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::cli;
 use crate::service::core;
@@ -16,8 +16,6 @@ use crate::AppHandle;
 /// （status::Status::Installing 会被失败路径/其它流程改写，不能作为互斥依据），
 /// 改用独立的进程内互斥锁覆盖完整安装生命周期，避免两路并发 install 的
 /// TOCTOU 与安装失败后状态卡死导致后续请求被静默跳过。
-static INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-
 /// 返回当前实际选中的核心版本，不能直接读取固定预打包目录。
 fn active_dsh_version(app_handle: &AppHandle) -> Option<String> {
     core::active_version(app_handle).or_else(|| config::get_dsh_version(app_handle))
@@ -78,10 +76,11 @@ fn is_update_suppressed(latest_version: Option<&str>, active_version: Option<&st
     )
 }
 
-fn install_lock() -> &'static tokio::sync::Mutex<()> {
-    INSTALL_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+fn install_lock<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> tauri::State<'_, crate::app_services::AppServices> {
+    ensure_services(app)
 }
-
 /// 安装失败后把状态从 Installing 复位，避免后续调用被“正在安装”卡死。
 /// 仅在失败路径调用；成功路径保持原有状态语义（由前端随后 launch 续接）。
 fn reset_install_status(
@@ -129,7 +128,8 @@ pub async fn install_dependencies(
     // 并发/重入防护：使用独立互斥锁而非依赖 Status::Installing——
     // 失败路径会复位状态，若用状态判断则一次失败后所有后续调用都会被
     // “Installation process already running” 静默跳过直到重启应用。
-    let Ok(_install_guard) = install_lock().try_lock() else {
+    let services = install_lock(&app_handle);
+    let Ok(_install_guard) = services.desktop.install_lock.try_lock() else {
         log::info!("Installation process already running, skipping");
         return Ok(false);
     };
@@ -205,6 +205,7 @@ pub async fn install_dependencies(
     let managed_version = dsh_files_ok
         .then(|| {
             core::app_core_version(
+                &ensure_services(&app_handle).caches,
                 &config::get_dsh_install_path(&app_handle),
                 config::get_dsh_pkg_tag(&app_handle).as_deref(),
             )
@@ -645,7 +646,9 @@ mod tests {
 
     #[test]
     fn install_lock_is_exclusive_while_held() {
-        let lock = install_lock();
+        let app = tauri::test::mock_app();
+        let services = install_lock(app.handle());
+        let lock = &services.desktop.install_lock;
         // 首持获得锁
         let guard = lock.try_lock();
         assert!(guard.is_ok());

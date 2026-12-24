@@ -16,6 +16,7 @@
 //! （上游 `applyEntryPatches` 找不到目标只 warn 后跳过），是否需要该 group 取决于
 //! 组合后的树，桌面端不做猜测——这类只记 debug 日志，绝不阻断启动。
 
+use crate::app_services::{RuntimeCaches, ensure_services};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -79,7 +80,12 @@ pub(crate) fn strip_active_unresolved_entries(
     let profile = super::installed::profile_dir(app_handle, ctx.profile());
     let dsh_home = crate::config::get_dsh_data_path(app_handle);
     let install_anchor = crate::service::core::active_dsh_binary(app_handle);
-    strip_unresolved_entries_in(&profile, &dsh_home, Some(&install_anchor))
+    strip_unresolved_entries_in(
+        &profile,
+        &dsh_home,
+        Some(&install_anchor),
+        &ensure_services(app_handle).caches,
+    )
 }
 
 /// 扫描指定档案层与 home 层；`install_anchor` 是活动核心入口（用于判定 dsh 安装树
@@ -88,11 +94,12 @@ pub(crate) fn scan_unresolved_entries_in(
     profile_dir: &Path,
     dsh_home: &Path,
     install_anchor: Option<&Path>,
+    caches: &RuntimeCaches,
 ) -> Vec<UnresolvedPatchEntry> {
     let declared = declared_dependencies(profile_dir);
     let mut unresolved = Vec::new();
     for layer in patch_layer_paths(profile_dir, dsh_home) {
-        unresolved.extend(scan_layer(&layer, profile_dir, install_anchor, &declared));
+        unresolved.extend(scan_layer(&layer, profile_dir, install_anchor, &declared, caches));
     }
     unresolved
 }
@@ -106,6 +113,7 @@ pub(crate) fn strip_unresolved_entries_in(
     profile_dir: &Path,
     dsh_home: &Path,
     install_anchor: Option<&Path>,
+    caches: &RuntimeCaches,
 ) -> Result<PatchEntryStripReport, String> {
     let mut report = PatchEntryStripReport::default();
     for layer in patch_layer_paths(profile_dir, dsh_home) {
@@ -118,7 +126,7 @@ pub(crate) fn strip_unresolved_entries_in(
         let Some(entries) = doc.as_sequence() else {
             continue;
         };
-        let (kept, removed) = strip_entries(entries, profile_dir, install_anchor);
+        let (kept, removed) = strip_entries(entries, profile_dir, install_anchor, caches);
         if removed == 0 {
             continue;
         }
@@ -154,6 +162,7 @@ fn scan_layer(
     profile_dir: &Path,
     install_anchor: Option<&Path>,
     declared: &HashMap<String, String>,
+    caches: &RuntimeCaches,
 ) -> Vec<UnresolvedPatchEntry> {
     let Ok(raw) = std::fs::read_to_string(layer) else {
         return Vec::new();
@@ -183,7 +192,7 @@ fn scan_layer(
             &mut blocking
         };
         for item in items {
-            let Some(name) = dangling_package(profile_dir, install_anchor, item) else {
+            let Some(name) = dangling_package(profile_dir, install_anchor, item, caches) else {
                 continue;
             };
             target.push(UnresolvedPatchEntry {
@@ -217,13 +226,15 @@ fn dangling_package<'a>(
     profile_dir: &Path,
     install_anchor: Option<&Path>,
     item: &'a Value,
+    caches: &RuntimeCaches,
 ) -> Option<&'a str> {
     item.as_mapping()
         .and_then(|item| map_get(item, "name"))
         .filter(|name| !matches!(name, Value::Tagged(_)))
         .and_then(Value::as_str)
         .filter(|name| {
-            is_bare_package_name(name) && !package_resolvable(profile_dir, install_anchor, name)
+            is_bare_package_name(name) && !package_resolvable(profile_dir, install_anchor, name,
+                caches)
         })
 }
 
@@ -231,6 +242,7 @@ fn strip_entries(
     entries: &[Value],
     profile_dir: &Path,
     install_anchor: Option<&Path>,
+    caches: &RuntimeCaches,
 ) -> (Vec<Value>, usize) {
     let mut kept = Vec::with_capacity(entries.len());
     let mut removed = 0usize;
@@ -249,7 +261,7 @@ fn strip_entries(
         };
         let mut kept_items = Vec::with_capacity(items.len());
         for item in items {
-            if dangling_package(profile_dir, install_anchor, item).is_some() {
+            if dangling_package(profile_dir, install_anchor, item, caches).is_some() {
                 removed += 1;
             } else {
                 kept_items.push(item.clone());
@@ -299,20 +311,25 @@ fn is_bare_package_name(name: &str) -> bool {
     }
 }
 
-fn package_resolvable(profile_dir: &Path, install_anchor: Option<&Path>, name: &str) -> bool {
-    resolvable_from(profile_dir, name)
-        || install_anchor.is_some_and(|anchor| resolvable_from(anchor, name))
+fn package_resolvable(
+    profile_dir: &Path,
+    install_anchor: Option<&Path>,
+    name: &str,
+    caches: &RuntimeCaches,
+) -> bool {
+    resolvable_from(profile_dir, name, caches)
+        || install_anchor.is_some_and(|anchor| resolvable_from(anchor, name, caches))
 }
 
 /// 按 Node 的 `node_modules` 查找顺序（逐级向上的父目录）判定包是否存在。
 ///
 /// 与 dsh-app-boot 的 `packageDirFromAnchor` 同一判定（探测目录里的 `package.json`，
 /// 不要求包导出 `./package.json`），因此结果与 loader 的 import 一致。
-fn resolvable_from(anchor: &Path, name: &str) -> bool {
+fn resolvable_from(anchor: &Path, name: &str, caches: &RuntimeCaches) -> bool {
     anchor.ancestors().any(|dir| {
         let manifest = dir.join("node_modules").join(name).join("package.json");
         // asar 核心的包在归档内部（issue #1377）：std::fs 看不到，必须经归档判定。
-        manifest.is_file() || crate::config::asar::contains(&manifest)
+        manifest.is_file() || crate::config::asar::contains(&caches.catalogs, &manifest)
     })
 }
 
@@ -437,7 +454,7 @@ mod tests {
         ] {
             let item = serde_yaml::from_str(yaml).unwrap();
             assert_eq!(
-                dangling_package(&profile, Some(&anchor), &item),
+                dangling_package(&profile, Some(&anchor), &item, &RuntimeCaches::default()),
                 expected,
                 "{yaml}"
             );
@@ -455,7 +472,7 @@ mod tests {
         let home = tmp_dir("dangling-home");
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
-        let entries = scan_unresolved_entries_in(&profile, &home, None);
+        let entries = scan_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default());
 
         assert_eq!(entries.len(), 1, "{entries:?}");
         let entry = &entries[0];
@@ -478,13 +495,14 @@ mod tests {
         install_package(&retired, "dsh-file-edit");
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
-        let entries = scan_unresolved_entries_in(&profile, &home, None);
+        let entries = scan_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default());
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "dsh-file-edit");
         assert_eq!(entries[0].line, 3);
         assert!(!entries[0].declared);
 
-        let report = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        let report = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
         assert_eq!(report.layers.len(), 1);
         assert_eq!(report.layers[0].removed, 1);
         assert_eq!(
@@ -511,7 +529,8 @@ mod tests {
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
         install_package(&profile, "dsh-file-edit");
 
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -530,7 +549,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -545,7 +565,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -561,7 +582,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -577,7 +599,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -593,7 +616,7 @@ mod tests {
         )
         .unwrap();
 
-        let entries = scan_unresolved_entries_in(&profile, &home, None);
+        let entries = scan_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default());
 
         assert_eq!(entries.len(), 1);
         assert!(entries[0].declared);
@@ -621,9 +644,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(scan_unresolved_entries_in(&profile, &home, Some(&bin)).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, Some(&bin),
+            &RuntimeCaches::default()).is_empty());
         // 没有安装锚点时同一份补丁层会被判定为悬空，证明锚点确实参与了判定。
-        assert_eq!(scan_unresolved_entries_in(&profile, &home, None).len(), 1);
+        assert_eq!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).len(), 1);
         let _ = std::fs::remove_dir_all(&install);
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
@@ -641,7 +666,8 @@ mod tests {
         )
         .unwrap();
 
-        let report = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        let report = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
 
         assert_eq!(report.layers.len(), 1);
         assert_eq!(report.layers[0].removed, 1);
@@ -656,7 +682,8 @@ mod tests {
         assert!(stripped.contains("dsh-keep"), "{stripped}");
         assert!(stripped.contains("untouched"), "{stripped}");
         assert!(!stripped.contains("dsh-gone"), "{stripped}");
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -671,7 +698,8 @@ mod tests {
         )
         .unwrap();
 
-        let report = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        let report = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
 
         assert_eq!(report.layers[0].removed, 1);
         assert_eq!(
@@ -689,7 +717,8 @@ mod tests {
         let home = tmp_dir("empty-home");
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
-        let report = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        let report = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
 
         assert_eq!(report.layers[0].removed, 1);
         let stripped = std::fs::read_to_string(profile.join("cordis.patch.yml")).unwrap();
@@ -705,14 +734,15 @@ mod tests {
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
         assert_eq!(
-            strip_unresolved_entries_in(&profile, &home, None)
+            strip_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default())
                 .unwrap()
                 .layers
                 .len(),
             1
         );
         // 第二次点击：已无可剥离条目，不再产生备份。
-        let second = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        let second = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
         assert!(second.layers.is_empty());
         assert_eq!(std::fs::read_dir(&profile).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&profile);
@@ -726,12 +756,15 @@ mod tests {
         let home = tmp_dir("home-strip-home");
         std::fs::write(home.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
-        assert_eq!(scan_unresolved_entries_in(&profile, &home, None).len(), 1);
-        let report = strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        assert_eq!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).len(), 1);
+        let report = strip_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).unwrap();
 
         assert_eq!(report.layers.len(), 1);
         assert_eq!(report.layers[0].removed, 1);
-        assert!(scan_unresolved_entries_in(&profile, &home, None).is_empty());
+        assert!(scan_unresolved_entries_in(&profile, &home, None,
+            &RuntimeCaches::default()).is_empty());
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -804,7 +837,8 @@ mod tests {
         let link = profile.join("cordis.patch.yml");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        let error = strip_unresolved_entries_in(&profile, temp.path(), None).unwrap_err();
+        let error = strip_unresolved_entries_in(&profile, temp.path(), None,
+            &RuntimeCaches::default()).unwrap_err();
         assert!(
             error.starts_with("PATCH_LAYER_STRIP_WRITE_FAILED: "),
             "{error}"
@@ -826,7 +860,7 @@ mod tests {
         let home = tmp_dir("atomic-home");
         std::fs::write(profile.join("cordis.patch.yml"), DANGLING_LAYER).unwrap();
 
-        strip_unresolved_entries_in(&profile, &home, None).unwrap();
+        strip_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default()).unwrap();
 
         let leftovers: Vec<String> = std::fs::read_dir(&profile)
             .unwrap()

@@ -1,3 +1,4 @@
+use crate::app_services::{RuntimeCaches};
 use crate::{AppHandle};
 use std::collections::HashMap;
 use std::path::Path;
@@ -181,8 +182,11 @@ pub fn node_supports_system_ca(version: &str) -> bool {
 ///
 /// 给「把开关写进 argv」的调用方用（CLI shim 与插件安装子进程，issue #1731）：它们
 /// 的目标进程是自己拉起的运行时，与核心进程共用同一道门槛。
-pub fn node_path_supports_system_ca(node: &Path) -> bool {
-    super::runtime::get_node_version_of_path(node)
+pub fn node_path_supports_system_ca(
+    caches: &RuntimeCaches,
+    node: &Path,
+) -> bool {
+    super::runtime::get_node_version_of_path(&caches.node_version_cache, node)
         .is_some_and(|version| node_supports_system_ca(&version))
 }
 
@@ -217,8 +221,13 @@ fn parse_node_version(version: &str) -> Option<(u32, u32)> {
 ///
 /// 与 [`node_supports_system_ca`] 一样，这里只管“会不会炸”：开关被接受并不保证它在本平台
 /// 有效果（见该函数的说明）。
-pub fn node_system_ca_options(node: &Path, existing: Option<&str>) -> Result<String, String> {
-    let version = super::runtime::get_node_version_of_path(node).ok_or_else(|| {
+pub fn node_system_ca_options(
+    caches: &RuntimeCaches,
+    node: &Path,
+    existing: Option<&str>,
+) -> Result<String, String> {
+    let version = super::runtime::get_node_version_of_path(&caches.node_version_cache,
+        node).ok_or_else(|| {
         "NODE_VERSION_UNKNOWN: cannot probe the Node runtime version; --use-system-ca not applied"
             .to_string()
     })?;
@@ -587,7 +596,7 @@ mod tests {
             return;
         };
         // 运行时太旧不认这个开关时跳过：那种环境本来就用自带 CA 列表。
-        let Ok(options) = node_system_ca_options(&node, None) else {
+        let Ok(options) = node_system_ca_options(&RuntimeCaches::default(), &node, None) else {
             return;
         };
         let default = "require('tls').getCACertificates('default').length";

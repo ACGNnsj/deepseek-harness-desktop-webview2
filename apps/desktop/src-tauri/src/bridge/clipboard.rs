@@ -1,16 +1,13 @@
-use std::sync::Mutex;
-
+use crate::app_services::{ensure_services};
 #[cfg(target_os = "linux")]
-mod x11_owner {
+pub(crate) mod x11_owner {
+    use crate::app_services::ensure_services;
     use std::sync::mpsc::{self, SyncSender};
-    use std::sync::Mutex as StdMutex;
 
-    struct Request {
+    pub(crate) struct Request {
         text: String,
         reply: SyncSender<Result<(), String>>,
     }
-
-    static SENDER: StdMutex<Option<mpsc::Sender<Request>>> = StdMutex::new(None);
 
     pub(super) fn initialize<T: Clone>(
         slot: &mut Option<T>,
@@ -58,8 +55,14 @@ mod x11_owner {
         Ok(sender)
     }
 
-    pub(super) fn write(text: String) -> Result<(), String> {
-        let mut guard = SENDER
+    pub(super) fn write<R: tauri::Runtime>(
+        app: &crate::AppHandle<R>,
+        text: String,
+    ) -> Result<(), String> {
+        let services = ensure_services(app);
+        let mut guard = services
+            .desktop
+            .clipboard_sender
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let sender = initialize(&mut *guard, spawn_owner)?;
@@ -78,7 +81,7 @@ mod x11_owner {
 const PROTECTED_LIMIT: usize = 32;
 
 #[derive(Default)]
-struct ClipboardState {
+pub(crate) struct ClipboardState {
     protected: Vec<String>,
 }
 
@@ -98,10 +101,6 @@ impl ClipboardState {
     }
 }
 
-static STATE: Mutex<ClipboardState> = Mutex::new(ClipboardState {
-    protected: Vec::new(),
-});
-
 fn visible_clipboard_text(text: Option<String>, state: &ClipboardState) -> Option<String> {
     match text {
         Some(text) if state.hides(&text) => None,
@@ -111,9 +110,14 @@ fn visible_clipboard_text(text: Option<String>, state: &ClipboardState) -> Optio
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_text() -> Result<Option<String>, String> {
-    tokio::task::spawn_blocking(|| {
-        let state = STATE.lock().unwrap_or_else(|error| error.into_inner());
+pub async fn read_clipboard_text(app_handle: crate::AppHandle) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let services = ensure_services(&app_handle);
+        let state = services
+            .desktop
+            .clipboard_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut clipboard =
             arboard::Clipboard::new().map_err(|error| format!("CLIPBOARD_TEXT_ACCESS: {error}"))?;
         let text = match clipboard.get_text() {
@@ -209,14 +213,15 @@ fn read_clipboard_file_paths_blocking() -> Result<Vec<ClipboardFilePath>, String
     }
 }
 
-fn write_text(text: String) -> Result<(), String> {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn write_text<R: tauri::Runtime>(app: &crate::AppHandle<R>, text: String) -> Result<(), String> {
     // Linux 一律交给长期存活的 owner 线程。即使设置了 WAYLAND_DISPLAY，arboard 在
     // Wayland data-control 初始化失败时也会回退到 X11；只按环境变量判断会在短期
     // Clipboard 释放时丢掉尚未被剪贴板管理器接管的 X11 内容。
     #[cfg(target_os = "linux")]
     {
         let wayland_session = std::env::var_os("WAYLAND_DISPLAY").is_some();
-        match x11_owner::write(text.clone()) {
+        match x11_owner::write(app, text.clone()) {
             Ok(()) => Ok(()),
             // owner 线程拿不到可用后端时，纯 Wayland 会话仍尝试当前线程的 arboard。
             Err(_) if wayland_session => {
@@ -241,19 +246,36 @@ fn write_text(text: String) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn write_clipboard_text(text: String) -> Result<(), String> {
+pub async fn write_clipboard_text(
+    app_handle: crate::AppHandle,
+    text: String,
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let _state = STATE.lock().unwrap_or_else(|error| error.into_inner());
-        write_text(text)
+        let services = ensure_services(&app_handle);
+        let _state = services
+            .desktop
+            .clipboard_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        write_text(&app_handle, text)
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
 }
 
-pub(crate) async fn write_protected_clipboard_text(text: String) -> Result<(), String> {
+pub(crate) async fn write_protected_clipboard_text<R: tauri::Runtime>(
+    text: String,
+    app_handle: &crate::AppHandle<R>,
+) -> Result<(), String> {
+    let app_handle = app_handle.clone();
     tokio::task::spawn_blocking(move || {
-        let mut state = STATE.lock().unwrap_or_else(|error| error.into_inner());
-        write_text(text.clone())?;
+        let services = ensure_services(&app_handle);
+        let mut state = services
+            .desktop
+            .clipboard_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        write_text(&app_handle, text.clone())?;
         state.protect(text);
         Ok(())
     })

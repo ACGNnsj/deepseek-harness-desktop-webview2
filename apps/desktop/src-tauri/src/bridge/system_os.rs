@@ -113,7 +113,7 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(app_handle, window_label);
     let url = crate::service::workflow::auth::login_url(&ctx, app_handle)?;
-    crate::bridge::clipboard::write_protected_clipboard_text(url).await
+    crate::bridge::clipboard::write_protected_clipboard_text(url, app_handle).await
 }
 
 /// 复制 Harness 服务地址到剪贴板
@@ -130,7 +130,7 @@ pub async fn copy_service_url(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let url = config::get_dsh_service_url(ctx.port(&app_handle));
-    crate::bridge::write_clipboard_text(url).await
+    crate::bridge::write_clipboard_text(app_handle.clone(), url).await
 }
 
 
