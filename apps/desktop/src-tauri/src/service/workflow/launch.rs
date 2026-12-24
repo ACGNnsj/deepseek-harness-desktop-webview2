@@ -1247,7 +1247,7 @@ fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 async fn configure_launch_environment(
-    #[allow(unused_variables)] caches: RuntimeCaches,
+    caches: &RuntimeCaches,
     node_abs: &Path,
     bin_dir: PathBuf,
     git_dir: Option<PathBuf>,
@@ -1525,7 +1525,7 @@ pub(super) async fn launch_prepared(
     envs.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
 
     configure_launch_environment(
-        caches.clone(),
+        caches,
         &node_abs,
         bin_dir,
         git_dir,

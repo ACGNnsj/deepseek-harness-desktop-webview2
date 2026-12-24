@@ -38,12 +38,12 @@ pub struct DesktopServices {
 
 /// 磁盘元数据解析缓存：全部以「路径 + mtime」为键，切换 data_dir / deps_root
 /// 后由 [`RuntimeCaches::invalidate_all`] 统一清空，避免陈旧缓存跨目录串用。
-pub(crate) type CatalogCache =
+pub(crate) type SharedCatalogCache =
     Arc<Mutex<Option<HashMap<PathBuf, (u64, u64, Arc<crate::config::asar::Catalog>)>>>>;
 
 #[derive(Clone, Default)]
 pub struct RuntimeCaches {
-    pub catalogs: CatalogCache,
+    pub catalogs: SharedCatalogCache,
     pub mapping_lock: Arc<Mutex<()>>,
     pub dependency_cache: Arc<Mutex<Option<(PathBuf, u64, DependencyMapping)>>>,
     pub manifest_cache: Arc<Mutex<Option<(PathBuf, u64, crate::config::manifest::Manifest)>>>,
