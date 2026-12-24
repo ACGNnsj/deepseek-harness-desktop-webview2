@@ -63,16 +63,25 @@ pub async fn migrate_dependencies_root(
     app_handle: AppHandle,
     path: String,
 ) -> Result<deps_root::DependenciesMigrationOutcome, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let mutation = crate::service::profile::mutation::acquire().await?;
-        crate::service::workflow::instances::require_exclusive_profile()?;
-        crate::service::workflow::stop(app_handle.clone()).await?;
-        deps_root::sweep_stale_harness(&app_handle).await;
-        let app = app_handle.clone();
-        let outcome = deps_root::migrate(app, PathBuf::from(path), mutation).await?;
-        deps_root::refresh_shims(&app_handle);
-        Ok(outcome)
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let mutation = crate::service::profile::mutation::acquire().await?;
+    ctx.require_exclusive()?;
+    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+    crate::service::workflow::instances::scope(
+        ctx.profile().to_owned(),
+        crate::service::workflow::stop(app_handle.clone()),
+    )
+    .await?;
+    deps_root::sweep_stale_harness(&app_handle, ctx.profile()).await;
+    let app = app_handle.clone();
+    let outcome = deps_root::migrate(
+        app,
+        PathBuf::from(path),
+        mutation,
+        ctx.profile().to_owned(),
+    )
+    .await?;
+    deps_root::refresh_shims(&app_handle);
+    Ok(outcome)
 }

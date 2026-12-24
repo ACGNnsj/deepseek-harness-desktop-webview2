@@ -16,14 +16,12 @@ pub async fn get_app_config(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<config::Setting, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let mut setting = config::get_store_dat_setting(&app_handle);
-        setting.active_profile = crate::service::profile::active_profile(&app_handle);
-        setting.port = crate::service::workflow::instances::port(&app_handle);
-        Ok(setting)
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let mut setting = config::get_store_dat_setting(&app_handle);
+    setting.active_profile = crate::service::profile::active_profile(&app_handle);
+    setting.port = ctx.port(&app_handle);
+    Ok(setting)
 }
 
 /// 当前设置下 Harness 进程实际生效的堆上限，以及随包运行时实测的上限。
@@ -251,12 +249,11 @@ pub async fn update_app_config(
     if auto_update == Some(false) {
         update::clear_pending_installer(&app_handle);
     }
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mut setting = setting;
-    setting.active_profile = profile.clone();
-    setting.port = crate::service::workflow::instances::scope_sync(profile, || {
-        crate::service::workflow::instances::port(&app_handle)
-    });
+    setting.active_profile = ctx.profile().to_owned();
+    setting.port = ctx.port(&app_handle);
     Ok(setting)
 }
 

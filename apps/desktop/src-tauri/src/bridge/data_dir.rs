@@ -111,21 +111,24 @@ pub async fn migrate_data_dir(
     parent: String,
     leaf: String,
 ) -> Result<data_dir::MigrationOutcome, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let mutation = crate::service::profile::mutation::acquire().await?;
-        crate::service::workflow::instances::require_exclusive_profile()?;
-        // 标记要在 `stop()` 之前读：停成功时它会顺手删掉标记，删掉之后就再也查不出
-        // 「崩溃残留、不在 owned 注册表里的 Harness」是否还在写这个目录。
-        let recorded =
-            data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
-        reject_unreadable_markers(recorded.clone())?;
-        crate::service::workflow::stop(app_handle.clone()).await?;
-        confirm_harness_stopped(recorded)?;
-        let app = app_handle.clone();
-        data_dir::migrate(app, PathBuf::from(parent), leaf, mutation).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let mutation = crate::service::profile::mutation::acquire().await?;
+    ctx.require_exclusive()?;
+    // 标记要在 `stop()` 之前读：停成功时它会顺手删掉标记，删掉之后就再也查不出
+    // 「崩溃残留、不在 owned 注册表里的 Harness」是否还在写这个目录。
+    let recorded =
+        data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
+    reject_unreadable_markers(recorded.clone())?;
+    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+    crate::service::workflow::instances::scope(
+        ctx.profile().to_owned(),
+        crate::service::workflow::stop(app_handle.clone()),
+    )
+    .await?;
+    confirm_harness_stopped(recorded)?;
+    let app = app_handle.clone();
+    data_dir::migrate(app, PathBuf::from(parent), leaf, mutation, ctx.profile().to_owned()).await
 }
 
 /// 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
@@ -136,19 +139,22 @@ pub async fn rollback_data_dir(
     app_handle: AppHandle,
     backup: Option<String>,
 ) -> Result<data_dir::MigrationOutcome, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let mutation = crate::service::profile::mutation::acquire().await?;
-        crate::service::workflow::instances::require_exclusive_profile()?;
-        let recorded =
-            data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
-        reject_unreadable_markers(recorded.clone())?;
-        crate::service::workflow::stop(app_handle.clone()).await?;
-        confirm_harness_stopped(recorded)?;
-        let app = app_handle.clone();
-        data_dir::rollback(app, backup.map(PathBuf::from), mutation).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let mutation = crate::service::profile::mutation::acquire().await?;
+    ctx.require_exclusive()?;
+    let recorded =
+        data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
+    reject_unreadable_markers(recorded.clone())?;
+    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+    crate::service::workflow::instances::scope(
+        ctx.profile().to_owned(),
+        crate::service::workflow::stop(app_handle.clone()),
+    )
+    .await?;
+    confirm_harness_stopped(recorded)?;
+    let app = app_handle.clone();
+    data_dir::rollback(app, backup.map(PathBuf::from), mutation, ctx.profile().to_owned()).await
 }
 
 #[cfg(test)]

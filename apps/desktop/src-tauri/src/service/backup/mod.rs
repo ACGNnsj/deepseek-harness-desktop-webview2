@@ -197,7 +197,11 @@ static BACKUP_OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 ///
 /// 只备份当前激活的 profile（不是整个 $DSH_HOME），
 /// 输出到 `$DSH_HOME/.backups/{profile}-{yyyymmddhhmmss}.tar.zst`，更新清单，并按保留份数裁剪。
-pub fn create_backup(app_handle: &AppHandle, options: BackupOptions) -> Result<BackupInfo, String> {
+pub fn create_backup(
+    app_handle: &AppHandle,
+    options: BackupOptions,
+    profile: &str,
+) -> Result<BackupInfo, String> {
     let _operation = BACKUP_OPERATION
         .lock()
         .map_err(|e| format!("BACKUP_LOCK: {e}"))?;
@@ -205,7 +209,7 @@ pub fn create_backup(app_handle: &AppHandle, options: BackupOptions) -> Result<B
     let mut manifest =
         read_manifest(&backup_dir).map_err(|e| format!("BACKUP_MANIFEST_CORRUPT: {e}"))?;
     // 只备份当前激活的 profile 目录（其他 profile 不参与备份）
-    let active = crate::service::profile::active_profile(app_handle);
+    let active = profile;
     let source = crate::service::profile::profile_dir_of(app_handle, &active);
     // 碰撞安全：同名文件已存在时追加 -2、-3…
     let timestamp = collision_safe_timestamp(&backup_dir, &now_timestamp())?;
@@ -230,7 +234,7 @@ pub fn create_backup(app_handle: &AppHandle, options: BackupOptions) -> Result<B
 
     manifest.backups.push(ManifestEntry {
         timestamp: info.timestamp.clone(),
-        profile: active.clone(),
+        profile: active.to_owned(),
         path: info.path.clone(),
         size: info.size,
         include_credentials: info.include_credentials,
@@ -244,11 +248,11 @@ pub fn create_backup(app_handle: &AppHandle, options: BackupOptions) -> Result<B
 }
 
 /// 列出当前激活 profile 的备份（按时间戳升序）。
-pub fn list_backups(app_handle: &AppHandle) -> Result<Vec<BackupInfo>, String> {
+pub fn list_backups(app_handle: &AppHandle, profile: &str) -> Result<Vec<BackupInfo>, String> {
     let backup_dir = get_backup_dir(app_handle);
     let manifest =
         read_manifest(&backup_dir).map_err(|e| format!("BACKUP_MANIFEST_CORRUPT: {e}"))?;
-    let active = crate::service::profile::active_profile(app_handle);
+    let active = profile;
     Ok(manifest
         .backups
         .into_iter()
@@ -268,6 +272,7 @@ pub fn list_backups(app_handle: &AppHandle) -> Result<Vec<BackupInfo>, String> {
 pub fn delete_backup<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
     timestamp: &str,
+    profile: &str,
 ) -> Result<(), String> {
     crate::service::fs_guard::validate_id(timestamp)?;
     let _operation = BACKUP_OPERATION
@@ -276,7 +281,7 @@ pub fn delete_backup<R: tauri::Runtime>(
     let backup_dir = get_backup_dir(app_handle);
     let mut manifest =
         read_manifest(&backup_dir).map_err(|e| format!("BACKUP_MANIFEST_CORRUPT: {e}"))?;
-    let active = crate::service::profile::active_profile(app_handle);
+    let active = profile;
     let filename = archive_filename(&active, timestamp);
     let file = backup_dir.join(&filename);
     if file.exists() {
@@ -303,13 +308,14 @@ pub fn restore_backup(
     app_handle: &AppHandle,
     timestamp: &str,
     mode: RestoreMode,
+    profile: &str,
 ) -> Result<(), String> {
     crate::service::fs_guard::validate_id(timestamp)?;
     let _operation = BACKUP_OPERATION
         .lock()
         .map_err(|e| format!("BACKUP_LOCK: {e}"))?;
     let backup_dir = get_backup_dir(app_handle);
-    let active = crate::service::profile::active_profile(app_handle);
+    let active = profile;
     let filename = archive_filename(&active, timestamp);
     let archive_path = backup_dir.join(&filename);
     if !archive_path.exists() {

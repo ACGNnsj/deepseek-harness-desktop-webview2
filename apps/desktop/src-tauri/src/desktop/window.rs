@@ -571,7 +571,9 @@ pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String
     if !claimed {
         return Ok(true);
     }
-    let result = crate::service::workflow::instances::scope(profile.clone(),
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
+    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+    let result = crate::service::workflow::instances::scope(ctx.profile().to_owned(),
         crate::service::workflow::stop(app.clone()),
     ).await;
     if !registry.is_current(&label, session.id) {
@@ -792,14 +794,16 @@ async fn authenticate_harness_host(
     webview: &Webview,
     url: &Url,
 ) -> Result<crate::service::workflow::auth::AuthenticatedWebHost, String> {
-    let profile = crate::service::workflow::instances::window_profile(app, webview.window().label());
-    let port = crate::service::workflow::instances::scope_sync(profile.clone(), || {
-        crate::service::workflow::instances::port(app)
-    });
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(
+        app,
+        webview.window().label(),
+    );
+    let port = ctx.port(app);
     if url.port() != Some(port) {
         return Err("HARNESS_DOCUMENT_ORIGIN_MISMATCH".into());
     }
-    crate::service::workflow::instances::scope(profile,
+    // auth 尚未迁 ctx（PR 2），临时边界 scope。
+    crate::service::workflow::instances::scope(ctx.profile().to_owned(),
         crate::service::workflow::auth::authenticated_host(app, port),
     ).await
 }
