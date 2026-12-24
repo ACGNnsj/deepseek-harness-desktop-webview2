@@ -114,6 +114,7 @@ fn sync_cli_link(app_handle: &AppHandle) {
 ///
 /// 启动逻辑由前端显式调用 `launch_harness` 完成，避免重复拉起进程。
 #[tauri::command]
+#[specta::specta]
 pub async fn install_dependencies(
     window: crate::Window,
     app_handle: AppHandle,
@@ -385,6 +386,7 @@ pub async fn install_dependencies(
 /// 抑制——旧实现把槽位也算「已装」，用户下载过一次新版（哪怕没切换、或切换
 /// 失败留下残槽）更新提示就被永久吞掉，只能自己去核心面板手动下载。
 #[tauri::command]
+#[specta::specta]
 pub async fn check_dsh_update(
     app_handle: AppHandle,
 ) -> Result<Option<npm::UpdateInfo>, String> {
@@ -501,6 +503,7 @@ fn active_is_preview_core(app_handle: &AppHandle) -> bool {
 
 /// 启动 Harness 服务
 #[tauri::command]
+#[specta::specta]
 pub async fn launch_harness(
     window: crate::Window,
     app_handle: AppHandle,
@@ -514,6 +517,7 @@ pub async fn launch_harness(
 
 /// 停止 Harness 服务
 #[tauri::command]
+#[specta::specta]
 pub async fn shutdown_harness(
     window: crate::Window,
     app_handle: AppHandle,
@@ -528,6 +532,7 @@ pub async fn shutdown_harness(
 
 /// 重启 Harness 服务
 #[tauri::command]
+#[specta::specta]
 pub async fn restart_harness(
     window: crate::Window,
     app_handle: AppHandle,
@@ -545,6 +550,7 @@ pub async fn restart_harness(
 /// 即可恢复；不切档案、不动插件。只要有损坏层没能移走就返回错误，前端不重启——否则
 /// 会立刻回到同一个解析失败。
 #[tauri::command]
+#[specta::specta]
 pub async fn quarantine_broken_patch_layers(
     window: crate::Window,
     app_handle: AppHandle,
@@ -570,6 +576,7 @@ pub async fn quarantine_broken_patch_layers(
 /// 判定规则与启动前预检完全一致（见 `service::plugin::patch_entries`），因此本命令
 /// 移除的正是预检报出的那批条目；没有可移除项时返回空报告，前端照常重启。
 #[tauri::command]
+#[specta::specta]
 pub async fn strip_unresolved_patch_entries(
     window: crate::Window,
     app_handle: AppHandle,
@@ -583,6 +590,7 @@ pub async fn strip_unresolved_patch_entries(
 
 /// 获取当前 Harness 服务状态
 #[tauri::command]
+#[specta::specta]
 pub fn get_dsh_status(
     app_handle: AppHandle,
     window: crate::Window,
@@ -599,6 +607,7 @@ pub fn get_dsh_status(
 /// 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
+#[specta::specta]
 pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
         download::Dsh.check_installed(&app_handle)

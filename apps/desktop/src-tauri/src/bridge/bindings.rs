@@ -19,7 +19,7 @@ pub(crate) fn mount_events<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     events_builder::<R>().mount_events(app);
 }
 
-/// 导出前端 IPC 绑定：命令与事件清单随迁移 PR 逐步补齐（PR 1：remote/clipboard/window）。
+/// 导出前端 IPC 绑定：命令与事件清单随迁移 PR 逐步补齐（PR 1：remote/clipboard/window；PR 2：lifecycle/core/profile/updater）。
 #[cfg(test)]
 #[test]
 fn export_ts_bindings() {
@@ -56,6 +56,38 @@ fn export_ts_bindings() {
         crate::desktop::window::create_app_window,
         crate::desktop::window::quit_app,
         crate::desktop::window::toggle_devtools,
+        crate::bridge::lifecycle::install_dependencies,
+        crate::bridge::lifecycle::check_dsh_update,
+        crate::bridge::lifecycle::launch_harness,
+        crate::bridge::lifecycle::shutdown_harness,
+        crate::bridge::lifecycle::restart_harness,
+        crate::bridge::lifecycle::quarantine_broken_patch_layers,
+        crate::bridge::lifecycle::strip_unresolved_patch_entries,
+        crate::bridge::lifecycle::get_dsh_status,
+        crate::bridge::lifecycle::runtime_ready,
+        crate::bridge::core::get_cores,
+        crate::bridge::core::set_active_core,
+        crate::bridge::core::download_core,
+        crate::bridge::core::install_core,
+        crate::bridge::core::remove_core,
+        crate::bridge::core::get_cleanup_preview,
+        crate::bridge::core::execute_cleanup,
+        crate::bridge::core::get_core_asar,
+        crate::bridge::core::set_core_asar,
+        crate::bridge::core::update_local_core,
+        crate::bridge::profile::get_profiles,
+        crate::bridge::profile::create_profile,
+        crate::bridge::profile::set_active_profile,
+        crate::bridge::profile::remove_profile,
+        crate::bridge::profile::reset_profile,
+        crate::bridge::profile::clone_profile,
+        crate::bridge::profile::analyze_profile_migration,
+        crate::bridge::profile::migrate_profile_data,
+        crate::bridge::updater::check_desktop_update,
+        crate::bridge::updater::download_desktop_update,
+        crate::bridge::updater::open_desktop_installer,
+        crate::bridge::updater::is_desktop_distro_managed,
+        crate::bridge::updater::get_desktop_about,
     ]);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ipc/generated.ts");

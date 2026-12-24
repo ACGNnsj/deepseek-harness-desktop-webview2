@@ -13,6 +13,7 @@ import { PathValue } from '@/components/path-value'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { useListen } from '@/hooks/use-listen'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
@@ -199,7 +200,7 @@ export function ConfigDataDir() {
       // 后端命令自己会取迁移锁并停掉 Harness，前端不再重复 shutdown
       const outcome = await migrate.mutateAsync({ parent, leaf: effectiveLeaf })
       setPlanKey('')
-      invoke('launch_harness').catch((e) => {
+      unwrapIpc(commands.launchHarness()).catch((e) => {
         console.warn('[ConfigDataDir] launch_harness failed:', e)
       })
       const key = toast(t('data_dir.migrate_done_toast', { target: outcome.target, movedTo: outcome.movedTo }), {
@@ -240,7 +241,7 @@ export function ConfigDataDir() {
     setLogs([])
     try {
       const outcome = await rollback.mutateAsync(backup.path)
-      invoke('launch_harness').catch((e) => {
+      unwrapIpc(commands.launchHarness()).catch((e) => {
         console.warn('[ConfigDataDir] launch_harness failed:', e)
       })
       const done = outcome.movedTo === ''

@@ -1,6 +1,6 @@
 use crate::AppHandle;
 
-#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, PartialEq, specta::Type)]
 pub enum Status {
     Initial,
     Installing,

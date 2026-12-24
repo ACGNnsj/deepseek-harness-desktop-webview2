@@ -29,7 +29,7 @@ use crate::config;
 const PATCH_FILENAME: &str = "cordis.patch.yml";
 
 /// 一个已被隔离（改名保存）的补丁层。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct QuarantinedPatchLayer {
     /// 原始补丁文件路径。
     pub original: String,
@@ -40,7 +40,7 @@ pub struct QuarantinedPatchLayer {
 }
 
 /// 一个无法移动的损坏补丁层（隔离失败）：调用方只记录，不阻断。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct PatchQuarantineFailure {
     /// 补丁文件路径。
     pub path: String,
@@ -49,7 +49,7 @@ pub struct PatchQuarantineFailure {
 }
 
 /// 一次隔离动作的结果：成功移走的层 + 未能移走的层。
-#[derive(Debug, Default, Clone, serde::Serialize)]
+#[derive(Debug, Default, Clone, serde::Serialize, specta::Type)]
 pub struct PatchQuarantineReport {
     /// 已隔离（改名保存）的补丁层，前端据此提示备份路径。
     pub quarantined: Vec<QuarantinedPatchLayer>,

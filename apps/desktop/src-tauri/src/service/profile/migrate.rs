@@ -34,7 +34,7 @@ const PATCH_FILE: &str = "cordis.patch.yml";
 const POLICY_FILE: &str = "pnpm-workspace.yaml";
 
 /// 迁移条目的兼容性判定结果（判定基准 = 当前核心版本）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MigrationVerdict {
     Compatible,
@@ -44,7 +44,7 @@ pub enum MigrationVerdict {
 }
 
 /// 单条可迁移插件。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationEntry {
     /// 依赖键（npm 包名）
@@ -60,7 +60,7 @@ pub struct MigrationEntry {
 }
 
 /// 档案级数据类别。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MigrationDataKind {
     /// 补丁层 `cordis.patch.yml`
@@ -72,7 +72,7 @@ pub enum MigrationDataKind {
 }
 
 /// 档案级数据项：`covered` = 目标档案已完全包含（迁移无意义，界面据此禁用勾选）。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationDataItem {
     pub kind: MigrationDataKind,
@@ -82,21 +82,21 @@ pub struct MigrationDataItem {
     pub covered: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationAnalysis {
     pub plugins: Vec<MigrationEntry>,
     pub data: Vec<MigrationDataItem>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationFailure {
     pub kind: MigrationDataKind,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrateReport {
     pub applied: Vec<MigrationDataKind>,

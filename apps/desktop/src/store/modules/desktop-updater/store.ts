@@ -3,10 +3,10 @@ import type {
   DesktopDownloadProgress,
   DesktopUpdateInfo,
 } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { setting } from '../setting'
 
@@ -54,7 +54,7 @@ export const desktopUpdater = defineStore({
       this.checking = true
       const task = (async () => {
         try {
-          const info = await invoke<DesktopUpdateInfo | null>('check_desktop_update')
+          const info = await unwrapIpc(commands.checkDesktopUpdate())
           if (info) {
             this.updateInfo = info
             // 检测到更新即静默下载（不弹 toast、不打开安装器）；失败静默，
@@ -94,7 +94,7 @@ export const desktopUpdater = defineStore({
 
       this.downloading = true
       this.downloadProgress = 0
-      downloadTask = invoke<DesktopUpdateInfo>('download_desktop_update')
+      downloadTask = unwrapIpc(commands.downloadDesktopUpdate())
         .then((updated) => {
           this.updateInfo = updated
         })
@@ -113,7 +113,7 @@ export const desktopUpdater = defineStore({
     async loadAbout(): Promise<DesktopAboutInfo | null> {
       if (!this.about) {
         try {
-          this.about = await invoke<DesktopAboutInfo>('get_desktop_about')
+          this.about = await unwrapIpc(commands.getDesktopAbout())
         }
         catch (err) {
           console.warn('[DesktopUpdater] failed to load about info:', err)
@@ -149,7 +149,7 @@ export const desktopUpdater = defineStore({
         }
 
         try {
-          await invoke('open_desktop_installer', { path })
+          await unwrapIpc(commands.openDesktopInstaller(path))
           toast(i18next.t('update.desktop_opened'), {
             variant: 'default',
             placement: 'bottom end',

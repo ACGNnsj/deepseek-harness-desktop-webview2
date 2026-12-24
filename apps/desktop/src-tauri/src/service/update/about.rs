@@ -5,7 +5,7 @@ use super::version::{current_version, parse_version};
 use super::{COPYRIGHT, POWERED_BY, REPO_URL};
 
 /// 关于对话框信息。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopAboutInfo {
     pub version: String,

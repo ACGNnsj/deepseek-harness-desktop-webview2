@@ -232,6 +232,362 @@ async quitApp() : Promise<void> {
 },
 async toggleDevtools() : Promise<void> {
     await TAURI_INVOKE("toggle_devtools");
+},
+/**
+ * 一键安装依赖（打包的 Harness 发行版 + pnpm + 私有 npm CLI）
+ * 
+ * 返回是否真正执行了安装/更新：`true` 表示本次调用落盘了运行时（前端
+ * 需重启服务以加载新版本），`false` 表示未发生任何安装（已是最新、记录
+ * 自愈，或 GitHub 限流无法校验完整性而保持本地安装——此时前端不应重启、
+ * 也不应丢弃“有新版本”提示，而应提示稍后重试）。
+ * 
+ * 启动逻辑由前端显式调用 `launch_harness` 完成，避免重复拉起进程。
+ */
+async installDependencies() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_dependencies") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 静默检查是否有新版 Harness 可用（只查不装，供进入页面后后台调用）。
+ * 
+ * 判定只看「正在用的核心」：最新 release 高于它才提示。历史下载槽位不参与
+ * 抑制——旧实现把槽位也算「已装」，用户下载过一次新版（哪怕没切换、或切换
+ * 失败留下残槽）更新提示就被永久吞掉，只能自己去核心面板手动下载。
+ */
+async checkDshUpdate() : Promise<Result<UpdateInfo | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_dsh_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 启动 Harness 服务
+ */
+async launchHarness() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("launch_harness") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 停止 Harness 服务
+ */
+async shutdownHarness() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("shutdown_harness") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 重启 Harness 服务
+ */
+async restartHarness() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restart_harness") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 隔离解析失败的补丁层：当前档案层 + home 层（错误页「隔离损坏的补丁文件」入口）。
+ * 
+ * 补丁文件只改名保存（`.broken-<时间戳>`），内容原样保留，用户修好语法后改回原名
+ * 即可恢复；不切档案、不动插件。只要有损坏层没能移走就返回错误，前端不重启——否则
+ * 会立刻回到同一个解析失败。
+ */
+async quarantineBrokenPatchLayers() : Promise<Result<PatchQuarantineReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("quarantine_broken_patch_layers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 移除补丁层里解析不到包的 `insert` 条目（错误页「移除悬空条目」入口）。
+ * 
+ * 与 [`quarantine_broken_patch_layers`] 的区别：语法错误只能整层隔离，悬空条目
+ * 可以精确定位——只剥离判定为悬空的 insert 项，同一条目里的其它 insert、其它
+ * 条目与其它配置原样保留。用户手写的补丁层绝不无声丢失：改写前先复制成
+ * `<原名>.bak-<时间戳>` 备份，备份路径回传前端提示。
+ * 
+ * 判定规则与启动前预检完全一致（见 `service::plugin::patch_entries`），因此本命令
+ * 移除的正是预检报出的那批条目；没有可移除项时返回空报告，前端照常重启。
+ */
+async stripUnresolvedPatchEntries() : Promise<Result<PatchEntryStripReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("strip_unresolved_patch_entries") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 获取当前 Harness 服务状态
+ */
+async getDshStatus() : Promise<Status> {
+    return await TAURI_INVOKE("get_dsh_status");
+},
+/**
+ * 运行时文件是否已全部在盘（Dsh / pnpm / npm；Windows 还要求 Git 可用，
+ * 纯本地检查、无网络）。
+ * 
+ * 判定条件与 `install_dependencies` 的「启动自愈」捷径完全一致：桌面端自更新
+ * （MSI 强杀进程）后 store 可能被复位或损坏显示「未安装」，但运行时文件其实
+ * 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
+ * 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
+ */
+async runtimeReady() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("runtime_ready") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getCores(coreAsar: boolean | null) : Promise<HarnessCore[]> {
+    return await TAURI_INVOKE("get_cores", { coreAsar });
+},
+/**
+ * 切换活动核心（id: `local` | `app` | `app-<tag>`；持久化 + 预打包版本目录
+ * 互换；自动重启由前端负责）
+ */
+async setActiveCore(id: string) : Promise<Result<HarnessCore, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_active_core", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 下载指定 tag 的预打包核心到历史槽位（不激活；切换由 `set_active_core` 完成）
+ */
+async downloadCore(tag: string) : Promise<Result<HarnessCore, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_core", { tag }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async installCore(version: string) : Promise<Result<HarnessCore, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_core", { version }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 卸载已下载的历史版本（激活中的版本不可卸载）
+ */
+async removeCore(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_core", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 一键清理预览：旧核心槽位与 WebView 缓存的可回收量（只统计，不删除）。
+ */
+async getCleanupPreview() : Promise<Result<CleanupPreview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_cleanup_preview") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 一键清理执行：删除全部非激活旧核心槽位与无 lease 的 WebView 缓存目录。
+ * `expected_*_count` 为用户确认时预览的数量，扫描数量不一致即中止（CLEANUP_SCOPE_CHANGED）。
+ */
+async executeCleanup(expectedOldSlotCount: number, expectedGuestDirCount: number) : Promise<Result<CleanupReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("execute_cleanup", { expectedOldSlotCount, expectedGuestDirCount }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 核心引擎当前是否以 asar 归档分发（设置 → 核心 → 高级选项）
+ */
+async getCoreAsar() : Promise<boolean> {
+    return await TAURI_INVOKE("get_core_asar");
+},
+async setCoreAsar(enabled: boolean, tag: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_core_asar", { enabled, tag }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateLocalCore() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_local_core") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 档案列表（$DSH_HOME/profiles 下的目录，含 active/default 标记）
+ */
+async getProfiles() : Promise<Result<Profile[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_profiles") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 新建档案（初始化 $DSH_HOME/profiles/<id>，web 模板）
+ */
+async createProfile(name: string) : Promise<Result<Profile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_profile", { name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 切换当前窗口的档案。只有主窗口的切换会持久化成下次启动档案；额外窗口的
+ * 切换只在本次会话生效，否则退出前在额外窗口选过的档案会顶替主窗口档案。
+ */
+async setActiveProfile(id: string) : Promise<Result<Profile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_active_profile", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 删除档案（默认档案与使用中的档案不可删除）
+ */
+async removeProfile(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_profile", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 重置档案（清空档案目录并按模板重新初始化；会话数据在档案目录之外，保留）
+ */
+async resetProfile(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_profile", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 克隆档案（全量复制源档案目录，自动递增命名或指定名称）。
+ * 
+ * 异步命令：把 CPU/IO 密集的目录树复制放到 `spawn_blocking` 线程池，
+ * 避免阻塞 Tauri 异步运行时导致 UI 卡顿。内部 `copy_dir_tree` 已用 rayon
+ * 并行处理同级条目。
+ */
+async cloneProfile(sourceId: string, name: string | null) : Promise<Result<Profile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("clone_profile", { sourceId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 分析源档案的可迁移插件与档案级数据（只读，判定基准 = 当前核心版本）
+ */
+async analyzeProfileMigration(sourceId: string) : Promise<Result<MigrationAnalysis, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("analyze_profile_migration", { sourceId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
+ */
+async migrateProfileData(sourceId: string, items: MigrationDataKind[]) : Promise<Result<MigrateReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("migrate_profile_data", { sourceId, items }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 检查桌面端自身是否有新版本（含安装包是否已下载）
+ */
+async checkDesktopUpdate() : Promise<Result<DesktopUpdateInfo | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_desktop_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 下载桌面端新版本安装包；已下载则直接返回。进度通过 `desktop-update-progress` 事件推送
+ */
+async downloadDesktopUpdate() : Promise<Result<DesktopUpdateInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_desktop_update") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 打开已下载的桌面端安装包（exe/msi/dmg...，交给系统默认处理器）
+ */
+async openDesktopInstaller(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_desktop_installer", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 是否由系统包管理器管理更新（发行版仓库构建）：前端据此提示改用包管理器更新
+ */
+async isDesktopDistroManaged() : Promise<boolean> {
+    return await TAURI_INVOKE("is_desktop_distro_managed");
+},
+/**
+ * 关于对话框信息（版本 / 发布时间 / 版权 / 仓库）
+ */
+async getDesktopAbout() : Promise<Result<DesktopAboutInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_desktop_about") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -259,15 +615,116 @@ remoteShellStateChanged: "remote-shell-state-changed"
 export type BrowserGuestError = { code: number; description: string }
 export type BrowserGuestReservation = { lease: string; partition: string }
 export type BrowserGuestStatus = { lease: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: BrowserGuestError | null }
+/**
+ * 一键清理预览：旧核心槽位与 WebView（browser guest）缓存的可回收量。
+ */
+export type CleanupPreview = { 
+/**
+ * 非激活旧核心槽位数量（含与当前格式不一致的历史槽位）。
+ */
+oldSlotCount: number; oldSlotBytes: number; 
+/**
+ * 无活跃 lease 的 browser guest 数据目录数量。
+ */
+guestDirCount: number; guestBytes: number; totalBytes: number; 
+/**
+ * 正在使用、跳过清理的 guest 目录数量。
+ */
+inUseGuestDirs: number }
+/**
+ * 一键清理执行结果。
+ */
+export type CleanupReport = { removedSlots: number; freedSlotBytes: number; failedSlots: number; removedGuestDirs: number; freedGuestBytes: number; failedGuestDirs: number; skippedInUseGuestDirs: number }
 export type ClipboardFilePath = { name: string; path: string; is_dir: boolean }
 /**
  * `clipboard-image-state` 事件载荷（仅 Windows 广播）。
  */
 export type ClipboardImageState = boolean
 /**
+ * 核心来源
+ */
+export type CoreSource = 
+/**
+ * 用户通过 CLI 安装的本地核心
+ */
+"local" | 
+/**
+ * 桌面端预打包核心
+ */
+"app"
+/**
+ * 关于对话框信息。
+ */
+export type DesktopAboutInfo = { version: string; publishedAt: string; copyright: string; repo: string; poweredBy: string }
+/**
+ * 检查是否有桌面端新版本。
+ */
+export type DesktopUpdateInfo = { 
+/**
+ * 最新可用版本号（无 `v` 前缀）
+ */
+version: string; 
+/**
+ * 当前已安装版本号（无 `v` 前缀）
+ */
+currentVersion: string; tag: string; publishedAt: string; url: string; assetName: string; path: string; downloaded: boolean }
+/**
  * `dsh-browser-guest-state` 事件载荷。
  */
 export type DshBrowserGuestState = BrowserGuestStatus
+/**
+ * 核心列表项（序列化 camelCase 给前端）
+ */
+export type HarnessCore = { 
+/**
+ * `local` | `app`（无 tag 记录的旧激活行）| `app-<tag>`
+ */
+id: string; source: CoreSource; 
+/**
+ * 版本号（不含 `v` 前缀；缺失为空串）
+ */
+version: string; 
+/**
+ * 完整 release tag（如 `dsh-0.1.0-rc.8-32331963388`；local 行为空串）
+ */
+tag: string; 
+/**
+ * 核心入口（cli path）：本地核心为 bin.js 绝对路径，预打包为安装目录
+ */
+path: string; 
+/**
+ * 「打开目录」入口：本地核心为包目录，预打包为安装/槽位目录；未下载为空
+ */
+dir: string; 
+/**
+ * 本地是否可用（文件在盘/可解析）
+ */
+present: boolean; 
+/**
+ * 当前是否使用中的核心
+ */
+active: boolean; 
+/**
+ * 能否卸载：只有磁盘上存在独立槽位目录（`dependencies/<tag>`）的行才有卸载落点。
+ * 就地安装的激活副本只有 `dependencies/dsh` 一份目录，按 tag 找不到槽位，卸载必然
+ * 失败（issue #790）。
+ */
+removable: boolean; 
+/**
+ * 是否预览版（GitHub Release 标记 Pre-release，或 tag 命名含预览标记，见
+ * `download::is_preview_tag`）：预览版不参与自动更新提示，但可在核心列表
+ * 手动下载安装，并以「预览版」标签展示。
+ */
+preview: boolean; 
+/**
+ * 本地存在但远程 pkg 仓库已不再提供的历史槽位。
+ */
+orphaned: boolean; 
+/**
+ * 是否随安装包分发（离线包把内核托管到 `$Resources/dsh`）：核心面板把它置顶并
+ * 标记「本地」，且不提供卸载——它是内网/离线环境唯一的兜底内核。
+ */
+bundled: boolean; error: string | null }
 export type HarnessDocument = { label: string; loaded: boolean; alive: boolean; crashed: boolean }
 export type HarnessRestartOperation = { id: string; phase: HarnessRestartPhase }
 export type HarnessRestartOutcome = "success" | "error"
@@ -277,11 +734,152 @@ export type HarnessRestartPhase = "leaving" | "stopping" | "loading"
  */
 export type HarnessWebviewState = HarnessDocument
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+export type MigrateReport = { applied: MigrationDataKind[]; 
+/**
+ * 目标已有、按「目标优先」未改动的项
+ */
+skipped: MigrationDataKind[]; failures: MigrationFailure[] }
+export type MigrationAnalysis = { plugins: MigrationEntry[]; data: MigrationDataItem[] }
+/**
+ * 档案级数据项：`covered` = 目标档案已完全包含（迁移无意义，界面据此禁用勾选）。
+ */
+export type MigrationDataItem = { kind: MigrationDataKind; 
+/**
+ * 条目数；凭据等无「条数」概念的一项缺省
+ */
+count?: number | null; covered: boolean }
+/**
+ * 档案级数据类别。
+ */
+export type MigrationDataKind = 
+/**
+ * 补丁层 `cordis.patch.yml`
+ */
+"patch" | 
+/**
+ * 发布时长策略豁免 `pnpm-workspace.yaml`
+ */
+"policy" | 
+/**
+ * 凭据 `.credentials.yaml`
+ */
+"credentials"
+/**
+ * 单条可迁移插件。
+ */
+export type MigrationEntry = { 
+/**
+ * 依赖键（npm 包名）
+ */
+id: string; 
+/**
+ * 源档案已安装的版本
+ */
+version: string; 
+/**
+ * 实际用于安装的 spec（不兼容时带目标版本）
+ */
+spec: string; verdict: MigrationVerdict; 
+/**
+ * 升级/降级的建议版本；其余判定缺省
+ */
+targetVersion?: string | null }
+export type MigrationFailure = { kind: MigrationDataKind; message: string }
+/**
+ * 迁移条目的兼容性判定结果（判定基准 = 当前核心版本）。
+ */
+export type MigrationVerdict = "compatible" | "upgrade" | "downgrade" | "unknown"
+/**
+ * 一次清理动作的结果：逐层列出备份路径与移除数量。
+ */
+export type PatchEntryStripReport = { layers: StrippedPatchLayer[] }
+/**
+ * 一个无法移动的损坏补丁层（隔离失败）：调用方只记录，不阻断。
+ */
+export type PatchQuarantineFailure = { 
+/**
+ * 补丁文件路径。
+ */
+path: string; 
+/**
+ * 改名失败原因。
+ */
+error: string }
+/**
+ * 一次隔离动作的结果：成功移走的层 + 未能移走的层。
+ */
+export type PatchQuarantineReport = { 
+/**
+ * 已隔离（改名保存）的补丁层，前端据此提示备份路径。
+ */
+quarantined: QuarantinedPatchLayer[]; 
+/**
+ * 隔离失败的补丁层，只进日志与提示，不影响其它层。
+ */
+failures: PatchQuarantineFailure[] }
+/**
+ * 档案行（序列化 camelCase 给前端）
+ */
+export type Profile = { 
+/**
+ * 档案 id（目录名，npm 包名语义）
+ */
+id: string; 
+/**
+ * 展示名（manifest.name 去 `dsh-profile-` 前缀，缺失回落 id）
+ */
+name: string; 
+/**
+ * 是否 dsh 默认档案（web）
+ */
+default: boolean; 
+/**
+ * 是否桌面端内置档案（Desktop，可重置不可删除）
+ */
+builtin: boolean; 
+/**
+ * 是否当前使用中的档案
+ */
+active: boolean }
+/**
+ * 一个已被隔离（改名保存）的补丁层。
+ */
+export type QuarantinedPatchLayer = { 
+/**
+ * 原始补丁文件路径。
+ */
+original: string; 
+/**
+ * 备份路径（`<原名>.broken-<UTC 时间戳>`）。
+ */
+backup: string; 
+/**
+ * 解析错误（serde_yaml 文本，含行列号）。
+ */
+error: string }
 export type RemoteShellState = { machineId: string; trustedOrigin: string }
 /**
  * 壳层远端目标状态变更事件；状态写入后推给对应窗口，前端挂载时先拉初值。
  */
 export type RemoteShellStateChanged = RemoteShellState | null
+export type Status = "Initial" | "Installing" | "Starting" | "Running" | "Stopped"
+/**
+ * 一个被清理过的补丁层。
+ */
+export type StrippedPatchLayer = { 
+/**
+ * 原始补丁文件路径。
+ */
+original: string; 
+/**
+ * 清理前的备份路径（`<原名>.bak-<UTC 时间戳>`）。
+ */
+backup: string; 
+/**
+ * 移除的条目数。
+ */
+removed: number }
+export type UpdateInfo = { version: string; core_asar: boolean }
 
 /** tauri-specta globals **/
 

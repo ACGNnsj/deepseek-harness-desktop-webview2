@@ -11,8 +11,6 @@ import type {
   SidebarBusyAction,
   StartupError,
 } from './types'
-import type { PatchEntryStripReport, PatchQuarantineReport } from '@/types/plugin'
-import type { Profile } from '@/types/profile'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -668,7 +666,7 @@ export const harness = defineStore({
       }
       try {
         mark('launch-harness')
-        await invoke('launch_harness')
+        await unwrapIpc(commands.launchHarness())
         if (launchToken !== bootToken)
           return
         mark('launched')
@@ -799,14 +797,14 @@ export const harness = defineStore({
         // 每次启动都做纯本地运行时检查：旧版本升级后 installed 仍为 true，但新版
         // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
         // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
-        const ready = await invoke<boolean>('runtime_ready')
+        const ready = await unwrapIpc(commands.runtimeReady())
         mark(`runtime-ready:${ready}`)
         if (!ready || !config.installed) {
           if (!ready) {
             this.status = 'installing'
             this.installer = { ...initialInstaller, title: i18next.t('status.installing') }
           }
-          await invoke('install_dependencies')
+          await unwrapIpc(commands.installDependencies())
         }
 
         // 内置插件自愈是独立、显式且有界的启动阶段。后端 heartbeat 只延长无活动
@@ -816,7 +814,7 @@ export const harness = defineStore({
         this.startupReason = i18next.t('status.loading_internal')
         pluginActivitySequence++
         pluginActivityReason = i18next.t('status.internal_waiting')
-        const installProfile = (await invoke<Profile[]>('get_profiles')).find(item => item.active)?.id
+        const installProfile = (await unwrapIpc(commands.getProfiles())).find(item => item.active)?.id
         mark('profiles')
         try {
           const result = await waitForActivityTask({
@@ -871,7 +869,7 @@ export const harness = defineStore({
                 && typeof item.version === 'string' && semver.valid(item.version))) {
               throw startupError('plugin-install', message, 'failed')
             }
-            const profiles = await invoke<Profile[]>('get_profiles')
+            const profiles = await unwrapIpc(commands.getProfiles())
             const profile = profiles.find(item => item.active)?.id
             if (!installProfile || profile !== installProfile)
               throw startupError('plugin-install', message, 'failed')
@@ -928,7 +926,7 @@ export const harness = defineStore({
                   return
                 granting = true
                 try {
-                  const profiles = await invoke<Profile[]>('get_profiles')
+                  const profiles = await unwrapIpc(commands.getProfiles())
                   if (token !== bootToken || profiles.find(item => item.active)?.id !== profile) {
                     toast.close(key)
                     return
@@ -1005,7 +1003,7 @@ export const harness = defineStore({
       const healthy = this.serviceHealthy
       this.serviceHealthy = false
       try {
-        await invoke<Profile>('set_active_profile', { id })
+        await unwrapIpc(commands.setActiveProfile(id))
       }
       catch (error) {
         this.serviceHealthy = healthy
@@ -1085,7 +1083,7 @@ export const harness = defineStore({
      */
     async quarantineBrokenPatchLayers() {
       await this.runPatchRepair('quarantine', async () => {
-        const report = await invoke<PatchQuarantineReport>('quarantine_broken_patch_layers')
+        const report = await unwrapIpc(commands.quarantineBrokenPatchLayers())
         notifyPatchQuarantine(report)
       })
     },
@@ -1100,7 +1098,7 @@ export const harness = defineStore({
      */
     async stripUnresolvedPatchEntries() {
       await this.runPatchRepair('strip', async () => {
-        const report = await invoke<PatchEntryStripReport>('strip_unresolved_patch_entries')
+        const report = await unwrapIpc(commands.stripUnresolvedPatchEntries())
         notifyPatchEntryStrip(report)
       })
     },
@@ -1149,7 +1147,7 @@ export const harness = defineStore({
       // 停止服务后应用回到「已停止」态，配置弹窗已无意义，与 restart 一致地关闭它
       void hooks['config.dialog.hidden'].trigger()
       try {
-        await invoke('shutdown_harness')
+        await unwrapIpc(commands.shutdownHarness())
       }
       catch (err) {
         console.error('[Harness] shutdown failed:', err)

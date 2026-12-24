@@ -9,6 +9,7 @@ import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
 import { useBackups } from '@/hooks/use-backup'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
@@ -101,7 +102,7 @@ export function ConfigBackup({ profileId, active, onBack }: ConfigBackupProps) {
         return
       }
       // 还原后自动启动 DSH 服务（后台异步，不阻塞 UI）
-      invoke('launch_harness').catch((e) => {
+      unwrapIpc(commands.launchHarness()).catch((e) => {
         console.warn('[ConfigBackup] launch_harness failed:', e)
       })
       const key = toast(t('backup.restored_toast'), {

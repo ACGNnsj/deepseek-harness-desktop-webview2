@@ -1,15 +1,15 @@
 import type { PropsWithOverlays } from '@overlastic/react'
-import type { HarnessCore, MigrateReport, MigrationAnalysis, MigrationDataKind, MigrationEntry, MigrationVerdict, Profile } from '@/types'
+import type { MigrationDataKind, MigrationEntry, MigrationVerdict } from '@/ipc/generated'
 import { ArrowDown, ArrowRight, ArrowUp } from '@gravity-ui/icons'
 import { AlertDialog, Button, Checkbox, Chip, InputGroup, ListBox, Select, Spinner, Tabs } from '@heroui/react'
 import { useDisclosure } from '@overlastic/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { queryKeys } from '@/config/query-keys'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 
 /** 判定结果 → Chip 颜色与文案 key */
@@ -49,11 +49,11 @@ export function ProfileMigrateDialog(props: PropsWithOverlays) {
   // 1. 数据查询 (Queries)
   const { data: cores } = useQuery({
     queryKey: queryKeys.cores,
-    queryFn: () => invoke<HarnessCore[]>('get_cores'),
+    queryFn: () => commands.getCores(null),
   })
   const { data: profileList } = useQuery({
     queryKey: queryKeys.profiles,
-    queryFn: () => invoke<Profile[]>('get_profiles'),
+    queryFn: () => unwrapIpc(commands.getProfiles()),
   })
 
   // 2. 本地用户选择状态
@@ -64,7 +64,7 @@ export function ProfileMigrateDialog(props: PropsWithOverlays) {
   // 3. 档案迁移分析数据 Query
   const { data: analysis, isLoading, isFetching, error } = useQuery({
     queryKey: queryKeys.profileMigration(pickedSourceId),
-    queryFn: () => invoke<MigrationAnalysis>('analyze_profile_migration', { sourceId: pickedSourceId }),
+    queryFn: () => unwrapIpc(commands.analyzeProfileMigration(pickedSourceId)),
     enabled: Boolean(pickedSourceId),
   })
 
@@ -119,10 +119,7 @@ export function ProfileMigrateDialog(props: PropsWithOverlays) {
       let appliedCount = 0
       let failedKinds: MigrationDataKind[] = []
       if (kinds.length > 0) {
-        const report = await invoke<MigrateReport>('migrate_profile_data', {
-          sourceId: pickedSourceId,
-          items: kinds,
-        })
+        const report = await unwrapIpc(commands.migrateProfileData(pickedSourceId, kinds))
         appliedCount = report.applied.length
         failedKinds = report.failures.map(failure => failure.kind)
       }
