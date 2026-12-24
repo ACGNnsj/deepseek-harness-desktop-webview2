@@ -11,7 +11,7 @@
 //! 的勾选态，这里解析「实际已安装」的插件元信息（名称/版本/描述/仓库地址/
 //! 是否启动加载），供前端做已安装列表展示与后续插件管理。
 
-use crate::service::workflow::instances;
+use crate::service::workflow::instances::ProfileCtx;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -245,16 +245,16 @@ fn merge_current_errors(plugins: &mut [DshPlugin], registry: &HashMap<String, Pl
 }
 
 /// 已安装插件列表（含解析后的元信息与错误记录），前端首次加载/手动刷新用
-pub fn list(app_handle: &AppHandle) -> Vec<DshPlugin> {
+pub fn list(ctx: &ProfileCtx, app_handle: &AppHandle) -> Vec<DshPlugin> {
     let presets = load_presets(app_handle);
-    let mut plugins = parse_plugins(&profile_dir(app_handle), &presets);
+    let mut plugins = parse_plugins(&profile_dir(app_handle, ctx.profile()), &presets);
     // 合并错误注册表：错误记录变化不反映在文件指纹里，这里每次列表重建时并入。
     // 已恢复的安装错误会被过滤，避免持久化历史状态污染当前健康状态。
     let registry = errors::load(app_handle);
     merge_current_errors(&mut plugins, &registry);
     // 单插件快照存在性（快照不在 profile 文件指纹里，须单独探测）
     for plugin in &mut plugins {
-        plugin.has_snapshot = super::snapshot::has_snapshot(app_handle, &plugin.id);
+        plugin.has_snapshot = super::snapshot::has_snapshot(ctx, app_handle, &plugin.id);
     }
     plugins
 }
@@ -263,21 +263,21 @@ pub fn list(app_handle: &AppHandle) -> Vec<DshPlugin> {
 /// 防抖；错误数据变化不改变文件指纹，必须显式推送）。
 ///
 /// 同时把监控指纹同步到当前状态，避免紧接着的下一次轮询重复推送同一列表。
-pub fn force_emit(app_handle: &AppHandle) {
-    let fp = fingerprint(app_handle);
-    let profile = crate::service::profile::active_profile(app_handle);
+pub fn force_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
+    let fp = fingerprint(ctx, app_handle);
+    let profile = ctx.profile().to_owned();
     let mut states = STATE.get_or_init(Mutex::default).lock().unwrap();
     let state = states.entry(profile).or_default();
     state.pending_fp = None;
     state.last_fp = fp;
     drop(states);
-    emit(app_handle);
+    emit(ctx, app_handle);
 }
 
-fn fingerprint(app_handle: &AppHandle) -> Option<[u8; 32]> {
+fn fingerprint(ctx: &ProfileCtx, app_handle: &AppHandle) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
 
-    let dir = profile_dir(app_handle);
+    let dir = profile_dir(app_handle, ctx.profile());
     let manifest = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let parsed = serde_json::from_str::<ProfilePackageJson>(&manifest).ok()?;
     let mut dep_ids: Vec<&String> = parsed.dependencies.keys().collect();
@@ -311,15 +311,9 @@ static STATE: OnceLock<Mutex<HashMap<String, WatchState>>> = OnceLock::new();
 
 /// 秒级轮询入口（由 scheduler 永久循环调用）：指纹变化且超过防抖窗口时，
 /// 重新解析插件列表并推送 `dsh-plugins-updated` 事件。
-pub fn check_and_emit(app_handle: &AppHandle) {
-    if instances::current_profile().is_none() {
-        for profile in instances::profiles() {
-            instances::scope_sync(profile, || check_and_emit(app_handle));
-        }
-        return;
-    }
-    let fp = fingerprint(app_handle);
-    let profile = crate::service::profile::active_profile(app_handle);
+pub fn check_and_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
+    let fp = fingerprint(ctx, app_handle);
+    let profile = ctx.profile().to_owned();
     let mut states = STATE.get_or_init(Mutex::default).lock().unwrap();
     let state = states.entry(profile).or_default();
 
@@ -337,17 +331,17 @@ pub fn check_and_emit(app_handle: &AppHandle) {
     }
     state.last_emit = Some(Instant::now());
     state.last_fp = state.pending_fp.take();
-    emit(app_handle);
+    emit(ctx, app_handle);
 }
 
 /// 解析并推送插件列表；profile 被移除（指纹为 None）时推送空列表让前端清空
-fn emit(app_handle: &AppHandle) {
-    let plugins = list(app_handle);
+fn emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
+    let plugins = list(ctx, app_handle);
     log::debug!(
         "dsh plugins changed, emitting {} plugin(s) to frontend",
         plugins.len()
     );
-    instances::emit(app_handle, PLUGINS_UPDATED_EVENT, &plugins);
+    ctx.emit(app_handle, PLUGINS_UPDATED_EVENT, &plugins);
 }
 
 #[cfg(test)]

@@ -949,14 +949,6 @@ fn supervise_harness(
 
 /// 启动 Harness 服务进程
 pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
-    // 启动准备路径（档案目录预检、核心 bundle 修复、插件预检等）仍经
-    // active_profile() 隐式解析档案（归 PR3 迁移）；在其完成前保留与旧入口
-    // 一致的边界 scope，保证准备档案与 ctx 档案一致（多窗口下存储活动档案
-    // 可能与窗口档案不同）。
-    super::instances::scope(ctx.profile().to_owned(), launch_inner(ctx, app_handle)).await
-}
-
-async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
     // start 是常规启动入口，auto_start 关闭时前端还会走 launch_harness 直接调
     // launch；两处都必须先做逃逸探测（448 下插件核对必失败，见
     // [`escape_inherited_redirection_guard`]）。
@@ -1134,7 +1126,7 @@ async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<
 
     // 预检不创建目录，避免抢先建出半初始化档案（issue #452）。
     crate::service::perm::ensure_writable_path(
-        &crate::service::plugin::profile_dir(&app_handle),
+        &crate::service::profile::profile_dir_of(&app_handle, ctx.profile()),
         &dsh_home,
         "PROFILE_NOT_WRITABLE",
     )?;
@@ -1148,7 +1140,10 @@ async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<
     // activate / waiting for service: webServer」，看不出根因。缺失时按官方 web
     // 模板补齐（只补不删，用户插件条目原样保留），本轮启动即可恢复。必须在
     // 任何插件操作与 spawn 之前做。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::profile::ensure_active_profile_core_bundles(&app_handle) {
+    if let Err(e) = crate::service::profile::ensure_active_profile_core_bundles(
+        &app_handle,
+        ctx.profile(),
+    ) {
         log::warn!("ensure active profile core bundles failed: {e}");
     }
     mark_phase("profile_prepare", &mut phase_started);
@@ -1162,22 +1157,22 @@ async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<
 
     // Windows：剥离历史遗留的 `dsh-win-terminal-inspector` 注入行（幂等，官方核心
     // 自 0.1.0-rc.8 起内置 inspector）。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = win_inspector::apply(&app_handle) {
+    if let Err(e) = win_inspector::apply(ctx, &app_handle) {
         log::warn!("win32 legacy patch cleanup failed: {e}");
     }
     // 启动时确保 profile 的 .npmrc 写入 confirmModulesPurge=false（幂等、保留
     // 已有配置）。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::plugin::ensure_profile_npmrc(&app_handle) {
+    if let Err(e) = crate::service::plugin::ensure_profile_npmrc(ctx, &app_handle) {
         log::warn!("ensure profile .npmrc failed: {e}");
     }
     // 弃用插件退役：清单 plugins.depercated 登记的插件若还在档案里，启动前移除。
     // 它们与新核心不兼容，留着会被 loader 展开成启动白屏（Failed to load plugins），
     // 而界面已不列这些 id，用户没有别的卸载入口。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::plugin::retire_deprecated_plugins(&app_handle) {
+    if let Err(e) = crate::service::plugin::retire_deprecated_plugins(ctx, &app_handle) {
         log::warn!("retire deprecated plugins failed: {e}");
     }
     mark_phase("retire_deprecated_plugins", &mut phase_started);
-    if let Err(e) = crate::service::plugin::ensure_internal_plugins(&app_handle).await {
+    if let Err(e) = crate::service::plugin::ensure_internal_plugins(ctx, &app_handle).await {
         if crate::service::plugin::is_internal_plugin_startup_failure(&e) {
             log::error!("ensure internal plugins blocked startup: {e}");
             return Err(e);
@@ -1191,12 +1186,12 @@ async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<
     // lockfile 为准重建依赖图修复；普通修复失败只告警并给缺失插件记录错误标记
     // （启动失败场景由前端 recovery 对话框兜底，见 service::plugin::recovery），
     // 只有进程清理/协调器失败会作为 Err 传上来并终止启动。
-    if let Err(e) = crate::service::plugin::ensure_preset_plugins(&app_handle).await {
+    if let Err(e) = crate::service::plugin::ensure_preset_plugins(ctx, &app_handle).await {
         log::error!("ensure preset plugins blocked by unconfirmed process cleanup: {e}");
         return Err(e);
     }
     mark_phase("ensure_preset_plugins", &mut phase_started);
-    if let Err(e) = crate::service::core::prepare_active_runtime(&app_handle).await {
+    if let Err(e) = crate::service::core::prepare_active_runtime(ctx, &app_handle).await {
         log::error!("prepare active core runtime failed: {e}");
         return Err(e);
     }

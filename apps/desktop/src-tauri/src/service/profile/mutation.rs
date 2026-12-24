@@ -31,18 +31,14 @@ pub(crate) async fn acquire() -> Result<MutationGuard, String> {
 }
 
 impl MutationGuard {
-    pub(crate) fn spawn_blocking<F, T>(
-        self,
-        profile: String,
-        action: F,
-    ) -> tauri::async_runtime::JoinHandle<T>
+    pub(crate) fn spawn_blocking<F, T>(self, action: F) -> tauri::async_runtime::JoinHandle<T>
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
         tauri::async_runtime::spawn_blocking(move || {
             let _guard = self;
-            workflow::instances::scope_sync(profile, action)
+            action()
         })
     }
 }

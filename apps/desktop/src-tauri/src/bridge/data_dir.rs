@@ -123,7 +123,7 @@ pub async fn migrate_data_dir(
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
-    data_dir::migrate(app, PathBuf::from(parent), leaf, mutation, ctx.profile().to_owned()).await
+    data_dir::migrate(app, PathBuf::from(parent), leaf, mutation).await
 }
 
 /// 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
@@ -144,7 +144,7 @@ pub async fn rollback_data_dir(
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
-    data_dir::rollback(app, backup.map(PathBuf::from), mutation, ctx.profile().to_owned()).await
+    data_dir::rollback(app, backup.map(PathBuf::from), mutation).await
 }
 
 #[cfg(test)]

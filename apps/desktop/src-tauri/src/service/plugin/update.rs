@@ -20,6 +20,7 @@
 //! 前端由 `refresh_plugin_updates` 在挂载后补齐，因此首次展示短暂无按钮、随后自动
 //! 出现——这正好保证「不是常驻按钮」，只有确有更新（或异常修复）时才展示升级入口。
 
+use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -76,7 +77,11 @@ fn cache_key(
 /// 升级「以 0 退出但版本没动」时需要知道本该装到哪个版本：发布时长豁免是按精确
 /// `包名@版本` 写的，没有目标版本就给不出可授权的条目。这里只读缓存、不新发请求
 /// （探测由 [`refresh`] 统一负责），仅采信当前代理下的结果。
-pub(crate) fn known_latest(app_handle: &AppHandle, id: &str) -> Option<String> {
+pub(crate) fn known_latest(
+    _ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    id: &str,
+) -> Option<String> {
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
     cached_latest(&cache().lock().unwrap(), id, &proxy_url)
 }
@@ -124,8 +129,8 @@ fn catalog_spec(profile: &Path, id: &str, spec: &str) -> Option<String> {
 }
 
 /// 当前档案的直接依赖（id → 生效 spec）。读取失败返回空表（不阻断整体判定）。
-fn read_specs(app_handle: &AppHandle) -> HashMap<String, String> {
-    let dir = profile_dir(app_handle);
+fn read_specs(ctx: &ProfileCtx, app_handle: &AppHandle) -> HashMap<String, String> {
+    let dir = profile_dir(app_handle, ctx.profile());
     let Ok(content) = std::fs::read_to_string(dir.join("package.json")) else {
         return HashMap::new();
     };
@@ -544,9 +549,9 @@ async fn compute_update(
 
 /// 把缓存里的已知判定合并进插件列表（`get_dsh_plugins` 用）。缓存缺失时保持
 /// `update_available=false`（未判定，由前端随后 `refresh_plugin_updates` 补齐）。
-pub fn apply_cache(app_handle: &AppHandle, plugins: &mut [DshPlugin]) {
-    let specs = read_specs(app_handle);
-    let locked = read_locked_commits(&profile_dir(app_handle), &specs);
+pub fn apply_cache(ctx: &ProfileCtx, app_handle: &AppHandle, plugins: &mut [DshPlugin]) {
+    let specs = read_specs(ctx, app_handle);
+    let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
     let cache = cache().lock().unwrap();
     let now = Instant::now();
@@ -566,10 +571,10 @@ pub fn apply_cache(app_handle: &AppHandle, plugins: &mut [DshPlugin]) {
 ///
 /// 对已缓存且未过期的条目复用缓存；其余条目并行发请求；判定失败统一按「无更新」
 /// 处理，因此即使 registry/GitHub 不可达，插件管理流程也照常可用。
-pub async fn refresh(app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
-    let mut plugins = super::watch::list(app_handle);
-    let specs = read_specs(app_handle);
-    let locked = read_locked_commits(&profile_dir(app_handle), &specs);
+pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
+    let mut plugins = super::watch::list(ctx, app_handle);
+    let specs = read_specs(ctx, app_handle);
+    let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
     let client = crate::config::proxy::client_builder(&proxy_url)?
         .user_agent("deepseek-harness-desktop")

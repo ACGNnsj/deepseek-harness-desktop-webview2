@@ -228,7 +228,6 @@ pub(crate) async fn migrate(
     parent: PathBuf,
     leaf: String,
     mutation: crate::service::profile::mutation::MutationGuard,
-    profile: String,
 ) -> Result<MigrationOutcome, String> {
     let source = crate::config::get_dsh_data_path(&app_handle);
     let target = join_leaf(&parent, &leaf)?;
@@ -238,7 +237,7 @@ pub(crate) async fn migrate(
         let _ = handle.emit(PROGRESS_EVENT, payload);
     };
     let app = app_handle.clone();
-    mutation.spawn_blocking(profile, move || migrate::run(&app, &source, &target, &emit))
+    mutation.spawn_blocking(move || migrate::run(&app, &source, &target, &emit))
         .await
         .map_err(|e| format!("DATA_DIR_TASK: {e}"))?
 }
@@ -251,7 +250,6 @@ pub(crate) async fn rollback(
     app_handle: AppHandle,
     backup: Option<PathBuf>,
     mutation: crate::service::profile::mutation::MutationGuard,
-    profile: String,
 ) -> Result<MigrationOutcome, String> {
     let current = crate::config::get_dsh_data_path(&app_handle);
     let handle = app_handle.clone();
@@ -259,7 +257,7 @@ pub(crate) async fn rollback(
         let _ = handle.emit(PROGRESS_EVENT, payload);
     };
     let app = app_handle.clone();
-    mutation.spawn_blocking(profile, move || {
+    mutation.spawn_blocking(move || {
         migrate::rollback(&app, &current, backup.as_deref(), &emit)
     })
     .await

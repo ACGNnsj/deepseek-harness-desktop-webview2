@@ -31,10 +31,11 @@
 //! - [`diagnose`]：失败输出解析（网络 / git 传输层 / ANSI 清洗与消息挑选）
 //! - [`artifact`]：安装产物落盘核验（防「假成功」）+ 声明入口就地补构建
 
+use crate::service::workflow::instances::ProfileCtx;
 use crate::service::cli;
 use crate::service::core;
 use crate::service::profile::{
-    active_profile, allow_profile_release_age, profile_dir_of, release_age_excludes_at,
+    allow_profile_release_age, profile_dir_of, release_age_excludes_at,
 };
 use crate::{AppHandle, Window, config};
 use std::collections::HashMap;
@@ -177,14 +178,19 @@ pub(crate) struct InstallTarget {
     pub spec: String,
 }
 
-pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
+pub async fn install(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    ids: &[String],
+) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_cancel_cleanup(app_handle, &targets).await
+    install_with_cancel_cleanup(ctx, app_handle, &targets).await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
 /// allowBuilds 重试，确保硬上限之后不会悄悄拉起下一棵进程树。
 pub(crate) async fn install_internal(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     ids: &[String],
     cancel: tokio::sync::watch::Receiver<bool>,
@@ -192,34 +198,39 @@ pub(crate) async fn install_internal(
     operation: &tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_guard(app_handle, targets, Some(cancel), owner, operation).await
+    install_with_guard(ctx, app_handle, targets, Some(cancel), owner, operation).await
 }
 
 /// 按原始 spec 安装（插件市场 / 手动输入）：与预装路径共用同一套编排，只是目标
 /// 不再来自预设清单，因而没有捆绑目录与版本矩阵——spec 原样交给 pnpm 解析。
-pub async fn install_specs(app_handle: &AppHandle, specs: &[String]) -> Result<(), String> {
+pub async fn install_specs(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    specs: &[String],
+) -> Result<(), String> {
     let targets = spec_targets(app_handle, specs)?;
     if targets.is_empty() {
         return Err("PLUGIN_SPECS_EMPTY: no plugin specs provided".to_string());
     }
-    install_with_cancel_cleanup(app_handle, &targets).await
+    install_with_cancel_cleanup(ctx, app_handle, &targets).await
 }
 
 /// 安装被取消后的收尾：把「本次安装写进清单、却没装完」的插件离线卸载；安装前就在
 /// 清单里的插件属于更新，直接卸载会连用户原本的插件一起丢掉。
 async fn install_with_cancel_cleanup(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: &[InstallTarget],
 ) -> Result<(), String> {
-    let installed_before = super::installed::declared_packages(app_handle);
-    let result = install_with_cancel(app_handle, targets.to_vec(), new_process_owner()).await;
+    let installed_before = super::installed::declared_packages(ctx, app_handle);
+    let result = install_with_cancel(ctx, app_handle, targets.to_vec(), new_process_owner()).await;
     let Err(error) = result else {
         return result;
     };
     if !error.starts_with(super::process::OPERATION_CANCELLED_PREFIX) {
         return Err(error);
     }
-    cleanup_cancelled_install(app_handle, targets, installed_before.as_ref(), error).await
+    cleanup_cancelled_install(ctx, app_handle, targets, installed_before.as_ref(), error).await
 }
 
 /// 半装插件 = 安装前不在清单、安装后进了清单的包名。判定用包名而不是预设 id：清单登
@@ -240,12 +251,13 @@ fn half_installed_plugins(
 }
 
 async fn cleanup_cancelled_install(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: &[InstallTarget],
     installed_before: Option<&std::collections::HashSet<String>>,
     error: String,
 ) -> Result<(), String> {
-    let installed_now = super::installed::declared_packages(app_handle);
+    let installed_now = super::installed::declared_packages(ctx, app_handle);
     let half_installed = half_installed_plugins(targets, installed_before, installed_now.as_ref());
     if half_installed.is_empty() {
         return Err(error);
@@ -262,7 +274,7 @@ async fn cleanup_cancelled_install(
             log::warn!("PLUGIN_CANCEL_CLEANUP_SKIPPED: protected package {name}");
             continue;
         }
-        if let Err(cleanup) = uninstall_recovery(app_handle, &name) {
+        if let Err(cleanup) = uninstall_recovery(ctx, app_handle, &name) {
             cleanup_errors.push(format!("{name}: {cleanup}"));
         }
     }
@@ -569,16 +581,18 @@ fn heal_locked_release_age(profile: &Path, output: &str) -> bool {
 }
 
 async fn install_with_cancel(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: Vec<InstallTarget>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
     let operation = acquire_operation_lock().await?;
     let (_cancel_guard, cancel) = register_install_cancel(owner);
-    install_with_guard(app_handle, targets, Some(cancel), owner, &operation).await
+    install_with_guard(ctx, app_handle, targets, Some(cancel), owner, &operation).await
 }
 
 async fn install_with_guard(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     targets: Vec<InstallTarget>,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
@@ -617,28 +631,28 @@ async fn install_with_guard(
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
     }
 
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
 
     // 选定/补齐安装用的 pnpm：返回是否应强制使用捆绑版（版本感知，见 ensure_pnpm）
-    let prefer_bundled_pnpm = ensure_pnpm(app_handle, &window, owner).await?;
+    let prefer_bundled_pnpm = ensure_pnpm(ctx, app_handle, &window, owner).await?;
     // 首次安装可能早于服务启动；提前写入非交互清理配置，避免 pnpm 在无 TTY
     // 环境以 ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 中止（issue #130）。
-    super::ensure_profile_npmrc(app_handle)?;
+    super::ensure_profile_npmrc(ctx, app_handle)?;
     // 旧档案可能由早期版本创建，没有同步 Harness 的最小发布时间例外；补齐
     // 精确的已审查 zod 版本，避免 registry 元数据瞬时失败阻断插件安装（issue #222）。
-    super::ensure_profile_pnpm_policy(app_handle)?;
+    super::ensure_profile_pnpm_policy(app_handle, ctx.profile())?;
     // 安装/升级前自动快照已安装的插件（覆盖式），失败仅告警不阻断安装
     // （issue #303：自动快照失败不阻塞主流程，避免升级被陈旧快照问题拖垮）。
     // 这里**不再**为了快照停掉运行中的服务：插件包只会被随后的 pnpm 改写，先停服对
     // 快照一致性没有帮助，却让用户看到一次「服务被重启」；是否重启交给结算后的提示。
     for target in &requested {
-        if is_installed(app_handle, &target.id) {
-            super::snapshot::create_best_effort(app_handle, &target.id);
+        if is_installed(ctx, app_handle, &target.id) {
+            super::snapshot::create_best_effort(ctx, app_handle, &target.id);
         }
     }
 
-    let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm, true)?;
+    let envs = build_plugin_envs(ctx, app_handle, prefer_bundled_pnpm, true)?;
     ensure_not_cancelled(cancel.as_ref())?;
     let (targets, dsh_bin, cwd) =
         resolve_install_targets(app_handle, &requested, cancel.as_ref()).await?;
@@ -649,7 +663,7 @@ async fn install_with_guard(
     let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
 
     // 拼装命令行参数
-    let profile = active_profile(app_handle);
+    let profile = ctx.profile().to_owned();
     let profile_path = profile_dir_of(app_handle, &profile);
     let mut args = plugin_cli_prefix(app_handle, &dsh_bin, &node)?;
     args.extend([
@@ -670,7 +684,7 @@ async fn install_with_guard(
     // 后重试，直至成功或再无键可加（升级路径同样依赖该重试，见
     // [`run_plugin_with_allow_build_retry`]）。
     let (exit_code, last_output, last_attempt) = run_plugin_install_with_transient_retry(
-        app_handle,
+        ctx, app_handle,
         &node,
         &args,
         &cwd,
@@ -685,7 +699,7 @@ async fn install_with_guard(
     let (exit_code, last_output, last_attempt) =
         if exit_code != 0 && heal_locked_release_age(&profile_path, &last_attempt) {
             run_plugin_install_with_transient_retry(
-                app_handle,
+                ctx, app_handle,
                 &node,
                 &args,
                 &cwd,
@@ -846,7 +860,7 @@ async fn install_with_guard(
     // 真正修复：核验本次安装是否真实落盘。pnpm 可能在 allowBuilds 阻断时仍以
     // exit 0 退出（假成功），若产物缺失则记录错误并返回 Err，让前端如实展示失败、
     // 允许重试，而不是误报「已安装」。已落盘的插件在上一步被核验并清除历史错误。
-    verify_installed_products(app_handle, &targets, &last_output)?;
+    verify_installed_products(ctx, app_handle, &targets, &last_output)?;
 
     // 产物级核验：包已落盘但声明入口（如 `lib/index.js`）未构建时，本次安装
     // 同样是假成功——cordis 加载器在下一次启动必然 ERR_MODULE_NOT_FOUND 崩溃
@@ -858,9 +872,9 @@ async fn install_with_guard(
         let Some(name) = target.name.as_deref() else {
             continue;
         };
-        let pkg_dir = profile_dir(app_handle).join("node_modules").join(name);
+        let pkg_dir = profile_dir(app_handle, ctx.profile()).join("node_modules").join(name);
         if let Err(e) =
-            ensure_plugin_entry_built(app_handle, &target.id, &pkg_dir, &envs, &window).await
+            ensure_plugin_entry_built(ctx, app_handle, &target.id, &pkg_dir, &envs, &window).await
         {
             if let Err(err) = errors::record(app_handle, &target.id, "install", &e) {
                 log::warn!("failed to record plugin error for {}: {err}", target.id);
@@ -901,6 +915,7 @@ async fn install_with_guard(
 /// 不走 `ensure_pnpm`/停服：dsh 在 `allow-version` 分支里根本不进入 pnpm，
 /// 也不碰 `node_modules`，无需 pnpm 就绪或重启服务。
 pub async fn allow_version_exemptions(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     versions: &[IncompatibleVersion],
 ) -> Result<(), String> {
@@ -908,7 +923,7 @@ pub async fn allow_version_exemptions(
         return Err("PLUGIN_EXEMPTION_EMPTY: no plugin version exemption to grant".to_string());
     }
     let _operation = acquire_operation_lock().await?;
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let node = crate::service::workflow::node_executable(app_handle)?;
     let dsh_bin = core::active_dsh_binary(app_handle);
@@ -921,9 +936,9 @@ pub async fn allow_version_exemptions(
 
     // 豁免分支不进 pnpm（见函数文档），这里不做 pnpm 就绪探测：探测失败不该
     // 让一条本不需要 pnpm 的授权落不了地。
-    let envs = build_plugin_envs(app_handle, false, true)?;
+    let envs = build_plugin_envs(ctx, app_handle, false, true)?;
     let cwd = crate::service::core::active_core_dir(app_handle);
-    let profile = active_profile(app_handle);
+    let profile = ctx.profile().to_owned();
     let owner = new_process_owner();
     let mut failures: Vec<String> = Vec::new();
     for entry in versions {
@@ -972,6 +987,7 @@ pub async fn allow_version_exemptions(
 }
 
 pub async fn allow_policy_versions(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     versions: &[PolicyBlockedVersion],
     expected_profile: Option<&str>,
@@ -981,7 +997,7 @@ pub async fn allow_policy_versions(
         .iter()
         .map(|entry| format!("{}@{}", entry.name, entry.version))
         .collect();
-    allow_profile_release_age(app_handle, &entries, expected_profile)
+    allow_profile_release_age(ctx.profile(), app_handle, &entries, expected_profile)
 }
 
 /// 返回 `(exit_code, 历次尝试的输出拼接, 最后一次尝试的输出)`。
@@ -992,6 +1008,7 @@ pub async fn allow_policy_versions(
 /// [`policy_verification_network_failure`]）。
 #[allow(clippy::too_many_arguments)]
 async fn run_plugin_with_allow_build_retry(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     node: &Path,
     args: &[OsString],
@@ -1004,7 +1021,9 @@ async fn run_plugin_with_allow_build_retry(
 ) -> Result<(i32, String, String), String> {
     // 上一次被强杀的安装（取消 / 刷新 / 退出）会在 profile 里留下 dsh 的孤儿写锁，
     // 之后每次安装都要静默等到 deadline。dsh 侧不做恢复，这里按 PID 存活代劳。
-    super::process::clear_orphan_plugin_writer_lock(&super::installed::profile_dir(app_handle));
+    super::process::clear_orphan_plugin_writer_lock(
+        &super::installed::profile_dir(app_handle, ctx.profile()),
+    );
     let mut retries = 0usize;
     let mut all_output = String::new();
     let mut last_attempt;
@@ -1025,7 +1044,7 @@ async fn run_plugin_with_allow_build_retry(
         // 见上方注释：pnpm 可能在阻断时仍以 0 退出）。
         if !new_keys.is_empty() && retries < MAX_ALLOW_LIST_RETRIES {
             retries += 1;
-            add_allow_build_keys(app_handle, &new_keys)?;
+            add_allow_build_keys(ctx, app_handle, &new_keys)?;
             log::info!("pnpm allowBuilds updated with {new_keys:?}, retrying {action} ({retries})");
             let _ = window.emit(
                 PREINSTALL_LOG_EVENT,
@@ -1065,6 +1084,7 @@ async fn run_plugin_with_allow_build_retry(
 /// 短暂休眠等 reparse point 落定 / 杀软扫完；该失败是概率性的，重试即大概率越过。
 #[allow(clippy::too_many_arguments)]
 async fn run_plugin_install_with_transient_retry(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
     node: &Path,
     args: &[OsString],
@@ -1079,7 +1099,7 @@ async fn run_plugin_install_with_transient_retry(
     let mut policy_attempt = 0usize;
     loop {
         let (exit_code, output, last_attempt) = run_plugin_with_allow_build_retry(
-            app_handle, node, args, cwd, envs, window, action, cancel, owner,
+            ctx, app_handle, node, args, cwd, envs, window, action, cancel, owner,
         )
         .await?;
         // 先判网络类：pnpm 把「元数据拉不到」渲染成供应链违规，重跑整条命令最有效。

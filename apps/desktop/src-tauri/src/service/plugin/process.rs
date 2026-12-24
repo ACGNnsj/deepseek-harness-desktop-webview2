@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
 
 use crate::utils::decode_process_line;
 
@@ -592,7 +592,6 @@ pub(crate) async fn run_plugin_process(
     window: &Window,
     owner: ProcessOwner,
 ) -> Result<(i32, String), String> {
-    let profile = crate::service::profile::active_profile(window.app_handle());
     // 调用方可能在脚本路径前插入 --use-system-ca，先跳过这些 Node 选项再识别
     // `plugin --profile desktop`；已带整段 carrier 时不再重复注入。
     let mut rewritten_args;
@@ -631,24 +630,22 @@ pub(crate) async fn run_plugin_process(
 
         let handle = WaitableHandle(handle);
         let exit_code = tauri::async_runtime::spawn_blocking(move || {
-            crate::service::workflow::instances::scope_sync(profile, || {
-                let _process_guard = process_guard;
-                let _pid_guard = pid_guard;
-                use windows_sys::Win32::Foundation::CloseHandle;
-                use windows_sys::Win32::System::Threading::{
-                    GetExitCodeProcess, WaitForSingleObject, INFINITE,
-                };
-                let handle = handle;
-                unsafe {
-                    let wait = WaitForSingleObject(handle.0, INFINITE);
-                    let mut code: u32 = 0;
-                    if GetExitCodeProcess(handle.0, &mut code) == 0 {
-                        code = wait;
-                    }
-                    CloseHandle(handle.0);
-                    code as i32
+            let _process_guard = process_guard;
+            let _pid_guard = pid_guard;
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::Threading::{
+                GetExitCodeProcess, WaitForSingleObject, INFINITE,
+            };
+            let handle = handle;
+            unsafe {
+                let wait = WaitForSingleObject(handle.0, INFINITE);
+                let mut code: u32 = 0;
+                if GetExitCodeProcess(handle.0, &mut code) == 0 {
+                    code = wait;
                 }
-            })
+                CloseHandle(handle.0);
+                code as i32
+            }
         })
         .await
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
@@ -699,11 +696,9 @@ pub(crate) async fn run_plugin_process(
         drop(done_tx);
 
         let exit_code = tauri::async_runtime::spawn_blocking(move || {
-            crate::service::workflow::instances::scope_sync(profile, || {
-                let _process_guard = process_guard;
-                let _pid_guard = pid_guard;
-                child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
-            })
+            let _process_guard = process_guard;
+            let _pid_guard = pid_guard;
+            child.wait().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
         })
         .await
         .map_err(|e| format!("PREINSTALL_WAIT: {e}"))?;
@@ -971,7 +966,7 @@ mod tests {
             let mutation = crate::service::profile::mutation::acquire().await.unwrap();
             let root = scratch.path().to_path_buf();
             mutation
-                .spawn_blocking("profile".into(), move || {
+                .spawn_blocking(move || {
                     crate::service::profile::reset_with_root(&root, "profile")
                 })
                 .await
@@ -1011,7 +1006,7 @@ mod tests {
         let (finished, completed) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             mutation
-                .spawn_blocking("profile".into(), move || {
+                .spawn_blocking(move || {
                     started.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(10)).unwrap();
                     crate::service::profile::reset_with_root(&root, "profile").unwrap();

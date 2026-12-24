@@ -571,11 +571,11 @@ pub(crate) fn dsh_data_path_from_env() -> PathBuf {
 ///
 /// debug 构建写入独立的 `dsh-web.dev.log`：开发版每次启动都会轮转日志，若与
 /// 生产共用同一个文件，会把正在运行的生产版日志记录轮转覆盖掉。
-pub fn get_service_log_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
-    service_log_path_from(
-        &get_base_dir(app_handle),
-        crate::service::workflow::instances::current_profile().as_deref(),
-    )
+pub fn get_service_log_path<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    profile: Option<&str>,
+) -> PathBuf {
+    service_log_path_from(&get_base_dir(app_handle), profile)
 }
 
 pub(crate) fn service_log_path_from(base: &Path, profile: Option<&str>) -> PathBuf {
@@ -653,7 +653,11 @@ pub struct RuntimeInfo {
     pub arch: String,
 }
 
-pub fn runtime_info<R: Runtime>(app: &AppHandle<R>, port: u16) -> RuntimeInfo {
+pub fn runtime_info<R: Runtime>(
+    app: &AppHandle<R>,
+    port: u16,
+    log_profile: Option<&str>,
+) -> RuntimeInfo {
     RuntimeInfo {
         app_version: app.package_info().version.to_string(),
         dsh_version: get_dsh_version(app),
@@ -662,7 +666,7 @@ pub fn runtime_info<R: Runtime>(app: &AppHandle<R>, port: u16) -> RuntimeInfo {
         // 用户数据所在目录 = $DSH_HOME（release 为官方 ~/.dsh，debug 为独立
         // ~/.dsh.dev，见 get_dsh_data_path），不再是 AppData
         data_dir: get_dsh_data_path(app).to_string_lossy().into_owned(),
-        log_path: get_service_log_path(app).to_string_lossy().into_owned(),
+        log_path: get_service_log_path(app, log_profile).to_string_lossy().into_owned(),
         platform: env::consts::OS.to_string(),
         arch: env::consts::ARCH.to_string(),
     }

@@ -17,6 +17,7 @@
 //! 3. 相对 root 里一旦出现 `..`，忽略规则会被拼成跨盘串而全部失效，故同盘 root 用
 //!    不含 `..` 的相对路径、跨盘 root 用绝对路径。
 
+use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -60,10 +61,10 @@ pub(crate) fn patch_path(app_handle: &AppHandle) -> PathBuf {
 ///
 /// 每次启动都要重算：`--patch` 只在本次进程有效，而本地插件的安装状态可能已经变化。
 /// 任何一步失败都退化为「不传 `--patch`」（热重载只是便利功能，不该阻断启动）。
-pub(crate) fn sync_layer(app_handle: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn sync_layer(ctx: &ProfileCtx, app_handle: &AppHandle) -> Option<PathBuf> {
     sync_layer_at(
         &config::get_base_dir(app_handle),
-        &profile_dir(app_handle),
+        &profile_dir(app_handle, ctx.profile()),
         app_handle.path().resource_dir().ok().as_deref(),
         hmr_enabled(app_handle),
     )
@@ -99,9 +100,9 @@ pub(crate) fn sync_layer_at(
 }
 
 /// 当前本地插件热重载状态。
-pub(crate) fn status(app_handle: &AppHandle) -> LocalHmrStatus {
+pub(crate) fn status(ctx: &ProfileCtx, app_handle: &AppHandle) -> LocalHmrStatus {
     let path = patch_path(app_handle);
-    let roots = local_watch_roots(app_handle);
+    let roots = local_watch_roots(ctx, app_handle);
     let enabled = hmr_enabled(app_handle);
     LocalHmrStatus {
         enabled,
@@ -117,10 +118,10 @@ fn hmr_enabled(app_handle: &AppHandle) -> bool {
 
 /// 需要热重载的本地插件源码目录：已装且已挂载（在 `dsh.profile.bundles` 里）、以
 /// `link:` / `file:` 声明、目录真实存在、且不属于随包分发的内置插件。
-pub(crate) fn local_watch_roots(app_handle: &AppHandle) -> Vec<PathBuf> {
+pub(crate) fn local_watch_roots(ctx: &ProfileCtx, app_handle: &AppHandle) -> Vec<PathBuf> {
     let stable_root = super::preset::appimage_bundled_root(app_handle);
     local_watch_roots_at(
-        &profile_dir(app_handle),
+        &profile_dir(app_handle, ctx.profile()),
         app_handle.path().resource_dir().ok().as_deref(),
         stable_root.as_deref(),
     )

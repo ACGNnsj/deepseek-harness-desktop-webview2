@@ -19,7 +19,7 @@ pub async fn get_app_config(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mut setting = config::get_store_dat_setting(&app_handle);
-    setting.active_profile = crate::service::profile::active_profile(&app_handle);
+    setting.active_profile = ctx.profile().to_owned();
     setting.port = ctx.port(&app_handle);
     Ok(setting)
 }

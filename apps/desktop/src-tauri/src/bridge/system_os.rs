@@ -6,7 +6,7 @@
 
 use crate::config;
 use crate::logger;
-use crate::service::{core, plugin, profile};
+use crate::service::{core, plugin};
 use crate::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
@@ -55,7 +55,7 @@ pub async fn get_runtime_info(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let port = ctx.port(&app_handle);
-    let mut info = config::runtime_info(&app_handle, port);
+    let mut info = config::runtime_info(&app_handle, port, Some(ctx.profile()));
     info.dsh_version = core::active_version(&app_handle).or(info.dsh_version);
     Ok(info)
 }
@@ -429,11 +429,9 @@ pub async fn read_service_logs(
     app_handle: AppHandle,
     max_bytes: Option<usize>,
 ) -> Result<String, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    let log_path = crate::service::workflow::instances::scope(profile, async {
-        config::get_service_log_path(&app_handle)
-    })
-    .await;
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let log_path = config::get_service_log_path(&app_handle, Some(ctx.profile()));
     let max_bytes = max_bytes.unwrap_or(64 * 1024);
     tauri::async_runtime::spawn_blocking(move || read_service_log_tail(&log_path, max_bytes))
         .await
@@ -446,11 +444,9 @@ pub async fn clear_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    let log_path = crate::service::workflow::instances::scope(profile, async {
-        config::get_service_log_path(&app_handle)
-    })
-    .await;
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let log_path = config::get_service_log_path(&app_handle, Some(ctx.profile()));
     tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path))
     .await
     .map_err(|e| e.to_string())?
@@ -492,14 +488,14 @@ pub async fn read_run_logs(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<String, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     const MAX_LINES: usize = 100;
     // 前端日志量大，复制的行数减半（避免粘贴内容过长）；后端仍取满 MAX_LINES
     const FRONTEND_MAX_LINES: usize = MAX_LINES / 2;
 
     let base = config::get_base_dir(&app_handle);
-    let service = config::get_service_log_path(&app_handle);
+    let service = config::get_service_log_path(&app_handle, Some(ctx.profile()));
     let desktop = base.join("logs").join("desktop.log");
     let frontend = base.join("logs").join("desktop.frontdesk.log");
 
@@ -509,7 +505,7 @@ pub async fn read_run_logs(
     // 及插件面板一致；版本解析不出时只留包名，避免出现读起来像被截断的 `name@`。
     let dsh_version =
         core::active_version(&app_handle).or_else(|| config::get_dsh_version(&app_handle));
-    let mut plugins = plugin::watch::list(&app_handle);
+    let mut plugins = plugin::watch::list(&ctx, &app_handle);
     // 稳定排序：插件面板按加载顺序展示，报障块按包名字典序，便于两次日志对比差异。
     // 必须在拼上 `@version` 之前排，否则 `foo@1` 会排到 `foo-bar@1` 之后。
     plugins.sort_by(|a, b| a.id.cmp(&b.id));
@@ -530,7 +526,7 @@ pub async fn read_run_logs(
         &config::get_active_node_version(&app_handle),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        &profile::active_profile(&app_handle),
+        ctx.profile(),
         &plugin_lines,
     );
 
@@ -545,7 +541,6 @@ pub async fn read_run_logs(
         frontend_text.trim_end(),
         backend_text.trim_end()
     ))
- }).await
 }
 
 fn read_tail(path: &std::path::Path, max_lines: usize, filter_frontend: bool) -> String {

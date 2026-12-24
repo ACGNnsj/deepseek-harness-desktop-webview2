@@ -17,6 +17,7 @@
 //! 全程最佳努力：任何失败只记日志/错误标记，不阻断启动——最终启动失败场景仍
 //! 由前端 recovery 对话框（`recovery.rs`）兜底定位与卸载。
 
+use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -68,14 +69,17 @@ fn record_missing(app_handle: &AppHandle, ids: &[String], detail: &str) {
 
 /// 启动前调用：核对并修复预装插件完整性。普通失败只告警并记录错误标记，返回 Ok；
 /// 仅进程清理/协调器失败会以 Err 上抛，交由调用方终止本次启动（见下文）。
-pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), String> {
+pub(crate) async fn ensure_preset_plugins(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+) -> Result<(), String> {
     let _operation = super::process::acquire_operation_lock().await?;
     let presets = load_presets(app_handle);
     if presets.is_empty() {
         return Ok(());
     }
 
-    let profile = profile_dir(app_handle);
+    let profile = profile_dir(app_handle, ctx.profile());
     // 读取清单（dependencies + bundles）；档案未初始化（无 package.json /
     // 不可解析）视为尚未安装任何插件，无需修复。
     let (dependencies, bundles) = match std::fs::read_to_string(profile.join("package.json")) {
@@ -110,7 +114,7 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
     // 例外是进程清理/协调器失败（`is_process_cleanup_failure`）：那说明前一进程的
     // 去向未确认，继续 spawn 新的 pnpm 会与残留进程抢同一个 store 与档案。此时必须
     // 把失败交给调用方终止启动，而不是降级成一次「最佳努力」的告警。
-    if let Err(e) = repair_with_pnpm_install(app_handle, &profile).await {
+    if let Err(e) = repair_with_pnpm_install(ctx, app_handle, &profile).await {
         if is_process_cleanup_failure(&e) {
             return Err(e);
         }
@@ -142,8 +146,12 @@ pub(crate) async fn ensure_preset_plugins(app_handle: &AppHandle) -> Result<(), 
 /// 走 [`run_plugin_process`]（与其他装机路径同一执行器）：它持有共享进程锁直到
 /// 阻塞等待结束，因此前一进程清理未确认时这里会直接拿到协调器错误，而不是绕开
 /// 锁再起一个 pnpm。
-async fn repair_with_pnpm_install(app_handle: &AppHandle, profile: &Path) -> Result<(), String> {
-    let (program, mut args) = pnpm_direct(app_handle).await?.ok_or_else(|| {
+async fn repair_with_pnpm_install(
+    ctx: &ProfileCtx,
+    app_handle: &AppHandle,
+    profile: &Path,
+) -> Result<(), String> {
+    let (program, mut args) = pnpm_direct(ctx, app_handle).await?.ok_or_else(|| {
         "PNPM_NOT_FOUND: 无捆绑 pnpm 且无用户 pnpm，无法修复插件依赖（如需可手动执行 pnpm install）"
             .to_string()
     })?;
@@ -153,9 +161,9 @@ async fn repair_with_pnpm_install(app_handle: &AppHandle, profile: &Path) -> Res
         .any(|arg| arg.as_os_str() == bundled.as_os_str());
     args.push(OsString::from("install"));
 
-    let window = crate::utils::operation_window(app_handle)
+    let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
-    let envs = build_plugin_envs(app_handle, prefer_bundled, false)?;
+    let envs = build_plugin_envs(ctx, app_handle, prefer_bundled, false)?;
     log::info!(
         "repairing profile node_modules via pnpm install in {}",
         profile.display()
@@ -211,6 +219,7 @@ fn bundled_pnpm_args(node: &Path, bundled: &Path) -> Vec<OsString> {
 /// Windows 上 `.cmd`/`.bat` 无法被 CreateProcess 直接执行（需 cmd.exe 解析），
 /// 用户 pnpm 只接受 `.exe`。
 pub(crate) async fn pnpm_direct(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle,
 ) -> Result<Option<(PathBuf, Vec<OsString>)>, String> {
     use super::install::{
@@ -227,7 +236,7 @@ pub(crate) async fn pnpm_direct(
     #[cfg(not(windows))]
     let user_pnpm = cli::find_user_pnpm(app_handle);
 
-    let Some(recorded) = profile_store_dir(app_handle) else {
+    let Some(recorded) = profile_store_dir(ctx, app_handle) else {
         if bundled_ready {
             let node = crate::service::workflow::node_executable(app_handle)?;
             return Ok(Some((node.clone(), bundled_pnpm_args(&node, &bundled))));
@@ -235,7 +244,7 @@ pub(crate) async fn pnpm_direct(
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
     // 修复用的 `pnpm install` 以档案目录为 cwd；探测必须同 cwd 才能看到相同的项目级配置。
-    let cwd = profile_dir(app_handle);
+    let cwd = profile_dir(app_handle, ctx.profile());
 
     let bundled_owner = super::process::new_process_owner();
     if bundled_ready

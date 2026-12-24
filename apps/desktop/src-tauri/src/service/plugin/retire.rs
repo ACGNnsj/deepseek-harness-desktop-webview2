@@ -8,6 +8,7 @@
 //! 内置插件（`internal: true`）不在此列：它们归桌面壳所有，去留只由清单
 //! `plugins.built-in` 决定，否则会与启动自愈互相拉扯（卸掉又装回）。
 
+use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -113,9 +114,9 @@ fn installed_entries(node_modules: &Path) -> Vec<String> {
 /// 走离线精准卸载（[`uninstall_recovery`]）：不依赖 node/pnpm/窗口、不触网，
 /// 插件产物已损坏时同样能移除。最佳努力：单个失败只记告警并汇总上抛，调用方
 /// 不得因此阻断启动——残留插件顶多让本次启动失败，而拦住启动会让应用彻底不可用。
-pub(crate) fn uninstall(app_handle: &AppHandle) -> Result<(), String> {
+pub(crate) fn uninstall(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<(), String> {
     let names = installed_names_at(
-        &profile_dir(app_handle),
+        &profile_dir(app_handle, ctx.profile()),
         &load_presets(app_handle),
         &load_deprecated_ids(app_handle),
     );
@@ -125,7 +126,7 @@ pub(crate) fn uninstall(app_handle: &AppHandle) -> Result<(), String> {
     log::info!("Retiring deprecated preset plugins: {names:?}");
     let mut failures = Vec::new();
     for name in &names {
-        match uninstall_recovery(app_handle, name) {
+        match uninstall_recovery(ctx, app_handle, name) {
             Ok(()) => log::info!("DEPRECATED_PLUGIN_UNINSTALL: removed {name}"),
             Err(e) => {
                 log::warn!("DEPRECATED_PLUGIN_UNINSTALL_FAILED: {name}: {e}");

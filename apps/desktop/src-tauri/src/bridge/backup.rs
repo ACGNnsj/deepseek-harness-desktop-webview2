@@ -26,7 +26,7 @@ pub async fn export_recovery_backup(
     let source = crate::config::get_dsh_data_path(&app_handle);
     let app_data = crate::config::get_base_dir(&app_handle);
     mutation
-        .spawn_blocking(ctx.profile().to_owned(), move || {
+        .spawn_blocking(move || {
             backup::recovery::export(&source, &app_data, include_credentials)
         })
         .await
@@ -46,7 +46,7 @@ pub async fn backup_profile(
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
     let backup_profile = profile.clone();
     let result = mutation
-        .spawn_blocking(profile, move || {
+        .spawn_blocking(move || {
             backup::create_backup(
                 &app_handle,
                 backup::BackupOptions {
@@ -92,7 +92,7 @@ pub async fn restore_profile(
     };
     let restore_profile = profile.clone();
     mutation
-        .spawn_blocking(profile, move || {
+        .spawn_blocking(move || {
             backup::restore_backup(&app_handle, &timestamp, mode, &restore_profile)
         })
         .await
@@ -127,7 +127,7 @@ pub(crate) async fn delete_backup_inner<R: tauri::Runtime>(
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
     let delete_profile = profile.clone();
     mutation
-        .spawn_blocking(profile, move || {
+        .spawn_blocking(move || {
             backup::delete_backup(&app_handle, &timestamp, &delete_profile)
         })
         .await

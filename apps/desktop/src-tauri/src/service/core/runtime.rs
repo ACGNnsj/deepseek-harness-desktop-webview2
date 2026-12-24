@@ -34,14 +34,17 @@ fn prepare_active_runtime_at(paths: &RuntimePreparationPaths<'_>) -> Result<(), 
     Ok(())
 }
 
-pub(crate) async fn prepare_active_runtime(app_handle: &AppHandle) -> Result<(), String> {
+pub(crate) async fn prepare_active_runtime(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) -> Result<(), String> {
     if crate::service::core::active_source(app_handle) != CoreSource::App {
         return Ok(());
     }
 
     let core_root = crate::config::get_dsh_install_path(app_handle);
     let core_binary = crate::config::get_dsh_binary_path(app_handle);
-    let profile = crate::service::plugin::profile_dir(app_handle);
+    let profile = crate::service::plugin::profile_dir(app_handle, ctx.profile());
     prepare_active_runtime_at(&RuntimePreparationPaths {
         source: CoreSource::App,
         core_root: &core_root,

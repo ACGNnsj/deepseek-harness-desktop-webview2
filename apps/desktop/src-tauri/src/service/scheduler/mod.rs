@@ -36,12 +36,9 @@ async fn scheduler_permanent_loop(app_handle: AppHandle) {
             }
 
             let watch_handle = app_handle.clone();
-            let watch_profile = ctx.profile().to_owned();
+            let watch_ctx = ctx.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                // plugin::watch 尚未迁 ctx（PR 3），临时边界 scope_sync。
-                crate::service::workflow::instances::scope_sync(watch_profile, || {
-                    crate::service::plugin::watch::check_and_emit(&watch_handle);
-                });
+                crate::service::plugin::watch::check_and_emit(&watch_ctx, &watch_handle);
             })
             .await;
         }
