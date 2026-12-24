@@ -128,7 +128,7 @@ export function Shell() {
       id: item.action,
       enabled: live && shortcutRows.some(row => row.id === item.command && row.available === true),
       shortcut: shortcutHint(shortcutRows, item.command) ?? null,
-    })))).catch(error => console.error('[Shell] failed to sync View menu:', error))
+    })))).catch((error) => { console.error('[Shell] failed to sync View menu:', error) })
   }
 
   useWatch([shortcutRows, live], syncViewMenu, { immediate: true })

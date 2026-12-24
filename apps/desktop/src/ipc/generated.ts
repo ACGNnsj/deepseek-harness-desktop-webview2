@@ -2227,7 +2227,11 @@ backup: string;
  * 移除的条目数。
  */
 removed: number }
-export type TaskManagerProcess = { pid: number; parent_pid: number | null; name: string; kind: string; cpu_percent: number | null; memory_bytes: number; run_time: number; start_time: number; can_end: boolean }
+export type TaskManagerProcess = { pid: number; parent_pid: number | null; name: string; kind: TaskProcessKind; cpu_percent: number | null; memory_bytes: number; run_time: number; start_time: number; can_end: boolean }
+/**
+ * 进程归类：序列化为小写字符串，specta 生成字面量联合与前端旧手写类型对齐。
+ */
+export type TaskProcessKind = "desktop" | "harness" | "child"
 export type ToolInfo = { tool: string; path: string | null; node_path: string | null; version: string | null; source: ToolSource; compatible: boolean; reason: string | null; user_detected: boolean; user_path: string | null; native?: boolean; takeover_enabled: boolean; takeover_available: boolean; takeover_disabled: boolean; takeover_reason: string | null; candidates_checked: CandidateCheck[]; stderr: string | null; last_effective_at: string | null }
 export type ToolSource = "override" | "user_env" | "user_selected" | "bundled" | "missing"
 export type ToolTakeoverSetting = { node: boolean; npm: boolean; pnpm: boolean }

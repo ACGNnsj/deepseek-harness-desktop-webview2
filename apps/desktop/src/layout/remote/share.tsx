@@ -322,7 +322,7 @@ export function RemoteShare({ onManage }: { onManage?: () => void }) {
             <Button
               className="h-auto w-full justify-between py-2 text-left"
               variant="ghost"
-              onPress={() => void unwrapIpc(commands.openExternalUrl('https://github.com/dsh-tauri/deepseek-harness-desktop/releases')).catch(err => setError(String(err)))}
+              onPress={() => { void unwrapIpc(commands.openExternalUrl('https://github.com/dsh-tauri/deepseek-harness-desktop/releases')).catch(err => setError(String(err))) }}
             >
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-xs text-ink">{t('remote.share.mobile')}</span>
