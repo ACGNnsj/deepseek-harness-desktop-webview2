@@ -14,6 +14,9 @@
 //! 模块划分：协调/飞行（本文件）、profile 清单/入口文件操作（[`manifest`]）与
 //! pnpm 失败后的离线自建链接兜底（[`materialize`]）。
 
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{PluginServices, ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use crate::AppHandle;
 use std::collections::{HashMap, HashSet};
@@ -123,7 +126,7 @@ enum EnsureSubscription {
 }
 
 #[derive(Default)]
-struct EnsureCoordinator {
+pub(crate) struct EnsureCoordinator {
     next_id: u64,
     active: Option<EnsureFlight>,
     receipt: Option<EnsureReceipt>,
@@ -203,12 +206,12 @@ impl EnsureCoordinator {
     }
 }
 
-fn ensure_lock(profile: &str) -> std::sync::Arc<tokio::sync::Mutex<EnsureCoordinator>> {
-    static COORDINATORS: std::sync::OnceLock<
-        std::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<EnsureCoordinator>>>>,
-    > = std::sync::OnceLock::new();
-    COORDINATORS
-        .get_or_init(std::sync::Mutex::default)
+fn ensure_lock(
+    services: &crate::app_services::PluginServices,
+    profile: &str,
+) -> std::sync::Arc<tokio::sync::Mutex<EnsureCoordinator>> {
+    services
+        .ensure_coordinators
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .entry(profile.to_string())
@@ -360,7 +363,7 @@ pub(crate) async fn ensure(
     ctx: &ProfileCtx,
     app_handle: &AppHandle,
 ) -> Result<(), String> {
-    let lock = ensure_lock(ctx.profile());
+    let lock = ensure_lock(&ensure_services(&app_handle).plugin, ctx.profile());
     let presets = load_presets(app_handle);
     let core_version = crate::service::core::active_version(app_handle);
     let internal: Vec<_> = presets
@@ -423,7 +426,7 @@ async fn subscribe_or_start(
     app_handle: &AppHandle,
     internal: &[PreinstallPluginInfo],
 ) -> EnsureSubscription {
-    let lock = ensure_lock(ctx.profile());
+    let lock = ensure_lock(&ensure_services(&app_handle).plugin, ctx.profile());
     let mut coordinator = lock.lock().await;
     match coordinator.subscribe() {
         Some(subscription) => subscription,
@@ -440,7 +443,8 @@ async fn subscribe_or_start(
                     // 强杀返回不等于持有句柄的 wait 已完成；必须等精确 owner 的 PID
                     // 守卫随 wait 退出，才能发布结果并允许 Retry 创建下一次 flight。
 
-                    if !wait_for_owner_release(owner, ENSURE_OWNER_DRAIN_TIMEOUT).await {
+                    if !wait_for_owner_release(&ensure_services(&app_handle).plugin, owner,
+                        ENSURE_OWNER_DRAIN_TIMEOUT).await {
                         let reason = format!(
                             "INTERNAL_PLUGIN_PROCESS_REAP_TIMEOUT: plugin process owner {owner:?} remained active for {} seconds",
                             ENSURE_OWNER_DRAIN_TIMEOUT.as_secs()
@@ -451,7 +455,8 @@ async fn subscribe_or_start(
                         lock.lock().await.mark_cleanup_failed(id, reason);
                         // 保留 cleanup-failed flight 与唯一 owner；进程锁仍由 wait 线程持有。
                         // 若系统最终完成 reap，再释放 flight 允许后续 Retry。
-                        while super::process::active_plugin_pid(owner).is_some() {
+                        while super::process::active_plugin_pid(&ensure_services(&
+                            app_handle).plugin, owner).is_some() {
                             tokio::time::sleep(ENSURE_OWNER_DRAIN_INTERVAL).await;
                         }
                         lock.lock().await.finish(id);
@@ -487,11 +492,12 @@ where
 }
 
 async fn wait_for_owner_release(
+    services: &PluginServices,
     owner: super::process::ProcessOwner,
     timeout: std::time::Duration,
 ) -> bool {
     wait_for_release_with(
-        || super::process::active_plugin_pid(owner).is_some(),
+        || super::process::active_plugin_pid(services, owner).is_some(),
         timeout,
         ENSURE_OWNER_DRAIN_INTERVAL,
     )
@@ -533,9 +539,9 @@ async fn receive_flight_result(
 }
 
 /// 取消共享的内置插件安装并等待拥有者完成清理，确保 Retry 不会叠加新进程。
-pub(crate) async fn cancel(ctx: &ProfileCtx) -> Result<(), String> {
+pub(crate) async fn cancel(app_handle: &AppHandle, ctx: &ProfileCtx) -> Result<(), String> {
     let mut result = {
-        let lock = ensure_lock(ctx.profile());
+        let lock = ensure_lock(&ensure_services(&app_handle).plugin, ctx.profile());
         let mut coordinator = lock.lock().await;
         let Some(active) = &coordinator.active else {
             return Ok(());
@@ -574,6 +580,7 @@ async fn run_ensure_operation(
     let refs: Vec<_> = internal.iter().collect();
     let operation = ensure_inner(ctx, app_handle, &refs, cancel.clone(), owner);
     wait_for_ensure_operation(
+        &ensure_services(&app_handle).plugin,
         operation,
         total,
         owner,
@@ -587,6 +594,7 @@ async fn run_ensure_operation(
 }
 
 async fn wait_for_ensure_operation(
+    services: &PluginServices,
     operation: impl Future<Output = Result<(), String>>,
     total: usize,
     owner: ProcessOwner,
@@ -614,7 +622,7 @@ async fn wait_for_ensure_operation(
                 let reason = "INTERNAL_PLUGIN_INSTALL_TIMEOUT: plugin install exceeded 600 seconds";
                 log::error!("{reason}");
                 let _ = cancel_tx.send(true);
-                terminate_owned_install(owner).await;
+                terminate_owned_install(services, owner).await;
                 if tokio::time::timeout(ENSURE_CLEANUP_TIMEOUT, &mut operation).await.is_err() {
                     log::error!("INTERNAL_PLUGIN_CLEANUP_TIMEOUT: plugin process did not exit after forced termination");
                 }
@@ -625,7 +633,7 @@ async fn wait_for_ensure_operation(
                 if changed.is_err() || *cancel.borrow() {
                     let reason = "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled";
                     log::warn!("{reason}");
-                    terminate_owned_install(owner).await;
+                    terminate_owned_install(services, owner).await;
                     if tokio::time::timeout(ENSURE_CLEANUP_TIMEOUT, &mut operation).await.is_err() {
                         log::error!("INTERNAL_PLUGIN_CLEANUP_TIMEOUT: plugin process did not exit after forced termination");
                     }
@@ -852,6 +860,7 @@ fn require_running_plugins_ready(
 }
 
 async fn prepare_internal_plugins_for_install(
+    services: &PluginServices,
     resolve_paths: impl FnOnce() -> (PathBuf, PathBuf),
     internal: &[&PreinstallPluginInfo],
     cancel: &tokio::sync::watch::Receiver<bool>,
@@ -867,7 +876,7 @@ async fn prepare_internal_plugins_for_install(
 > {
     let mut cancel_wait = cancel.clone();
     let operation = tokio::select! {
-        operation = super::process::acquire_operation_lock() => operation?,
+        operation = super::process::acquire_operation_lock(services) => operation?,
         _ = cancel_wait.wait_for(|cancelled| *cancelled) => {
             return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
         }
@@ -898,6 +907,7 @@ async fn ensure_inner(
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
     }
     let (operation, profile, check) = prepare_internal_plugins_for_install(
+        &ensure_services(app_handle).plugin,
         || {
             (
                 profile_dir(app_handle, ctx.profile()),
@@ -1065,7 +1075,8 @@ async fn ensure_inner(
     // 复用常规安装编排（环境准备/补齐 pnpm/`dsh plugin add file:<dir>`）；
     // 启动阶段无持有进程，install 内部不会停服务。失败同样交给调用方告警。
     let install_result = install_internal(ctx, app_handle, &ids, cancel, owner, &operation).await;
-    let (_process, install_result) = match finish_internal_install(install_result).await {
+    let (_process, install_result) = match finish_internal_install(&
+        ensure_services(app_handle).plugin, install_result).await {
         Ok(result) => result,
         Err(error) => return Err(error),
     };
@@ -1149,9 +1160,10 @@ async fn ensure_inner(
 }
 
 async fn finish_internal_install(
+    services: &PluginServices,
     result: Result<(), String>,
 ) -> Result<(tokio::sync::OwnedMutexGuard<()>, Result<(), String>), String> {
-    let process = super::process::acquire_process_lock().await?;
+    let process = super::process::acquire_process_lock(services).await?;
     if result.as_ref().is_err_and(|reason| {
         reason.starts_with(super::process::OPERATION_CANCELLED_PREFIX)
             || reason.starts_with("INTERNAL_PLUGIN_INSTALL_CANCELLED:")
@@ -1554,6 +1566,7 @@ fn is_legacy_profile_fallback_target(target: &Path) -> bool {
 mod tests {
     #[tokio::test]
     async fn profile_reset_waits_for_internal_preparation_and_finalization() {
+        let app_services = AppServices::default();
         use std::time::Duration;
 
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
@@ -1577,9 +1590,10 @@ mod tests {
         let (release, wait) = std::sync::mpsc::channel();
         let runtime = tokio::runtime::Handle::current();
         let preparation_root = root.clone();
+        let preparation_services = app_services.plugin.clone();
         let preparation = tokio::task::spawn_blocking(move || {
             let preset = builtin("builtin");
-            runtime.block_on(prepare_internal_plugins_for_install(
+            runtime.block_on(prepare_internal_plugins_for_install(&preparation_services, 
                 || (profile, preparation_root),
                 &[&preset],
                 &cancel,
@@ -1602,7 +1616,8 @@ mod tests {
             serde_json::json!(["builtin"])
         );
         let mut reset = Box::pin(async {
-            let mutation = crate::service::profile::mutation::acquire().await.unwrap();
+            let mutation = crate::service::profile::mutation::acquire(&app_services,
+                ).await.unwrap();
             mutation
                 .spawn_blocking(move || {
                     crate::service::profile::reset_with_root(&root, "profile")
@@ -1638,6 +1653,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_internal_preparation_does_not_repair_after_waiting_for_operation() {
+        let app_services = AppServices::default();
         use std::time::Duration;
 
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
@@ -1646,13 +1662,13 @@ mod tests {
         std::fs::create_dir_all(&profile).unwrap();
         let manifest = br#"{"dsh":{"profile":{"bundles":["builtin","builtin"]}}}"#;
         std::fs::write(profile.join("package.json"), manifest).unwrap();
-        let operation = super::super::process::acquire_operation_lock()
+        let operation = super::super::process::acquire_operation_lock(&app_services.plugin)
             .await
             .unwrap();
         let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
         let preset = builtin("builtin");
         let presets = [&preset];
-        let mut preparation = Box::pin(prepare_internal_plugins_for_install(
+        let mut preparation = Box::pin(prepare_internal_plugins_for_install(&app_services.plugin, 
             || (profile.clone(), scratch.path().to_path_buf()),
             &presets,
             &cancel,
@@ -1671,6 +1687,7 @@ mod tests {
         let result = tokio::time::timeout(
             Duration::from_secs(5),
             wait_for_ensure_operation(
+                    &app_services.plugin,
                 async { preparation.await.map(|_| ()) },
                 presets.len(),
                 new_process_owner(),
@@ -1714,6 +1731,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_installation_waits_for_cleanup_and_reports_cancelled() {
+        let app_services = AppServices::default();
         use std::time::Duration;
 
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
@@ -1721,8 +1739,10 @@ mod tests {
             "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled",
             "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
         ] {
-            let process = super::super::process::acquire_process_lock().await.unwrap();
-            let mut finishing = Box::pin(finish_internal_install(Err(reason.to_string())));
+            let process = super::super::process::acquire_process_lock(&
+                app_services.plugin).await.unwrap();
+            let services = &app_services.plugin;
+        let mut finishing = Box::pin(finish_internal_install(services, Err(reason.to_string())));
             assert!(
                 tokio::time::timeout(Duration::from_millis(30), &mut finishing)
                     .await
@@ -1735,6 +1755,7 @@ mod tests {
             let result = tokio::time::timeout(
                 Duration::from_secs(5),
                 wait_for_ensure_operation(
+                    &app_services.plugin,
                     async {
                         let (_process, result) = finishing.await?;
                         result
@@ -1775,7 +1796,7 @@ mod tests {
             );
             let process = tokio::time::timeout(
                 Duration::from_secs(5),
-                super::super::process::acquire_process_lock(),
+                super::super::process::acquire_process_lock(&app_services.plugin),
             )
             .await
             .unwrap()
@@ -1783,9 +1804,11 @@ mod tests {
             drop(process);
         }
         for expected in [Ok(()), Err("PLUGIN_POLICY_BLOCKED: untrusted".to_string())] {
-            let (process, result) = finish_internal_install(expected.clone()).await.unwrap();
+            let (process, result) = finish_internal_install(&app_services.plugin,
+                expected.clone()).await.unwrap();
             assert_eq!(result, expected);
-            let mut next = Box::pin(super::super::process::acquire_process_lock());
+            let services = &app_services.plugin;
+            let mut next = Box::pin(super::super::process::acquire_process_lock(services));
             assert!(
                 tokio::time::timeout(Duration::from_millis(30), &mut next)
                     .await
@@ -1978,9 +2001,10 @@ mod tests {
 
     #[tokio::test]
     async fn flight_cleanup_uses_the_acquired_coordinator() {
-        let acquired = super::ensure_lock("ensure-stored-profile");
+        let services = crate::app_services::PluginServices::default();
+        let acquired = super::ensure_lock(&services, "ensure-stored-profile");
         let (id, _, _, _, _, _) = acquired.lock().await.start();
-        let spawned = super::ensure_lock("ensure-stored-profile");
+        let spawned = super::ensure_lock(&services, "ensure-stored-profile");
         assert!(std::sync::Arc::ptr_eq(&acquired, &spawned));
         spawned.lock().await.finish(id);
         assert!(acquired.lock().await.subscribe().is_none());
@@ -1988,13 +2012,14 @@ mod tests {
 
     #[tokio::test]
     async fn internal_plugin_flights_are_shared_only_within_profile() {
-        let first = super::ensure_lock("ensure-profile-a");
+        let services = crate::app_services::PluginServices::default();
+        let first = super::ensure_lock(&services, "ensure-profile-a");
         assert!(std::sync::Arc::ptr_eq(
             &first,
-            &super::ensure_lock("ensure-profile-a")
+            &super::ensure_lock(&services, "ensure-profile-a")
         ));
         let (id, _, _, _, _, _) = first.lock().await.start();
-        let second = super::ensure_lock("ensure-profile-b");
+        let second = super::ensure_lock(&services, "ensure-profile-b");
         assert!(!std::sync::Arc::ptr_eq(&first, &second));
         assert!(second.lock().await.subscribe().is_none());
         assert!(first.lock().await.subscribe().is_some());

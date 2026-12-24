@@ -1,8 +1,11 @@
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{WorkflowServices};
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,23 +15,20 @@ pub(super) const DSH_MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 pub(super) const DSH_MAX_BACKUPS: usize = 3;
 #[cfg_attr(windows, allow(dead_code))]
 pub(super) const HARNESS_LOG_RELAY_SCRIPT: &str = include_str!("harness_log_relay.cjs");
-static DSH_LOG_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-fn dsh_log_lock() -> &'static Mutex<()> {
-    DSH_LOG_LOCK.get_or_init(|| Mutex::new(()))
+fn dsh_log_lock(services: &WorkflowServices) -> &Mutex<()> {
+    &services.dsh_log_lock
 }
 
-static SERVICE_LOG_CLEAR_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
-static SERVICE_LOG_CLEAR_EPOCHS: Mutex<std::collections::BTreeMap<PathBuf, u64>> =
-    Mutex::new(std::collections::BTreeMap::new());
-
-fn lock_service_log_tail() -> std::sync::RwLockReadGuard<'static, ()> {
-    SERVICE_LOG_CLEAR_GATE
+fn lock_service_log_tail(services: &WorkflowServices) -> std::sync::RwLockReadGuard<'_, ()> {
+    services
+        .service_log_clear_gate
         .read()
         .unwrap_or_else(|error| error.into_inner())
 }
 
-fn service_log_clear_epoch(log_path: &Path) -> u64 {
-    SERVICE_LOG_CLEAR_EPOCHS
+fn service_log_clear_epoch(services: &WorkflowServices, log_path: &Path) -> u64 {
+    services
+        .service_log_clear_epochs
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .get(log_path)
@@ -38,16 +38,19 @@ fn service_log_clear_epoch(log_path: &Path) -> u64 {
 
 /// 按日志路径递增代次，只让实际被截断的流的尾随器重置到文件起点。
 pub(crate) fn with_exclusive_service_log_clear<T>(
+    services: &WorkflowServices,
     log_paths: &[&Path],
     clear: impl FnOnce(&mut [bool]) -> Result<T, String>,
 ) -> Result<T, String> {
-    let _guard = SERVICE_LOG_CLEAR_GATE
+    let _guard = services
+        .service_log_clear_gate
         .write()
         .unwrap_or_else(|error| error.into_inner());
     let mut cleared = vec![false; log_paths.len()];
     let result = clear(&mut cleared);
     if cleared.iter().any(|changed| *changed) {
-        let mut epochs = SERVICE_LOG_CLEAR_EPOCHS
+        let mut epochs = services
+            .service_log_clear_epochs
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         for (log_path, changed) in log_paths.iter().zip(cleared) {
@@ -148,6 +151,7 @@ fn check_output_reader_spawn() -> io::Result<()> {
 
 pub fn spawn_output_readers<R1, R2>(
     ctx: &super::instances::ProfileCtx,
+    services: &WorkflowServices,
     stdout: Option<R1>,
     stderr: Option<R2>,
     log_path: PathBuf,
@@ -175,8 +179,10 @@ where
             .clone();
         #[cfg(test)]
         check_output_reader_spawn()?;
+        let log_services = services.clone();
         thread::Builder::new().spawn(move || {
-            drain_subprocess_output(BufReader::new(stdout), log_path, log::Level::Info, |line| {
+            drain_subprocess_output(&log_services, BufReader::new(stdout), log_path,
+                log::Level::Info, |line| {
                 progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((port, url)) = port
                     .and_then(|port| super::auth::launch_url_in(line, port).map(|url| (port, url)))
@@ -194,9 +200,11 @@ where
     if let Some(stderr) = stderr {
         #[cfg(test)]
         check_output_reader_spawn()?;
+        let log_services = services.clone();
         thread::Builder::new().spawn(move || {
             let mut reported = false;
-            drain_subprocess_output(BufReader::new(stderr), log_path, log::Level::Warn, |line| {
+            drain_subprocess_output(&log_services, BufReader::new(stderr), log_path,
+                log::Level::Warn, |line| {
                 if !reported && line.contains("duplicate loader entry") {
                     reported = true;
                     let _ = signature.send(true);
@@ -244,6 +252,7 @@ pub(crate) fn detached_control_log_path(log_path: &Path) -> PathBuf {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn spawn_detached_output_reader(
     ctx: &super::instances::ProfileCtx,
+    services: &WorkflowServices,
     log_path: PathBuf,
     start_offset: u64,
     stderr_log_path: PathBuf,
@@ -270,6 +279,7 @@ pub(super) fn spawn_detached_output_reader(
     let pid_path_for_stdout = pid_path.clone();
     let liveness_pid = pid;
     let stdout_start_time = start_time.clone();
+    let tail_services_stdout = services.clone();
     thread::Builder::new()
         .name("harness-output-tail".into())
         .spawn(move || {
@@ -288,8 +298,10 @@ pub(super) fn spawn_detached_output_reader(
                 || {
                     super::daemon::owned_process_alive(liveness_pid, stdout_start_time.as_deref())
                 },
+                tail_services_stdout,
             );
         })?;
+    let tail_services_stderr = services.clone();
     thread::Builder::new()
         .name("harness-stderr-tail".into())
         .spawn(move || {
@@ -306,6 +318,7 @@ pub(super) fn spawn_detached_output_reader(
                     signature: Some(signature),
                 },
                 || super::daemon::owned_process_alive(liveness_pid, start_time.as_deref()),
+                tail_services_stderr,
             );
         })?;
     Ok(receiver)
@@ -480,6 +493,7 @@ fn open_tail_file(
 }
 
 fn poll_active_log_tail(
+    services: &WorkflowServices,
     log_path: &Path,
     file: &mut std::fs::File,
     offset: &mut u64,
@@ -488,8 +502,8 @@ fn poll_active_log_tail(
     clear_epoch: &mut u64,
     open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
 ) -> TailPoll {
-    let _clear_guard = lock_service_log_tail();
-    let observed_clear_epoch = service_log_clear_epoch(log_path);
+    let _clear_guard = lock_service_log_tail(services);
+    let observed_clear_epoch = service_log_clear_epoch(services, log_path);
     if observed_clear_epoch != *clear_epoch {
         let Ok(fresh) = open_at(0) else {
             return TailPoll::RetryFile;
@@ -543,6 +557,7 @@ fn wait_for_tail_retry(alive: &impl Fn() -> bool, next_liveness: &mut Instant) -
 }
 
 fn drain_closed_tail(
+    services: &WorkflowServices,
     log_path: &Path,
     file: &mut std::fs::File,
     offset: &mut u64,
@@ -550,7 +565,7 @@ fn drain_closed_tail(
     handler: &mut TailLineHandler,
     open_at: &impl Fn(u64) -> io::Result<std::fs::File>,
 ) {
-    let _clear_guard = lock_service_log_tail();
+    let _clear_guard = lock_service_log_tail(services);
     drain_tail_handler(file, offset, pending, handler);
     while !same_log_file(file, log_path) {
         let Some(fresh) =
@@ -565,7 +580,8 @@ fn drain_closed_tail(
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
+fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool,
+    services: WorkflowServices) {
     let HarnessOutputTail {
         log_path,
         start_offset,
@@ -605,7 +621,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         return;
     };
     let mut pending = Vec::new();
-    let mut clear_epoch = service_log_clear_epoch(&log_path);
+    let mut clear_epoch = service_log_clear_epoch(&services, &log_path);
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
     loop {
         if !handler.control_captured() {
@@ -613,6 +629,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
         }
         handler.retry_pending_launch_url(false);
         match poll_active_log_tail(
+            &services,
             &log_path,
             &mut file,
             &mut offset,
@@ -634,6 +651,7 @@ fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
             next_liveness = Instant::now() + Duration::from_millis(500);
             if !alive() {
                 drain_closed_tail(
+                    &services,
                     &log_path,
                     &mut file,
                     &mut offset,
@@ -800,6 +818,7 @@ fn same_log_file(_file: &std::fs::File, _path: &Path) -> bool {
 /// ANSI 代码页解，仍失败才以 U+FFFD 呈现。真正需要停手的只有 EOF 与管道自身的
 /// I/O 错误。
 fn drain_subprocess_output<R: Read + Send + 'static>(
+    services: &WorkflowServices,
     mut reader: BufReader<R>,
     log_path: PathBuf,
     level: log::Level,
@@ -819,7 +838,7 @@ fn drain_subprocess_output<R: Read + Send + 'static>(
                     log::Level::Warn => log::warn!(target: "dsh", "{}", line),
                     _ => log::info!(target: "dsh", "{}", line),
                 }
-                append_log(&log_path, &line);
+                append_log(services, &log_path, &line);
             }
             Err(e) => {
                 log::error!("Failed to read dsh {}: {}", log_level_name(level), e);
@@ -837,9 +856,9 @@ fn log_level_name(level: log::Level) -> &'static str {
     }
 }
 
-pub(super) fn append_log(log_path: &PathBuf, line: &str) {
+pub(super) fn append_log(services: &WorkflowServices, log_path: &PathBuf, line: &str) {
     // 与 `logger` 的 `desktop.log` / `desktop.frontdesk.log` 保持一致：5MiB × 3 轮转
-    let _guard = dsh_log_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = dsh_log_lock(services).lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(meta) = std::fs::metadata(log_path)
         && meta
             .len()
@@ -938,6 +957,7 @@ mod tests {
     /// "Loading plugins"。
     #[test]
     fn drain_keeps_reading_after_invalid_utf8_lines() {
+        let app_services = AppServices::default();
         let dir = std::env::temp_dir().join(format!("dsh_drain_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -949,6 +969,7 @@ mod tests {
         data.extend_from_slice(b"second line\n");
 
         drain_subprocess_output(
+            &app_services.workflow,
             std::io::BufReader::new(std::io::Cursor::new(data)),
             log.clone(),
             log::Level::Warn,
@@ -988,12 +1009,14 @@ mod tests {
     /// 行尾处理与旧 `lines()` 行为一致：\n 与 \r\n 均被剥离。
     #[test]
     fn drain_strips_line_endings() {
+        let app_services = AppServices::default();
         let dir = std::env::temp_dir().join(format!("dsh_drain_crlf_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let log = dir.join("out.log");
 
         drain_subprocess_output(
+            &app_services.workflow,
             std::io::BufReader::new(std::io::Cursor::new(b"a\r\nb\n".to_vec())),
             log.clone(),
             log::Level::Info,
@@ -1007,6 +1030,7 @@ mod tests {
 
     #[test]
     fn output_readers_report_only_this_attempts_stderr_signature() {
+        let app_services = AppServices::default();
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         let mut data = b"duplicate loader entry\n".to_vec();
@@ -1014,6 +1038,7 @@ mod tests {
         data.extend_from_slice(b"\nlast stderr line\n");
         let duplicate = spawn_output_readers(
             &super::super::instances::ProfileCtx::for_profile("default"),
+            &app_services.workflow,
             Some(std::io::Cursor::new(b"stdout ready\n".to_vec())),
             Some(std::io::Cursor::new(data)),
             log.clone(),
@@ -1027,6 +1052,7 @@ mod tests {
 
         let clean = spawn_output_readers(
             &super::super::instances::ProfileCtx::for_profile("default"),
+            &app_services.workflow,
             Some(std::io::Cursor::new(b"duplicate loader entry\n".to_vec())),
             Some(std::io::Cursor::new(b"unrelated error\n".to_vec())),
             log,
@@ -1037,20 +1063,21 @@ mod tests {
 
     #[test]
     fn append_keeps_the_new_line_in_current_log_when_size_limit_is_reached() {
+        let app_services = AppServices::default();
         let root = tempfile::tempdir().unwrap();
         let log = root.path().join("dsh-web.log");
         let previous = vec![b'x'; 5 * 1024 * 1024];
         fs::write(&log, &previous).unwrap();
         let marker = "ERROR HARNESS_FATAL_REPORT: C:/logs/harness-fatal-42.json";
 
-        append_log(&log, marker);
+        append_log(&app_services.workflow, &log, marker);
 
         assert_eq!(fs::read_to_string(&log).unwrap(), format!("{marker}\n"));
         assert_eq!(
             fs::read(root.path().join("dsh-web.log.1")).unwrap(),
             previous
         );
-        append_log(&log, "next output");
+        append_log(&app_services.workflow, &log, "next output");
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
             format!("{marker}\nnext output\n")
@@ -1532,6 +1559,7 @@ mod tests {
 
     #[test]
     fn detached_output_tail_recovers_control_line_published_after_first_open() {
+        let app_services = AppServices::default();
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1579,7 +1607,7 @@ mod tests {
         let stdout_marker = pid_path.clone();
         let handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: stdout_log,
                     start_offset: 16,
                     pid,
@@ -1591,6 +1619,7 @@ mod tests {
                     signature: None,
                 },
                 || stdout_alive.load(Ordering::SeqCst),
+                app_services.workflow.clone(),
             );
         });
         let mut deadline = Instant::now() + Duration::from_secs(5);
@@ -1628,6 +1657,7 @@ mod tests {
 
     #[test]
     fn detached_output_tail_recovers_control_line_before_active_log_exists() {
+        let app_services = AppServices::default();
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1665,7 +1695,7 @@ mod tests {
         let stdout_marker = pid_path.clone();
         let handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: stdout_log,
                     start_offset: 0,
                     pid,
@@ -1677,6 +1707,7 @@ mod tests {
                     signature: None,
                 },
                 || stdout_alive.load(Ordering::SeqCst),
+                app_services.workflow.clone(),
             );
         });
         // 活动日志始终不存在：尾随器停留在首次打开重试中，此时旁路已发布 URL。
@@ -1707,6 +1738,7 @@ mod tests {
 
     #[test]
     fn detached_output_tail_reads_stdout_url_and_stderr_signature_separately() {
+        let app_services = AppServices::default();
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1738,9 +1770,10 @@ mod tests {
         let stdout_progress = progress.clone();
         let stdout_log = log_path.clone();
         let stdout_marker = pid_path.clone();
+        let stdout_workflow = app_services.workflow.clone();
         let stdout_handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: stdout_log,
                     start_offset: 0,
                     pid,
@@ -1752,6 +1785,7 @@ mod tests {
                     signature: None,
                 },
                 || stdout_alive.load(Ordering::SeqCst),
+                stdout_workflow,
             );
         });
 
@@ -1760,9 +1794,10 @@ mod tests {
         let stderr_progress = progress.clone();
         let stderr_log = stderr_log_path.clone();
         let stderr_marker = pid_path.clone();
+        let stderr_workflow = app_services.workflow.clone();
         let stderr_handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: stderr_log,
                     start_offset: 0,
                     pid,
@@ -1774,6 +1809,7 @@ mod tests {
                     signature: Some(sender),
                 },
                 || stderr_alive.load(Ordering::SeqCst),
+                stderr_workflow,
             );
         });
 
@@ -1856,6 +1892,7 @@ mod tests {
 
     #[test]
     fn detached_output_tail_retries_missing_log_from_the_recreated_file_start() {
+        let app_services = AppServices::default();
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1872,7 +1909,7 @@ mod tests {
         let tail_log = log_path.clone();
         let handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: tail_log,
                     start_offset: 4096,
                     pid,
@@ -1884,6 +1921,7 @@ mod tests {
                     signature: None,
                 },
                 || tail_alive.load(Ordering::SeqCst),
+                app_services.workflow.clone(),
             );
         });
         thread::sleep(Duration::from_millis(80));
@@ -1913,6 +1951,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn detached_output_tail_recovers_intermediate_backups_across_multiple_rotations() {
+        let app_services = AppServices::default();
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
@@ -1936,7 +1975,7 @@ mod tests {
         let tail_first_alive = first_alive.clone();
         let handle = thread::spawn(move || {
             tail_harness_output(
-                HarnessOutputTail {
+                            HarnessOutputTail {
                     log_path: tail_log,
                     start_offset: 0,
                     pid,
@@ -1954,6 +1993,7 @@ mod tests {
                     }
                     tail_running.load(Ordering::SeqCst)
                 },
+                app_services.workflow.clone(),
             );
         });
 
@@ -1993,15 +2033,16 @@ mod tests {
 
     #[test]
     fn clear_epochs_are_per_path_and_only_advance_for_truncated_streams() {
+        let app_services = AppServices::default();
         let root = tempfile::tempdir().unwrap();
         let first = root.path().join("first.log");
         let second = root.path().join("second.log");
         let untouched = root.path().join("untouched.log");
-        let first_before = super::service_log_clear_epoch(&first);
-        let second_before = super::service_log_clear_epoch(&second);
-        let untouched_before = super::service_log_clear_epoch(&untouched);
+        let first_before = super::service_log_clear_epoch(&app_services.workflow, &first);
+        let second_before = super::service_log_clear_epoch(&app_services.workflow, &second);
+        let untouched_before = super::service_log_clear_epoch(&app_services.workflow, &untouched);
 
-        let failed = super::with_exclusive_service_log_clear(
+        let failed = super::with_exclusive_service_log_clear(&app_services.workflow,
             &[first.as_path(), second.as_path()],
             |cleared| {
                 cleared[0] = true;
@@ -2009,18 +2050,21 @@ mod tests {
             },
         );
         assert!(failed.is_err());
-        assert_eq!(super::service_log_clear_epoch(&first), first_before + 1);
-        assert_eq!(super::service_log_clear_epoch(&second), second_before);
+        assert_eq!(super::service_log_clear_epoch(&app_services.workflow, &first),
+            first_before + 1);
+        assert_eq!(super::service_log_clear_epoch(&app_services.workflow, &second), second_before);
 
-        super::with_exclusive_service_log_clear(&[untouched.as_path(), second.as_path()], |_| {
+        super::with_exclusive_service_log_clear(&app_services.workflow, &[untouched.as_path(),
+            second.as_path()], |_| {
             Ok::<(), String>(())
         })
         .unwrap();
         assert_eq!(
-            super::service_log_clear_epoch(&untouched),
+            super::service_log_clear_epoch(&app_services.workflow, &untouched),
             untouched_before
         );
-        assert_eq!(super::service_log_clear_epoch(&second), second_before);
-        assert_eq!(super::service_log_clear_epoch(&first), first_before + 1);
+        assert_eq!(super::service_log_clear_epoch(&app_services.workflow, &second), second_before);
+        assert_eq!(super::service_log_clear_epoch(&app_services.workflow, &first),
+            first_before + 1);
     }
 }

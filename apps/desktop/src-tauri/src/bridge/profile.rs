@@ -4,6 +4,7 @@
 //! 档案，以及删除（默认档案与使用中的档案不可删除）与重置（清空档案数据、
 //! 保留会话）。
 
+use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::profile;
 use crate::service::profile::migrate::{MigrateReport, MigrationAnalysis, MigrationDataKind};
@@ -30,7 +31,7 @@ pub async fn create_profile(
     app_handle: AppHandle,
     name: String,
 ) -> Result<profile::Profile, String> {
-    let mutation = profile::mutation::acquire().await?;
+    let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     mutation
         .spawn_blocking(move || profile::create(&app_handle, &name))
         .await
@@ -46,7 +47,9 @@ pub async fn set_active_profile(
     window: crate::Window,
     id: String,
 ) -> Result<profile::Profile, String> {
-    let _transition = crate::service::workflow::acquire_core_transition().await?;
+    let services = ensure_services(&app_handle);
+    let _transition =
+        crate::service::workflow::acquire_core_transition(&services.workflow).await?;
     let old = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     let mut selected = if window.label() == crate::desktop::builder::MAIN_WINDOW_LABEL {
         profile::set_active(&app_handle, &id)?
@@ -77,7 +80,7 @@ pub async fn remove_profile(
     if id == profile::DEFAULT_PROFILE {
         return Err("PROFILE_DEFAULT_NOT_REMOVABLE: the default profile cannot be removed".into());
     }
-    let mutation = profile::mutation::acquire().await?;
+    let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     let current = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     if id == current || crate::service::workflow::instances::is_attached(&id) {
         return Err("PROFILE_ACTIVE_NOT_REMOVABLE: the active profile cannot be removed".into());
@@ -99,7 +102,7 @@ pub async fn reset_profile(
     id: String,
 ) -> Result<(), String> {
     crate::service::fs_guard::validate_id(&id)?;
-    let mutation = profile::mutation::acquire().await?;
+    let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     if crate::service::workflow::instances::attached_elsewhere(&id, window.label()) {
         return Err("PROFILE_IN_USE: stop and detach profile before reset".into());
     }
@@ -123,7 +126,7 @@ pub async fn clone_profile(
     source_id: String,
     name: Option<String>,
 ) -> Result<profile::Profile, String> {
-    let mutation = profile::mutation::acquire().await?;
+    let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     let profiles_root = config::get_dsh_data_path(&app_handle).join("profiles");
     mutation
         .spawn_blocking(move || {
@@ -158,7 +161,7 @@ pub async fn migrate_profile_data(
     let handle = app_handle.clone();
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    let mutation = profile::mutation::acquire().await?;
+    let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     mutation.spawn_blocking(move || profile::migrate::apply(&ctx, &handle, &source_id, &items))
     .await
     .map_err(|e| format!("PROFILE_MIGRATION_TASK: {e}"))?
@@ -278,7 +281,7 @@ mod tests {
                 .split(end)
                 .next()
                 .unwrap();
-            let lock = body.find("acquire_core_transition().await?").unwrap();
+            let lock = body.find("acquire_core_transition(&services.workflow).await?").unwrap();
             let binding = body
                 .find("instances::bind_window(")
                 .or_else(|| body.find("build_extra_window("))

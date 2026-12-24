@@ -1,3 +1,4 @@
+use crate::app_services::{AppServices};
 use crate::service::{plugin, workflow};
 use futures_util::FutureExt;
 use tokio::sync::OwnedMutexGuard;
@@ -8,12 +9,14 @@ pub(crate) struct MutationGuard {
     _transition: OwnedMutexGuard<()>,
 }
 
-pub(crate) async fn acquire() -> Result<MutationGuard, String> {
+pub(crate) async fn acquire(
+    services: &AppServices,
+) -> Result<MutationGuard, String> {
     loop {
-        let transition = workflow::acquire_core_transition().await?;
+        let transition = workflow::acquire_core_transition(&services.workflow).await?;
         let mut plugin_locks = std::pin::pin!(async {
-            let operation = plugin::acquire_operation_lock().await?;
-            let process = plugin::acquire_process_lock().await?;
+            let operation = plugin::acquire_operation_lock(&services.plugin).await?;
+            let process = plugin::acquire_process_lock(&services.plugin).await?;
             Ok::<_, String>((operation, process))
         });
         if let Some(result) = plugin_locks.as_mut().now_or_never() {

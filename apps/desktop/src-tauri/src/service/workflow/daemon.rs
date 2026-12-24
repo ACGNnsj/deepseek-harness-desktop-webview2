@@ -1,3 +1,4 @@
+use crate::app_services::{ensure_services};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
@@ -433,6 +434,7 @@ pub(crate) fn adopt_existing(
     let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
     let _ = super::utils::spawn_detached_output_reader(
         ctx,
+        &ensure_services(app_handle).workflow,
         log_path,
         start_offset,
         stderr_log_path,

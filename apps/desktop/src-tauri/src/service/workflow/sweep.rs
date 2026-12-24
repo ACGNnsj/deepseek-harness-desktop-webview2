@@ -103,9 +103,9 @@ pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
     // 标记文件只记录最近一次会话的 PID，应用多次崩溃/强杀会遗留更早的孤儿。
     // Windows 按入口路径与转发链状态回收，不按共享标记结束另一个仍在运行的 dev 实例。
     // 启动期只做一次：本次启动已清扫过就跳过（重复枚举同一份进程快照没有新结论）。
-    if take_startup_sweep() {
+    if take_startup_sweep(app_handle) {
         if let Err(error) = terminate_stale_harness_processes(app_handle) {
-            super::process::retry_startup_sweep();
+            super::process::retry_startup_sweep(app_handle);
             log::warn!("Startup Harness sweep failed: {error}");
         }
     } else {

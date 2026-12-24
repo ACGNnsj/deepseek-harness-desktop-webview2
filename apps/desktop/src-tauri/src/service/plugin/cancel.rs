@@ -6,6 +6,9 @@
 //! - Windows：对创建时记录的精确 PID 执行 `taskkill /T /F`，不再按命令行模糊
 //!   枚举，避免误杀其它插件操作或用户进程。
 
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{PluginServices, ensure_services};
 use crate::{AppHandle};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
@@ -22,9 +25,9 @@ const PREINSTALL_CANCEL_EVENT: &str = "preinstall-cancelled";
 pub struct PreinstallCancelPayload {}
 
 /// 强制结束当前插件安装进程树。返回是否找到并成功结束了活动进程。
-pub(crate) async fn terminate_active_install() -> bool {
-    let signalled = super::process::cancel_waiting_installs();
-    let active = super::process::active_plugin_processes();
+pub(crate) async fn terminate_active_install(services: &PluginServices) -> bool {
+    let signalled = super::process::cancel_waiting_installs(services);
+    let active = super::process::active_plugin_processes(services);
     if active.is_empty() {
         if signalled {
             log::debug!("plugin install cancel: signalled install operation waiting before spawn");
@@ -33,7 +36,8 @@ pub(crate) async fn terminate_active_install() -> bool {
         }
         return signalled;
     }
-    tauri::async_runtime::spawn_blocking(move || terminate_pid_trees(active))
+    let cancel_services = services.clone();
+    tauri::async_runtime::spawn_blocking(move || terminate_pid_trees(&cancel_services, active))
         .await
         .unwrap_or_else(|e| {
             log::warn!("plugin install cancel task failed: {e}");
@@ -48,8 +52,8 @@ pub(crate) async fn terminate_active_install() -> bool {
 /// 触发。用户在安装看起来毫无进展时关窗，留下的孤儿会继续占着档案与 pnpm store，
 /// 下一次启动的安装便排在它后面——表现为永久卡在「Loading internal plugins…」且
 /// 后端日志一行输出都没有。回收必须在退出路径上显式做。
-pub(crate) fn terminate_active_installs_blocking() -> bool {
-    let active = super::process::active_plugin_processes();
+pub(crate) fn terminate_active_installs_blocking(services: &PluginServices) -> bool {
+    let active = super::process::active_plugin_processes(services);
     if active.is_empty() {
         return false;
     }
@@ -57,11 +61,12 @@ pub(crate) fn terminate_active_installs_blocking() -> bool {
         "plugin install cancel: reaping {} in-flight install process(es) before exit",
         active.len()
     );
-    terminate_pid_trees(active)
+    terminate_pid_trees(services, active)
 }
 
 /// 逐个结束进程树；单个失败不影响其余，返回是否全部成功。
-fn terminate_pid_trees(active: Vec<(ProcessOwner, ActivePluginProcess)>) -> bool {
+fn terminate_pid_trees(services: &PluginServices, active: Vec<(ProcessOwner,
+    ActivePluginProcess)>) -> bool {
     let mut all_terminated = true;
     for (owner, process) in active {
         let terminate = if process.child.is_some() {
@@ -69,12 +74,13 @@ fn terminate_pid_trees(active: Vec<(ProcessOwner, ActivePluginProcess)>) -> bool
         } else {
             terminate_pid_tree
         };
-        all_terminated &= terminate_registered_process(owner, &process, terminate);
+        all_terminated &= terminate_registered_process(services, owner, &process, terminate);
     }
     all_terminated
 }
 
 pub(crate) fn terminate_registered_process(
+    services: &PluginServices,
     owner: ProcessOwner,
     process: &ActivePluginProcess,
     terminate: impl FnOnce(u32) -> bool,
@@ -102,6 +108,7 @@ pub(crate) fn terminate_registered_process(
     };
     if !terminated {
         super::process::mark_process_cleanup_failed(
+            services,
             owner,
             "PNPM_PROBE_TREE_CLEANUP_FAILED: pnpm version probe process tree termination was not confirmed".to_string(),
         );
@@ -109,17 +116,19 @@ pub(crate) fn terminate_registered_process(
     terminated
 }
 
-pub(crate) async fn terminate_owned_install(owner: ProcessOwner) -> bool {
-    let Some(process) = super::process::active_plugin_process(owner) else {
+pub(crate) async fn terminate_owned_install(services: &PluginServices,
+    owner: ProcessOwner) -> bool {
+    let Some(process) = super::process::active_plugin_process(services, owner) else {
         return false;
     };
+    let cancel_services = services.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let terminate = if process.child.is_some() {
             terminate_probe_tree
         } else {
             terminate_pid_tree
         };
-        terminate_registered_process(owner, &process, terminate)
+        terminate_registered_process(&cancel_services, owner, &process, terminate)
     })
     .await
     .unwrap_or_else(|e| {
@@ -187,7 +196,7 @@ pub(crate) fn terminate_probe_tree(pid: u32) -> bool {
 
 /// 取消正在进行的预装插件安装。
 pub async fn cancel(app_handle: &AppHandle) {
-    terminate_active_install().await;
+    terminate_active_install(&ensure_services(app_handle).plugin).await;
 
     if let Some(window) = app_handle.get_window("main") {
         let _ = window.emit(PREINSTALL_CANCEL_EVENT, PreinstallCancelPayload {});
@@ -218,6 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_probe_snapshot_never_kills_after_the_child_is_reaped() {
+        let app_services = AppServices::default();
         use std::sync::{Arc, Mutex};
 
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
@@ -237,8 +247,8 @@ mod tests {
             .unwrap();
         let child = Arc::new(Mutex::new(child));
         let owner = super::super::process::new_process_owner();
-        let guard = super::super::process::PidGuard::set_child(owner, &child);
-        let snapshot = super::super::process::active_plugin_processes()
+        let guard = super::super::process::PidGuard::set_child(&app_services.plugin, owner, &child);
+        let snapshot = super::super::process::active_plugin_processes(&app_services.plugin)
             .into_iter()
             .find(|(active_owner, _)| *active_owner == owner)
             .unwrap()
@@ -246,7 +256,7 @@ mod tests {
         assert!(child.lock().unwrap().wait().unwrap().success());
         drop(guard);
         let mut killed = false;
-        assert!(terminate_registered_process(owner, &snapshot, |_| {
+        assert!(terminate_registered_process(&app_services.plugin, owner, &snapshot, |_| {
             killed = true;
             true
         }));
@@ -254,11 +264,12 @@ mod tests {
             !killed,
             "a copied probe record must preserve the reaped child identity"
         );
-        assert_eq!(super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::process::active_plugin_pid(&app_services.plugin, owner), None);
     }
 
     #[tokio::test]
     async fn failed_probe_cancel_keeps_tree_failure_after_root_exit() {
+        let app_services = AppServices::default();
         use std::sync::{Arc, Mutex};
 
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
@@ -282,17 +293,19 @@ mod tests {
             command.stdin(std::process::Stdio::piped()).spawn().unwrap(),
         ));
         let owner = super::super::process::new_process_owner();
-        let guard = super::super::process::PidGuard::set_child(owner, &child);
-        let process = super::super::process::active_plugin_process(owner).unwrap();
-        let terminated = terminate_registered_process(owner, &process, |_| false);
+        let guard = super::super::process::PidGuard::set_child(&app_services.plugin, owner, &child);
+        let process = super::super::process::active_plugin_process(&app_services.plugin,
+            owner).unwrap();
+        let terminated = terminate_registered_process(&app_services.plugin, owner, &process,
+            |_| false);
         {
             let mut child = child.lock().unwrap();
             let _ = child.kill();
             child.wait().unwrap();
         }
-        let failure = super::super::process::acquire_process_lock().await;
+        let failure = super::super::process::acquire_process_lock(&app_services.plugin).await;
         drop(guard);
-        super::super::process::clear_process_cleanup_failed(owner);
+        super::super::process::clear_process_cleanup_failed(&app_services.plugin, owner);
         assert!(!terminated);
         assert!(
             matches!(failure, Err(reason) if reason.starts_with("PNPM_PROBE_TREE_CLEANUP_FAILED:"))
@@ -301,14 +314,16 @@ mod tests {
 
     #[tokio::test]
     async fn forced_cancel_kills_hung_child_and_releases_pid_slot() {
+        let app_services = AppServices::default();
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
         let mut child = spawn_hung_child();
         let pid = child.id();
         let owner = super::super::process::new_process_owner();
-        let guard = super::super::process::PidGuard::set(owner, pid);
+        let guard = super::super::process::PidGuard::set(&app_services.plugin, owner, pid);
 
-        assert_eq!(super::super::process::active_plugin_pid(owner), Some(pid));
-        assert!(terminate_owned_install(owner).await);
+        assert_eq!(super::super::process::active_plugin_pid(&app_services.plugin, owner),
+            Some(pid));
+        assert!(terminate_owned_install(&app_services.plugin, owner).await);
 
         let exited = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
@@ -322,19 +337,21 @@ mod tests {
         assert!(exited.is_ok(), "hung plugin child should be force-killed");
 
         drop(guard);
-        assert_eq!(super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::process::active_plugin_pid(&app_services.plugin, owner), None);
     }
 
     #[tokio::test]
     async fn cancelling_a_registered_process_marks_the_shared_cancel_flag() {
+        let app_services = AppServices::default();
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
         let mut child = spawn_hung_child();
         let pid = child.id();
         let owner = super::super::process::new_process_owner();
-        let guard = super::super::process::PidGuard::set(owner, pid);
-        let process = super::super::process::active_plugin_process(owner).unwrap();
+        let guard = super::super::process::PidGuard::set(&app_services.plugin, owner, pid);
+        let process = super::super::process::active_plugin_process(&app_services.plugin,
+            owner).unwrap();
         assert!(!process.cancelled.load(Ordering::Relaxed));
-        terminate_registered_process(owner, &process, |_| true);
+        terminate_registered_process(&app_services.plugin, owner, &process, |_| true);
         assert!(process.cancelled.load(Ordering::Relaxed));
         let _ = child.kill();
         let _ = child.wait();
@@ -342,18 +359,20 @@ mod tests {
     }
 
     async fn cancel_signals_operation_waiting_before_process_registration() {
+        let app_services = AppServices::default();
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
         let owner = super::super::process::new_process_owner();
-        let (_guard, mut cancel) = super::super::process::register_install_cancel(owner);
+        let (_guard, mut cancel) = super::super::process::register_install_cancel(&
+            app_services.plugin, owner);
 
-        assert!(terminate_active_install().await);
+        assert!(terminate_active_install(&app_services.plugin).await);
         tokio::time::timeout(std::time::Duration::from_secs(1), cancel.changed())
             .await
             .unwrap()
             .unwrap();
 
         assert!(*cancel.borrow());
-        assert_eq!(super::super::process::active_plugin_pid(owner), None);
+        assert_eq!(super::super::process::active_plugin_pid(&app_services.plugin, owner), None);
     }
 
     /// issue #1604 回归：`taskkill /T` 找不到目标（退出码 128）且进程确实已退出，

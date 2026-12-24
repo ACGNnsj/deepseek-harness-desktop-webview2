@@ -22,7 +22,7 @@ pub(crate) mod win_spawn;
 pub(crate) mod auth;
 mod daemon;
 mod health;
-mod heap;
+pub(crate) mod heap;
 mod install;
 mod launch;
 mod process;

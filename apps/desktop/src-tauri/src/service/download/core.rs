@@ -1,13 +1,15 @@
 //! 文件下载（断点续传 + 多源回退）、SHA-256 完整性校验与原子解压落盘。
 //! GitHub 发行版元数据与更新判定见 [`super::github`]。
 
+#[cfg(test)]
+use std::collections::HashMap;
+use crate::app_services::{DownloadServices, ensure_services};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::service::download::ProgressTracker;
@@ -17,8 +19,6 @@ use tauri::{Manager, Runtime};
 /// 下载完成时按缓冲区地址登记已算好的 SHA-256：哈希在分片到达时同步累进，
 /// 校验阶段不再对整包做第二遍 CPU 扫描。非下载路径传入的缓冲区查不到记录，
 /// `verify_sha256` 自动退回整包计算。
-static DOWNLOAD_DIGESTS: OnceLock<Mutex<HashMap<usize, String>>> = OnceLock::new();
-
 /// 下载文件到内存
 ///
 /// # 参数
@@ -83,6 +83,7 @@ async fn download_with_retry<'a, R: Runtime>(
     tracker: &'a ProgressTracker<'a, R>,
     url: &str,
 ) -> Result<Vec<u8>, String> {
+    let services = &ensure_services(tracker.window.app_handle()).download;
     log::info!("Starting file download: {}", url);
     validate_download_url(url)?;
 
@@ -138,8 +139,8 @@ async fn download_with_retry<'a, R: Runtime>(
                 log::info!("Download completed, {} bytes total", buffer.len());
                 if let Some(hasher) = hasher.take() {
                     let digest = format!("{:x}", hasher.finalize());
-                    DOWNLOAD_DIGESTS
-                        .get_or_init(Default::default)
+                    services
+                        .download_digests
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
                         .insert(buffer.as_ptr() as usize, digest);
@@ -305,7 +306,11 @@ fn validate_download_url(url: &str) -> Result<(), String> {
 }
 
 /// 校验下载内容的 SHA-256，拒绝未通过完整性校验的运行时与核心包。
-pub fn verify_sha256(buffer: &[u8], expected: &str) -> Result<(), String> {
+pub fn verify_sha256(
+    services: &DownloadServices,
+    buffer: &[u8],
+    expected: &str,
+) -> Result<(), String> {
     let expected = expected
         .strip_prefix("sha256:")
         .unwrap_or(expected)
@@ -314,8 +319,8 @@ pub fn verify_sha256(buffer: &[u8], expected: &str) -> Result<(), String> {
     if expected.len() != 64 || !expected.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("INTEGRITY_METADATA_INVALID: expected SHA-256 is invalid".to_string());
     }
-    let streamed = DOWNLOAD_DIGESTS
-        .get_or_init(Default::default)
+    let streamed = services
+        .download_digests
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&(buffer.as_ptr() as usize));
@@ -498,10 +503,12 @@ pub(crate) async fn commit_staged_install(
 /// 暂存目录与备份目录都按 dest 的叶子名派生，同进程内并发安装同一个核心时，
 /// 后一次开头的清理会删掉前一次已写好的文件，前一次随后把残缺树 rename 进
 /// 正式槽位（issue #1610）。锁按 dest 路径收敛，不同核心之间互不阻塞。
-fn slot_lock(dest: &Path) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
-    let mut locks = LOCKS
-        .get_or_init(Default::default)
+fn slot_lock(
+    services: &DownloadServices,
+    dest: &Path,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = services
+        .extract_locks
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     Arc::clone(locks.entry(dest.to_path_buf()).or_default())
@@ -572,7 +579,8 @@ pub async fn ensure_extract<'a, R: Runtime>(
 ) -> Result<(), String> {
     log::info!("Starting file extraction: {} -> {:?}", name, dest);
     // 始终先落到同盘临时路径，全部成功后再原子切换，避免更新失败破坏旧版本。
-    let lock = slot_lock(&dest);
+    let services = &ensure_services(tracker.window.app_handle()).download;
+    let lock = slot_lock(services, &dest);
     let _slot = lock.lock().await;
 
     let parent = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -690,22 +698,24 @@ mod tests {
     #[test]
     fn sha256_verification_accepts_only_matching_digest() {
         let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert!(verify_sha256(b"abc", expected).is_ok());
-        assert!(verify_sha256(b"changed", expected).is_err());
-        assert!(verify_sha256(b"abc", "not-a-digest").is_err());
+        assert!(verify_sha256(&DownloadServices::default(), b"abc", expected).is_ok());
+        assert!(verify_sha256(&DownloadServices::default(), b"changed", expected).is_err());
+        assert!(verify_sha256(&DownloadServices::default(), b"abc", "not-a-digest").is_err());
     }
 
     #[test]
     fn verify_sha256_reuses_streamed_digest_then_falls_back_to_full_hash() {
+        let services = DownloadServices::default();
         let buffer = b"abc".to_vec();
-        DOWNLOAD_DIGESTS
-            .get_or_init(Default::default)
+        &services.download_digests
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .insert(buffer.as_ptr() as usize, "wrong-streamed-digest".to_string());
-        assert!(verify_sha256(&buffer, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_err());
+        assert!(verify_sha256(&services, &buffer,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_err());
         // 流式记录消费后必须移除：同一块缓冲区的第二次校验退回整包计算并通过。
-        assert!(verify_sha256(&buffer, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_ok());
+        assert!(verify_sha256(&services, &buffer,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").is_ok());
     }
 
     /// 校验下载源仅放行 HTTPS 协议与白名单域名（含官方源、镜像代理与 Node/pnpm 镜像源）。
@@ -808,18 +818,19 @@ mod tests {
 
     #[tokio::test]
     async fn installs_of_the_same_dest_serialize_but_other_dests_do_not() {
+        let services = DownloadServices::default();
         let dest = PathBuf::from("deps").join("dsh-0.2.3");
-        let guard = slot_lock(&dest).lock_owned().await;
+        let guard = slot_lock(&services, &dest).lock_owned().await;
 
-        assert!(slot_lock(&dest).try_lock_owned().is_err());
+        assert!(slot_lock(&services, &dest).try_lock_owned().is_err());
         assert!(
-            slot_lock(&PathBuf::from("deps").join("dsh-0.2.4"))
+            slot_lock(&services, &PathBuf::from("deps").join("dsh-0.2.4"))
                 .try_lock_owned()
                 .is_ok()
         );
 
         drop(guard);
-        assert!(slot_lock(&dest).try_lock_owned().is_ok());
+        assert!(slot_lock(&services, &dest).try_lock_owned().is_ok());
     }
 
     #[tokio::test]

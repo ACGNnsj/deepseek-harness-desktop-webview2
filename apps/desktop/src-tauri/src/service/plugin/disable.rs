@@ -8,6 +8,7 @@
 //! 不同（`dshmarket` → `dsh-market`），按包名写的覆盖命中不了任何条目，禁用看起来
 //! 成功、运行时却照旧加载。
 
+use crate::app_services::{ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -701,7 +702,8 @@ pub(crate) fn reconcile_disabled_bundles(profile: &Path) -> Result<Vec<String>, 
 }
 
 pub fn disable(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
-    let _guard = tauri::async_runtime::block_on(process::acquire_operation_lock())?;
+    let _guard = tauri::async_runtime::block_on(process::acquire_operation_lock(&
+        ensure_services(&app_handle).plugin))?;
     let profile = profile_dir(app_handle, ctx.profile());
     let result = disable_plugin_at(&profile, id);
     drop(_guard);
@@ -710,7 +712,8 @@ pub fn disable(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(),
 }
 
 pub fn enable(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
-    let _guard = tauri::async_runtime::block_on(process::acquire_operation_lock())?;
+    let _guard = tauri::async_runtime::block_on(process::acquire_operation_lock(&
+        ensure_services(&app_handle).plugin))?;
     let profile = profile_dir(app_handle, ctx.profile());
     let result = enable_plugin_at(&profile, id);
     drop(_guard);

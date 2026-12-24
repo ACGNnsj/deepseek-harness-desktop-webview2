@@ -1,3 +1,4 @@
+use crate::app_services::{ensure_services};
 use crate::app_services::{RuntimeCaches};
 use super::*;
 use crate::config;
@@ -186,6 +187,7 @@ fn local_update_isolation_child() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .build(context)
         .unwrap();
+    let app_services = ensure_services(app.handle());
     assert!(app.path().app_data_dir().unwrap().starts_with(&scratch));
     let package = fixture_package(&scratch, &case);
     std::fs::create_dir_all(package.join("lib")).unwrap();
@@ -297,7 +299,7 @@ fn local_update_isolation_child() {
     let marker = scratch.join("pm-called");
     tauri::async_runtime::block_on(async {
         if case == "transition-reread" {
-            let guard = workflow::acquire_core_transition().await.unwrap();
+            let guard = workflow::acquire_core_transition(&app_services.workflow).await.unwrap();
             let handle = app.handle().clone();
             let ctx = crate::service::workflow::instances::ProfileCtx::for_profile("default");
             let task = tokio::spawn(async move { update_local_core(&ctx, handle).await });
@@ -350,7 +352,7 @@ fn local_update_isolation_child() {
             assert!(
                 tokio::time::timeout(
                     Duration::from_millis(40),
-                    workflow::acquire_core_transition()
+                    workflow::acquire_core_transition(&app_services.workflow)
                 )
                 .await
                 .is_err()
@@ -358,7 +360,8 @@ fn local_update_isolation_child() {
             std::fs::write(scratch.join("pm-release"), "release").unwrap();
             assert_eq!(task.await.unwrap().unwrap(), "0.2.2-rc.1");
             let _guard =
-                tokio::time::timeout(Duration::from_secs(1), workflow::acquire_core_transition())
+                tokio::time::timeout(Duration::from_secs(1),
+                    workflow::acquire_core_transition(&app_services.workflow))
                     .await
                     .unwrap()
                     .unwrap();

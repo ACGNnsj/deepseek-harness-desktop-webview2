@@ -1,7 +1,9 @@
+#[cfg(test)]
+use std::sync::OnceLock;
+use crate::app_services::{WorkflowServices};
 use crate::AppHandle;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::Manager;
 
@@ -11,9 +13,6 @@ use super::heap::{self, RuntimeHeapCap};
 ///
 /// 失败多半是环境性的（NODE_OPTIONS 预加载、运行时缺失、探测超时），重复探测只会让
 /// 每次启动/设置查询再等一轮，甚至承担 30 秒超时；下次启动应用时再试。
-static HEAP_CAP: OnceLock<Option<RuntimeHeapCap>> = OnceLock::new();
-static HEAP_CAP_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 #[cfg(windows)]
 const NODE_BIN_NAME: &str = "node.exe";
 #[cfg(not(windows))]
@@ -91,16 +90,19 @@ pub(crate) fn node_executable<R: tauri::Runtime>(
 /// 用设置允许的最大请求探测一次运行时自己报的 `v8.getHeapStatistics().heap_size_limit`：
 /// 运行时可能把超过自身能力的请求静默钳住，只有它自己知道真实上限。探测失败时返回
 /// None，调用方回退到原有范围而不是凭空猜测。
-pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
-    if let Some(cap) = HEAP_CAP.get() {
+pub(crate) async fn runtime_heap_cap(
+    services: &WorkflowServices,
+    binary: &Path,
+) -> Option<RuntimeHeapCap> {
+    if let Some(cap) = services.heap_cap.get() {
         return *cap;
     }
-    let _probe = HEAP_CAP_PROBE.lock().await;
-    if let Some(cap) = HEAP_CAP.get() {
+    let _probe = services.heap_cap_probe.lock().await;
+    if let Some(cap) = services.heap_cap.get() {
         return *cap;
     }
     let cap = probe_runtime_heap_cap(binary).await;
-    let _ = HEAP_CAP.set(cap);
+    let _ = services.heap_cap.set(cap);
     cap
 }
 

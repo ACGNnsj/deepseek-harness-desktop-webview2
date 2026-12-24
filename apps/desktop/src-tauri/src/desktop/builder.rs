@@ -1,5 +1,4 @@
-#[cfg(target_os = "macos")]
-use crate::app_services::{ensure_services};
+use crate::app_services::{AppServices, ensure_services};
 #[cfg(target_os = "macos")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1980,7 +1979,8 @@ fn stop_harness_after_window_destroyed(
     crate::WINDOW_DESTROYED_STOP_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
     tauri::async_runtime::spawn(async move {
-        if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
+        if let Ok(_transition) = crate::service::workflow::acquire_core_transition(&
+            ensure_services(&app).workflow).await
             && !crate::service::workflow::instances::is_attached(&profile)
         {
             let _ = crate::service::workflow::stop(&ctx, app).await;
@@ -2248,7 +2248,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = builder
         .manage(NativeNotificationsAvailable(in_app_bundle))
         .manage(crate::desktop::window_session::WindowRegistry::default())
-        .manage(crate::app_services::AppServices::default());
+        .manage(AppServices::default());
     let builder = if in_app_bundle {
         builder.plugin(tauri_plugin_notifications::init())
     } else {

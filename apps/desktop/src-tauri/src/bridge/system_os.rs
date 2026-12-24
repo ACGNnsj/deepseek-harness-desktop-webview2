@@ -4,6 +4,7 @@
 //! 数据目录、复制服务地址到剪贴板；前端与后端日志的透传/读取/清空；以及通过
 //! Rust 代理的服务健康检查与运行时环境诊断信息。
 
+use crate::app_services::{ensure_services};
 use crate::config;
 use crate::logger;
 use crate::service::{core, plugin};
@@ -402,12 +403,16 @@ fn restore_service_log_controls(
         .map_err(|error| format!("SERVICE_LOG_CLEAR_FAILED: {error}"))
 }
 
-fn clear_service_log_files(log_path: &std::path::Path) -> Result<(), String> {
+fn clear_service_log_files<R: tauri::Runtime>(
+    log_path: &std::path::Path,
+    app_handle: &crate::AppHandle<R>,
+) -> Result<(), String> {
     let stderr_log_path = detached_stderr_log_path(log_path);
     let main_control_path = crate::service::workflow::utils::detached_control_log_path(log_path);
     let stderr_control_path =
         crate::service::workflow::utils::detached_control_log_path(&stderr_log_path);
-    crate::service::workflow::utils::with_exclusive_service_log_clear(
+    crate::service::workflow::utils::with_exclusive_service_log_clear(&
+        ensure_services(app_handle).workflow,
         &[log_path, stderr_log_path.as_path()],
         |cleared| {
             std::fs::write(log_path, "")
@@ -447,7 +452,8 @@ pub async fn clear_service_logs(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let log_path = config::get_service_log_path(&app_handle, Some(ctx.profile()));
-    tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path))
+    let clear_app = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path, &clear_app))
     .await
     .map_err(|e| e.to_string())?
 }
@@ -969,7 +975,7 @@ mod tests {
         assert!(copied.contains(super::STDERR_LOG_HEADER));
         assert!(copied.contains("ERROR dsh: stderr line"));
 
-        super::clear_service_log_files(&log).unwrap();
+        super::clear_service_log_files(&log, tauri::test::mock_app().handle()).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
         assert_eq!(std::fs::read_to_string(&stderr).unwrap(), "");
     }
@@ -986,12 +992,12 @@ mod tests {
         std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), url).unwrap();
         std::fs::write(crate::service::workflow::utils::detached_control_log_path(&stderr), duplicate).unwrap();
 
-        super::clear_service_log_files(&log).unwrap();
+        super::clear_service_log_files(&log, tauri::test::mock_app().handle()).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), url);
         assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
 
         std::fs::write(crate::service::workflow::utils::detached_control_log_path(&log), "").unwrap();
-        super::clear_service_log_files(&log).unwrap();
+        super::clear_service_log_files(&log, tauri::test::mock_app().handle()).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
         assert_eq!(std::fs::read_to_string(&stderr).unwrap(), duplicate);
     }
@@ -1017,7 +1023,7 @@ mod tests {
             );
             let clear_cause = std::fs::write(failing, "").unwrap_err().to_string();
             assert_eq!(
-                super::clear_service_log_files(&log).unwrap_err(),
+                super::clear_service_log_files(&log, tauri::test::mock_app().handle()).unwrap_err(),
                 format!("SERVICE_LOG_CLEAR_FAILED: {clear_cause}")
             );
             if fail_stderr {

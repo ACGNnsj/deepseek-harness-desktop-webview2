@@ -74,7 +74,8 @@ pub(crate) async fn ensure_preset_plugins(
     ctx: &ProfileCtx,
     app_handle: &AppHandle,
 ) -> Result<(), String> {
-    let _operation = super::process::acquire_operation_lock().await?;
+    let _operation = super::process::acquire_operation_lock(&ensure_services(&
+        app_handle).plugin).await?;
     let presets = load_presets(app_handle);
     if presets.is_empty() {
         return Ok(());
@@ -266,11 +267,13 @@ pub(crate) async fn pnpm_direct(
         let owner = super::process::new_process_owner();
         let node = crate::service::workflow::node_executable(app_handle)?;
         let bin_dir = cli::get_bin_dir(app_handle);
-        let major = pnpm_major_version_at_bounded(&user, Some(&node), Some(&bin_dir), owner).await?;
+        let major = pnpm_major_version_at_bounded(&ensure_services(app_handle).plugin, &user,
+            Some(&node), Some(&bin_dir), owner).await?;
         // 版本门槛与 store 兼容性都要满足：pnpm 9 的 store 版本是 v3，路径一致不代表
         // 具备 pnpm 10 起才有的 autoInstallPeers / workspace-root 语义。
         if major.is_some_and(|major| major >= MIN_TRUSTED_PNPM_MAJOR)
             && user_pnpm_store_compat(
+            &ensure_services(app_handle).plugin,
                 &user,
                 &recorded,
                 major,

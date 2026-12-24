@@ -272,7 +272,7 @@ async fn cleanup_cancelled_install(
     if half_installed.is_empty() {
         return Err(error);
     }
-    let _operation = match acquire_operation_lock().await {
+    let _operation = match acquire_operation_lock(&ensure_services(&app_handle).plugin).await {
         Ok(operation) => operation,
         Err(lock_error) => {
             return Err(format!("{error}; PLUGIN_CANCEL_CLEANUP_FAILED: {lock_error}"));
@@ -596,8 +596,9 @@ async fn install_with_cancel(
     targets: Vec<InstallTarget>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
-    let operation = acquire_operation_lock().await?;
-    let (_cancel_guard, cancel) = register_install_cancel(owner);
+    let operation = acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
+    let (_cancel_guard, cancel) = register_install_cancel(&ensure_services(app_handle).plugin,
+        owner);
     install_with_guard(ctx, app_handle, targets, Some(cancel), owner, &operation).await
 }
 
@@ -932,7 +933,7 @@ pub async fn allow_version_exemptions(
     if versions.is_empty() {
         return Err("PLUGIN_EXEMPTION_EMPTY: no plugin version exemption to grant".to_string());
     }
-    let _operation = acquire_operation_lock().await?;
+    let _operation = acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     let window = crate::utils::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let node = crate::service::workflow::node_executable(app_handle)?;
@@ -1002,7 +1003,7 @@ pub async fn allow_policy_versions(
     versions: &[PolicyBlockedVersion],
     expected_profile: Option<&str>,
 ) -> Result<(), String> {
-    let _operation = acquire_operation_lock().await?;
+    let _operation = acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     let entries: Vec<String> = versions
         .iter()
         .map(|entry| format!("{}@{}", entry.name, entry.version))

@@ -1,3 +1,4 @@
+use crate::app_services::{ensure_services};
 use crate::{AppHandle, Webview};
 use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 use tauri::Manager;
@@ -2222,7 +2223,9 @@ pub async fn create_app_window(
         let origin = webview.url().map_err(|error| format!("WINDOW_CREATE_FAILED: {error}"))?.origin();
         script.push_str(&sidebar_layout_script(&origin.ascii_serialization(), &layout));
     }
-    let _transition = crate::service::workflow::acquire_core_transition().await?;
+    let services = ensure_services(&app_handle);
+    let _transition =
+        crate::service::workflow::acquire_core_transition(&services.workflow).await?;
     // 档案存在性必须在锁内复查：等锁期间别的窗口可能已经把它删掉，锁外校验通过后
     // 再绑定就会把新窗口挂到一个不存在的档案上。
     let target = match profile {

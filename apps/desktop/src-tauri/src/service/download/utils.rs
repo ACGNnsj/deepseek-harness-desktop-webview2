@@ -1,7 +1,7 @@
+use crate::app_services::{DownloadServices};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -22,11 +22,10 @@ pub mod github_api {
     /// 启动 + 预装重启的密集调用；窗口期后自动恢复用 API（拿到最准的元数据）。
     const COOLDOWN: Duration = Duration::from_secs(30 * 60);
 
-    static COOLDOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
-
     /// 当前是否处于限流冷却期（是则调用方应跳过 api.github.com）。
-    pub fn rate_limited() -> bool {
-        COOLDOWN_UNTIL
+    pub fn rate_limited(services: &DownloadServices) -> bool {
+        services
+            .cooldown_until
             .lock()
             .map(|slot| slot.is_some_and(|until| Instant::now() < until))
             .unwrap_or(false)
@@ -35,8 +34,8 @@ pub mod github_api {
     /// 收到 api.github.com 的 403（限流）后标记冷却开始。
     ///
     /// 进入冷却时只打一次提示；冷却中的重复 403 不会反复记录，避免刷屏。
-    pub fn mark_rate_limited() {
-        if let Ok(mut slot) = COOLDOWN_UNTIL.lock() {
+    pub fn mark_rate_limited(services: &DownloadServices) {
+        if let Ok(mut slot) = services.cooldown_until.lock() {
             let now = Instant::now();
             let already_cooling = slot.is_some_and(|until| now < until);
             if !already_cooling {
@@ -146,13 +145,15 @@ fn force_move(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::github_api;
+    use crate::app_services::DownloadServices;
 
     #[test]
     fn rate_limit_cooldown_activates_after_mark() {
+        let services = DownloadServices::default();
         // 标记后必然进入冷却期；重复标记保持冷却（幂等、不报错、不重置到更短）
-        github_api::mark_rate_limited();
-        assert!(github_api::rate_limited());
-        github_api::mark_rate_limited();
-        assert!(github_api::rate_limited());
+        github_api::mark_rate_limited(&services);
+        assert!(github_api::rate_limited(&services));
+        github_api::mark_rate_limited(&services);
+        assert!(github_api::rate_limited(&services));
     }
 }

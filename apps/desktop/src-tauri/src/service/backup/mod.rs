@@ -7,6 +7,7 @@ pub mod archive;
 pub mod recovery;
 pub mod retention;
 
+use crate::app_services::{ensure_services};
 use std::fs;
 use std::path::{Path, PathBuf};
 use crate::AppHandle;
@@ -191,7 +192,6 @@ fn collision_safe_timestamp(backup_dir: &Path, timestamp: &str) -> Result<String
 }
 
 // 同一进程的创建、裁剪、删除和还原共用清单与归档，必须串行完成。
-static BACKUP_OPERATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 创建备份。
 ///
@@ -202,7 +202,8 @@ pub fn create_backup(
     options: BackupOptions,
     profile: &str,
 ) -> Result<BackupInfo, String> {
-    let _operation = BACKUP_OPERATION
+    let services = ensure_services(app_handle);
+    let _operation = services.workflow.backup_operation_lock
         .lock()
         .map_err(|e| format!("BACKUP_LOCK: {e}"))?;
     let backup_dir = get_backup_dir(app_handle);
@@ -275,7 +276,8 @@ pub fn delete_backup<R: tauri::Runtime>(
     profile: &str,
 ) -> Result<(), String> {
     crate::service::fs_guard::validate_id(timestamp)?;
-    let _operation = BACKUP_OPERATION
+    let services = ensure_services(app_handle);
+    let _operation = services.workflow.backup_operation_lock
         .lock()
         .map_err(|e| format!("BACKUP_LOCK: {e}"))?;
     let backup_dir = get_backup_dir(app_handle);
@@ -311,7 +313,8 @@ pub fn restore_backup(
     profile: &str,
 ) -> Result<(), String> {
     crate::service::fs_guard::validate_id(timestamp)?;
-    let _operation = BACKUP_OPERATION
+    let services = ensure_services(app_handle);
+    let _operation = services.workflow.backup_operation_lock
         .lock()
         .map_err(|e| format!("BACKUP_LOCK: {e}"))?;
     let backup_dir = get_backup_dir(app_handle);

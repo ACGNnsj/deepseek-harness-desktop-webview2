@@ -5,6 +5,9 @@
 //! `service/workflow/win_spawn` 的隐藏控制台方案并额外跟踪进程句柄以等待退出；
 //! Unix 上直接以管道捕获标准输出/错误。
 
+#[cfg(test)]
+use crate::app_services::AppServices;
+use crate::app_services::{PluginServices, ensure_services};
 use crate::Window;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -12,9 +15,9 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::utils::decode_process_line;
 
@@ -75,29 +78,25 @@ pub(crate) struct ActivePluginProcess {
 pub(crate) const OPERATION_CANCELLED_PREFIX: &str = "PLUGIN_OPERATION_CANCELLED:";
 
 static NEXT_PROCESS_OWNER: AtomicU64 = AtomicU64::new(1);
-static ACTIVE_PLUGIN_PIDS: OnceLock<Mutex<HashMap<ProcessOwner, ActivePluginProcess>>> =
-    OnceLock::new();
-static ACTIVE_INSTALL_CANCELS: OnceLock<
-    Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>>,
-> = OnceLock::new();
-static PLUGIN_PROCESS_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
-static PLUGIN_OPERATION_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 #[cfg(test)]
 pub(crate) static TEST_PROCESS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static PLUGIN_CLEANUP_FAILURE: OnceLock<
-    tokio::sync::watch::Sender<Option<(ProcessOwner, String)>>,
-> = OnceLock::new();
 
-fn active_pid_lock() -> &'static Mutex<HashMap<ProcessOwner, ActivePluginProcess>> {
-    ACTIVE_PLUGIN_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+fn active_pid_lock(
+    services: &PluginServices,
+) -> &Mutex<HashMap<ProcessOwner, ActivePluginProcess>> {
+    &services.active_pids
 }
 
-fn active_cancel_lock() -> &'static Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>> {
-    ACTIVE_INSTALL_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+fn active_cancel_lock(
+    services: &PluginServices,
+) -> &Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>> {
+    &services.active_install_cancels
 }
 
-fn cleanup_failure_sender() -> &'static tokio::sync::watch::Sender<Option<(ProcessOwner, String)>> {
-    PLUGIN_CLEANUP_FAILURE.get_or_init(|| tokio::sync::watch::channel(None).0)
+fn cleanup_failure_sender(
+    services: &PluginServices,
+) -> &tokio::sync::watch::Sender<Option<(ProcessOwner, String)>> {
+    &services.cleanup_failure
 }
 
 pub(crate) fn new_process_owner() -> ProcessOwner {
@@ -106,30 +105,40 @@ pub(crate) fn new_process_owner() -> ProcessOwner {
 
 pub(crate) struct InstallCancelGuard {
     owner: ProcessOwner,
+    cancels: crate::app_services::ActiveInstallCancels,
 }
 
 pub(crate) fn register_install_cancel(
+    services: &PluginServices,
     owner: ProcessOwner,
 ) -> (InstallCancelGuard, tokio::sync::watch::Receiver<bool>) {
     let (sender, receiver) = tokio::sync::watch::channel(false);
-    active_cancel_lock()
+    active_cancel_lock(services)
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .insert(owner, sender);
-    (InstallCancelGuard { owner }, receiver)
+    (
+        InstallCancelGuard {
+            owner,
+            cancels: Arc::clone(&services.active_install_cancels),
+        },
+        receiver,
+    )
 }
 
 impl Drop for InstallCancelGuard {
     fn drop(&mut self) {
-        active_cancel_lock()
+        self.cancels
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .remove(&self.owner);
     }
 }
 
-pub(crate) fn cancel_waiting_installs() -> bool {
-    let cancels = active_cancel_lock()
+pub(crate) fn cancel_waiting_installs(
+    services: &PluginServices,
+) -> bool {
+    let cancels = active_cancel_lock(services)
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let signalled = !cancels.is_empty();
@@ -139,20 +148,28 @@ pub(crate) fn cancel_waiting_installs() -> bool {
     signalled
 }
 
-pub(crate) fn active_plugin_pid(owner: ProcessOwner) -> Option<u32> {
-    active_plugin_process(owner).map(|process| process.pid)
+pub(crate) fn active_plugin_pid(
+    services: &PluginServices,
+    owner: ProcessOwner,
+) -> Option<u32> {
+    active_plugin_process(services, owner).map(|process| process.pid)
 }
 
-pub(crate) fn active_plugin_process(owner: ProcessOwner) -> Option<ActivePluginProcess> {
-    active_pid_lock()
+pub(crate) fn active_plugin_process(
+    services: &PluginServices,
+    owner: ProcessOwner,
+) -> Option<ActivePluginProcess> {
+    active_pid_lock(services)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&owner)
         .cloned()
 }
 
-pub(crate) fn active_plugin_processes() -> Vec<(ProcessOwner, ActivePluginProcess)> {
-    active_pid_lock()
+pub(crate) fn active_plugin_processes(
+    services: &PluginServices,
+) -> Vec<(ProcessOwner, ActivePluginProcess)> {
+    active_pid_lock(services)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
@@ -347,8 +364,11 @@ fn lock_record_hash(record: &str) -> u64 {
     hasher.finish()
 }
 
-pub(crate) fn process_cleanup_failure(owner: ProcessOwner) -> Option<String> {
-    cleanup_failure_sender()
+pub(crate) fn process_cleanup_failure(
+    services: &PluginServices,
+    owner: ProcessOwner,
+) -> Option<String> {
+    cleanup_failure_sender(services)
         .borrow()
         .as_ref()
         .filter(|(active, _)| *active == owner)
@@ -403,8 +423,12 @@ pub(crate) fn is_internal_plugin_startup_failure(error: &str) -> bool {
     }
 }
 
-pub(crate) fn mark_process_cleanup_failed(owner: ProcessOwner, reason: String) {
-    cleanup_failure_sender().send_if_modified(|failure| {
+pub(crate) fn mark_process_cleanup_failed(
+    services: &PluginServices,
+    owner: ProcessOwner,
+    reason: String,
+) {
+    cleanup_failure_sender(services).send_if_modified(|failure| {
         if failure.as_ref().is_some_and(|(active, current)| {
             *active == owner && current.starts_with("PNPM_PROBE_TREE_CLEANUP_FAILED:")
         }) {
@@ -415,8 +439,11 @@ pub(crate) fn mark_process_cleanup_failed(owner: ProcessOwner, reason: String) {
     });
 }
 
-pub(crate) fn clear_process_cleanup_failed(owner: ProcessOwner) {
-    cleanup_failure_sender().send_if_modified(|failure| {
+pub(crate) fn clear_process_cleanup_failed(
+    services: &PluginServices,
+    owner: ProcessOwner,
+) {
+    cleanup_failure_sender(services).send_if_modified(|failure| {
         if failure.as_ref().is_some_and(|(active, _)| *active == owner) {
             *failure = None;
             true
@@ -427,20 +454,21 @@ pub(crate) fn clear_process_cleanup_failed(owner: ProcessOwner) {
 }
 
 pub(crate) fn release_process_cleanup(
+    services: &PluginServices,
     owner: ProcessOwner,
     pid_guard: PidGuard,
     process_guard: tokio::sync::OwnedMutexGuard<()>,
 ) {
-    clear_process_cleanup_failed(owner);
+    clear_process_cleanup_failed(services, owner);
     drop(pid_guard);
     drop(process_guard);
 }
 
-pub(crate) async fn acquire_process_lock() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    let lock = PLUGIN_PROCESS_LOCK
-        .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
-        .clone();
-    let mut cleanup_failure = cleanup_failure_sender().subscribe();
+pub(crate) async fn acquire_process_lock(
+    services: &PluginServices,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let lock = Arc::clone(&services.process_lock);
+    let mut cleanup_failure = cleanup_failure_sender(services).subscribe();
     loop {
         if let Some((_, reason)) = cleanup_failure.borrow().as_ref() {
             return Err(reason.clone());
@@ -465,14 +493,12 @@ pub(crate) async fn acquire_process_lock() -> Result<tokio::sync::OwnedMutexGuar
     }
 }
 
-pub(crate) async fn acquire_operation_lock() -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
-    let operation = PLUGIN_OPERATION_LOCK
-        .get_or_init(|| Arc::new(tokio::sync::Mutex::new(())))
-        .clone()
-        .lock_owned()
-        .await;
+pub(crate) async fn acquire_operation_lock(
+    services: &PluginServices,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let operation = Arc::clone(&services.operation_lock).lock_owned().await;
     // 取消调用方后，阻塞线程仍可能持有正在写档案的子进程。
-    drop(acquire_process_lock().await?);
+    drop(acquire_process_lock(services).await?);
     Ok(operation)
 }
 
@@ -481,12 +507,17 @@ pub(crate) struct PidGuard {
     owner: ProcessOwner,
     pid: u32,
     cancelled: Arc<AtomicBool>,
+    active_pids: crate::app_services::ActivePluginPids,
 }
 
 impl PidGuard {
-    pub(crate) fn set(owner: ProcessOwner, pid: u32) -> Self {
+    pub(crate) fn set(
+        services: &PluginServices,
+        owner: ProcessOwner,
+        pid: u32,
+    ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
-        active_pid_lock()
+        active_pid_lock(services)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(owner, ActivePluginProcess {
@@ -494,13 +525,22 @@ impl PidGuard {
                 child: None,
                 cancelled: cancelled.clone(),
             });
-        Self { owner, pid, cancelled }
+        Self {
+            owner,
+            pid,
+            cancelled,
+            active_pids: Arc::clone(&services.active_pids),
+        }
     }
 
-    pub(crate) fn set_child(owner: ProcessOwner, child: &Arc<Mutex<std::process::Child>>) -> Self {
+    pub(crate) fn set_child(
+        services: &PluginServices,
+        owner: ProcessOwner,
+        child: &Arc<Mutex<std::process::Child>>,
+    ) -> Self {
         let pid = child.lock().unwrap_or_else(|error| error.into_inner()).id();
         let cancelled = Arc::new(AtomicBool::new(false));
-        active_pid_lock()
+        active_pid_lock(services)
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .insert(
@@ -511,13 +551,18 @@ impl PidGuard {
                     cancelled: cancelled.clone(),
                 },
             );
-        Self { owner, pid, cancelled }
+        Self {
+            owner,
+            pid,
+            cancelled,
+            active_pids: Arc::clone(&services.active_pids),
+        }
     }
 }
 
 impl Drop for PidGuard {
     fn drop(&mut self) {
-        let mut active = active_pid_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = self.active_pids.lock().unwrap_or_else(|e| e.into_inner());
         if active
             .get(&self.owner)
             .is_some_and(|process| process.pid == self.pid)
@@ -604,7 +649,7 @@ pub(crate) async fn run_plugin_process(
     } else {
         args
     };
-    let process_guard = acquire_process_lock().await?;
+    let process_guard = acquire_process_lock(&ensure_services(window.app_handle()).plugin).await?;
     let captured = Arc::new(Mutex::new(String::new()));
     let removals = plugin_env_removals(envs);
 
@@ -619,7 +664,7 @@ pub(crate) async fn run_plugin_process(
                 &removals,
             )
             .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
-        let pid_guard = PidGuard::set(owner, pid);
+        let pid_guard = PidGuard::set(&ensure_services(window.app_handle()).plugin, owner, pid);
         let cancelled = pid_guard.cancelled.clone();
         log::info!("dsh plugin install started, pid {pid}");
 
@@ -676,7 +721,7 @@ pub(crate) async fn run_plugin_process(
             .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
 
         let pid = child.id();
-        let pid_guard = PidGuard::set(owner, pid);
+        let pid_guard = PidGuard::set(&ensure_services(window.app_handle()).plugin, owner, pid);
         let cancelled = pid_guard.cancelled.clone();
         // 绑定守卫实例：本 cfg 块作用域结束时自动把共享 PID 槽复位为 None，
         // 避免把「这一次安装」的 PID 泄漏给之后的取消/下一次安装（误杀无关进程）。
@@ -878,14 +923,15 @@ mod tests {
 
     #[tokio::test]
     async fn waiting_profile_mutation_leaves_core_transitions_available() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         for block_operation in [true, false] {
             let held = if block_operation {
-                acquire_operation_lock().await.unwrap()
+                acquire_operation_lock(&app_services.plugin).await.unwrap()
             } else {
-                acquire_process_lock().await.unwrap()
+                acquire_process_lock(&app_services.plugin).await.unwrap()
             };
-            let mut mutation = Box::pin(crate::service::profile::mutation::acquire());
+            let mut mutation = Box::pin(crate::service::profile::mutation::acquire(&app_services));
             assert!(
                 tokio::time::timeout(Duration::from_millis(30), &mut mutation)
                     .await
@@ -893,7 +939,7 @@ mod tests {
             );
             let transition = tokio::time::timeout(
                 Duration::from_secs(5),
-                crate::service::workflow::acquire_core_transition(),
+                crate::service::workflow::acquire_core_transition(&app_services.workflow),
             )
             .await;
             assert!(
@@ -907,7 +953,8 @@ mod tests {
                     .await
                     .is_err()
             );
-            let operation = tokio::time::timeout(Duration::from_secs(5), acquire_operation_lock())
+            let operation = tokio::time::timeout(Duration::from_secs(5),
+                acquire_operation_lock(&app_services.plugin))
                 .await
                 .expect("waiting to reacquire the core transition must release plugin locks")
                 .unwrap();
@@ -918,7 +965,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(
-                tokio::time::timeout(Duration::from_millis(30), acquire_process_lock())
+                tokio::time::timeout(Duration::from_millis(30),
+                    acquire_process_lock(&app_services.plugin))
                     .await
                     .is_err()
             );
@@ -928,13 +976,14 @@ mod tests {
 
     #[tokio::test]
     async fn operation_preparation_waits_for_a_cancelled_process_to_exit() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let scratch = tempfile::tempdir().unwrap();
         let manifest = scratch.path().join("package.json");
         std::fs::write(&manifest, "original").unwrap();
-        let process = acquire_process_lock().await.unwrap();
+        let process = acquire_process_lock(&app_services.plugin).await.unwrap();
         let mut preparation = Box::pin(async {
-            let _operation = acquire_operation_lock().await.unwrap();
+            let _operation = acquire_operation_lock(&app_services.plugin).await.unwrap();
             std::fs::write(&manifest, "prepared").unwrap();
         });
 
@@ -953,17 +1002,18 @@ mod tests {
 
     #[tokio::test]
     async fn profile_reset_waits_for_plugin_postverification_after_process_exit() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let scratch = tempfile::tempdir().unwrap();
         let profile = scratch.path().join("profile");
         std::fs::create_dir(&profile).unwrap();
         let marker = profile.join("plugin-state");
         std::fs::write(&marker, "installed").unwrap();
-        let operation = acquire_operation_lock().await.unwrap();
-        let process = acquire_process_lock().await.unwrap();
+        let operation = acquire_operation_lock(&app_services.plugin).await.unwrap();
+        let process = acquire_process_lock(&app_services.plugin).await.unwrap();
         drop(process);
         let mut reset = Box::pin(async {
-            let mutation = crate::service::profile::mutation::acquire().await.unwrap();
+            let mutation = crate::service::profile::mutation::acquire(&app_services).await.unwrap();
             let root = scratch.path().to_path_buf();
             mutation
                 .spawn_blocking(move || {
@@ -994,13 +1044,14 @@ mod tests {
 
     #[tokio::test]
     async fn cancelled_profile_mutation_keeps_locks_until_blocking_work_finishes() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().to_path_buf();
         let marker = root.join("profile/plugin-state");
         std::fs::create_dir(root.join("profile")).unwrap();
         std::fs::write(&marker, "installed").unwrap();
-        let mutation = crate::service::profile::mutation::acquire().await.unwrap();
+        let mutation = crate::service::profile::mutation::acquire(&app_services).await.unwrap();
         let (started, entered) = tokio::sync::oneshot::channel();
         let (release, wait) = std::sync::mpsc::channel();
         let (finished, completed) = tokio::sync::oneshot::channel();
@@ -1022,19 +1073,21 @@ mod tests {
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         assert!(
-            tokio::time::timeout(Duration::from_millis(30), acquire_operation_lock())
+            tokio::time::timeout(Duration::from_millis(30),
+                acquire_operation_lock(&app_services.plugin))
                 .await
                 .is_err()
         );
         assert!(
-            tokio::time::timeout(Duration::from_millis(30), acquire_process_lock())
+            tokio::time::timeout(Duration::from_millis(30),
+                acquire_process_lock(&app_services.plugin))
                 .await
                 .is_err()
         );
         assert!(
             tokio::time::timeout(
                 Duration::from_millis(30),
-                crate::service::workflow::acquire_core_transition(),
+                crate::service::workflow::acquire_core_transition(&app_services.workflow),
             )
             .await
             .is_err()
@@ -1045,7 +1098,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let operation = tokio::time::timeout(Duration::from_secs(5), acquire_operation_lock())
+        let operation = tokio::time::timeout(Duration::from_secs(5),
+            acquire_operation_lock(&app_services.plugin))
             .await
             .unwrap()
             .unwrap();
@@ -1055,6 +1109,7 @@ mod tests {
 
     #[tokio::test]
     async fn unconfirmed_process_cleanup_refuses_profile_mutation_without_writing() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let scratch = tempfile::tempdir().unwrap();
         let marker = scratch.path().join("profile/plugin-state");
@@ -1062,9 +1117,9 @@ mod tests {
         std::fs::write(&marker, "installed").unwrap();
         let owner = new_process_owner();
         let reason = "PLUGIN_PROCESS_CLEANUP_FAILED: test process is still active";
-        mark_process_cleanup_failed(owner, reason.into());
-        let result = crate::service::profile::mutation::acquire().await;
-        clear_process_cleanup_failed(owner);
+        mark_process_cleanup_failed(&app_services.plugin, owner, reason.into());
+        let result = crate::service::profile::mutation::acquire(&app_services).await;
+        clear_process_cleanup_failed(&app_services.plugin, owner);
         match result {
             Err(error) => assert_eq!(error, reason),
             Ok(_) => panic!("profile mutation must refuse unconfirmed process cleanup"),
@@ -1134,28 +1189,31 @@ mod tests {
 
     #[tokio::test]
     async fn stale_guard_cannot_clear_a_new_process_for_the_same_owner() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
         let owner = new_process_owner();
-        let stale = PidGuard::set(owner, 100);
-        let current = PidGuard::set(owner, 200);
+        let stale = PidGuard::set(&app_services.plugin, owner, 100);
+        let current = PidGuard::set(&app_services.plugin, owner, 200);
 
         drop(stale);
-        assert_eq!(active_plugin_pid(owner), Some(200));
+        assert_eq!(active_plugin_pid(&app_services.plugin, owner), Some(200));
 
         drop(current);
-        assert_eq!(active_plugin_pid(owner), None);
+        assert_eq!(active_plugin_pid(&app_services.plugin, owner), None);
     }
 
     #[tokio::test]
     async fn cleanup_failure_clears_before_lock_handoff_and_preserves_other_owner() {
+        let app_services = AppServices::default();
         let _test_guard = TEST_PROCESS_LOCK.lock().await;
-        let guard = acquire_process_lock().await.unwrap();
+        let guard = acquire_process_lock(&app_services.plugin).await.unwrap();
         let owner = new_process_owner();
-        let pid_guard = PidGuard::set(owner, 100);
+        let pid_guard = PidGuard::set(&app_services.plugin, owner, 100);
         let reason = "PLUGIN_PROCESS_CLEANUP_FAILED: test process is still active".to_string();
-        mark_process_cleanup_failed(owner, reason.clone());
+        mark_process_cleanup_failed(&app_services.plugin, owner, reason.clone());
 
-        let waiter = tokio::spawn(acquire_process_lock());
+        let waiter = tokio::spawn({ let services = app_services.plugin.clone();
+            async move { acquire_process_lock(&services).await } });
         tokio::task::yield_now().await;
         assert!(
             waiter.is_finished(),
@@ -1163,8 +1221,9 @@ mod tests {
         );
         assert_eq!(waiter.await.unwrap().unwrap_err(), reason);
 
-        clear_process_cleanup_failed(owner);
-        let handoff = tokio::spawn(acquire_process_lock());
+        clear_process_cleanup_failed(&app_services.plugin, owner);
+        let handoff = tokio::spawn({ let services = app_services.plugin.clone();
+            async move { acquire_process_lock(&services).await } });
         tokio::task::yield_now().await;
         assert!(
             !handoff.is_finished(),
@@ -1173,29 +1232,30 @@ mod tests {
         drop(pid_guard);
         drop(guard);
         assert!(handoff.await.unwrap().is_ok());
-        assert_eq!(active_plugin_pid(owner), None);
+        assert_eq!(active_plugin_pid(&app_services.plugin, owner), None);
 
-        let guard = acquire_process_lock().await.unwrap();
+        let guard = acquire_process_lock(&app_services.plugin).await.unwrap();
         let other_owner = new_process_owner();
-        let stale_pid_guard = PidGuard::set(owner, 101);
+        let stale_pid_guard = PidGuard::set(&app_services.plugin, owner, 101);
         let other_reason =
             "PLUGIN_PROCESS_CLEANUP_FAILED: another owner is still active".to_string();
-        mark_process_cleanup_failed(other_owner, other_reason.clone());
-        release_process_cleanup(owner, stale_pid_guard, guard);
+        mark_process_cleanup_failed(&app_services.plugin, other_owner, other_reason.clone());
+        release_process_cleanup(&app_services.plugin, owner, stale_pid_guard, guard);
 
         assert_eq!(
-            acquire_process_lock().await.unwrap_err(),
+            acquire_process_lock(&app_services.plugin).await.unwrap_err(),
             other_reason,
             "clearing a stale owner must not remove another owner's failure"
         );
-        clear_process_cleanup_failed(other_owner);
+        clear_process_cleanup_failed(&app_services.plugin, other_owner);
 
         let tree_reason = "PNPM_PROBE_TREE_CLEANUP_FAILED: tree exit is unconfirmed".to_string();
-        mark_process_cleanup_failed(owner, tree_reason.clone());
-        mark_process_cleanup_failed(owner, "PNPM_PROBE_TIMEOUT: cleanup started".to_string());
-        let retained = cleanup_failure_sender().borrow().clone();
-        assert_eq!(process_cleanup_failure(owner), Some(tree_reason.clone()));
-        clear_process_cleanup_failed(owner);
+        mark_process_cleanup_failed(&app_services.plugin, owner, tree_reason.clone());
+        mark_process_cleanup_failed(&app_services.plugin, owner,
+            "PNPM_PROBE_TIMEOUT: cleanup started".to_string());
+        let retained = cleanup_failure_sender(&app_services.plugin).borrow().clone();
+        assert_eq!(process_cleanup_failure(&app_services.plugin, owner), Some(tree_reason.clone()));
+        clear_process_cleanup_failed(&app_services.plugin, owner);
         assert_eq!(retained, Some((owner, tree_reason)));
     }
 

@@ -1,4 +1,4 @@
-use crate::app_services::{ensure_services};
+use crate::app_services::{AppServices, ensure_services};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -76,7 +76,7 @@ fn cpu_percent(previous_ms: u64, current_ms: u64, elapsed: Duration, cores: usiz
 
 fn monitor<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
-) -> tauri::State<'_, crate::app_services::AppServices> {
+) -> tauri::State<'_, AppServices> {
     ensure_services(app)
 }
 
@@ -244,7 +244,8 @@ pub async fn end_task_manager_process(
     ensure_shell(&webview)?;
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
-    let _transition = workflow::acquire_core_transition().await?;
+    let _transition = workflow::acquire_core_transition(&
+        ensure_services(webview.app_handle()).workflow).await?;
     let app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut current = Monitor::default();
