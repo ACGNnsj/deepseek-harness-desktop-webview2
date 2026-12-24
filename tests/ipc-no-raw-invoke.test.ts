@@ -32,7 +32,7 @@ function collectViolations(dir: string, topLevel = false): string[] {
       if (!(topLevel && SKIP_DIRS.has(name)))
         violations.push(...collectViolations(path))
     }
-    else if (/\.(ts|tsx)$/.test(name) && !name.includes('.test.')) {
+    else if (/\.(?:ts|tsx)$/.test(name) && !name.includes('.test.')) {
       const source = readFileSync(path, 'utf8')
       if (FORBIDDEN_IMPORTS.some(pattern => pattern.test(source)))
         violations.push(path.slice(SRC_ROOT.length + 1))
