@@ -1,7 +1,7 @@
 import type { AppSettingUpdate, ZoomAction } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
+import { commands, unwrapIpc } from '@/ipc'
 import { APPEARANCE_DEFAULTS, normalizeAppearance } from '../../../../../../packages/builtin-plugin-tauri/src/shared/appearance'
 import { ZOOM_FACTOR_STEP } from './constants'
 import { normalizeZoomFactor } from './utils'
@@ -34,21 +34,36 @@ export const setting = defineStore({
   actions: {
     async update(update: AppSettingUpdate): Promise<void> {
       const revision = ++refreshRevision
-      const value = await invoke<typeof setting.$state>('update_app_config', { ...update })
+      const value = await unwrapIpc(commands.updateAppConfig({
+        proxyUrl: update.proxyUrl ?? null,
+        appearance: update.appearance ?? null,
+        port: update.port ?? null,
+        zoomFactor: update.zoomFactor ?? null,
+        harnessMaxHeapMb: update.harnessMaxHeapMb ?? null,
+        autoStart: update.autoStart ?? null,
+        autoUpdate: update.autoUpdate ?? null,
+        updateMirror: update.updateMirror ?? null,
+        cliLinkEnabled: update.cliLinkEnabled ?? null,
+        closeAction: update.closeAction ?? null,
+        backupRetentionCount: update.backupRetentionCount ?? null,
+        backupIncludeCredentials: update.backupIncludeCredentials ?? null,
+        pluginRegistry: update.pluginRegistry ?? null,
+        coreNpmRegistry: update.coreNpmRegistry ?? null,
+      }))
       if (revision === refreshRevision) {
-        setting.$patch({ ...value, hydrated: true })
+        setting.$patch({ ...(value as typeof setting.$state), hydrated: true })
       }
     },
     refresh(): Promise<void> {
       const revision = ++refreshRevision
       const task: { current?: Promise<void> } = {}
-      task.current = invoke<typeof setting.$state>('get_app_config').then(async (value) => {
+      task.current = unwrapIpc(commands.getAppConfig()).then(async (value) => {
         if (revision !== refreshRevision) {
           if (latestRefresh !== task.current)
             await latestRefresh.catch(() => {})
           return
         }
-        setting.$patch({ ...value, hydrated: true })
+        setting.$patch({ ...(value as typeof setting.$state), hydrated: true })
       })
       latestRefresh = task.current
       return task.current

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DSH_PACKAGE: &str = "@deepseek-ai/dsh";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInspect {
     pub spec: String,

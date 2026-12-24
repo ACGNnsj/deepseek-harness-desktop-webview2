@@ -31,7 +31,7 @@ pub(crate) const PLUGINS_UPDATED_EVENT: &str = "dsh-plugins-updated";
 const DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// 已安装插件（序列化为 camelCase 给前端）
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DshPlugin {
     /// 依赖键（npm 包名），前端主键

@@ -19,7 +19,7 @@ pub use resolve::{ToolchainInputs, detect_user_toolchain, resolve_with_probe};
 
 pub const MIN_PNPM_MAJOR: u32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolSource {
     Override,
@@ -83,13 +83,13 @@ pub trait ToolchainProbe {
     fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome;
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct CandidateCheck {
     pub path: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ToolInfo {
     pub tool: String,
     pub path: Option<String>,
@@ -111,7 +111,7 @@ pub struct ToolInfo {
     pub last_effective_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ToolchainStatus {
     pub mode: String,
     pub override_paths: ToolchainOverrideSetting,

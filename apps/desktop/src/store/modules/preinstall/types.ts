@@ -1,6 +1,6 @@
 /** 预装插件列表项（与 Rust service::plugin::PreinstallPlugin 对齐） */
 export interface PreinstallDescription {
-  en: string
+  en?: string
   cn?: string
 }
 
@@ -8,7 +8,7 @@ export interface PreinstallPlugin {
   id: string
   name: string
   description: PreinstallDescription
-  repo_url: string
+  repoUrl: string
   recommended: boolean
   /** “修复”类项（Windows 极简模式修复）：黄色 chip，默认勾选 */
   fix: boolean

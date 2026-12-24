@@ -1,7 +1,7 @@
 import type { PluginRecoveryInfo } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
+import { commands, unwrapIpc } from '@/ipc'
 import { harness } from '../harness'
 import { MAX_RECOVERY_ATTEMPTS } from './types'
 import { createRecovery } from './utils'
@@ -62,7 +62,7 @@ export const recovery = defineStore({
       if (this.recovery.required || logs.length === 0)
         return
       try {
-        const info = await invoke<PluginRecoveryInfo>('detect_plugin_recovery', { logs })
+        const info = await unwrapIpc(commands.detectPluginRecovery(logs))
         if (shouldCommit && !shouldCommit())
           return
         if (info.plugins.length > 0) {
@@ -88,11 +88,11 @@ export const recovery = defineStore({
       current.upgradeError = undefined
       try {
         if (action === 'upgrade') {
-          await invoke('upgrade_recovery_plugins', { ids })
+          await unwrapIpc(commands.upgradeRecoveryPlugins(ids))
         }
         else {
           for (const id of ids) {
-            await invoke('recover_plugin', { id })
+            await unwrapIpc(commands.recoverPlugin(id))
           }
         }
       }
@@ -126,7 +126,7 @@ export const recovery = defineStore({
         // 逐项还原，单项失败仅记录告警、不中断整体流程（无快照项由调用方过滤）
         for (const id of ids) {
           try {
-            await invoke('restore_plugin', { id })
+            await unwrapIpc(commands.restorePlugin(id))
           }
           catch (err) {
             console.error(`[Harness] restore_plugin failed for ${id}:`, err)

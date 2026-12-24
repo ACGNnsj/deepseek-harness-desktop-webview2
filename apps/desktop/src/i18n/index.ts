@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { commands } from '@/ipc'
 import { store } from '../store'
 import { LANGUAGE_STORAGE_KEY, languageDetector, normalizeLanguage } from './index.detector'
 import arSA from './locales/ar-SA.json'
@@ -48,5 +48,5 @@ export async function changeLanguage(language: string): Promise<void> {
   await i18n.changeLanguage(bundled)
   localStorage?.setItem(LANGUAGE_STORAGE_KEY, bundled)
   store.setting.language = bundled
-  await invoke('set_language', { lang: backendLanguage(bundled) })
+  await commands.setLanguage(backendLanguage(bundled))
 }

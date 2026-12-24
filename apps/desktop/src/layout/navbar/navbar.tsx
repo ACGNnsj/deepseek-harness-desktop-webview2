@@ -1,5 +1,4 @@
 import type { DshViewCommand } from '@/hooks/use-dsh-shortcuts'
-import type { DshPlugin } from '@/types'
 import type { ConfigTab } from '@/ui/dialog/config'
 import {
   ArrowRotateRight,
@@ -10,7 +9,6 @@ import { Button, Chip, Dropdown, Label, Separator } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useQuery } from '@tanstack/react-query'
 import { getIdentifier } from '@tauri-apps/api/app'
-import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Fragment, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +21,7 @@ import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useHelpActions } from '@/hooks/use-help-menu'
 import { useListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
-import { commands } from '@/ipc'
+import { commands, unwrapIpc } from '@/ipc'
 import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
@@ -81,7 +79,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
   const { data: appIdentifier } = useQuery(APP_IDENTIFIER_QUERY)
   const { data: plugins = [] } = useQuery({
     queryKey: queryKeys.plugins,
-    queryFn: () => invoke<DshPlugin[]>('get_dsh_plugins'),
+    queryFn: () => unwrapIpc(commands.getDshPlugins()),
   })
   const { updateInfo } = useStore(store.desktopUpdater)
   const [dshStyle] = useDshStyle()

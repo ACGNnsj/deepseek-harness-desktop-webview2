@@ -34,7 +34,7 @@ pub fn with_cli_sync<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// 命令行集成状态（设置页展示）
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct CliLinkStatus {
     /// 用户开关（Setting.cli_link_enabled）
     pub enabled: bool,

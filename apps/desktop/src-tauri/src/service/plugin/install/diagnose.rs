@@ -104,7 +104,7 @@ fn strip_ansi(s: &str) -> String {
 /// 与 [`IncompatibleVersion`] 区分：这里说的是 pnpm 的 `minimumReleaseAge` 门禁，不是
 /// dsh 的版本兼容性。豁免写入档案的 `minimumReleaseAgeExclude`（精确 `包名@版本`），
 /// 因此授权键只需要这两个字段，运行时版本与之无关。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct PolicyBlockedVersion {
     /// `package.json` 的包名（scoped 包含 `@scope/` 前缀）
     pub name: String,
@@ -191,7 +191,7 @@ pub(crate) fn trust_policy_rejection(output: &str) -> bool {
 ///
 /// 授权（`dsh plugin allow-version`）只认**精确**的包名 + 版本 + 运行时版本三元组，
 /// 因此三者都必须原样带出，前端据此逐项向用户确认风险后再授权。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct IncompatibleVersion {
     /// `package.json` 的包名（scoped 包含 `@scope/` 前缀）
     pub name: String,

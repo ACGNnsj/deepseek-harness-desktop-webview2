@@ -1,17 +1,16 @@
 import type { PropsWithOverlays } from '@overlastic/react'
-import type { DshPlugin } from '@/types'
 import { Brush, Cpu, HardDrive, LogoWindows, PersonPencil, Puzzle } from '@gravity-ui/icons'
 import { cn, Modal } from '@heroui/react'
 import { useDisclosure } from '@overlastic/react'
 import { useListener } from '@reause/core'
 import { useQuery } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Case, If, Switch } from 'react-if-lite'
 import { hooks } from '@/config/hooks'
 import { queryKeys } from '@/config/query-keys'
 import { useRemoteShellMachine } from '@/hooks/use-remote-shell'
+import { commands, unwrapIpc } from '@/ipc'
 import { ConfigAppearance } from '@/ui/config/appearance'
 import { RemoteCoreSection } from '@/ui/config/components/remote-core'
 import { ConfigCore } from '@/ui/config/core'
@@ -35,7 +34,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
   // 与「插件」面板共用同一份查询缓存（根布局订阅后端事件写入）。
   const { data: plugins = [] } = useQuery({
     queryKey: queryKeys.plugins,
-    queryFn: () => invoke<DshPlugin[]>('get_dsh_plugins'),
+    queryFn: () => unwrapIpc(commands.getDshPlugins()),
   })
   const abnormalCount = plugins.filter(p => p.error != null).length
 

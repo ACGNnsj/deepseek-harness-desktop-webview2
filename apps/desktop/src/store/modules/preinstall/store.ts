@@ -1,11 +1,11 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { IncompatibleVersion, PolicyBlockedVersion, PreinstallLogPayload, PreinstallPlugin, PreinstallSelection } from './types'
-import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { type as osType } from '@tauri-apps/plugin-os'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { hooks } from '@/config/hooks'
+import { commands, unwrapIpc } from '@/ipc'
 import { harness } from '../harness'
 import { harnessUpdater } from '../harness-updater'
 import { parseBlockedRefusal } from '../plugins/utils'
@@ -59,7 +59,7 @@ export const preinstall = defineStore({
         return this.plugins
       this.loading = true
       try {
-        const plugins = await invoke<PreinstallPlugin[]>('get_preinstall_plugins')
+        const plugins = await unwrapIpc(commands.getPreinstallPlugins())
         const macOS = osType() === 'macos'
         const primary: PreinstallPlugin[] = []
         const optional: PreinstallPlugin[] = []
@@ -117,7 +117,7 @@ export const preinstall = defineStore({
       let unlisten: UnlistenFn | null = null
       try {
         unlisten = await this.listenLog()
-        await invoke('install_preinstall_plugins', { installIds, uninstallIds })
+        await unwrapIpc(commands.installPreinstallPlugins(installIds, uninstallIds))
         // 后端装完已把服务停掉，这里在日志面板讲清接下来的重启（issue #48），
         // 避免用户把"插件安装后的自动重启"误认为崩溃/故障。
         this.logs = [...this.logs, i18next.t('preinstall.restarting_hint')].slice(-LOG_LIMIT)
@@ -158,7 +158,7 @@ export const preinstall = defineStore({
       if (this.installing || versions.length === 0)
         return false
       try {
-        await invoke('allow_plugin_versions', { versions })
+        await unwrapIpc(commands.allowPluginVersions(versions))
         this.incompatible = []
         return true
       }
@@ -181,7 +181,7 @@ export const preinstall = defineStore({
       if (this.installing || versions.length === 0)
         return false
       try {
-        await invoke('allow_plugin_policy_versions', { versions, ...(expectedProfile === undefined ? {} : { expectedProfile }) })
+        await unwrapIpc(commands.allowPluginPolicyVersions(versions, expectedProfile ?? null))
         this.policyBlocked = []
         return true
       }
@@ -211,7 +211,7 @@ export const preinstall = defineStore({
           this.installing = false
           this.cancelling = false
         })
-        await invoke('cancel_plugin_processes')
+        await commands.cancelPluginProcesses()
       }
       catch (err) {
         console.error('[Harness] cancel preinstall failed:', err)
@@ -237,7 +237,7 @@ export const preinstall = defineStore({
      */
     async finish() {
       try {
-        await invoke('skip_preinstall_plugins')
+        await unwrapIpc(commands.skipPreinstallPlugins())
         await this.continueStartup()
       }
       catch (err) {

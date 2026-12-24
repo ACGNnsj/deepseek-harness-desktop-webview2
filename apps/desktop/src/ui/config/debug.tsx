@@ -1,4 +1,4 @@
-import type { HeapLimitInfo, RuntimeInfo } from '@/types'
+import type { RuntimeInfo } from '@/types'
 import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Link as LinkIcon, Power, TriangleExclamation } from '@gravity-ui/icons'
 import { Button, Chip, Description, Input, InputGroup, Link, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -12,6 +12,7 @@ import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useListen } from '@/hooks/use-listen'
 import { useRemoteShellMachine } from '@/hooks/use-remote-shell'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { HARNESS_HEAP_MAX_MB, HARNESS_HEAP_MIN_MB } from '@/store/modules/setting'
 import { ApplicationPreferences } from '@/ui/config/components/application-preferences'
@@ -67,7 +68,7 @@ function LocalApplication() {
 
   const { data: heapLimit, refetch: refreshHeapLimit } = useQuery({
     queryKey: queryKeys.heapLimitInfo,
-    queryFn: () => invoke<HeapLimitInfo>('get_heap_limit_info').catch(() => null),
+    queryFn: () => unwrapIpc(commands.getHeapLimitInfo()).catch(() => null),
   })
 
   // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这两份数据过期，重拉一次
@@ -89,7 +90,7 @@ function LocalApplication() {
 
   const { data: cliStatus, refetch: refreshCliStatus } = useQuery({
     queryKey: queryKeys.cliStatus,
-    queryFn: () => invoke<CliLinkStatus>('get_cli_link_status'),
+    queryFn: () => unwrapIpc(commands.getCliLinkStatus()),
   })
 
   function handleShowNewVersion() {
@@ -215,7 +216,7 @@ function LocalApplication() {
 
   const { mutate: runProxyTest, isPending: testingProxy } = useMutation({
     mutationFn: (tested: { socks: boolean }) =>
-      invoke<ProxyTestResult>('test_proxy').then(result => ({ result, socks: tested.socks })),
+      unwrapIpc(commands.testProxy()).then(result => ({ result, socks: tested.socks })),
     onSuccess: ({ result, socks }) => {
       if (result.ok) {
         toast(t('network.test_ok', { ms: result.latency_ms }), {

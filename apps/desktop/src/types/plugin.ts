@@ -34,7 +34,7 @@ export interface DshPlugin {
   /** 是否有可用更新（由 `service::plugin::updates` 探测；未判定时为 false） */
   updateAvailable: boolean
   /** 判定得到的「最新版本」（registry latest / git HEAD SHA）；未判定时缺省 */
-  latestVersion?: string
+  latestVersion?: string | null
   /** 是否有单插件快照（$DSH_HOME/.plugin-backups/<id>.tgz），决定还原/删除快照入口 */
   hasSnapshot: boolean
   /** 异常信息（安装/升级/卸载失败或页面运行期上报）；undefined = 正常 */

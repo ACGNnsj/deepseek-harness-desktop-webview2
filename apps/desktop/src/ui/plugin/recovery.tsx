@@ -1,11 +1,11 @@
 import { CircleExclamation } from '@gravity-ui/icons'
 import { Button, Chip, Description, Spinner } from '@heroui/react'
 import { useWatch } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
+import { commands } from '@/ipc'
 import { store } from '@/store'
 import { silence } from '@/utils/silence'
 
@@ -39,7 +39,7 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
     }
     Promise.all(recovery.info.plugins.map(async (id) => {
       try {
-        const r = await invoke<{ exists: boolean }>('get_plugin_backup', { id })
+        const r = await commands.getPluginBackup(id)
         return r.exists ? id : null
       }
       catch (e) {

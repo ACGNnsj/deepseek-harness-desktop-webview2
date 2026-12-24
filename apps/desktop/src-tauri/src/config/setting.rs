@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub struct Setting {
     #[serde(default)]
@@ -121,7 +121,7 @@ pub struct Setting {
     pub core_npm_registry: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(default)]
 pub struct ToolTakeoverSetting {
     pub node: bool,
@@ -139,7 +139,7 @@ impl Default for ToolTakeoverSetting {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ToolchainOverrideSetting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,

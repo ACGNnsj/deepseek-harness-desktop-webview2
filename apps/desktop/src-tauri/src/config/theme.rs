@@ -10,7 +10,7 @@ use super::runtime::get_dsh_data_path;
 
 /// dsh 主题偏好（0.1.7 起是当前档案 `cordis.patch.yml` 里 `ui-theme` 条目的
 /// `config.preference`；更早的核心是 `$DSH_HOME/settings.yaml`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum DshTheme {
     Dark,

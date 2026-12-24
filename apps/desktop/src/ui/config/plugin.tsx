@@ -16,6 +16,7 @@ import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
@@ -84,14 +85,6 @@ function splitRefs(value: string, picked: string | null): string[] {
   return trimmed.split(/[\s,]+/).filter(Boolean)
 }
 
-/** 宿主 `get_local_plugin_hmr` 的返回：开关值、补丁层路径与当前真正被监听的源码目录。 */
-interface LocalHmrStatus {
-  enabled: boolean
-  watching: boolean
-  patchPath: string | null
-  roots: string[]
-}
-
 /**
  * 「插件」面板：已安装插件的安装/升级/卸载/禁用/启用全部经 `useDshPluginsManager` 收口
  * （队列、授权、Toast、组结算重启由管理器统一负责），面板只保留确认对话框与行内 busy。
@@ -148,7 +141,7 @@ export function ConfigPlugin() {
   }
 
   const snapshot = useMutation({
-    mutationFn: (id: string) => invoke<void>('snapshot_plugin', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.snapshotPlugin(id)),
     onSuccess: (_data, id) => {
       const name = plugins.find(p => p.id === id)?.name ?? id
       void queryClient.invalidateQueries({ queryKey: queryKeys.plugins })
@@ -161,7 +154,7 @@ export function ConfigPlugin() {
     },
   })
   const restore = useMutation({
-    mutationFn: (id: string) => invoke<void>('restore_plugin', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.restorePlugin(id)),
     onSuccess: (_data, _id) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.plugins })
     },
@@ -172,7 +165,7 @@ export function ConfigPlugin() {
     },
   })
   const deleteSnapshot = useMutation({
-    mutationFn: (id: string) => invoke<void>('delete_plugin_backup', { id }),
+    mutationFn: (id: string) => unwrapIpc(commands.deletePluginBackup(id)),
     onSuccess: (_data, id) => {
       const name = plugins.find(p => p.id === id)?.name ?? id
       void queryClient.invalidateQueries({ queryKey: queryKeys.plugins })
@@ -188,10 +181,10 @@ export function ConfigPlugin() {
   /** 热重载状态只读展示：补丁层与被监听的源码目录都由后端按已挂载的本地插件算出来。 */
   const hmr = useQuery({
     queryKey: queryKeys.localPluginHmr,
-    queryFn: () => invoke<LocalHmrStatus>('get_local_plugin_hmr'),
+    queryFn: () => unwrapIpc(commands.getLocalPluginHmr()),
   })
   const setHmr = useMutation({
-    mutationFn: (nextEnabled: boolean) => invoke<LocalHmrStatus>('set_local_plugin_hmr', { enabled: nextEnabled }),
+    mutationFn: (nextEnabled: boolean) => unwrapIpc(commands.setLocalPluginHmr(nextEnabled)),
     onSuccess: (status) => {
       queryClient.setQueryData(queryKeys.localPluginHmr, status)
       const key = toast(t('plugins.hmr_restart_hint'), {
@@ -221,7 +214,7 @@ export function ConfigPlugin() {
       return
     setInstalling(true)
     try {
-      const spec = await invoke<string | null>('pick_local_plugin_dir')
+      const spec = await unwrapIpc(commands.pickLocalPluginDir())
       if (spec == null)
         return
       setInstallRef(spec)

@@ -211,7 +211,7 @@ impl RuntimeHeapCap {
 }
 
 /// 当前设置下进程实际会拿到的上限、是否被运行时钳制与运行时上限（设置页与崩溃提示共用）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub(crate) struct HeapLimitInfo {
     pub(crate) effective_mb: Option<u32>,
     pub(crate) runtime_max_mb: Option<u32>,
