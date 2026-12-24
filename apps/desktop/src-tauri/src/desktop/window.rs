@@ -148,7 +148,7 @@ pub(crate) fn require_shell(webview: &Webview) -> Result<(), String> {
 }
 
 #[derive(Clone, Default, serde::Serialize)]
-struct HarnessDocument {
+pub(crate) struct HarnessDocument {
     label: String,
     loaded: bool,
     alive: bool,
@@ -158,8 +158,11 @@ struct HarnessDocument {
     #[serde(skip)]
     revision: u64,
     #[serde(skip)]
-    closed: bool,
+    pub(crate) closed: bool,
 }
+
+/// `update_harness_webview` 上次已应用参数（x/y/w/h/visible/zoom），按窗口会话存放。
+pub(crate) type HarnessViewParams = (f64, f64, f64, f64, bool, f64);
 
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +174,14 @@ pub(crate) enum WebviewLoadState {
 }
 
 impl HarnessDocument {
+    pub(crate) fn new(label: String, owner: String) -> Self {
+        Self {
+            label,
+            owner,
+            ..Default::default()
+        }
+    }
+
     fn advance(&mut self, event: WebviewLoadState) -> u64 {
         self.revision += 1;
         self.loaded = event == WebviewLoadState::Finished;
@@ -200,9 +211,6 @@ impl HarnessDocument {
         }
     }
 }
-
-#[derive(Default)]
-struct HarnessDocuments(Mutex<HashMap<String, Arc<Mutex<HarnessDocument>>>>);
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -239,7 +247,6 @@ struct HarnessRestart {
     operation: HarnessRestartOperation,
     profile: String,
     source_url: Url,
-    session_id: Option<u64>,
     bootstrap_url: Option<Url>,
     target_url: Option<Url>,
     stop_guard: Arc<tokio::sync::Mutex<()>>,
@@ -249,66 +256,79 @@ struct HarnessRestart {
 static HARNESS_RESTART_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
-struct HarnessRestarts(HashMap<String, HarnessRestart>);
+pub(crate) struct HarnessRestartSlot(Option<HarnessRestart>);
 
-impl HarnessRestarts {
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn begin(&mut self, window: &str, profile: String, source_url: Url) -> HarnessRestartOperation {
-        self.begin_with_session(window, profile, source_url, None)
-    }
-
-    fn begin_for_session(
+impl HarnessRestartSlot {
+    pub(crate) fn begin(
         &mut self,
-        window: &str,
         profile: String,
         source_url: Url,
-        session_id: u64,
-    ) -> HarnessRestartOperation {
-        self.begin_with_session(window, profile, source_url, Some(session_id))
-    }
-
-    fn begin_with_session(
-        &mut self,
-        window: &str,
-        profile: String,
-        source_url: Url,
-        session_id: Option<u64>,
     ) -> HarnessRestartOperation {
         let operation = HarnessRestartOperation {
             id: format!("restart-{}", HARNESS_RESTART_SEQUENCE.fetch_add(1, Ordering::Relaxed)),
             phase: HarnessRestartPhase::Leaving,
         };
-        self.0.insert(window.to_owned(), HarnessRestart {
-            operation: operation.clone(), profile, source_url, session_id,
+        self.0 = Some(HarnessRestart {
+            operation: operation.clone(), profile, source_url,
             bootstrap_url: None, target_url: None,
             stop_guard: Arc::default(), stop_error: None,
         });
         operation
     }
 
-    fn forget(&mut self, window: &str) {
-        self.0.remove(window);
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
     }
 
-    fn forget_session(&mut self, window: &str, session_id: u64) {
-        if self.0.get(window).is_some_and(|restart| restart.session_id == Some(session_id)) {
-            self.0.remove(window);
+    /// 只清掉属于调用方的那次操作，避免旧异步任务误删同会话里更新的操作。
+    pub(crate) fn clear_if(&mut self, id: &str) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|restart| restart.operation.id == id)
+        {
+            self.0 = None;
         }
     }
 
-    fn current(&mut self, window: &str, profile: &str) -> Option<&mut HarnessRestart> {
-        if self.0.get(window).is_some_and(|restart| restart.profile != profile) {
-            self.0.remove(window);
+    fn current(&mut self, profile: &str) -> Option<&mut HarnessRestart> {
+        if self.0.as_ref().is_some_and(|restart| restart.profile != profile) {
+            self.0 = None;
         }
-        self.0.get_mut(window)
+        self.0.as_mut()
     }
 
-    fn get(&mut self, window: &str, profile: &str) -> Option<HarnessRestartOperation> {
-        self.current(window, profile).map(|restart| restart.operation.clone())
+    /// 携带操作 id 的路径专用：档案已切换时，仅当槽位正是调用方自己的操作才顺带清掉；
+    /// 槽位是更新的操作（id 不同）则直接返回 None，不误删。
+    fn current_for(&mut self, profile: &str, id: &str) -> Option<&mut HarnessRestart> {
+        if self.0.as_ref().is_some_and(|restart| restart.profile != profile) {
+            if self
+                .0
+                .as_ref()
+                .is_some_and(|restart| restart.operation.id == id)
+            {
+                self.0 = None;
+            }
+            return None;
+        }
+        self.0.as_mut()
     }
 
-    fn prepare(&mut self, window: &str, profile: &str, id: &str, source: &Url, bootstrap: Url) -> bool {
-        let Some(restart) = self.current(window, profile) else { return false; };
+    pub(crate) fn get(&mut self, profile: &str) -> Option<HarnessRestartOperation> {
+        self.current(profile).map(|restart| restart.operation.clone())
+    }
+
+    pub(crate) fn stop_guard(
+        &mut self,
+        profile: &str,
+        id: &str,
+    ) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        let restart = self.current_for(profile, id)?;
+        (restart.operation.id == id).then(|| Arc::clone(&restart.stop_guard))
+    }
+
+    fn prepare(&mut self, profile: &str, id: &str, source: &Url, bootstrap: Url) -> bool {
+        let Some(restart) = self.current_for(profile, id) else { return false; };
         if restart.operation.id != id || restart.source_url != *source
             || restart.operation.phase != HarnessRestartPhase::Leaving
         {
@@ -318,8 +338,8 @@ impl HarnessRestarts {
         true
     }
 
-    fn claim_stop(&mut self, window: &str, profile: &str, id: &str, url: &Url) -> Result<bool, String> {
-        let restart = self.current(window, profile).ok_or("HARNESS_RESTART_STALE")?;
+    fn claim_stop(&mut self, profile: &str, id: &str, url: &Url) -> Result<bool, String> {
+        let restart = self.current_for(profile, id).ok_or("HARNESS_RESTART_STALE")?;
         if restart.operation.id != id || restart.bootstrap_url.as_ref() != Some(url) {
             return Err("HARNESS_RESTART_DOCUMENT_MISMATCH".into());
         }
@@ -336,8 +356,8 @@ impl HarnessRestarts {
         }
     }
 
-    fn complete_stop(&mut self, window: &str, profile: &str, id: &str, result: Result<(), String>) -> bool {
-        let Some(restart) = self.current(window, profile) else { return false; };
+    fn complete_stop(&mut self, profile: &str, id: &str, result: Result<(), String>) -> bool {
+        let Some(restart) = self.current_for(profile, id) else { return false; };
         if restart.operation.id != id || restart.operation.phase != HarnessRestartPhase::Stopping {
             return false;
         }
@@ -348,8 +368,8 @@ impl HarnessRestarts {
         true
     }
 
-    fn bind_target(&mut self, window: &str, profile: &str, id: &str, url: &Url) {
-        if let Some(restart) = self.current(window, profile)
+    fn bind_target(&mut self, profile: &str, id: &str, url: &Url) {
+        if let Some(restart) = self.current_for(profile, id)
             && restart.operation.id == id
             && restart.operation.phase == HarnessRestartPhase::Loading
         {
@@ -359,13 +379,12 @@ impl HarnessRestarts {
 
     fn finish(
         &mut self,
-        window: &str,
         profile: &str,
         id: &str,
         outcome: HarnessRestartOutcome,
         url: &Url,
     ) -> bool {
-        let Some(restart) = self.current(window, profile) else { return false; };
+        let Some(restart) = self.current_for(profile, id) else { return false; };
         if restart.operation.id != id {
             return false;
         }
@@ -379,13 +398,10 @@ impl HarnessRestarts {
         if !owned {
             return false;
         }
-        self.0.remove(window);
+        self.0 = None;
         true
     }
 }
-
-#[derive(Default)]
-struct HarnessRestartState(Mutex<HarnessRestarts>);
 
 fn harness_bootstrap_origin(url: &Url) -> Result<String, String> {
     if matches!(url.scheme(), "http" | "https") {
@@ -422,22 +438,16 @@ pub(crate) fn forget_harness_restart<R: Runtime>(
     app: &crate::AppHandle<R>,
     window: &str,
 ) {
-    if let Some(state) = app.try_state::<HarnessRestartState>() {
-        state.0.lock().unwrap_or_else(|error| error.into_inner()).forget(window);
-    }
-}
-
-pub(crate) fn forget_harness_restart_for_session<R: Runtime>(
-    app: &crate::AppHandle<R>,
-    window: &str,
-    session_id: u64,
-) {
-    if let Some(state) = app.try_state::<HarnessRestartState>() {
-        state
-            .0
+    if let Some(session) = app
+        .try_state::<super::window_session::WindowRegistry>()
+        .and_then(|registry| registry.get(window))
+    {
+        session
+            .state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .forget_session(window, session_id);
+            .restart
+            .clear();
     }
 }
 
@@ -447,13 +457,13 @@ pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<Harness
     let source_url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
-    let session_id = super::window_session::ensure_registry(&app)
-        .get_or_create(window.label())
-        .id;
-    app.manage(HarnessRestartState::default());
-    let state = app.state::<HarnessRestartState>();
-    Ok(state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .begin_for_session(window.label(), profile, source_url, session_id))
+    let session = super::window_session::ensure_registry(&app).get_or_create(window.label());
+    Ok(session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .begin(profile, source_url))
 }
 
 #[tauri::command]
@@ -461,8 +471,18 @@ pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<Ha
     require_shell(&webview)?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
-    let Some(state) = app.try_state::<HarnessRestartState>() else { return Ok(None); };
-    Ok(state.0.lock().unwrap_or_else(|error| error.into_inner()).get(window.label(), &profile))
+    let Some(session) = app
+        .try_state::<super::window_session::WindowRegistry>()
+        .and_then(|registry| registry.get(window.label()))
+    else {
+        return Ok(None);
+    };
+    Ok(session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .get(&profile))
 }
 
 #[tauri::command]
@@ -472,21 +492,25 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
-    let bootstrap = app
+    let Some(session) = app
         .try_state::<super::window_session::WindowRegistry>()
         .and_then(|registry| registry.get(window.label()))
-        .and_then(|session| {
-            session
-                .state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .bootstrap_url
-                .clone()
-        })
+    else {
+        return Err("HARNESS_RESTART_BOOTSTRAP_MISSING".into());
+    };
+    let bootstrap = session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .bootstrap_url
+        .clone()
         .ok_or("HARNESS_RESTART_BOOTSTRAP_MISSING")?;
-    let Some(state) = app.try_state::<HarnessRestartState>() else { return Ok(false); };
-    if !state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .prepare(window.label(), &profile, &id, &url, bootstrap.clone())
+    if !session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .prepare(&profile, &id, &url, bootstrap.clone())
     {
         return Ok(false);
     }
@@ -505,35 +529,62 @@ pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String
     require_shell(&webview)?;
     let label = webview.window().label().to_owned();
     let profile = crate::service::workflow::instances::window_profile(&app, &label);
-    let state = app.try_state::<HarnessRestartState>().ok_or("HARNESS_RESTART_STALE")?;
+    let registry = super::window_session::ensure_registry(&app);
+    let session = registry.get(&label).ok_or("HARNESS_RESTART_STALE")?;
     let guard = {
-        let mut restarts = state.0.lock().unwrap_or_else(|error| error.into_inner());
-        let restart = restarts.current(&label, &profile).ok_or("HARNESS_RESTART_STALE")?;
-        if restart.operation.id != id {
-            return Err("HARNESS_RESTART_STALE".into());
-        }
-        Arc::clone(&restart.stop_guard)
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state
+            .restart
+            .stop_guard(&profile, &id)
+            .ok_or("HARNESS_RESTART_STALE")?
     };
     let _stop = guard.lock().await;
+    if !registry.is_current(&label, session.id) {
+        return Err("HARNESS_RESTART_STALE".into());
+    }
     if crate::service::workflow::instances::window_profile(&app, &label) != profile {
-        forget_harness_restart(&app, &label);
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .restart
+            .clear_if(&id);
         return Err("HARNESS_RESTART_PROFILE_CHANGED".into());
     }
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
-    let claimed = state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .claim_stop(&label, &profile, &id, &url)?;
+    let claimed = session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .claim_stop(&profile, &id, &url)?;
     if !claimed {
         return Ok(true);
     }
     let result = crate::service::workflow::instances::scope(profile.clone(),
         crate::service::workflow::stop(app.clone()),
     ).await;
+    if !registry.is_current(&label, session.id) {
+        return Err("HARNESS_RESTART_STALE".into());
+    }
     if crate::service::workflow::instances::window_profile(&app, &label) != profile {
-        forget_harness_restart(&app, &label);
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .restart
+            .clear_if(&id);
         return Err("HARNESS_RESTART_PROFILE_CHANGED".into());
     }
-    if !state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .complete_stop(&label, &profile, &id, result.clone())
+    if !session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .complete_stop(&profile, &id, result.clone())
     {
         return Err("HARNESS_RESTART_STALE".into());
     }
@@ -552,9 +603,18 @@ pub fn finish_harness_restart(
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
-    let Some(state) = app.try_state::<HarnessRestartState>() else { return Ok(false); };
-    Ok(state.0.lock().unwrap_or_else(|error| error.into_inner())
-        .finish(window.label(), &profile, &id, outcome, &url))
+    let Some(session) = app
+        .try_state::<super::window_session::WindowRegistry>()
+        .and_then(|registry| registry.get(window.label()))
+    else {
+        return Ok(false);
+    };
+    Ok(session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .finish(&profile, &id, outcome, &url))
 }
 
 pub(crate) fn remote_shell_state<R: Runtime>(
@@ -576,7 +636,6 @@ pub(crate) fn set_remote_shell<R: Runtime>(
     label: &str,
     state: Option<RemoteShellState>,
 ) {
-    forget_harness_restart(app, label);
     let registry = super::window_session::ensure_registry(app);
     let session = match state {
         Some(_) => Some(registry.get_or_create(label)),
@@ -584,11 +643,12 @@ pub(crate) fn set_remote_shell<R: Runtime>(
         None => registry.get(label),
     };
     if let Some(session) = session {
-        session
+        let mut guard = session
             .state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remote_shell = state;
+            .unwrap_or_else(|error| error.into_inner());
+        guard.restart.clear();
+        guard.remote_shell = state;
     }
     // 状态变更即时推给该窗口的壳层；前端挂载时先拉一次初值，之后不再轮询。
     let snapshot = remote_shell_state(app, label);
@@ -606,7 +666,6 @@ pub(crate) fn set_remote_shell_if_current<R: Runtime>(
     if !registry.set_remote_shell_if_current(label, session_id, state) {
         return false;
     }
-    forget_harness_restart_for_session(app, label, session_id);
     let snapshot = remote_shell_state(app, label);
     let _ = app.emit_to(label, REMOTE_SHELL_STATE_EVENT, snapshot);
     true
@@ -633,33 +692,6 @@ fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) ->
     for entry in &entries {
         if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
-        }
-    }
-}
-
-pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
-    forget_harness_restart(app, owner);
-    if let Some(documents) = app.try_state::<HarnessDocuments>() {
-        let stale_labels: Vec<String> = documents
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, document)| document.lock().unwrap().owner == owner)
-            .map(|(label, _)| label.clone())
-            .collect();
-        documents.0.lock().unwrap().retain(|_, document| {
-            let mut document = document.lock().unwrap();
-            if document.owner != owner {
-                return true;
-            }
-            document.closed = true;
-            false
-        });
-        // 窗口直接销毁（不走 release_harness_webview）时同步清视图参数缓存，避免残留。
-        if !stale_labels.is_empty() {
-            let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
-            cache.retain(|label, _| !stale_labels.contains(label));
         }
     }
 }
@@ -707,13 +739,12 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     remember_harness_bootstrap(app, &webview)?;
     let profile =
         crate::service::workflow::instances::window_profile(app, webview.window().label());
-    let restart = app.try_state::<HarnessRestartState>().and_then(|state| {
-        state
-            .0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(webview.window().label(), &profile)
-    });
+    let restart = session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .restart
+        .get(&profile);
     let host = authenticate_harness_host(app, &webview, &url).await;
     if !still_current() || !registry.is_current(webview.label(), session_id) {
         return Ok(false);
@@ -722,7 +753,14 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
     if crate::service::workflow::instances::window_profile(app, webview.window().label())
         != profile
     {
-        forget_harness_restart_for_session(app, webview.window().label(), session_id);
+        if let Some(operation) = &restart {
+            session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .restart
+                .clear_if(&operation.id);
+        }
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
     let launch_url = Url::parse(host.launch_url())
@@ -732,14 +770,13 @@ pub(crate) async fn host_harness_document_unless<F: Fn() -> bool + Send + Sync>(
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .hosted_origin = Some(url.origin().ascii_serialization());
-    if let Some(operation) = restart
-        && let Some(state) = app.try_state::<HarnessRestartState>()
-    {
-        state
-            .0
+    if let Some(operation) = restart {
+        session
+            .state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .bind_target(webview.window().label(), &profile, &operation.id, &url);
+            .restart
+            .bind_target(&profile, &operation.id, &url);
     }
     webview.navigate(launch_url).map_err(|error| error.to_string())?;
     Ok(true)
@@ -763,21 +800,19 @@ async fn authenticate_harness_host(
 }
 
 fn register_harness_document(
-    app: &AppHandle,
+    session: &super::window_session::WindowSession,
     label: &str,
-    owner: &str,
     url: &Url,
 ) -> (Arc<Mutex<HarnessDocument>>, String) {
-    app.manage(HarnessDocuments::default());
-    let document = Arc::new(Mutex::new(HarnessDocument {
-        label: label.to_owned(),
-        owner: owner.to_owned(),
-        ..Default::default()
-    }));
-    app.state::<HarnessDocuments>()
-        .0
+    let document = Arc::new(Mutex::new(HarnessDocument::new(
+        label.to_owned(),
+        session.label.clone(),
+    )));
+    session
+        .state
         .lock()
-        .unwrap()
+        .unwrap_or_else(|error| error.into_inner())
+        .harness_docs
         .insert(label.to_owned(), document.clone());
     let proof = format!(
         "Boolean(location.origin === {} && Array.isArray(window.__DSH_BOOT__?.entries) && window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label === {})",
@@ -822,14 +857,21 @@ pub fn update_harness_webview(
     if guest.window().label() != webview.window().label() {
         return Err("HARNESS_WEBVIEW_WINDOW_MISMATCH".into());
     }
+    let owner = webview.window().label().to_owned();
+    let session = super::window_session::ensure_registry(&app).get(&owner);
     // 脏检查：窗口缩放期间前端高频调用本命令，无变化的参数不重复打原生层
     // （set_bounds/set_zoom/show 都会放大 WebView2 重排），快照也只在首次
     // 就绪或可见性变化时广播。
     let params = (x, y, width, height, visible, zoom_factor);
-    let prev = {
-        let cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
-        cache.get(&label).copied()
-    };
+    let prev = session.as_ref().and_then(|session| {
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .view_params
+            .get(&label)
+            .copied()
+    });
     if prev == Some(params) {
         return Ok(());
     }
@@ -860,35 +902,28 @@ pub fn update_harness_webview(
     if effective_visible && visibility_changed {
         guest.show().map_err(|error| error.to_string())?;
     }
-    {
-        let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
-        cache.insert(label.clone(), params);
+    if let Some(session) = &session {
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.view_params.insert(label.clone(), params);
     }
     if prev.is_none() || visibility_changed {
-        let snapshot = app.try_state::<HarnessDocuments>().and_then(|documents| {
-            documents
-                .0
+        let document = session.as_ref().and_then(|session| {
+            session
+                .state
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|error| error.into_inner())
+                .harness_docs
                 .get(&label)
-                .map(|document| document.lock().unwrap().clone())
+                .cloned()
         });
-        if let Some(snapshot) = snapshot {
-            snapshot.emit(&app);
+        if let Some(document) = document {
+            document.lock().unwrap().clone().emit(&app);
         }
     }
     Ok(())
-}
-
-/// `update_harness_webview` 上次已应用参数的进程内缓存（label → x/y/w/h/visible/zoom）。
-static LAST_HARNESS_VIEW_PARAMS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, (f64, f64, f64, f64, bool, f64)>>,
-> = std::sync::OnceLock::new();
-
-fn last_harness_view_params(
-) -> &'static std::sync::Mutex<std::collections::HashMap<String, (f64, f64, f64, f64, bool, f64)>> {
-    LAST_HARNESS_VIEW_PARAMS
-        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 #[tauri::command]
@@ -901,18 +936,23 @@ pub async fn prepare_harness_webview(
     require_shell(&webview)?;
     let url = harness_guest_url(&url)?;
     let remote = webview.label().starts_with("remote-");
+    let registry = super::window_session::ensure_registry(&app);
+    let session = registry.get_or_create(webview.window().label());
     let host = if remote {
         None
     } else {
         Some(authenticate_harness_host(&app, &webview, &url).await?)
     };
+    if !registry.is_current(webview.window().label(), session.id) {
+        return Err("HARNESS_WEBVIEW_WINDOW_DESTROYED".into());
+    }
     static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
     let label = format!("harness-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
     let initial_url = match host.as_ref() {
         Some(host) => Url::parse(host.launch_url()).map_err(|error| error.to_string())?,
         None => url.clone(),
     };
-    let (document, proof) = register_harness_document(&app, &label, webview.window().label(), &url);
+    let (document, proof) = register_harness_document(&session, &label, &url);
     let origin = url.origin();
     let app_handle = app.clone();
     let load_app = app.clone();
@@ -1009,8 +1049,16 @@ pub async fn prepare_harness_webview(
     ) {
         Ok(guest) => guest,
         Err(error) => {
-            if let Some(documents) = app.try_state::<HarnessDocuments>() {
-                documents.0.lock().unwrap().remove(&label);
+            if let Some(session) = app
+                .try_state::<super::window_session::WindowRegistry>()
+                .and_then(|registry| registry.get(webview.window().label()))
+            {
+                session
+                    .state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .harness_docs
+                    .remove(&label);
             }
             return Err(error.to_string());
         }
@@ -1782,16 +1830,22 @@ pub async fn release_harness_webview(
         }
         guest.close().map_err(|error| error.to_string())?;
     }
-    if let Some(documents) = app.try_state::<HarnessDocuments>()
-        && let Some(document) = documents.0.lock().unwrap().remove(&label)
-    {
+    let owner = webview.window().label().to_owned();
+    let document = app
+        .try_state::<super::window_session::WindowRegistry>()
+        .and_then(|registry| registry.get(&owner))
+        .map(|session| {
+            let mut state = session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.view_params.remove(&label);
+            state.harness_docs.remove(&label)
+        });
+    if let Some(document) = document.flatten() {
         document.lock().unwrap().closed = true;
     }
     forget_browser_guests(&app, &label);
-    {
-        let mut cache = last_harness_view_params().lock().unwrap_or_else(|error| error.into_inner());
-        cache.remove(&label);
-    }
     Ok(())
 }
 
@@ -1799,7 +1853,7 @@ pub async fn release_harness_webview(
 mod harness_restart_tests {
     use super::HarnessRestartOutcome::{Error, Success};
     use super::{
-        HarnessRestartOperation, HarnessRestartPhase, HarnessRestarts, Url,
+        HarnessRestartOperation, HarnessRestartPhase, HarnessRestartSlot, Url,
         harness_bootstrap_origin,
     };
 
@@ -1815,25 +1869,37 @@ mod harness_restart_tests {
         Url::parse("http://localhost:1420/?shell=initial").unwrap()
     }
 
-    fn pending() -> (HarnessRestarts, HarnessRestartOperation) {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.prepare("main", "profile-a", &operation.id, &source(), bootstrap()));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
-        assert!(state.complete_stop("main", "profile-a", &operation.id, Ok(())));
-        state.bind_target("main", "profile-a", &operation.id, &target());
-        let operation = state.get("main", "profile-a").unwrap();
+    fn pending() -> (HarnessRestartSlot, HarnessRestartOperation) {
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &operation.id, &source(), bootstrap()));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert!(state.complete_stop("profile-a", &operation.id, Ok(())));
+        state.bind_target("profile-a", &operation.id, &target());
+        let operation = state.get("profile-a").unwrap();
         (state, operation)
     }
 
     #[test]
-    fn session_scoped_forget_preserves_recreated_window_restart() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin_for_session("main", "profile-a".into(), source(), 7);
-        state.forget_session("main", 8);
-        assert_eq!(state.get("main", "profile-a"), Some(operation.clone()));
-        state.forget_session("main", 7);
-        assert!(state.get("main", "profile-a").is_none());
+    fn clear_drops_the_current_operation() {
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert_eq!(state.get("profile-a"), Some(operation));
+        state.clear();
+        assert!(state.get("profile-a").is_none());
+    }
+
+    #[test]
+    fn stale_profile_caller_cannot_drop_newer_operation() {
+        let mut state = HarnessRestartSlot::default();
+        let old = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &old.id, &source(), bootstrap()));
+        let newer = state.begin("profile-b".into(), source());
+        assert!(state.claim_stop("profile-a", &old.id, &bootstrap()).is_err());
+        state.clear_if(&old.id);
+        assert_eq!(state.get("profile-b"), Some(newer.clone()));
+        state.clear_if(&newer.id);
+        assert!(state.get("profile-b").is_none());
     }
 
     #[test]
@@ -1852,63 +1918,56 @@ mod harness_restart_tests {
     #[test]
     fn stale_id_cannot_finish_or_replace_new_operation_target() {
         let (mut state, old) = pending();
-        let current = state.begin("main", "profile-a".into(), source());
-        state.bind_target("main", "profile-a", &old.id, &target());
-        assert!(!state.finish("main", "profile-a", &old.id, Error, &source()));
-        assert!(!state.finish("main", "profile-a", &current.id, Success, &target()));
-        assert_eq!(state.get("main", "profile-a"), Some(current));
+        let current = state.begin("profile-a".into(), source());
+        state.bind_target("profile-a", &old.id, &target());
+        assert!(!state.finish("profile-a", &old.id, Error, &source()));
+        assert!(!state.finish("profile-a", &current.id, Success, &target()));
+        assert_eq!(state.get("profile-a"), Some(current));
     }
 
     #[test]
     fn profile_mismatch_drops_operation_even_after_switching_back() {
         let (mut state, operation) = pending();
-        assert!(!state.finish("main", "profile-b", &operation.id, Success, &target()));
-        assert_eq!(state.get("main", "profile-a"), None);
-    }
-
-    #[test]
-    fn wrong_window_cannot_finish_owned_operation() {
-        let (mut state, operation) = pending();
-        assert!(!state.finish("extra", "profile-a", &operation.id, Success, &target()));
-        assert_eq!(state.get("main", "profile-a"), Some(operation));
+        assert!(!state.finish("profile-b", &operation.id, Success, &target()));
+        assert_eq!(state.get("profile-a"), None);
     }
 
     #[test]
     fn old_source_document_cannot_finish_success() {
         let (mut state, operation) = pending();
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &source()));
-        assert_eq!(state.get("main", "profile-a"), Some(operation));
+        assert!(!state.finish("profile-a", &operation.id, Success, &source()));
+        assert_eq!(state.get("profile-a"), Some(operation));
     }
 
     #[test]
     fn success_requires_exact_target_url() {
         let (mut state, operation) = pending();
         let other = Url::parse("http://127.0.0.1:3080/?startup=3").unwrap();
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &other));
-        assert!(state.finish("main", "profile-a", &operation.id, Success, &target()));
+        assert!(!state.finish("profile-a", &operation.id, Success, &other));
+        assert!(state.finish("profile-a", &operation.id, Success, &target()));
     }
 
     #[test]
     fn source_url_reused_as_target_cannot_finish_success() {
         let (mut state, operation) = pending();
-        state.bind_target("main", "profile-a", &operation.id, &source());
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &source()));
+        state.bind_target("profile-a", &operation.id, &source());
+        assert!(!state.finish("profile-a", &operation.id, Success, &source()));
     }
 
     #[test]
     fn success_consumes_operation_exactly_once() {
         let (mut state, operation) = pending();
-        assert!(state.finish("main", "profile-a", &operation.id, Success, &target()));
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &target()));
-        assert_eq!(state.get("main", "profile-a"), None);
+        assert!(state.finish("profile-a", &operation.id, Success, &target()));
+        assert!(!state.finish("profile-a", &operation.id, Success, &target()));
+        assert_eq!(state.get("profile-a"), None);
     }
 
     #[test]
     fn error_can_finish_only_owned_source_or_target_once() {
         for url in [source(), target()] {
             let (mut state, operation) = pending();
-            assert!(state.finish("main", "profile-a", &operation.id, Error, &url));
-            assert!(!state.finish("main", "profile-a", &operation.id, Error, &url));
+            assert!(state.finish("profile-a", &operation.id, Error, &url));
+            assert!(!state.finish("profile-a", &operation.id, Error, &url));
         }
     }
 
@@ -1916,24 +1975,23 @@ mod harness_restart_tests {
     fn error_from_another_document_cannot_consume_operation() {
         let (mut state, operation) = pending();
         let other = Url::parse("http://127.0.0.1:3080/?startup=3").unwrap();
-        assert!(!state.finish("main", "profile-a", &operation.id, Error, &other));
-        assert_eq!(state.get("main", "profile-a"), Some(operation));
+        assert!(!state.finish("profile-a", &operation.id, Error, &other));
+        assert_eq!(state.get("profile-a"), Some(operation));
     }
 
     #[test]
     fn error_before_navigation_can_finish_from_source() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.finish("main", "profile-a", &operation.id, Error, &source()));
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.finish("profile-a", &operation.id, Error, &source()));
     }
 
     #[test]
-    fn forget_drops_only_owned_window_operation() {
+    fn begin_replaces_the_previous_operation() {
         let (mut state, operation) = pending();
-        let extra = state.begin("extra", "profile-a".into(), source());
-        state.forget("main");
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &target()));
-        assert_eq!(state.get("extra", "profile-a"), Some(extra));
+        let extra = state.begin("profile-a".into(), source());
+        assert!(!state.finish("profile-a", &operation.id, Success, &target()));
+        assert_eq!(state.get("profile-a"), Some(extra));
     }
 
     #[test]
@@ -1943,95 +2001,94 @@ mod harness_restart_tests {
     }
 
     #[test]
-    fn prepare_requires_matching_source_id_window_and_profile() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(!state.prepare("main", "profile-a", "stale", &source(), bootstrap()));
-        assert!(!state.prepare("other", "profile-a", &operation.id, &source(), bootstrap()));
-        assert!(!state.prepare("main", "profile-a", &operation.id, &target(), bootstrap()));
-        assert!(!state.prepare("main", "profile-b", &operation.id, &source(), bootstrap()));
-        assert_eq!(state.get("main", "profile-a"), None);
+    fn prepare_requires_matching_source_id_and_profile() {
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(!state.prepare("profile-a", "stale", &source(), bootstrap()));
+        assert!(!state.prepare("profile-a", &operation.id, &target(), bootstrap()));
+        assert!(!state.prepare("profile-b", &operation.id, &source(), bootstrap()));
+        assert_eq!(state.get("profile-a"), None);
     }
 
     #[test]
     fn restart_already_in_bootstrap_can_prepare_and_resume_without_document_change() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), bootstrap());
-        assert!(state.prepare("main", "profile-a", &operation.id, &bootstrap(), bootstrap()));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
-        assert!(state.complete_stop("main", "profile-a", &operation.id, Ok(())));
-        assert_eq!(state.get("main", "profile-a").unwrap().phase, HarnessRestartPhase::Loading);
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), bootstrap());
+        assert!(state.prepare("profile-a", &operation.id, &bootstrap(), bootstrap()));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert!(state.complete_stop("profile-a", &operation.id, Ok(())));
+        assert_eq!(state.get("profile-a").unwrap().phase, HarnessRestartPhase::Loading);
     }
 
     #[test]
     fn stop_can_be_claimed_only_from_prepared_bootstrap() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()).is_err());
-        assert!(state.prepare("main", "profile-a", &operation.id, &source(), bootstrap()));
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.claim_stop("profile-a", &operation.id, &bootstrap()).is_err());
+        assert!(state.prepare("profile-a", &operation.id, &source(), bootstrap()));
         for url in [source(), target()] {
-            assert!(state.claim_stop("main", "profile-a", &operation.id, &url).is_err());
+            assert!(state.claim_stop("profile-a", &operation.id, &url).is_err());
         }
-        assert_eq!(state.get("main", "profile-a").unwrap().phase, HarnessRestartPhase::Leaving);
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
-        assert_eq!(state.get("main", "profile-a").unwrap().phase, HarnessRestartPhase::Stopping);
+        assert_eq!(state.get("profile-a").unwrap().phase, HarnessRestartPhase::Leaving);
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert_eq!(state.get("profile-a").unwrap().phase, HarnessRestartPhase::Stopping);
     }
 
     #[test]
     fn duplicate_claim_cannot_stop_twice_before_or_after_completion() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.prepare("main", "profile-a", &operation.id, &source(), bootstrap()));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Err("HARNESS_RESTART_STOP_IN_PROGRESS".into()));
-        assert!(state.complete_stop("main", "profile-a", &operation.id, Ok(())));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(false));
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &operation.id, &source(), bootstrap()));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Err("HARNESS_RESTART_STOP_IN_PROGRESS".into()));
+        assert!(state.complete_stop("profile-a", &operation.id, Ok(())));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(false));
     }
 
     #[test]
     fn failed_stop_is_replayed_without_another_claim() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.prepare("main", "profile-a", &operation.id, &source(), bootstrap()));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
-        assert!(state.complete_stop("main", "profile-a", &operation.id, Err("STOP_FAILED: fixture".into())));
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Err("STOP_FAILED: fixture".into()));
-        assert!(state.finish("main", "profile-a", &operation.id, Error, &bootstrap()));
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &operation.id, &source(), bootstrap()));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert!(state.complete_stop("profile-a", &operation.id, Err("STOP_FAILED: fixture".into())));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Err("STOP_FAILED: fixture".into()));
+        assert!(state.finish("profile-a", &operation.id, Error, &bootstrap()));
     }
 
     #[test]
     fn stale_stop_completion_does_not_mutate_replacement_operation() {
-        let mut state = HarnessRestarts::default();
-        let old = state.begin("main", "profile-a".into(), source());
-        assert!(state.prepare("main", "profile-a", &old.id, &source(), bootstrap()));
-        assert_eq!(state.claim_stop("main", "profile-a", &old.id, &bootstrap()), Ok(true));
-        let current = state.begin("main", "profile-a".into(), source());
-        assert!(!state.complete_stop("main", "profile-a", &old.id, Ok(())));
-        assert_eq!(state.get("main", "profile-a"), Some(current));
+        let mut state = HarnessRestartSlot::default();
+        let old = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &old.id, &source(), bootstrap()));
+        assert_eq!(state.claim_stop("profile-a", &old.id, &bootstrap()), Ok(true));
+        let current = state.begin("profile-a".into(), source());
+        assert!(!state.complete_stop("profile-a", &old.id, Ok(())));
+        assert_eq!(state.get("profile-a"), Some(current));
     }
 
     #[test]
     fn target_cannot_be_bound_before_successful_stop() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        state.bind_target("main", "profile-a", &operation.id, &target());
-        assert!(!state.finish("main", "profile-a", &operation.id, Success, &target()));
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        state.bind_target("profile-a", &operation.id, &target());
+        assert!(!state.finish("profile-a", &operation.id, Success, &target()));
     }
 
     #[tokio::test]
     async fn duplicate_resume_guards_wait_until_first_stop_completes() {
-        let mut state = HarnessRestarts::default();
-        let operation = state.begin("main", "profile-a".into(), source());
-        assert!(state.prepare("main", "profile-a", &operation.id, &source(), bootstrap()));
-        let first = state.current("main", "profile-a").unwrap().stop_guard.clone();
-        let duplicate = state.current("main", "profile-a").unwrap().stop_guard.clone();
+        let mut state = HarnessRestartSlot::default();
+        let operation = state.begin("profile-a".into(), source());
+        assert!(state.prepare("profile-a", &operation.id, &source(), bootstrap()));
+        let first = state.current("profile-a").unwrap().stop_guard.clone();
+        let duplicate = state.current("profile-a").unwrap().stop_guard.clone();
         let first_lock = first.lock().await;
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(true));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(true));
         assert!(duplicate.try_lock().is_err());
-        assert!(state.complete_stop("main", "profile-a", &operation.id, Ok(())));
+        assert!(state.complete_stop("profile-a", &operation.id, Ok(())));
         drop(first_lock);
         let _duplicate_lock = duplicate.lock().await;
-        assert_eq!(state.claim_stop("main", "profile-a", &operation.id, &bootstrap()), Ok(false));
+        assert_eq!(state.claim_stop("profile-a", &operation.id, &bootstrap()), Ok(false));
     }
 }
 

@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, Url};
 
-use crate::desktop::window::RemoteShellState;
+use crate::desktop::window::{
+    HarnessDocument, HarnessRestartSlot, HarnessViewParams, RemoteShellState,
+};
 
 /// 统一管理每个窗口实例的运行时会话。
 /// 锁序约束：`sessions` 表锁只用于查/插/删并克隆 `Arc<WindowSession>`，
@@ -38,6 +40,9 @@ pub(crate) struct WindowState {
     pub hosted_origin: Option<String>,
     pub remote_shell: Option<RemoteShellState>,
     pub remote_nav_seq: u64,
+    pub restart: HarnessRestartSlot,
+    pub harness_docs: HashMap<String, Arc<Mutex<HarnessDocument>>>,
+    pub view_params: HashMap<String, HarnessViewParams>,
 }
 
 pub(crate) struct NavigationTicket {
@@ -61,6 +66,25 @@ impl WindowSession {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .intentional_close
+    }
+
+    /// 窗口销毁收尾：先在 `session.state` 锁内清空文档/视图缓存与重启状态并取走文档，
+    /// 释放锁后再逐个置 `closed`，避免嵌套锁。
+    pub(crate) fn close_harness_documents(&self) {
+        let docs: Vec<Arc<Mutex<HarnessDocument>>> = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.view_params.clear();
+            state.restart.clear();
+            state.harness_docs.drain().map(|(_, doc)| doc).collect()
+        };
+        for doc in docs {
+            doc.lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .closed = true;
+        }
     }
 }
 
@@ -148,7 +172,8 @@ impl WindowRegistry {
             == ticket.seq
     }
 
-    /// 仅当 `label` 仍绑定 `session_id` 时写入远端壳层状态，避免销毁重建同 label 被旧请求覆盖。
+    /// 仅当 `label` 仍绑定 `session_id` 时写入远端壳层状态并清重启状态（单锁原子完成），
+    /// 避免销毁重建同 label 被旧请求覆盖。
     pub(crate) fn set_remote_shell_if_current(
         &self,
         label: &str,
@@ -161,11 +186,12 @@ impl WindowRegistry {
         if session.id != session_id {
             return false;
         }
-        session
+        let mut guard = session
             .state
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remote_shell = state;
+            .unwrap_or_else(|error| error.into_inner());
+        guard.remote_shell = state;
+        guard.restart.clear();
         true
     }
 
@@ -234,7 +260,9 @@ pub(crate) fn destroy_session<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::WindowRegistry;
-    use std::sync::Arc;
+    use crate::desktop::window::{HarnessDocument, RemoteShellState};
+    use std::sync::{Arc, Mutex};
+    use tauri::Url;
 
     #[test]
     fn destroy_invalidates_old_session_id_even_when_label_is_reused() {
@@ -390,5 +418,96 @@ mod tests {
         assert!(!Arc::ptr_eq(&old.gate, &new.gate));
         assert!(!registry.is_current_remote_navigation("main", &old));
         assert!(registry.is_current_remote_navigation("main", &new));
+    }
+
+    #[test]
+    fn close_harness_documents_closes_only_the_destroyed_window_docs() {
+        let registry = WindowRegistry::default();
+        let main = registry.get_or_create("main");
+        let other = registry.get_or_create("other");
+        let main_doc = Arc::new(Mutex::new(HarnessDocument::new(
+            "harness-1".into(),
+            "main".into(),
+        )));
+        let other_doc = Arc::new(Mutex::new(HarnessDocument::new(
+            "harness-2".into(),
+            "other".into(),
+        )));
+        {
+            let mut state = main.state.lock().unwrap();
+            state
+                .harness_docs
+                .insert("harness-1".into(), Arc::clone(&main_doc));
+            state
+                .view_params
+                .insert("harness-1".into(), (1., 2., 3., 4., true, 1.));
+            state.restart.begin(
+                "profile-a".into(),
+                Url::parse("http://127.0.0.1:3080/").unwrap(),
+            );
+        }
+        {
+            let mut state = other.state.lock().unwrap();
+            state
+                .harness_docs
+                .insert("harness-2".into(), Arc::clone(&other_doc));
+            state
+                .view_params
+                .insert("harness-2".into(), (5., 6., 7., 8., false, 1.));
+        }
+        let removed = registry.destroy("main").expect("session should exist");
+        removed.close_harness_documents();
+        assert!(main_doc.lock().unwrap().closed);
+        {
+            let mut state = main.state.lock().unwrap();
+            assert!(state.harness_docs.is_empty());
+            assert!(state.view_params.is_empty());
+            assert!(state.restart.get("profile-a").is_none());
+        }
+        assert!(!other_doc.lock().unwrap().closed);
+        let other_state = other.state.lock().unwrap();
+        assert_eq!(other_state.harness_docs.len(), 1);
+        assert_eq!(other_state.view_params.len(), 1);
+    }
+
+    #[test]
+    fn set_remote_shell_if_current_clears_restart_and_rejects_stale_session() {
+        let registry = WindowRegistry::default();
+        let session = registry.get_or_create("main");
+        let url = Url::parse("http://127.0.0.1:3080/").unwrap();
+        session
+            .state
+            .lock()
+            .unwrap()
+            .restart
+            .begin("profile-a".into(), url.clone());
+        assert!(registry.set_remote_shell_if_current(
+            "main",
+            session.id,
+            Some(RemoteShellState {
+                machine_id: "m1".into(),
+                trusted_origin: "http://127.0.0.1:4100".into(),
+            }),
+        ));
+        {
+            let mut state = session.state.lock().unwrap();
+            assert!(state.restart.get("profile-a").is_none());
+            assert_eq!(
+                state.remote_shell.as_ref().unwrap().machine_id,
+                "m1"
+            );
+        }
+        registry.destroy("main").expect("session should exist");
+        let replacement = registry.get_or_create("main");
+        replacement
+            .state
+            .lock()
+            .unwrap()
+            .restart
+            .begin("profile-a".into(), url);
+        assert!(!registry.set_remote_shell_if_current("main", session.id, None));
+        let mut state = replacement.state.lock().unwrap();
+        assert!(state.restart.get("profile-a").is_some());
+        assert!(state.remote_shell.is_none());
     }
 }
