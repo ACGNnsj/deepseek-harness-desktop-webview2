@@ -1413,16 +1413,13 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
     }
 
     // 慢路径：目录仍被句柄锁定（可能是上一份激活副本的残留进程加载着它）。
-    if workflow::has_owned_process(&workflow::instances::current_or_default())
-        && let Err(e) = workflow::stop(
-            &workflow::instances::ProfileCtx::for_profile(
-                crate::service::profile::active_profile(app_handle),
-            ),
-            app_handle.clone(),
-        )
-        .await
-    {
-        log::warn!("failed to stop harness before core removal: {e}");
+    // 共享槽位可能被任意档案的运行中服务持有，逐一停掉确实持有进程的档案。
+    for ctx in workflow::instances::all_contexts() {
+        if workflow::has_owned_process(&ctx)
+            && let Err(e) = workflow::stop(&ctx, app_handle.clone()).await
+        {
+            log::warn!("failed to stop harness before core removal: {e}");
+        }
     }
     if !download::remove_dir_with_retry(&dir).await {
         return Err(format!(
@@ -1754,7 +1751,10 @@ pub async fn execute_cleanup(
 }
 
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
-    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
+    if workflow::instances::all_contexts()
+        .iter()
+        .any(workflow::has_owned_process)
+    {
         log::info!("CORE_SLOT_PRUNE_SKIP: owned core process is running, will retry on next launch");
         return Ok(());
     }

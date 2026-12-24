@@ -529,11 +529,8 @@ mod tests {
             ("operation-remote-profile", Some("remote-operation-test")),
             ("operation-missing-profile", None),
         ] {
-            instances::scope(profile.into(), async {
-                let window = super::operation_window(app.handle(), profile);
-                assert_eq!(window.as_ref().map(|window| window.label()), expected);
-            })
-            .await;
+            let window = super::operation_window(app.handle(), profile);
+            assert_eq!(window.as_ref().map(|window| window.label()), expected);
         }
         for label in ["main", "window-operation-test", "remote-operation-test"] {
             instances::release_window(label);

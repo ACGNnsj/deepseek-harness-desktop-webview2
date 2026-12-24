@@ -309,9 +309,6 @@ pub(crate) fn release_age_excludes_at(dir: &Path, entries: &[String]) -> Result<
 /// 当前使用的档案 id。
 ///
 pub fn active_profile<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> String {
-    if let Some(profile) = crate::service::workflow::instances::current_profile() {
-        return profile;
-    }
     let stored = config::get_store_dat_setting(app_handle).active_profile;
     if !stored.is_empty()
         && stored != DEFAULT_PROFILE

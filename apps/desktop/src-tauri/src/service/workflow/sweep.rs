@@ -83,27 +83,22 @@ fn sweep_profile_marker(
 }
 
 pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
-    let scoped_profile = super::instances::current_profile();
-    let profiles: Vec<String> = if scoped_profile.is_none() {
-        let root = config::get_dsh_data_path(app_handle).join("profiles");
-        fs::read_dir(root)
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .filter(|entry| entry.path().is_dir())
-                    .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let root = config::get_dsh_data_path(app_handle).join("profiles");
+    let profiles: Vec<String> = fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
     for profile in &profiles {
         let ctx = ProfileCtx::for_profile(profile.clone());
         adopt_profile_harness(&ctx, app_handle, Some(profile));
     }
-    let trailing_ctx = super::instances::current_or_default();
-    adopt_profile_harness(&trailing_ctx, app_handle, scoped_profile.as_deref());
+    let trailing_ctx = ProfileCtx::for_profile(crate::service::profile::DEFAULT_PROFILE);
+    adopt_profile_harness(&trailing_ctx, app_handle, None);
     // 先按命令行路径清扫所有从本应用 dsh 安装目录启动的孤儿 Harness 实例：
     // 标记文件只记录最近一次会话的 PID，应用多次崩溃/强杀会遗留更早的孤儿。
     // Windows 按入口路径与转发链状态回收，不按共享标记结束另一个仍在运行的 dev 实例。
@@ -120,7 +115,7 @@ pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
         let ctx = ProfileCtx::for_profile(profile.clone());
         sweep_profile_marker(&ctx, app_handle, Some(profile));
     }
-    sweep_profile_marker(&trailing_ctx, app_handle, scoped_profile.as_deref());
+    sweep_profile_marker(&trailing_ctx, app_handle, None);
 }
 
 /// 占用指定端口的进程 PID（LISTENING 状态）。
@@ -342,12 +337,8 @@ mod tests {
     #[test]
     fn harness_markers_are_isolated_by_profile() {
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        let a = super::super::instances::scope_sync("marker-profile-a".into(), || {
-            harness_pid_path(app.handle(), Some("marker-profile-a"))
-        });
-        let b = super::super::instances::scope_sync("marker-profile-b".into(), || {
-            harness_pid_path(app.handle(), Some("marker-profile-b"))
-        });
+        let a = harness_pid_path(app.handle(), Some("marker-profile-a"));
+        let b = harness_pid_path(app.handle(), Some("marker-profile-b"));
         assert_ne!(a, b);
         assert_eq!(a.parent().unwrap().file_name().unwrap(), "marker-profile-a");
         assert_eq!(a.file_name(), b.file_name());

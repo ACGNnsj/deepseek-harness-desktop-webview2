@@ -1013,7 +1013,7 @@ mod tests {
         data.extend_from_slice(&vec![b'x'; 256 * 1024]);
         data.extend_from_slice(b"\nlast stderr line\n");
         let duplicate = spawn_output_readers(
-            &super::super::instances::current_or_default(),
+            &super::super::instances::ProfileCtx::for_profile("default"),
             Some(std::io::Cursor::new(b"stdout ready\n".to_vec())),
             Some(std::io::Cursor::new(data)),
             log.clone(),
@@ -1026,7 +1026,7 @@ mod tests {
         assert!(content.contains("last stderr line\n"));
 
         let clean = spawn_output_readers(
-            &super::super::instances::current_or_default(),
+            &super::super::instances::ProfileCtx::for_profile("default"),
             Some(std::io::Cursor::new(b"duplicate loader entry\n".to_vec())),
             Some(std::io::Cursor::new(b"unrelated error\n".to_vec())),
             log,
