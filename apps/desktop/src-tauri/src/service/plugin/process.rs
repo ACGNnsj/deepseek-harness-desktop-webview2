@@ -1072,22 +1072,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "installed");
     }
 
-    #[tokio::test]
-    async fn blocking_plugin_task_retains_captured_profile() {
-        use crate::service::workflow::instances;
-        instances::scope("plugin-window-profile".into(), async {
-            let profile = instances::current_profile().unwrap();
-            let captured = tauri::async_runtime::spawn_blocking(move || {
-                instances::scope_sync(profile, instances::current_profile)
-            })
-            .await
-            .unwrap();
-            assert_eq!(captured.as_deref(), Some("plugin-window-profile"));
-        })
-        .await;
-        assert_eq!(instances::current_profile(), None);
-    }
-
     #[test]
     fn drain_captured_preserves_exact_output_and_clears_shared_buffer() {
         let captured = Arc::new(Mutex::new(

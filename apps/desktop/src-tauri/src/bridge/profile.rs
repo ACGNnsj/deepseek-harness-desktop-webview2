@@ -241,13 +241,7 @@ mod tests {
         }
         assert!(profile::set_active(app, "custom").unwrap().active);
         assert_eq!(config::get_store_dat_setting(app).active_profile, "custom");
-        instances::scope_sync("second".into(), || {
-            assert_eq!(profile::active_profile(app), "second");
-        });
-        let mut stale = config::get_store_dat_setting(app);
-        stale.active_profile = "second".into();
-        config::set_store_dat_setting(app, stale);
-        assert_eq!(config::get_store_dat_setting(app).active_profile, "custom");
+        assert_eq!(profile::active_profile(app), "custom");
         assert!(
             profile::set_active(app, "missing")
                 .unwrap_err()

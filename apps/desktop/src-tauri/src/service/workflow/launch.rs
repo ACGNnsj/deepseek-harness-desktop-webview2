@@ -2037,123 +2037,121 @@ mod tests {
                 let result = super::super::utils::with_output_reader_failure(reader, || {
                     let supervise_ctx =
                         super::super::instances::ProfileCtx::for_profile(profile.clone());
-                    super::super::instances::scope_sync(profile, || {
-                        supervise_harness(&supervise_ctx, 
-                            |pid, code, report_path| {
-                                on_owned_process_exit_at(&supervise_ctx, 
-                                    pid,
-                                    |_| {
-                                        if let Some(report_path) = report_path {
-                                            log_fatal_report(&log, report_path);
-                                        }
-                                        code
-                                    },
-                                    |_| {},
+                    supervise_harness(&supervise_ctx, 
+                        |pid, code, report_path| {
+                            on_owned_process_exit_at(&supervise_ctx, 
+                                pid,
+                                |_| {
+                                    if let Some(report_path) = report_path {
+                                        log_fatal_report(&log, report_path);
+                                    }
+                                    code
+                                },
+                                |_| {},
+                            );
+                        },
+                        &log,
+                        &mut started,
+                        guards,
+                        |_| {
+                            if spawn_count.fetch_add(1, Ordering::SeqCst) > 0
+                                && !fs::read_to_string(path.join("cordis.yml"))
+                                    .unwrap()
+                                    .ends_with("\n[]\n")
+                            {
+                                return Err("FIXTURE_PROFILE_NOT_RESET: stale root".into());
+                            }
+                            if path.join("fail-next-spawn").exists() {
+                                return Err(
+                                    "PROCESS_START_FAILED: fixture retry spawn failure".into(),
                                 );
-                            },
-                            &log,
-                            &mut started,
-                            guards,
-                            |_| {
-                                if spawn_count.fetch_add(1, Ordering::SeqCst) > 0
-                                    && !fs::read_to_string(path.join("cordis.yml"))
-                                        .unwrap()
-                                        .ends_with("\n[]\n")
-                                {
-                                    return Err("FIXTURE_PROFILE_NOT_RESET: stale root".into());
-                                }
-                                if path.join("fail-next-spawn").exists() {
-                                    return Err(
-                                        "PROCESS_START_FAILED: fixture retry spawn failure".into(),
-                                    );
-                                }
-                                fs::write(path.join("cordis.yml"), "- stale-loader-entry\n")
-                                    .unwrap();
-                                #[cfg(windows)]
-                                {
-                                    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-                                    let (stdout, stderr, pid, handle) =
-                                        super::super::win_spawn::spawn_with_hidden_console_owned(
-                                            &node,
-                                            &[script_path.clone().into_os_string()],
-                                            Some(&path),
-                                            &envs,
-                                            &[],
-                                        )
-                                        .map_err(
-                                            |error| format!("PROCESS_START_FAILED: {error}"),
-                                        )?;
-                                    let handle =
-                                        Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
-                                    let owned = OwnedProcess {
-                                        pid,
-                                        handle: handle.clone(),
-                                    };
-                                    *spawned_process.lock().unwrap() = Some(owned.clone());
-                                    let signature = spawn_output_readers(
-                                        &supervise_ctx,
-                                        Some(stdout),
-                                        Some(stderr),
-                                        log.clone(),
-                                    );
-                                    Ok((owned, handle, signature))
-                                }
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::process::CommandExt;
-                                    let mut child = Command::new(&node)
-                                        .arg(&script_path)
-                                        .envs(&envs)
-                                        .current_dir(&path)
-                                        .stdin(Stdio::null())
-                                        .stdout(Stdio::piped())
-                                        .stderr(Stdio::piped())
-                                        .process_group(0)
-                                        .spawn()
-                                        .map_err(|error| {
-                                            format!("PROCESS_START_FAILED: {error}")
-                                        })?;
-                                    let pid = child.id();
-                                    let owned = OwnedProcess {
-                                        pid,
-                                        #[cfg(target_os = "linux")]
-                                        start_time: None,
-                                    };
-                                    *spawned_process.lock().unwrap() = Some(owned.clone());
-                                    let signature = spawn_output_readers(
-                                        &supervise_ctx,
-                                        child.stdout.take(),
-                                        child.stderr.take(),
-                                        log.clone(),
-                                    );
-                                    Ok((owned, child, signature))
-                                }
-                            },
-                            || {
-                                reset_count.fetch_add(1, Ordering::SeqCst);
-                                reset_active_profile_root(&path);
-                            },
-                            |pid| fs::write(path.join("harness.pid"), pid.to_string()).unwrap(),
-                            |child, timeout| {
-                                if let Some(entered) = probe_entered_tx.take() {
-                                    entered.send(()).unwrap();
-                                    probe_release_rx.recv().map_err(|error| {
-                                        format!("FIXTURE_PROBE_RELEASE_FAILED: {error}")
-                                    })?;
-                                }
-                                if early_exit {
-                                    let exited = wait_harness(
-                                        child,
-                                        Some(std::time::Duration::from_secs(20)),
+                            }
+                            fs::write(path.join("cordis.yml"), "- stale-loader-entry\n")
+                                .unwrap();
+                            #[cfg(windows)]
+                            {
+                                use std::os::windows::io::{FromRawHandle, OwnedHandle};
+                                let (stdout, stderr, pid, handle) =
+                                    super::super::win_spawn::spawn_with_hidden_console_owned(
+                                        &node,
+                                        &[script_path.clone().into_os_string()],
+                                        Some(&path),
+                                        &envs,
+                                        &[],
+                                    )
+                                    .map_err(
+                                        |error| format!("PROCESS_START_FAILED: {error}"),
                                     )?;
-                                    assert!(exited.is_some(), "fixture must exit before probe returns");
-                                    Ok(exited)
-                                } else {
-                                    wait_harness(child, timeout)
-                                }
-                            },
-                        )
-                    })
+                                let handle =
+                                    Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
+                                let owned = OwnedProcess {
+                                    pid,
+                                    handle: handle.clone(),
+                                };
+                                *spawned_process.lock().unwrap() = Some(owned.clone());
+                                let signature = spawn_output_readers(
+                                    &supervise_ctx,
+                                    Some(stdout),
+                                    Some(stderr),
+                                    log.clone(),
+                                );
+                                Ok((owned, handle, signature))
+                            }
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::process::CommandExt;
+                                let mut child = Command::new(&node)
+                                    .arg(&script_path)
+                                    .envs(&envs)
+                                    .current_dir(&path)
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::piped())
+                                    .stderr(Stdio::piped())
+                                    .process_group(0)
+                                    .spawn()
+                                    .map_err(|error| {
+                                        format!("PROCESS_START_FAILED: {error}")
+                                    })?;
+                                let pid = child.id();
+                                let owned = OwnedProcess {
+                                    pid,
+                                    #[cfg(target_os = "linux")]
+                                    start_time: None,
+                                };
+                                *spawned_process.lock().unwrap() = Some(owned.clone());
+                                let signature = spawn_output_readers(
+                                    &supervise_ctx,
+                                    child.stdout.take(),
+                                    child.stderr.take(),
+                                    log.clone(),
+                                );
+                                Ok((owned, child, signature))
+                            }
+                        },
+                        || {
+                            reset_count.fetch_add(1, Ordering::SeqCst);
+                            reset_active_profile_root(&path);
+                        },
+                        |pid| fs::write(path.join("harness.pid"), pid.to_string()).unwrap(),
+                        |child, timeout| {
+                            if let Some(entered) = probe_entered_tx.take() {
+                                entered.send(()).unwrap();
+                                probe_release_rx.recv().map_err(|error| {
+                                    format!("FIXTURE_PROBE_RELEASE_FAILED: {error}")
+                                })?;
+                            }
+                            if early_exit {
+                                let exited = wait_harness(
+                                    child,
+                                    Some(std::time::Duration::from_secs(20)),
+                                )?;
+                                assert!(exited.is_some(), "fixture must exit before probe returns");
+                                Ok(exited)
+                            } else {
+                                wait_harness(child, timeout)
+                            }
+                        },
+                    )
                 });
                 if let Some(started) = started.take() {
                     let _ = started.send(result.clone());

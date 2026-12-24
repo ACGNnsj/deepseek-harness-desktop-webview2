@@ -1602,9 +1602,9 @@ pub fn stop_on_exit(app_handle: &crate::AppHandle) {
 mod tests {
     use super::*;
 
-    /// 测试内取「当前作用域（或默认）档案」的显式句柄，与旧 `instance()` 回退语义一致。
+    /// 测试内默认档案的显式句柄；带档案的测试直接构造 `ProfileCtx::for_profile`。
     fn test_ctx() -> ProfileCtx {
-        super::super::instances::current_or_default()
+        ProfileCtx::for_profile(crate::service::profile::DEFAULT_PROFILE)
     }
 
     #[tokio::test]
@@ -1687,33 +1687,35 @@ mod tests {
                 Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) })
             },
         };
-        let marker_a = instances::scope_sync("profile-a".into(), || {
-            *instances::instance().process.lock().unwrap() = Some(owned);
-            *instances::instance().port.lock().unwrap() = Some(port);
-            launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
-            status::set_status(&test_ctx(), status::Status::Running);
+        let marker_a = {
+            let ctx = ProfileCtx::for_profile("profile-a");
+            *ctx.instance().process.lock().unwrap() = Some(owned);
+            *ctx.instance().port.lock().unwrap() = Some(port);
+            launch_guard(&ctx).store(true, Ordering::SeqCst);
+            status::set_status(&ctx, status::Status::Running);
             harness_pid_path(app, Some("profile-a"))
-        });
+            };
         fs::write(&marker_a, "profile-a marker").unwrap();
 
         for explicit_scope in [true, false] {
             if !explicit_scope {
                 profile::set_active(app, "profile-b").unwrap();
             }
-            let marker_b = instances::scope_sync("profile-b".into(), || {
-                assert!(!has_owned_process(&test_ctx()));
-                assert_eq!(*instances::instance().port.lock().unwrap(), None);
-                assert_eq!(test_ctx().port(app), port);
-                launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
-                status::set_status(&test_ctx(), status::Status::Starting);
+            let marker_b = {
+                let ctx = ProfileCtx::for_profile("profile-b");
+                assert!(!has_owned_process(&ctx));
+                assert_eq!(*ctx.instance().port.lock().unwrap(), None);
+                assert_eq!(ctx.port(app), port);
+                launch_guard(&ctx).store(true, Ordering::SeqCst);
+                status::set_status(&ctx, status::Status::Starting);
                 harness_pid_path(app, Some("profile-b"))
-            });
+                    };
             fs::write(&marker_b, "profile-b marker").unwrap();
             let deadline = std::time::Duration::from_secs(if cfg!(windows) { 10 } else { 1 });
             tokio::time::timeout(deadline, async {
                 if explicit_scope {
                     let scoped_ctx = instances::ProfileCtx::for_profile("profile-b");
-                    instances::scope("profile-b".into(), stop(&scoped_ctx, app.clone())).await
+                    stop(&scoped_ctx, app.clone()).await
                 } else {
                     let active_ctx =
                         instances::ProfileCtx::for_profile(profile::active_profile(app));
@@ -1725,26 +1727,29 @@ mod tests {
             .unwrap();
 
             assert!(!marker_b.exists());
-            instances::scope_sync("profile-b".into(), || {
-                assert!(!has_owned_process(&test_ctx()));
-                assert!(!launch_guard(&test_ctx()).load(Ordering::SeqCst));
-                assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
-            });
+            {
+                let ctx = ProfileCtx::for_profile("profile-b");
+                assert!(!has_owned_process(&ctx));
+                assert!(!launch_guard(&ctx).load(Ordering::SeqCst));
+                assert_eq!(status::get_status(&ctx), status::Status::Stopped);
+                    };
             assert_eq!(fs::read_to_string(&marker_a).unwrap(), "profile-a marker");
-            instances::scope_sync("profile-a".into(), || {
-                assert_eq!(owned_process_pid(&test_ctx()), Some(std::process::id()));
-                assert!(launch_guard(&test_ctx()).load(Ordering::SeqCst));
-                assert_eq!(status::get_status(&test_ctx()), status::Status::Running);
-                assert_eq!(test_ctx().port(app), port);
-            });
+            {
+                let ctx = ProfileCtx::for_profile("profile-a");
+                assert_eq!(owned_process_pid(&ctx), Some(std::process::id()));
+                assert!(launch_guard(&ctx).load(Ordering::SeqCst));
+                assert_eq!(status::get_status(&ctx), status::Status::Running);
+                assert_eq!(ctx.port(app), port);
+                    };
             let connection =
                 std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
             drop(listener.accept().unwrap());
             drop(connection);
         }
-        instances::scope_sync("profile-a".into(), || {
-            instances::instance().process.lock().unwrap().take();
-        });
+        {
+            let ctx = ProfileCtx::for_profile("profile-a");
+            ctx.instance().process.lock().unwrap().take();
+            };
     }
 
     #[test]
@@ -1752,12 +1757,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let marker = root.path().join("harness.pid");
         fs::write(&marker, "stale marker").unwrap();
-        super::super::instances::scope_sync("stop-without-app-test".into(), || {
-            launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
-            assert!(!has_owned_process(&test_ctx()));
+        {
+            let ctx = ProfileCtx::for_profile("stop-without-app-test");
+            launch_guard(&ctx).store(true, Ordering::SeqCst);
+            assert!(!has_owned_process(&ctx));
             assert_eq!(
                 stop_instance_at(
-                    &test_ctx(),
+                    &ctx,
                     &marker,
                     0,
                     #[cfg(windows)]
@@ -1765,9 +1771,9 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert!(!launch_guard(&test_ctx()).load(Ordering::SeqCst));
-            assert!(!has_owned_process(&test_ctx()));
-        });
+            assert!(!launch_guard(&ctx).load(Ordering::SeqCst));
+            assert!(!has_owned_process(&ctx));
+            };
         assert_eq!(marker.exists(), !cfg!(windows));
     }
 
@@ -1856,12 +1862,13 @@ mod tests {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn().unwrap();
-        super::super::instances::scope_sync("owned-stdout-ready".into(), || {
-            let instance = super::super::instances::instance();
-            test_ctx().set_port(41010);
+        {
+            let ctx = ProfileCtx::for_profile("owned-stdout-ready");
+            let instance = ctx.instance();
+            ctx.set_port(41010);
             instance.launching.store(true, Ordering::SeqCst);
-            register_owned_process(&test_ctx(), None, || {
-                let signature = super::super::utils::spawn_output_readers(&test_ctx(), 
+            register_owned_process(&ctx, None, || {
+                let signature = super::super::utils::spawn_output_readers(&ctx, 
                     child.stdout.take(),
                     child.stderr.take(),
                     root.path().join("stdout.log"),
@@ -1873,43 +1880,44 @@ mod tests {
             .unwrap();
             child.wait().unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
-            while super::super::auth::launch_url(&test_ctx(), 41010).is_err()
+            while super::super::auth::launch_url(&ctx, 41010).is_err()
                 && Instant::now() < deadline
             {
                 std::thread::yield_now();
             }
             assert_eq!(
-                super::super::auth::launch_url(&test_ctx(), 41010).unwrap(),
+                super::super::auth::launch_url(&ctx, 41010).unwrap(),
                 "http://127.0.0.1:41010/?token=owned-ready"
             );
             assert!(
-                super::super::auth::launch_url(&test_ctx(), 41011)
+                super::super::auth::launch_url(&ctx, 41011)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            super::super::instances::scope_sync("owned-stdout-other-profile".into(), || {
+            {
+                let ctx = ProfileCtx::for_profile("owned-stdout-other-profile");
                 assert!(
-                    super::super::auth::launch_url(&test_ctx(), 41010)
+                    super::super::auth::launch_url(&ctx, 41010)
                         .unwrap_err()
                         .starts_with("HARNESS_NOT_OWNED")
                 );
-            });
+                    };
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .build()
                 .unwrap();
             let health = runtime
-                .block_on(super::super::health::proxy_health_check(&test_ctx(), 41010))
+                .block_on(super::super::health::proxy_health_check(&ctx, 41010))
                 .unwrap();
             assert_eq!(health.status, "healthy - Harness process ready");
             assert_eq!(health.boot_html, "");
             assert_eq!(health.service_url, "http://127.0.0.1:41010");
-            on_owned_process_exit_at(&test_ctx(), child.id(), |_| Some(0), |_| {}).unwrap();
+            on_owned_process_exit_at(&ctx, child.id(), |_| Some(0), |_| {}).unwrap();
             assert!(
-                super::super::auth::launch_url(&test_ctx(), 41010)
+                super::super::auth::launch_url(&ctx, 41010)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_OWNED")
             );
-        });
+            };
     }
 
     #[test]
@@ -1923,12 +1931,13 @@ mod tests {
             "dsh web: http://127.0.0.1:41013/?token=old-rotated\n",
         )
         .unwrap();
-        super::super::instances::scope_sync("stdout-ready-required".into(), || {
-            let instance = super::super::instances::instance();
-            test_ctx().set_port(41013);
+        {
+            let ctx = ProfileCtx::for_profile("stdout-ready-required");
+            let instance = ctx.instance();
+            ctx.set_port(41013);
             instance.launching.store(true, Ordering::SeqCst);
-            let drained = register_owned_process(&test_ctx(), None, || {
-                let drained = super::super::utils::spawn_output_readers(&test_ctx(), 
+            let drained = register_owned_process(&ctx, None, || {
+                let drained = super::super::utils::spawn_output_readers(&ctx, 
                     Some(Cursor::new(b"Starting plugins...\n".to_vec())),
                     Some(Cursor::new(
                         b"dsh web: http://127.0.0.1:41013/?token=stderr\n".to_vec(),
@@ -1946,12 +1955,12 @@ mod tests {
                     .unwrap()
             );
             assert!(
-                super::super::auth::launch_url(&test_ctx(), 41013)
+                super::super::auth::launch_url(&ctx, 41013)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            take_owned_process(&test_ctx()).unwrap();
-        });
+            take_owned_process(&ctx).unwrap();
+            };
     }
 
     #[test]
@@ -1960,15 +1969,16 @@ mod tests {
         use std::net::{TcpListener, TcpStream};
         use std::time::{Duration, Instant};
         let root = tempfile::tempdir().unwrap();
-        super::super::instances::scope_sync("late-stdout-generation".into(), || {
-            let instance = super::super::instances::instance();
-            test_ctx().set_port(41012);
+        {
+            let ctx = ProfileCtx::for_profile("late-stdout-generation");
+            let instance = ctx.instance();
+            ctx.set_port(41012);
             instance.launching.store(true, Ordering::SeqCst);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let mut output = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (stdout, _) = listener.accept().unwrap();
-            register_owned_process(&test_ctx(), None, || {
-                super::super::utils::spawn_output_readers(&test_ctx(), 
+            register_owned_process(&ctx, None, || {
+                super::super::utils::spawn_output_readers(&ctx, 
                     Some(stdout),
                     None::<Cursor<Vec<u8>>>,
                     root.path().join("old.log"),
@@ -1979,7 +1989,7 @@ mod tests {
             .unwrap()
             .unwrap();
             let previous_generation = instance.launch_url.lock().unwrap().clone();
-            register_owned_process(&test_ctx(), Some(41), || {
+            register_owned_process(&ctx, Some(41), || {
                 assert!(
                     instance
                         .launch_url
@@ -2006,11 +2016,11 @@ mod tests {
                 "http://127.0.0.1:41012/?token=stale"
             );
             assert!(
-                super::super::auth::launch_url(&test_ctx(), 41012)
+                super::super::auth::launch_url(&ctx, 41012)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            super::super::utils::spawn_output_readers(&test_ctx(), 
+            super::super::utils::spawn_output_readers(&ctx, 
                 Some(Cursor::new(
                     b"dsh web: http://127.0.0.1:41012/?token=current\n".to_vec(),
                 )),
@@ -2019,27 +2029,27 @@ mod tests {
             )
             .unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
-            while super::super::auth::launch_url(&test_ctx(), 41012).is_err()
+            while super::super::auth::launch_url(&ctx, 41012).is_err()
                 && Instant::now() < deadline
             {
                 std::thread::yield_now();
             }
             assert_eq!(
-                super::super::auth::launch_url(&test_ctx(), 41012).unwrap(),
+                super::super::auth::launch_url(&ctx, 41012).unwrap(),
                 "http://127.0.0.1:41012/?token=current"
             );
-            assert!(on_owned_process_exit_at(&test_ctx(), 41, |_| Some(0), |_| {}).is_none());
+            assert!(on_owned_process_exit_at(&ctx, 41, |_| Some(0), |_| {}).is_none());
             assert_eq!(
-                super::super::auth::launch_url(&test_ctx(), 41012).unwrap(),
+                super::super::auth::launch_url(&ctx, 41012).unwrap(),
                 "http://127.0.0.1:41012/?token=current"
             );
-            take_owned_process(&test_ctx()).unwrap();
+            take_owned_process(&ctx).unwrap();
             assert!(
-                super::super::auth::launch_url(&test_ctx(), 41012)
+                super::super::auth::launch_url(&ctx, 41012)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_OWNED")
             );
-        });
+            };
     }
 
     /// 退出监视线程只能清掉「与自己 PID 匹配」的登记，不许误清刚启动的新进程，
@@ -2082,15 +2092,16 @@ mod tests {
             let callback_marker = marker.clone();
             let handle = app.handle().clone();
             let exit = scope.spawn(move || {
-                super::super::instances::scope_sync(profile.into(), || {
-                    on_owned_process_exit(&test_ctx(), &handle, 42, |_| {
+                {
+                    let ctx = ProfileCtx::for_profile(profile);
+                    on_owned_process_exit(&ctx, &handle, 42, |_| {
                         entered_tx.send(()).unwrap();
                         resume_rx.recv_timeout(timeout).unwrap();
                         fs::write(callback_marker, "ERROR HARNESS_FATAL_REPORT: fatal.json\n")
                             .unwrap();
                         Some(1)
                     })
-                })
+                            }
             });
             entered_rx.recv_timeout(timeout).unwrap();
             let callback_holds_ownership = matches!(
@@ -2098,9 +2109,10 @@ mod tests {
                 Err(std::sync::TryLockError::WouldBlock)
             );
             let observer = scope.spawn(|| {
-                super::super::instances::scope_sync(profile.into(), || {
-                    (has_owned_process(&test_ctx()), marker.is_file())
-                })
+                {
+                    let ctx = ProfileCtx::for_profile(profile);
+                    (has_owned_process(&ctx), marker.is_file())
+                            }
             });
             resume_tx.send(()).unwrap();
             assert_eq!(exit.join().unwrap().map(|owned| owned.pid), Some(42));
@@ -2111,49 +2123,49 @@ mod tests {
 
     #[test]
     fn registration_rejects_cancelled_launch_and_replaces_only_expected_pid() {
-        super::super::instances::scope_sync("registration-test".into(), || {
-            let launching = launch_guard(&test_ctx());
+        {
+            let ctx = ProfileCtx::for_profile("registration-test");
+            let launching = launch_guard(&ctx);
             launching.store(true, Ordering::SeqCst);
-            assert!(take_owned_process(&test_ctx()).is_none());
+            assert!(take_owned_process(&ctx).is_none());
             assert!(!launching.load(Ordering::SeqCst));
             assert!(
-                register_owned_process::<()>(&test_ctx(), None, || panic!("cancelled spawn"))
+                register_owned_process::<()>(&ctx, None, || panic!("cancelled spawn"))
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(&test_ctx()), None);
-
+            assert_eq!(owned_process_pid(&ctx), None);
             launching.store(true, Ordering::SeqCst);
             assert_eq!(
-                register_owned_process(&test_ctx(), None, || Ok((test_owned(41), 41))).unwrap(),
+                register_owned_process(&ctx, None, || Ok((test_owned(41), 41))).unwrap(),
                 Some(41)
             );
             assert_eq!(
-                register_owned_process(&test_ctx(), Some(41), || Ok((test_owned(42), 42))).unwrap(),
+                register_owned_process(&ctx, Some(41), || Ok((test_owned(42), 42))).unwrap(),
                 Some(42)
             );
             assert!(
-                register_owned_process::<()>(&test_ctx(), Some(41), || panic!("stale retry spawn"))
+                register_owned_process::<()>(&ctx, Some(41), || panic!("stale retry spawn"))
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
+            assert_eq!(owned_process_pid(&ctx), Some(42));
             assert_eq!(
-                register_owned_process::<()>(&test_ctx(), Some(42), || Err("spawn failed".into()))
+                register_owned_process::<()>(&ctx, Some(42), || Err("spawn failed".into()))
                     .unwrap_err(),
                 "spawn failed"
             );
-            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
-            assert_eq!(take_owned_process(&test_ctx()).map(|owned| owned.pid), Some(42));
+            assert_eq!(owned_process_pid(&ctx), Some(42));
+            assert_eq!(take_owned_process(&ctx).map(|owned| owned.pid), Some(42));
             assert!(
-                register_owned_process::<()>(&test_ctx(), Some(42), || {
+                register_owned_process::<()>(&ctx, Some(42), || {
                     panic!("cancelled retry spawn")
                 })
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(&test_ctx()), None);
-        });
+            assert_eq!(owned_process_pid(&ctx), None);
+            };
     }
 
     #[test]
@@ -2218,13 +2230,15 @@ mod tests {
 
     #[test]
     fn launch_guard_clears_its_own_profile_outside_original_scope() {
-        let guard = super::super::instances::scope_sync("guard-owner-test".into(), || {
-            let launching = launch_guard(&test_ctx());
+        let guard = {
+            let ctx = ProfileCtx::for_profile("guard-owner-test");
+            let launching = launch_guard(&ctx);
             launching.store(true, Ordering::SeqCst);
             LaunchGuard(launching)
-        });
-        super::super::instances::scope_sync("guard-drop-test".into(), || {
-            let launching = launch_guard(&test_ctx());
+            };
+        {
+            let ctx = ProfileCtx::for_profile("guard-drop-test");
+            let launching = launch_guard(&ctx);
             launching.store(true, Ordering::SeqCst);
             drop(guard);
             assert!(launching.load(Ordering::SeqCst));
@@ -2234,7 +2248,7 @@ mod tests {
                     .load(Ordering::SeqCst)
             );
             launching.store(false, Ordering::SeqCst);
-        });
+            };
     }
 
     #[test]
@@ -2255,20 +2269,21 @@ mod tests {
 
         std::thread::scope(|scope| {
             let exit = scope.spawn(move || {
-                super::super::instances::scope_sync(profile.into(), || {
-                    on_owned_process_exit_at(&test_ctx(), 
+                {
+                    let ctx = ProfileCtx::for_profile(profile);
+                    on_owned_process_exit_at(&ctx, 
                         41,
                         |_| {
                             exiting_tx.send(()).unwrap();
                             Some(1)
                         },
                         |payload| {
-                            assert_eq!(owned_process_pid(&test_ctx()), None);
-                            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
+                            assert_eq!(owned_process_pid(&ctx), None);
+                            assert_eq!(status::get_status(&ctx), status::Status::Stopped);
                             notified_tx.send(payload).unwrap();
                         },
                     )
-                })
+                            }
             });
             exiting_rx.recv_timeout(timeout).unwrap();
             let observer_instance = instance.clone();
@@ -2296,26 +2311,27 @@ mod tests {
             );
         });
 
-        super::super::instances::scope_sync(profile.into(), || {
-            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
+        {
+            let ctx = ProfileCtx::for_profile(profile);
+            assert_eq!(status::get_status(&ctx), status::Status::Stopped);
             assert!(
-                register_owned_process(&test_ctx(), None, || Ok((test_owned(42), ())))
+                register_owned_process(&ctx, None, || Ok((test_owned(42), ())))
                     .unwrap()
                     .is_some()
             );
-            status::set_status(&test_ctx(), status::Status::Running);
+            status::set_status(&ctx, status::Status::Running);
             assert!(
-                on_owned_process_exit_at(&test_ctx(), 
+                on_owned_process_exit_at(&ctx, 
                     41,
                     |_| panic!("stale exit must not report"),
                     |_| panic!("stale exit must not notify"),
                 )
                 .is_none()
             );
-            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
-            assert_eq!(status::get_status(&test_ctx()), status::Status::Running);
-            take_owned_process(&test_ctx());
-        });
+            assert_eq!(owned_process_pid(&ctx), Some(42));
+            assert_eq!(status::get_status(&ctx), status::Status::Running);
+            take_owned_process(&ctx);
+            };
     }
 
     /// 退出载荷保留退出码（含 0），无法取得时显式序列化为 null。
@@ -2365,11 +2381,12 @@ mod tests {
         let instance = super::super::instances::instance_of(profile);
         instance.launching.store(true, Ordering::SeqCst);
         *instance.process.lock().unwrap() = Some(test_owned(52));
-        super::super::instances::scope_sync(profile.into(), || {
+        {
+            let ctx = ProfileCtx::for_profile(profile);
             let mut notified = None;
             let exited =
                 on_owned_process_exit_at(
-                &test_ctx(),
+                &ctx,
                 52,
                 |_| Some(-11),
                 |payload| notified = Some(payload),
@@ -2382,9 +2399,9 @@ mod tests {
                     exit_code: None
                 })
             );
-            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
-            assert_eq!(owned_process_pid(&test_ctx()), None);
-        });
+            assert_eq!(status::get_status(&ctx), status::Status::Stopped);
+            assert_eq!(owned_process_pid(&ctx), None);
+            };
     }
 
     /// 核心转换锁可被多个异步操作按顺序获取，避免两个切换重叠。

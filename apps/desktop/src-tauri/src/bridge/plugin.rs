@@ -496,15 +496,11 @@ mod tests {
             .unwrap();
         assert!(!first.join("cordis.patch.yml").exists());
         assert!(!second.join("cordis.patch.yml").exists());
-        instances::scope("profile-b".into(), async {
-            drop(operation);
-            tokio::time::timeout(Duration::from_secs(5), toggle)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(instances::current_profile().as_deref(), Some("profile-b"));
-        })
-        .await;
+        drop(operation);
+        tokio::time::timeout(Duration::from_secs(5), toggle)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(plugin::disable::has_patch_disable(
             &first,
             "dsh-better-sidebar"

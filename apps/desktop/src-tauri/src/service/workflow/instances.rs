@@ -1,12 +1,7 @@
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::status::Status;
-
-tokio::task_local! {
-    static PROFILE: String;
-}
 
 #[derive(Default)]
 struct Registry {
@@ -75,18 +70,6 @@ pub(super) fn begin_shutdown_at(gate: &Mutex<bool>) {
     *gate.lock().unwrap_or_else(|error| error.into_inner()) = true;
 }
 
-pub fn current_profile() -> Option<String> {
-    PROFILE.try_with(Clone::clone).ok()
-}
-
-pub async fn scope<T>(profile: String, future: impl Future<Output = T>) -> T {
-    PROFILE.scope(profile, future).await
-}
-
-pub fn scope_sync<T>(profile: String, operation: impl FnOnce() -> T) -> T {
-    PROFILE.sync_scope(profile, operation)
-}
-
 /// 显式档案上下文：把 task-local 隐式作用域换成可携带的句柄。
 ///
 /// 跨 `tokio::spawn` / `spawn_blocking` 直接 clone 传入闭包，编译器强制要求
@@ -149,7 +132,7 @@ impl ProfileCtx {
 }
 
 /// 供跨档案遍历（scheduler、stop_for_installer、reclaim_orphan_port、owned_harness_pids）使用，
-/// 替代 `for profile in profiles() { scope_sync(profile, ...) }`。
+/// 供跨档案遍历使用，覆盖所有已登记档案的运行时实例。
 pub fn all_contexts() -> Vec<ProfileCtx> {
     let registry = registry().lock().unwrap_or_else(|error| error.into_inner());
     registry
@@ -160,20 +143,6 @@ pub fn all_contexts() -> Vec<ProfileCtx> {
             instance: Arc::clone(instance),
         })
         .collect()
-}
-
-/// 过渡桥接（PR 4 删除）：给尚未迁入显式 ctx 的调用点一行适配，
-/// 避免写双份 `*_with_ctx` 包装函数。
-pub fn current_or_default() -> ProfileCtx {
-    ProfileCtx::for_profile(
-        current_profile().unwrap_or_else(|| crate::service::profile::DEFAULT_PROFILE.into()),
-    )
-}
-
-pub(super) fn instance() -> Arc<Instance> {
-    let profile =
-        current_profile().unwrap_or_else(|| crate::service::profile::DEFAULT_PROFILE.into());
-    instance_of(&profile)
 }
 
 pub(super) fn instance_of(profile: &str) -> Arc<Instance> {
@@ -285,19 +254,6 @@ pub fn is_attached(profile: &str) -> bool {
         .any(|value| value == profile)
 }
 
-pub fn emit<R: tauri::Runtime, S: serde::Serialize + Clone>(
-    app: &crate::AppHandle<R>,
-    event: &str,
-    payload: S,
-) {
-    use tauri::Emitter;
-    let Some(profile) = current_profile() else {
-        let _ = app.emit(event, payload);
-        return;
-    };
-    emit_for_profile(app, &profile, event, payload);
-}
-
 pub fn emit_for_profile<R: tauri::Runtime, S: serde::Serialize + Clone>(
     app: &crate::AppHandle<R>,
     profile: &str,
@@ -343,71 +299,12 @@ pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn unscoped_instance_uses_desktop_default() {
-        assert!(Arc::ptr_eq(
-            &instance(),
-            &instance_of(crate::service::profile::DEFAULT_PROFILE)
-        ));
-        assert!(!Arc::ptr_eq(&instance(), &instance_of("web")));
-    }
-
-    #[tokio::test]
-    async fn profile_instances_reuse_and_isolate_runtime_state() {
-        scope("instance-test-a".into(), async {
-            ProfileCtx::for_profile("instance-test-a").set_port(41001);
-            *instance().status.lock().unwrap() = Status::Running;
-            let first = instance();
-            assert!(Arc::ptr_eq(&first, &instance()));
-            scope("instance-test-b".into(), async {
-                assert!(!Arc::ptr_eq(&first, &instance()));
-                assert_eq!(*instance().port.lock().unwrap(), None);
-                assert_eq!(*instance().status.lock().unwrap(), Status::Initial);
-                ProfileCtx::for_profile("instance-test-b").set_port(41002);
-            })
-            .await;
-            assert_eq!(*instance().port.lock().unwrap(), Some(41001));
-            assert_eq!(*instance().status.lock().unwrap(), Status::Running);
-        })
-        .await;
-        assert_eq!(current_profile(), None);
-    }
-
-    #[tokio::test]
-    async fn concurrent_profiles_keep_scope_and_launch_guards_separate() {
-        let (a, b) = tokio::join!(
-            scope("concurrent-profile-a".into(), async {
-                instance()
-                    .launching
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                tokio::task::yield_now().await;
-                assert_eq!(current_profile().as_deref(), Some("concurrent-profile-a"));
-                instance()
-                    .launching
-                    .store(false, std::sync::atomic::Ordering::SeqCst);
-                instance()
-            }),
-            scope("concurrent-profile-b".into(), async {
-                tokio::task::yield_now().await;
-                assert!(
-                    !instance()
-                        .launching
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                );
-                assert_eq!(current_profile().as_deref(), Some("concurrent-profile-b"));
-                instance()
-            })
-        );
-        assert!(!Arc::ptr_eq(&a, &b));
-    }
-
     #[tokio::test]
     async fn profile_ctx_isolates_port_status_and_launching_without_scope() {
         let a = ProfileCtx::for_profile("ctx-profile-a");
         let b = ProfileCtx::for_profile("ctx-profile-b");
         assert_eq!(a.profile(), "ctx-profile-a");
         assert!(!Arc::ptr_eq(a.instance(), b.instance()));
-        assert_eq!(current_profile(), None);
 
         a.set_port(4101);
         b.set_port(4102);
@@ -459,21 +356,6 @@ mod tests {
         // clone 共享同一 Instance（跨 spawn 传递句柄的语义）。
         let a_clone = a.clone();
         assert!(Arc::ptr_eq(a.instance(), a_clone.instance()));
-    }
-
-    #[tokio::test]
-    async fn synchronous_override_restores_async_scope_even_after_panic() {
-        scope("outer-scope".into(), async {
-            scope_sync("inner-scope".into(), || {
-                assert_eq!(current_profile().as_deref(), Some("inner-scope"));
-            });
-            assert_eq!(current_profile().as_deref(), Some("outer-scope"));
-            let _ =
-                std::panic::catch_unwind(|| scope_sync("panic-scope".into(), || panic!("test")));
-            assert_eq!(current_profile().as_deref(), Some("outer-scope"));
-        })
-        .await;
-        assert_eq!(current_profile(), None);
     }
 
     #[test]

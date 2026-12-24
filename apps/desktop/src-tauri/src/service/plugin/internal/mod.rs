@@ -1977,39 +1977,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unscoped_flight_cleanup_uses_the_acquired_coordinator() {
-        use crate::service::workflow::instances;
+    async fn flight_cleanup_uses_the_acquired_coordinator() {
         let acquired = super::ensure_lock("ensure-stored-profile");
         let (id, _, _, _, _, _) = acquired.lock().await.start();
-        instances::scope("ensure-stored-profile".into(), async {
-            let spawned = super::ensure_lock(&instances::current_profile().unwrap());
-            assert!(std::sync::Arc::ptr_eq(&acquired, &spawned));
-            spawned.lock().await.finish(id);
-        })
-        .await;
+        let spawned = super::ensure_lock("ensure-stored-profile");
+        assert!(std::sync::Arc::ptr_eq(&acquired, &spawned));
+        spawned.lock().await.finish(id);
         assert!(acquired.lock().await.subscribe().is_none());
     }
 
     #[tokio::test]
     async fn internal_plugin_flights_are_shared_only_within_profile() {
-        use crate::service::workflow::instances;
-        instances::scope("ensure-profile-a".into(), async {
-            let first = super::ensure_lock(&instances::current_profile().unwrap());
-            assert!(std::sync::Arc::ptr_eq(
-                &first,
-                &super::ensure_lock(&instances::current_profile().unwrap())
-            ));
-            let (id, _, _, _, _, _) = first.lock().await.start();
-            instances::scope("ensure-profile-b".into(), async {
-                let second = super::ensure_lock(&instances::current_profile().unwrap());
-                assert!(!std::sync::Arc::ptr_eq(&first, &second));
-                assert!(second.lock().await.subscribe().is_none());
-            })
-            .await;
-            assert!(first.lock().await.subscribe().is_some());
-            first.lock().await.finish(id);
-        })
-        .await;
+        let first = super::ensure_lock("ensure-profile-a");
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &super::ensure_lock("ensure-profile-a")
+        ));
+        let (id, _, _, _, _, _) = first.lock().await.start();
+        let second = super::ensure_lock("ensure-profile-b");
+        assert!(!std::sync::Arc::ptr_eq(&first, &second));
+        assert!(second.lock().await.subscribe().is_none());
+        assert!(first.lock().await.subscribe().is_some());
+        first.lock().await.finish(id);
     }
 
     use super::*;
