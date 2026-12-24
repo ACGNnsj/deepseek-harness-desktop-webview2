@@ -2101,17 +2101,20 @@ fn handle_shell_window_event(window: &crate::Window, event: &tauri::WindowEvent)
             let _ = window.hide();
         }
         tauri::WindowEvent::Destroyed => {
-            let intentional_close =
-                crate::desktop::window_session::destroy_session(window.app_handle(), window.label())
-                    .as_deref()
-                    .is_some_and(
-                        crate::desktop::window_session::WindowSession::intentional_close,
-                    );
+            let destroyed =
+                crate::desktop::window_session::destroy_session(window.app_handle(), window.label());
+            let intentional_close = destroyed
+                .as_deref()
+                .is_some_and(
+                    crate::desktop::window_session::WindowSession::intentional_close,
+                );
+            if let Some(session) = destroyed {
+                session.close_harness_documents();
+            }
             crate::desktop::window::forget_window_browser_guests(
                 window.app_handle(),
                 window.label(),
             );
-            crate::desktop::window::forget_harness_documents(window.app_handle(), window.label());
             if let Some(profile) =
                 crate::service::workflow::instances::release_window(window.label())
             {

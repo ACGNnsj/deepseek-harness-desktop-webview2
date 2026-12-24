@@ -711,6 +711,15 @@ mod tests {
         );
         let replacement = registry.get("main").unwrap();
         assert_ne!(replacement.id, old_id);
+        replacement
+            .state
+            .lock()
+            .unwrap()
+            .restart
+            .begin(
+                "profile-a".into(),
+                tauri::Url::parse("http://127.0.0.1:3080/").unwrap(),
+            );
 
         assert!(!set_remote_shell_if_current(&handle, "main", old_id, None));
         assert!(!set_remote_shell_if_current(
@@ -725,9 +734,17 @@ mod tests {
         let current = remote_shell_state(&handle, "main").unwrap();
         assert_eq!(current.machine_id, "new");
         assert_eq!(current.trusted_origin, "http://127.0.0.1:4200");
+        {
+            let mut state = replacement.state.lock().unwrap();
+            assert!(state.restart.get("profile-a").is_some());
+        }
 
         assert!(set_remote_shell_if_current(&handle, "main", replacement.id, None));
         assert!(remote_shell_state(&handle, "main").is_none());
+        {
+            let mut state = replacement.state.lock().unwrap();
+            assert!(state.restart.get("profile-a").is_none());
+        }
     }
 
     #[test]
