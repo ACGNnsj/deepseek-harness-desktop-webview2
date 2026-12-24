@@ -38,7 +38,7 @@ const HMR_ENTRY_NAME: &str = "@deepseek-ai/dsh-hmr";
 const HMR_DEBOUNCE_MS: u64 = 100;
 
 /// 当前本地插件热重载状态（前端展示用）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalHmrStatus {
     /// 用户开关的持久化值（与「此刻是否真的在监听」无关）。

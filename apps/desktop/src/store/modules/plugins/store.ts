@@ -8,7 +8,6 @@ import type {
   PluginProcessResult,
   PluginProcessType,
   PluginRef,
-  PluginSearchProblem,
   PluginSearchResult,
   PluginsManagerRuntime,
   PluginsState,
@@ -18,20 +17,13 @@ import type { ToastCloseReason } from '@/utils/toast'
 import { invoke } from '@tauri-apps/api/core'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { onPluginsManagerEvent, triggerPluginsManagerEvent } from './events'
 import { enrichInstalled, normalizeRef, normalizeRefs, parseBlockedRefusal, parseUpdateFailures, refusalNames } from './utils'
 
 const LOG_LIMIT = 200
 const MAX_ATTEMPTS = 8
-
-const COMMANDS: Record<PluginProcessType, string> = {
-  install: 'install_plugin_specs',
-  upgrade: 'update_dsh_plugins',
-  uninstall: 'remove_dsh_plugins',
-  disable: 'disable_dsh_plugin',
-  enable: 'enable_dsh_plugin',
-}
 
 const PROGRESS_ONE: Record<PluginProcessType, string> = {
   install: 'plugins.progress_install_one',
@@ -85,16 +77,6 @@ const NOOP_MESSAGE: Record<PluginProcessType, string> = {
   enable: 'plugins.no_change',
 }
 
-interface PluginInspectPayload {
-  spec: string
-  name?: string
-  version?: string
-  compatible?: boolean | null
-  runtimeVersion?: string
-  requirements?: Record<string, string>
-  problem?: PluginSearchProblem
-}
-
 function nextGroupId(type: PluginProcessType): string {
   return `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
@@ -139,7 +121,7 @@ export const plugins = defineStore({
     },
 
     async refresh(): Promise<DshPlugin[]> {
-      const list = await invoke<DshPlugin[]>('refresh_plugin_updates')
+      const list = await unwrapIpc(commands.refreshPluginUpdates())
       this.setInstalled(list)
       return list
     },
@@ -292,10 +274,9 @@ export const plugins = defineStore({
     async submit(group: PluginGroup, targets: PluginProcess[]): Promise<PluginProcess[]> {
       group.attempt += 1
       if (group.type === 'disable' || group.type === 'enable') {
+        const runSingle = group.type === 'disable' ? commands.disableDshPlugin : commands.enableDshPlugin
         const settled = await Promise.allSettled(
-          targets.map(process =>
-            invoke<void>(COMMANDS[group.type], { id: process.name }),
-          ),
+          targets.map(process => unwrapIpc(runSingle(process.name))),
         )
         const blocked: PluginProcess[] = []
         settled.forEach((outcome, index) => {
@@ -318,13 +299,13 @@ export const plugins = defineStore({
       try {
         // 升级的载荷项是 `id@版本`（面板显示着目标版本，带上它核验与显式安装兜底才有据
         // 可依，见 `update_dsh_plugins`）；宿主的参数名仍叫 `ids`。
-        await invoke<void>(COMMANDS[group.type], {
-          ...(group.type === 'install'
-            ? { specs: targets.map(process => process.spec) }
+        await unwrapIpc(
+          group.type === 'install'
+            ? commands.installPluginSpecs(targets.map(process => process.spec))
             : group.type === 'upgrade'
-              ? { ids: targets.map(process => process.spec) }
-              : { ids: targets.map(process => process.name) }),
-        })
+              ? commands.updateDshPlugins(targets.map(process => process.spec))
+              : commands.removeDshPlugins(targets.map(process => process.name)),
+        )
         targets.forEach(process => this.finish(group.id, process, { process, ok: true }))
         return []
       }
@@ -678,7 +659,7 @@ export const plugins = defineStore({
         return
       this.cancelling = true
       try {
-        await invoke<void>('cancel_plugin_processes')
+        await commands.cancelPluginProcesses()
       }
       catch (error) {
         this.pushLog('error', errorMessage(error), group.id)
@@ -706,18 +687,15 @@ export const plugins = defineStore({
       const normalized = normalizeRefs(refs)
       const specs = normalized.map(item => item.spec)
       try {
-        const inspected = await invoke<PluginInspectPayload[]>('inspect_plugin_specs', {
-          specs,
-          dsh: options?.dsh ?? null,
-        })
+        const inspected = await unwrapIpc(commands.inspectPluginSpecs(specs, options?.dsh ?? null))
         return inspected.map(item => ({
           spec: item.spec,
-          name: item.name,
-          version: item.version,
+          name: item.name ?? undefined,
+          version: item.version ?? undefined,
           compatible: item.compatible ?? null,
-          runtimeVersion: item.runtimeVersion,
-          requirements: item.requirements,
-          problem: item.problem,
+          runtimeVersion: item.runtimeVersion ?? undefined,
+          requirements: (item.requirements ?? undefined) as Record<string, string> | undefined,
+          problem: (item.problem ?? undefined) as PluginSearchResult['problem'],
         }))
       }
       catch (error) {

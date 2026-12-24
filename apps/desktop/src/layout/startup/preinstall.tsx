@@ -3,7 +3,6 @@ import type { PreinstallPlugin } from '@/store/modules/preinstall'
 import { ArrowUpRightFromSquare, Copy, PlugConnection, Xmark } from '@gravity-ui/icons'
 import { Button, Card, Checkbox, Chip, ScrollShadow, Spinner, Switch, Typography } from '@heroui/react'
 import { useMount } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Else, If, Then } from 'react-if-lite'
@@ -13,6 +12,7 @@ import { Empty } from '@/components/empty'
 import { Logs } from '@/components/logs'
 import { useListen } from '@/hooks/use-listen'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
+import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { writeClipboardText } from '@/utils/clipboard'
 import { PLUGIN_ICONS } from './preinstall.icons'
@@ -251,7 +251,7 @@ export function PreinstallSetup() {
   }
 
   function openRepo(id: string) {
-    void invoke('open_preinstall_repo', { id }).catch((err) => {
+    void unwrapIpc(commands.openPreinstallRepo(id)).catch((err) => {
       console.error('[Harness] open preinstall repo failed:', err)
     })
   }

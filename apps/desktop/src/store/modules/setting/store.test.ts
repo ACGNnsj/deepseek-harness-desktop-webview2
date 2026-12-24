@@ -17,6 +17,24 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 let setting: (typeof import('./store'))['setting']
 
+/** 与 store.update 的填空保持一致：未更新的字段一律显式 null。 */
+const EMPTY_PATCH = {
+  proxyUrl: null,
+  appearance: null,
+  port: null,
+  zoomFactor: null,
+  harnessMaxHeapMb: null,
+  autoStart: null,
+  autoUpdate: null,
+  updateMirror: null,
+  cliLinkEnabled: null,
+  closeAction: null,
+  backupRetentionCount: null,
+  backupIncludeCredentials: null,
+  pluginRegistry: null,
+  coreNpmRegistry: null,
+}
+
 beforeEach(async () => {
   vi.resetModules()
   mocks.saved = {
@@ -26,10 +44,11 @@ beforeEach(async () => {
   }
   mocks.invoke.mockImplementation(async (command, update) => {
     if (command === 'update_app_config') {
-      if (update.appearance !== undefined)
-        mocks.saved.appearance = structuredClone(update.appearance)
-      if (update.zoomFactor !== undefined)
-        mocks.saved.zoom_factor = update.zoomFactor
+      const patch = update.patch as Record<string, unknown> | undefined
+      if (patch?.appearance != null)
+        mocks.saved.appearance = structuredClone(patch.appearance)
+      if (patch?.zoomFactor != null)
+        mocks.saved.zoom_factor = patch.zoomFactor
     }
     else if (command !== 'get_app_config') {
       throw new Error(`Unexpected command: ${command}`)
@@ -70,7 +89,7 @@ describe('settings synchronization across windows', () => {
     await nativeUpdate(mocks.saved)
     await nativeUpdate({ ...mocks.saved, appearance: { palette: 'nord', terminal: false, opacity: 78 } })
     await setting.zoom('increase')
-    expect(mocks.invoke).toHaveBeenCalledWith('update_app_config', { zoomFactor: 1.1 })
+    expect(mocks.invoke).toHaveBeenCalledWith('update_app_config', { patch: { ...EMPTY_PATCH, zoomFactor: 1.1 } })
     expect(mocks.saved.zoom_factor).toBe(1.1)
     expect(mocks.saved.appearance).toEqual({ palette: 'nord', terminal: false, opacity: 78 })
     expect(mocks.setItem).not.toHaveBeenCalled()
@@ -82,7 +101,7 @@ describe('settings synchronization across windows', () => {
     mocks.invoke.mockImplementationOnce(() => olderResponse.promise)
     const appearance = { ...setting.appearance, palette: 'github-high-contrast' as const }
     const pending = setting.update({ appearance })
-    expect(mocks.invoke).toHaveBeenCalledWith('update_app_config', { appearance })
+    expect(mocks.invoke).toHaveBeenCalledWith('update_app_config', { patch: { ...EMPTY_PATCH, appearance } })
     const olderSnapshot = { ...mocks.saved, appearance }
     await nativeUpdate(olderSnapshot)
     await nativeUpdate({ ...olderSnapshot, backup_include_credentials: false })

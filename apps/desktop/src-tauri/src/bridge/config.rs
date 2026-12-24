@@ -11,6 +11,7 @@ use tauri::Manager;
 
 /// 当前桌面端配置
 #[tauri::command]
+#[specta::specta]
 pub async fn get_app_config(
     window: crate::Window,
     app_handle: AppHandle,
@@ -31,6 +32,7 @@ pub async fn get_app_config(
 /// `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值，再按运行时实测上限收窄。
 /// 运行时探测有缓存，重复调用不会反复拉起 Electron。
 #[tauri::command]
+#[specta::specta]
 pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
     let binary = crate::service::workflow::node_executable(&app_handle)?;
     let cap = crate::service::workflow::runtime_heap_cap(&binary).await;
@@ -47,6 +49,7 @@ pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service
 /// 开关：`dsh-tauri-tsdown` 无条件把 `process.env.NODE_ENV` 定成 `'production'`，
 /// 也不替换 `import.meta.env`，因此只能由宿主在运行时告知。
 #[tauri::command]
+#[specta::specta]
 pub fn is_dev_build() -> bool {
     cfg!(debug_assertions)
 }
@@ -58,27 +61,53 @@ pub fn is_dev_build() -> bool {
 /// 内的 `normalize_close_action` 统一负责，此处不做二次校验以免白名单漂移。
 ///
 /// 备份字段（backup_retention_count / backup_include_credentials）由前端
+/// `update_app_config` 的部分更新载荷：字段缺省（None）即不改动。
+///
+/// 单独成 struct 而非平铺参数：命令本身已带 window/app_handle 两个注入参数，
+/// 平铺会超过 specta 的 SpectaFn 参数上限（10）。
+#[derive(Clone, Default, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppConfigPatch {
+    pub proxy_url: Option<String>,
+    pub appearance: Option<config::Appearance>,
+    pub port: Option<u16>,
+    pub zoom_factor: Option<f64>,
+    pub harness_max_heap_mb: Option<u32>,
+    pub auto_start: Option<bool>,
+    pub auto_update: Option<bool>,
+    pub update_mirror: Option<String>,
+    pub cli_link_enabled: Option<bool>,
+    pub close_action: Option<String>,
+    pub backup_retention_count: Option<u32>,
+    pub backup_include_credentials: Option<bool>,
+    pub plugin_registry: Option<String>,
+    pub core_npm_registry: Option<String>,
+}
+
 /// 设置页写入，归一化由 `normalize_backup_fields` 统一负责。
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[specta::specta]
 pub async fn update_app_config(
     window: crate::Window,
     app_handle: AppHandle,
-    proxy_url: Option<String>,
-    appearance: Option<config::Appearance>,
-    port: Option<u16>,
-    zoom_factor: Option<f64>,
-    harness_max_heap_mb: Option<u32>,
-    auto_start: Option<bool>,
-    auto_update: Option<bool>,
-    update_mirror: Option<String>,
-    cli_link_enabled: Option<bool>,
-    close_action: Option<String>,
-    backup_retention_count: Option<u32>,
-    backup_include_credentials: Option<bool>,
-    plugin_registry: Option<String>,
-    core_npm_registry: Option<String>,
+    patch: AppConfigPatch,
 ) -> Result<config::Setting, String> {
+    let AppConfigPatch {
+        proxy_url,
+        appearance,
+        port,
+        zoom_factor,
+        harness_max_heap_mb,
+        auto_start,
+        auto_update,
+        update_mirror,
+        cli_link_enabled,
+        close_action,
+        backup_retention_count,
+        backup_include_credentials,
+        plugin_registry,
+        core_npm_registry,
+    } = patch;
     let proxy_url = proxy_url
         .as_deref()
         .map(config::proxy::normalize_proxy_url)
@@ -236,18 +265,21 @@ pub async fn update_app_config(
 /// 系统启动项才是真实来源：用户可能在 Windows 任务管理器或其它平台的系统设置中
 /// 改动它，因此不能用应用 store 中的布尔值代替实际状态。
 #[tauri::command]
+#[specta::specta]
 pub fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, String> {
     crate::desktop::autostart::is_enabled(&app_handle)
 }
 
 /// 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
 #[tauri::command]
+#[specta::specta]
 pub fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool, String> {
     crate::desktop::autostart::set_enabled(&app_handle, enabled)
 }
 
 /// 命令行集成状态（shim 文件与 PATH 注册情况）
 #[tauri::command]
+#[specta::specta]
 pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, String> {
     tauri::async_runtime::spawn_blocking(move || cli::get_status(&app_handle))
         .await
@@ -256,6 +288,7 @@ pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkSt
 
 /// 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
 #[tauri::command]
+#[specta::specta]
 pub async fn get_toolchain_status(
     app_handle: AppHandle,
     scope: Option<String>,
@@ -315,6 +348,7 @@ fn apply_toolchain_setting_locked(
 
 /// 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
 #[tauri::command]
+#[specta::specta]
 pub async fn set_tool_takeover(
     app_handle: AppHandle,
     tool: String,
@@ -352,6 +386,7 @@ pub async fn set_tool_takeover(
 
 /// 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
 #[tauri::command]
+#[specta::specta]
 pub async fn set_toolchain_mode(
     app_handle: AppHandle,
     mode: String,
@@ -374,6 +409,7 @@ pub async fn set_toolchain_mode(
 
 /// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
 #[tauri::command]
+#[specta::specta]
 pub async fn set_toolchain_override(
     app_handle: AppHandle,
     scope: Option<String>,
@@ -410,6 +446,7 @@ pub async fn set_toolchain_override(
 
 /// 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
 #[tauri::command]
+#[specta::specta]
 pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || cli::cleanup_persistent_path(&app_handle))
         .await
@@ -418,6 +455,7 @@ pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>
 
 /// 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
 #[tauri::command]
+#[specta::specta]
 pub async fn revoke_toolchain(
     app_handle: AppHandle,
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
@@ -438,6 +476,7 @@ pub async fn revoke_toolchain(
 /// 壳层菜单与 `locale.preference` 都从这一份值派生，短码在任意一端补全都会让
 /// 另一端拿到不一致的形态。未知语言回落默认值，不写入非法值。
 #[tauri::command]
+#[specta::specta]
 pub fn set_language(app_handle: AppHandle, lang: String) {
     let normalized = config::i18n::normalize_language(&lang)
         .unwrap_or(config::i18n::DEFAULT_LANGUAGE)
@@ -455,12 +494,14 @@ pub fn set_language(app_handle: AppHandle, lang: String) {
 
 /// 切换侧边栏（布局状态保存在前端，保留该命令以对齐参考实现）
 #[tauri::command]
+#[specta::specta]
 pub async fn toggle_sidebar() -> Result<bool, String> {
     Ok(true)
 }
 
 /// 用当前保存的代理地址向更新源发一次真实请求，返回连通性结果
 #[tauri::command]
+#[specta::specta]
 pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTestResult, String> {
     Ok(config::proxy::test(
         &config::get_store_dat_setting(&app_handle).proxy_url,
@@ -472,18 +513,21 @@ pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTes
 
 /// 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
 #[tauri::command]
+#[specta::specta]
 pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
     config::get_dsh_theme(&app_handle)
 }
 
 /// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）
 #[tauri::command]
+#[specta::specta]
 pub fn get_force_xwayland(app: AppHandle) -> bool {
     cfg!(target_os = "linux") && config::get_store_dat_setting(&app).force_xwayland
 }
 
 /// 切换强制 X11 开关（仅 Linux 支持）
 #[tauri::command]
+#[specta::specta]
 pub fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
     if !cfg!(target_os = "linux") {
         return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports Electron X11 mode".into());

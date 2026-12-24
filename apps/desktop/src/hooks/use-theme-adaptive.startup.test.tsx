@@ -74,7 +74,7 @@ it('keeps native injected light through shell entry and delayed preference hydra
   })
   expect(document.documentElement.dataset.theme).toBe('light')
   expect(document.querySelector('[data-dsh-shell-host]')?.getAttribute('data-theme')).toBe('light')
-  expect(mocks.invoke).toHaveBeenCalledWith('get_dsh_theme', undefined, undefined)
+  expect(mocks.invoke).toHaveBeenCalledWith('get_dsh_theme')
   await act(async () => preference.resolve('light'))
   expect(document.documentElement.dataset.theme).toBe('light')
   expect(document.querySelector('[data-dsh-shell-host]')?.getAttribute('data-theme')).toBe('light')

@@ -1,6 +1,7 @@
 import { usePreferredDark, useWatch } from '@reause/core'
+import { useEffect, useState } from 'react'
+import { commands } from '@/ipc'
 import { useDshStyle } from './use-dsh-style'
-import { useInvoke } from './use-invoke'
 
 export function resolveTheme(
   preference: 'dark' | 'light' | 'system' | null | undefined,
@@ -17,7 +18,17 @@ export function getInitialTheme(): 'dark' | 'light' {
 }
 
 export function useThemeAdaptive(followSystem = false) {
-  const themePreference = useInvoke<'dark' | 'light' | 'system'>('get_dsh_theme')
+  const [themePreference, setThemePreference] = useState<'dark' | 'light' | 'system' | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    commands.getDshTheme().then((theme) => {
+      if (!cancelled)
+        setThemePreference(theme)
+    }).catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const [dshStyle] = useDshStyle()
   const systemDark = usePreferredDark()
   const preference = followSystem ? 'system' : themePreference

@@ -66,7 +66,7 @@ fn client_builder_with_bypass(value: &str, bypass: &str) -> Result<ClientBuilder
 }
 
 /// 代理连通性测试结果（`reason` 是固定的失败分类，不含任何原始错误文本）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ProxyTestResult {
     pub ok: bool,
     pub reason: Option<String>,

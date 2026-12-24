@@ -43,7 +43,7 @@ const MANIFEST_NAME: &str = "manifest.json";
 const PACKAGE_PREFIX: &str = "package";
 
 /// 快照信息（序列化 camelCase 给前端）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotInfo {
     /// 插件 id（npm 包名）
@@ -57,7 +57,7 @@ pub struct SnapshotInfo {
 }
 
 /// 批量快照的单项结果（单项失败不阻断其它项）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotResult {
     pub id: String,
@@ -67,7 +67,7 @@ pub struct SnapshotResult {
 }
 
 /// 快照查询信息（`get_plugin_backup` 返回值）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginBackupInfo {
     /// 是否存在快照

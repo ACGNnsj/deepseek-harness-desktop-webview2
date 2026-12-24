@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::AppHandle;
 
 /// 单条插件错误
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginError {
     /// 错误消息（pnpm/运行日志片段，最多保留 2000 字符）

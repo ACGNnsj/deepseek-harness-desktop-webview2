@@ -85,7 +85,7 @@ pub(crate) fn is_installed(app_handle: &AppHandle, id: &str) -> bool {
 }
 
 /// 预装插件列表项（含已安装检测结果），序列化给前端
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreinstallPlugin {
     pub id: String,

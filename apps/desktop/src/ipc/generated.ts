@@ -588,6 +588,441 @@ async getDesktopAbout() : Promise<Result<DesktopAboutInfo, string>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async getPreinstallPlugins() : Promise<Result<PreinstallPlugin[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_preinstall_plugins") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async installPreinstallPlugins(installIds: string[], uninstallIds: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_preinstall_plugins", { installIds, uninstallIds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelPluginProcesses() : Promise<void> {
+    await TAURI_INVOKE("cancel_plugin_processes");
+},
+async installPluginSpecs(specs: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_plugin_specs", { specs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getLocalPluginHmr() : Promise<Result<LocalHmrStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_local_plugin_hmr") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setLocalPluginHmr(enabled: boolean) : Promise<Result<LocalHmrStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_local_plugin_hmr", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async inspectPluginSpecs(specs: string[], dsh: string | null) : Promise<Result<PluginInspect[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("inspect_plugin_specs", { specs, dsh }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async allowPluginVersions(versions: IncompatibleVersion[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("allow_plugin_versions", { versions }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async allowPluginPolicyVersions(versions: PolicyBlockedVersion[], expectedProfile: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("allow_plugin_policy_versions", { versions, expectedProfile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async skipPreinstallPlugins() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("skip_preinstall_plugins") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async ensureInternalPlugins() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ensure_internal_plugins") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelInternalPlugins() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_internal_plugins") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPreinstallPending() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_preinstall_pending") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openPreinstallRepo(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_preinstall_repo", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getDshPlugins() : Promise<Result<DshPlugin[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_dsh_plugins") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async refreshPluginUpdates() : Promise<Result<DshPlugin[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("refresh_plugin_updates") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateDshPlugins(ids: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_dsh_plugins", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async removeDshPlugins(ids: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_dsh_plugins", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async reportPluginError(id: string, error: string, action: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("report_plugin_error", { id, error, action }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async detectPluginRecovery(logs: string[]) : Promise<Result<PluginRecoveryInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("detect_plugin_recovery", { logs }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async upgradeRecoveryPlugins(ids: string[]) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("upgrade_recovery_plugins", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async recoverPlugin(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("recover_plugin", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async disableDshPlugin(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("disable_dsh_plugin", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async enableDshPlugin(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("enable_dsh_plugin", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async snapshotPlugin(id: string) : Promise<Result<SnapshotInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("snapshot_plugin", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async snapshotPlugins(ids: string[]) : Promise<Result<SnapshotResult[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("snapshot_plugins", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async getPluginBackup(id: string) : Promise<PluginBackupInfo> {
+    return await TAURI_INVOKE("get_plugin_backup", { id });
+},
+async restorePlugin(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("restore_plugin", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async pickLocalPluginDir() : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("pick_local_plugin_dir") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deletePluginBackup(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_plugin_backup", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前桌面端配置
+ */
+async getAppConfig() : Promise<Result<Setting, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_app_config") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前设置下 Harness 进程实际生效的堆上限，以及随包运行时实测的上限。
+ * 
+ * 启动链路、设置页与崩溃提示共用这一份判定：用户设置 > 进程环境
+ * `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值，再按运行时实测上限收窄。
+ * 运行时探测有缓存，重复调用不会反复拉起 Electron。
+ */
+async getHeapLimitInfo() : Promise<Result<HeapLimitInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_heap_limit_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前桌面端是否为 dev 构建（`tauri dev` / `pnpm dev:desktop`）。
+ * 
+ * 插件用它决定是否挂载只面向开发的调试入口（例如 dsh-tauri-ui 的「UI 组件」页）；
+ * release 必须返回 `false`，否则调试入口会随正式包发布。插件侧没有可用的构建期
+ * 开关：`dsh-tauri-tsdown` 无条件把 `process.env.NODE_ENV` 定成 `'production'`，
+ * 也不替换 `import.meta.env`，因此只能由宿主在运行时告知。
+ */
+async isDevBuild() : Promise<boolean> {
+    return await TAURI_INVOKE("is_dev_build");
+},
+/**
+ * 设置页写入，归一化由 `normalize_backup_fields` 统一负责。
+ */
+async updateAppConfig(patch: AppConfigPatch) : Promise<Result<Setting, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_app_config", { patch }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 查询桌面应用是否已注册为随当前用户登录启动。
+ * 
+ * 系统启动项才是真实来源：用户可能在 Windows 任务管理器或其它平台的系统设置中
+ * 改动它，因此不能用应用 store 中的布尔值代替实际状态。
+ */
+async getLaunchOnLogin() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_launch_on_login") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
+ */
+async setLaunchOnLogin(enabled: boolean) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_launch_on_login", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 命令行集成状态（shim 文件与 PATH 注册情况）
+ */
+async getCliLinkStatus() : Promise<Result<CliLinkStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_cli_link_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
+ */
+async getToolchainStatus(scope: string | null) : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_toolchain_status", { scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
+ */
+async setToolTakeover(tool: string, enabled: boolean) : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_tool_takeover", { tool, enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
+ */
+async setToolchainMode(mode: string) : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_toolchain_mode", { mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
+ */
+async setToolchainOverride(scope: string | null, node: string | null, npm: string | null, pnpm: string | null) : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_toolchain_override", { scope, node, npm, pnpm }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
+ */
+async cleanupToolchainPath() : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cleanup_toolchain_path") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
+ */
+async revokeToolchain() : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("revoke_toolchain") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 保存界面语言偏好。
+ * 
+ * 落盘统一存完整资源 id（`zh-CN` / `en-US` / `ko-KR` / `ru-RU` / `ar-SA`）：页面注入、
+ * 壳层菜单与 `locale.preference` 都从这一份值派生，短码在任意一端补全都会让
+ * 另一端拿到不一致的形态。未知语言回落默认值，不写入非法值。
+ */
+async setLanguage(lang: string) : Promise<void> {
+    await TAURI_INVOKE("set_language", { lang });
+},
+/**
+ * 切换侧边栏（布局状态保存在前端，保留该命令以对齐参考实现）
+ */
+async toggleSidebar() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("toggle_sidebar") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 用当前保存的代理地址向更新源发一次真实请求，返回连通性结果
+ */
+async testProxy() : Promise<Result<ProxyTestResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("test_proxy") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
+ */
+async getDshTheme() : Promise<DshTheme> {
+    return await TAURI_INVOKE("get_dsh_theme");
+},
+/**
+ * Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）
+ */
+async getForceXwayland() : Promise<boolean> {
+    return await TAURI_INVOKE("get_force_xwayland");
+},
+/**
+ * 切换强制 X11 开关（仅 Linux 支持）
+ */
+async setForceXwayland(enabled: boolean) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_force_xwayland", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -612,9 +1047,25 @@ remoteShellStateChanged: "remote-shell-state-changed"
 
 /** user-defined types **/
 
+/**
+ * 更新桌面端配置
+ * 
+ * `close_action` 对应前端的 camelCase `closeAction`，命中关闭按钮时的行为
+ * （`tray` = 隐藏到托盘，`quit` = 退出应用）；取值收敛由 `update_store_dat_setting`
+ * 内的 `normalize_close_action` 统一负责，此处不做二次校验以免白名单漂移。
+ * 
+ * 备份字段（backup_retention_count / backup_include_credentials）由前端
+ * `update_app_config` 的部分更新载荷：字段缺省（None）即不改动。
+ * 
+ * 单独成 struct 而非平铺参数：命令本身已带 window/app_handle 两个注入参数，
+ * 平铺会超过 specta 的 SpectaFn 参数上限（10）。
+ */
+export type AppConfigPatch = { proxyUrl: string | null; appearance: Appearance | null; port: number | null; zoomFactor: number | null; harnessMaxHeapMb: number | null; autoStart: boolean | null; autoUpdate: boolean | null; updateMirror: string | null; cliLinkEnabled: boolean | null; closeAction: string | null; backupRetentionCount: number | null; backupIncludeCredentials: boolean | null; pluginRegistry: string | null; coreNpmRegistry: string | null }
+export type Appearance = { palette: string; terminal: boolean; transparency: boolean; opacity: number; blur: boolean; sidebarOnly: boolean }
 export type BrowserGuestError = { code: number; description: string }
 export type BrowserGuestReservation = { lease: string; partition: string }
 export type BrowserGuestStatus = { lease: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: BrowserGuestError | null }
+export type CandidateCheck = { path: string; reason: string }
 /**
  * 一键清理预览：旧核心槽位与 WebView（browser guest）缓存的可回收量。
  */
@@ -635,6 +1086,34 @@ inUseGuestDirs: number }
  * 一键清理执行结果。
  */
 export type CleanupReport = { removedSlots: number; freedSlotBytes: number; failedSlots: number; removedGuestDirs: number; freedGuestBytes: number; failedGuestDirs: number; skippedInUseGuestDirs: number }
+/**
+ * 命令行集成状态（设置页展示）
+ */
+export type CliLinkStatus = { 
+/**
+ * 用户开关（Setting.cli_link_enabled）
+ */
+enabled: boolean; 
+/**
+ * 主 shim 文件是否存在
+ */
+shim_exists: boolean; 
+/**
+ * bin 目录是否已在用户 PATH 中注册
+ */
+path_registered: boolean; 
+/**
+ * 检测到用户自行安装的同名 `dsh`（未被覆盖，已保留）
+ */
+user_dsh_preserved: boolean; 
+/**
+ * bin 目录绝对路径
+ */
+bin_dir: string; 
+/**
+ * 主 shim 文件绝对路径
+ */
+shim_path: string }
 export type ClipboardFilePath = { name: string; path: string; is_dir: boolean }
 /**
  * `clipboard-image-state` 事件载荷（仅 Windows 广播）。
@@ -672,6 +1151,77 @@ currentVersion: string; tag: string; publishedAt: string; url: string; assetName
  * `dsh-browser-guest-state` 事件载荷。
  */
 export type DshBrowserGuestState = BrowserGuestStatus
+/**
+ * 已安装插件（序列化为 camelCase 给前端）
+ */
+export type DshPlugin = { 
+/**
+ * 依赖键（npm 包名），前端主键
+ */
+id: string; 
+/**
+ * 插件安装目录（profile/node_modules/<id> 的绝对路径）
+ */
+path: string; 
+/**
+ * 展示名：插件 package.json 的 name，缺失时回落预设清单/依赖键
+ */
+name: string; 
+/**
+ * 已安装版本（解析失败时为空字符串）
+ */
+version: string; description: string; 
+/**
+ * 仓库地址（repository.url / homepage），缺失时回落预设清单
+ */
+repoUrl: string; 
+/**
+ * 是否在 `dsh.profile.bundles` 中（启动时自动加载）
+ */
+bundled: boolean; 
+/**
+ * 插件开关状态：profile `cordis.patch.yml` 里的 `disabled` 覆盖，或已安装的
+ * bundle 包被移出 `dsh.profile.bundles`（官方 Plugins 页的包级禁用）。
+ * 
+ * 与官方 Plugins 页 / dshmarket 共用同一处状态，桌面壳不维护第二份记录。
+ */
+disabled: boolean; 
+/**
+ * 预设清单中的「推荐」标记（绿色 chip）
+ */
+recommended: boolean; 
+/**
+ * 预设清单中的「修复」标记（黄色 chip）
+ */
+fix: boolean; 
+/**
+ * 预设清单中的「内置」标记（随包分发/本地热更新，前端据此隐藏卸载入口并标注）
+ */
+internal: boolean; 
+/**
+ * 是否有可用更新（由 `service::plugin::update` 探测；尚未判定时为 false，
+ * 前端在挂载后经 `refresh_plugin_updates` 补齐——因此有更新时才显示升级按钮，
+ * 不会「常驻」）
+ */
+updateAvailable: boolean; 
+/**
+ * 判定得到的「最新版本」（registry latest / git HEAD SHA）；未判定或不可判定时缺省
+ */
+latestVersion?: string | null; 
+/**
+ * 是否有单插件快照（`$DSH_HOME/.plugin-backups/<id>.tgz`），前端据此展示
+ * 还原 / 删除快照入口
+ */
+hasSnapshot: boolean; 
+/**
+ * 异常信息（安装/升级/卸载失败或页面运行期上报）；`None` = 正常
+ */
+error?: PluginError | null }
+/**
+ * dsh 主题偏好（0.1.7 起是当前档案 `cordis.patch.yml` 里 `ui-theme` 条目的
+ * `config.preference`；更早的核心是 `$DSH_HOME/settings.yaml`）
+ */
+export type DshTheme = "dark" | "light" | "system"
 /**
  * 核心列表项（序列化 camelCase 给前端）
  */
@@ -733,7 +1283,47 @@ export type HarnessRestartPhase = "leaving" | "stopping" | "loading"
  * `harness-webview-state` 事件载荷；ts 类型与 Rust 侧同名导出（specta）。
  */
 export type HarnessWebviewState = HarnessDocument
+/**
+ * 当前设置下进程实际会拿到的上限、是否被运行时钳制与运行时上限（设置页与崩溃提示共用）。
+ */
+export type HeapLimitInfo = { effective_mb: number | null; runtime_max_mb: number | null; clamped: boolean }
+/**
+ * dsh 版本兼容性拒绝里的一条记录（[[`incompatible_versions`]] 的解析结果）。
+ * 
+ * 授权（`dsh plugin allow-version`）只认**精确**的包名 + 版本 + 运行时版本三元组，
+ * 因此三者都必须原样带出，前端据此逐项向用户确认风险后再授权。
+ */
+export type IncompatibleVersion = { 
+/**
+ * `package.json` 的包名（scoped 包含 `@scope/` 前缀）
+ */
+name: string; version: string; 
+/**
+ * 被拒时所处的 dsh 运行时精确版本：授权必须与它完全一致，否则 dsh 拒绝写入
+ */
+runtime_version: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+/**
+ * 当前本地插件热重载状态（前端展示用）。
+ */
+export type LocalHmrStatus = { 
+/**
+ * 用户开关的持久化值（与「此刻是否真的在监听」无关）。
+ */
+enabled: boolean; 
+/**
+ * 当前是否真的有本地插件源目录被监听（开关打开且存在待监听的目录）。
+ */
+watching: boolean; 
+/**
+ * 生效时注入的补丁层路径。
+ */
+patchPath: string | null; 
+/**
+ * 被监听的本地插件源目录（真实长路径）。
+ */
+roots: string[] }
+export type LocalizedDescription = { en?: string; cn?: string }
 export type MigrateReport = { applied: MigrationDataKind[]; 
 /**
  * 目标已有、按「目标优先」未改动的项
@@ -818,6 +1408,92 @@ quarantined: QuarantinedPatchLayer[];
  */
 failures: PatchQuarantineFailure[] }
 /**
+ * 快照查询信息（`get_plugin_backup` 返回值）。
+ */
+export type PluginBackupInfo = { 
+/**
+ * 是否存在快照
+ */
+exists: boolean; 
+/**
+ * 快照时间（UTC），无快照时为 None
+ */
+created?: string | null; 
+/**
+ * 归档字节数，无快照时为 0
+ */
+size: number; 
+/**
+ * 是否包含配置段（v1 恒为 false）
+ */
+includeConfig: boolean }
+/**
+ * 单条插件错误
+ */
+export type PluginError = { 
+/**
+ * 错误消息（pnpm/运行日志片段，最多保留 2000 字符）
+ */
+message: string; 
+/**
+ * 记录动作：install / update / remove / runtime
+ */
+action: string; 
+/**
+ * 记录时间（unix 秒级时间戳字符串）
+ */
+at: string }
+export type PluginInspect = { spec: string; name?: string | null; version?: string | null; compatible: boolean | null; runtimeVersion?: string | null; requirements?: Partial<{ [key in string]: string }> | null; problem?: string | null }
+/**
+ * 启动失败时前端读到的日志行（已清洗 ANSI），序列化给前端（camelCase）。
+ */
+export type PluginRecoveryInfo = { 
+/**
+ * 定位到的插件 id（npm 包名），可能为空（未定位到具体插件）
+ */
+plugins: string[]; 
+/**
+ * 失败原因判别键：duplicate_route / duplicate_loader_entry / cannot_resolve_bundle /
+ * no_dsh_bundle / slot_conflict / version_incompatible / load_failed / runtime / unknown
+ */
+reason: string; 
+/**
+ * 动态详情（如冲突的路由 / 槽位 / 服务组件 id），用于 I18n 插值
+ */
+detail: string; 
+/**
+ * 原始错误信息（技术详情查看）
+ */
+rawError: string }
+/**
+ * 真实的发布时长策略违规里的一条记录（[`policy_blocked_versions`] 的解析结果）。
+ * 
+ * 与 [`IncompatibleVersion`] 区分：这里说的是 pnpm 的 `minimumReleaseAge` 门禁，不是
+ * dsh 的版本兼容性。豁免写入档案的 `minimumReleaseAgeExclude`（精确 `包名@版本`），
+ * 因此授权键只需要这两个字段，运行时版本与之无关。
+ */
+export type PolicyBlockedVersion = { 
+/**
+ * `package.json` 的包名（scoped 包含 `@scope/` 前缀）
+ */
+name: string; version: string }
+/**
+ * 预装插件列表项（含已安装检测结果），序列化给前端
+ */
+export type PreinstallPlugin = { id: string; name: string; description: LocalizedDescription; repoUrl: string; recommended: boolean; 
+/**
+ * 是否为「修复」类项（前端渲染黄色 chip，默认勾选）
+ */
+fix: boolean; new: boolean; 
+/**
+ * 无 chip 但默认勾选（首次引导直接勾上，不标「推荐」）
+ */
+defaultChecked: boolean; 
+/**
+ * 显式声明首次引导不默认勾选（仍可标「推荐」chip，但不预选）
+ */
+defaultUnchecked: boolean; installed: boolean; unsupported: boolean }
+/**
  * 档案行（序列化 camelCase 给前端）
  */
 export type Profile = { 
@@ -842,6 +1518,10 @@ builtin: boolean;
  */
 active: boolean }
 /**
+ * 代理连通性测试结果（`reason` 是固定的失败分类，不含任何原始错误文本）。
+ */
+export type ProxyTestResult = { ok: boolean; reason: string | null; status: number | null; latency_ms: number }
+/**
  * 一个已被隔离（改名保存）的补丁层。
  */
 export type QuarantinedPatchLayer = { 
@@ -862,6 +1542,151 @@ export type RemoteShellState = { machineId: string; trustedOrigin: string }
  * 壳层远端目标状态变更事件；状态写入后推给对应窗口，前端挂载时先拉初值。
  */
 export type RemoteShellStateChanged = RemoteShellState | null
+export type Setting = { proxy_url?: string; appearance?: Appearance; installed: boolean; port: number; harness_max_heap_mb?: number | null; auto_start: boolean; 
+/**
+ * 是否自动更新桌面应用：开启时启动后轮询检查、发现新版本即静默下载，并在
+ * 退出时自动打开安装器。关闭后只剩「帮助 → 检查更新」这类用户显式发起的
+ * 更新链路，不再静默下载或强制安装（第三方打包与自行管理版本的用户需要，
+ * issue #1132）。
+ */
+auto_update?: boolean; 
+/**
+ * 软件更新使用的代理站前缀（逗号或换行分隔），空 = 只走官方直连。
+ */
+update_mirror?: string; language: string; 
+/**
+ * 用户是否手动选过界面语言。
+ * 
+ * `language` 恒有值（默认简体中文），单看它无法区分「用户选的」与「默认的」；
+ * 不区分就会把默认值当成显式选择下发给核心，让英文系统的用户被强制成中文。
+ */
+language_explicit?: boolean; dsh_pkg_commit?: string | null; 
+/**
+ * 已安装 Harness 发行版对应的 GitHub release tag（与 dsh_pkg_commit 配套，
+ * 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
+ */
+dsh_pkg_tag?: string | null; 
+/**
+ * 通过 npm 渠道安装的 Harness 核心版本（关闭 ASAR 时使用）
+ */
+dsh_core_version?: string | null; 
+/**
+ * 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
+ */
+cli_link_enabled?: boolean; 
+/**
+ * 工具链接管模式：`auto` / `dsh_only_bundled` / `always_bundled`。
+ */
+toolchain_mode?: string; 
+/**
+ * 环境页 Node/npm/pnpm 各自的接管开关；检测到用户兼容工具时自动关闭且不落盘。
+ */
+tool_takeover?: ToolTakeoverSetting; 
+/**
+ * 按任务/插件作用域保存的显式工具链覆盖（`default` 或档案/插件标识）。
+ */
+toolchain_overrides?: Partial<{ [key in string]: ToolchainOverrideSetting }>; 
+/**
+ * 用户先前选定且仍可用的工具链路径（覆盖失效后的回退候选）。
+ */
+toolchain_selected?: ToolchainOverrideSetting; 
+/**
+ * 预装插件引导是否已完成（确认安装或跳过都算完成，之后不再弹出）
+ */
+preinstall_done?: boolean; 
+/**
+ * 上次引导结束时的清单 `plugins` 节内容指纹。资源清单每次安装都会被
+ * 强制覆盖、旧文件不复存在，只能把「上次看到的内容」记在这里，每次启动再比对：
+ * 内容有变更 → 重新进入预设引导。`None` = 老用户升级（无基线）→ 弹一次建立基线。
+ */
+preset_hash?: string | null; 
+/**
+ * 当前档案 id（`$DSH_HOME/profiles/<id>`），默认即桌面端内置的 `desktop`。
+ */
+active_profile?: string; 
+/**
+ * 活动核心的显式选择：`Some("local")` = 用户 CLI 安装的本地核心，
+ * `Some("app")` = 桌面端预打包核心；`None` = 自动（本地核心存在时优先）。
+ */
+active_core?: string | null; 
+/**
+ * 用户手动设置的服务端口（设置页「端口」输入，见 bridge::config）。
+ * 自动避让递增（配置端口被占 → 逐级顶高，见 workflow::launch）后，启动时
+ * 该端口空闲则回落回用户选择的值；`None` = 从未手动设置，回落目标为默认
+ * 端口（3080/3081）。避免端口只增不减、一路从 3080 漂到 3084+（issue #91）。
+ */
+manual_port?: number | null; 
+/**
+ * 桌面主 WebView 的缩放比例。旧配置缺失时回落到 100%，读取与写入时均会
+ * 归一化到受支持的 50%–200% 范围和 10% 步长。
+ */
+zoom_factor?: number; 
+/**
+ * 点击主窗口关闭按钮时的行为：`tray` = 隐藏到托盘继续驻留，`quit` = 直接退出应用。
+ * 附加窗口（新建窗口 / 远端弹窗）不驻留托盘，关闭即销毁，不受该设置影响。
+ * 只接受 `tray` / `quit` 两个字面量，读取与写入时均归一化，未知值回落 `tray`；
+ * 字段刻意用 `String` 而非 enum——任一字段反序列化失败会让整个 `Setting` 回落
+ * 默认，严格 enum 的一个意外值会连带清空端口/语言/档案等全部设置。
+ */
+close_action?: string; 
+/**
+ * 保留备份份数（手动备份触发裁剪）。
+ */
+backup_retention_count?: number; 
+/**
+ * 备份是否包含凭据文件（`.credentials.yaml`）。
+ */
+backup_include_credentials?: boolean; force_xwayland?: boolean; 
+/**
+ * 本地插件热重载：把已挂载的本地路径插件源码目录交给核心 HMR 监听，
+ * 源码改动即时生效（无需重启服务）。没有本地插件时不产生任何补丁层。
+ */
+local_plugin_hmr?: boolean; 
+/**
+ * 核心引擎的发行格式：开启时下载并以 asar 归档运行，关闭时改用解压后的目录核心。
+ * 只决定下载哪种资产；磁盘上实际是哪一种以文件为准（见 config::dependencies::binary_path_at）。
+ */
+core_asar?: boolean; 
+/**
+ * 依赖（核心运行时）安装根：`None` = `<AppData>/dependencies`（issue #1285）。
+ * 记录绝对路径即可把约 1GB 的 dsh/pnpm/git 运行时搬出系统盘；入口与槽位布局不变。
+ */
+dependencies_root?: string | null; 
+/**
+ * 插件安装页「数据源」保存的 npm registry 地址（issue #1665）。
+ * 
+ * 目前只做持久化，壳驱动的安装/升级/卸载与探测仍沿用 pnpm 自身配置；
+ * 后续接入消费侧时再读这份值。空值表示未填写。
+ */
+plugin_registry?: string | null; 
+/**
+ * 核心 npm 渠道使用的 registry 地址；空值表示按地区自动选择官方源或 npmmirror。
+ */
+core_npm_registry?: string | null }
+/**
+ * 快照信息（序列化 camelCase 给前端）。
+ */
+export type SnapshotInfo = { 
+/**
+ * 插件 id（npm 包名）
+ */
+id: string; 
+/**
+ * 快照时间（UTC，`YYYY-MM-DDTHH-MM-SS`）
+ */
+created: string; 
+/**
+ * 归档字节数
+ */
+size: number; 
+/**
+ * 是否包含配置段（v1 恒为 false）
+ */
+includeConfig: boolean }
+/**
+ * 批量快照的单项结果（单项失败不阻断其它项）。
+ */
+export type SnapshotResult = { id: string; ok: boolean; error?: string | null }
 export type Status = "Initial" | "Installing" | "Starting" | "Running" | "Stopped"
 /**
  * 一个被清理过的补丁层。
@@ -879,6 +1704,11 @@ backup: string;
  * 移除的条目数。
  */
 removed: number }
+export type ToolInfo = { tool: string; path: string | null; node_path: string | null; version: string | null; source: ToolSource; compatible: boolean; reason: string | null; user_detected: boolean; user_path: string | null; native?: boolean; takeover_enabled: boolean; takeover_available: boolean; takeover_disabled: boolean; takeover_reason: string | null; candidates_checked: CandidateCheck[]; stderr: string | null; last_effective_at: string | null }
+export type ToolSource = "override" | "user_env" | "user_selected" | "bundled" | "missing"
+export type ToolTakeoverSetting = { node: boolean; npm: boolean; pnpm: boolean }
+export type ToolchainOverrideSetting = { node?: string | null; npm?: string | null; pnpm?: string | null }
+export type ToolchainStatus = { mode: string; override_paths: ToolchainOverrideSetting; node: ToolInfo; npm: ToolInfo; pnpm: ToolInfo; node_path: string | null; npm_cli: string | null; pnpm_cli: string | null; compatible: boolean; modified_local_commands: boolean; bin_dir: string; cli_link_enabled: boolean; path_registered: boolean; managed_commands: string[]; last_applied_at: string | null; migration_diffs: string[]; diagnostics: Partial<{ [key in string]: string }> }
 export type UpdateInfo = { version: string; core_asar: boolean }
 
 /** tauri-specta globals **/

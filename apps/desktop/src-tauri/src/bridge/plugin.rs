@@ -18,6 +18,7 @@ fn mark_preinstall_done(app_handle: &AppHandle) {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_preinstall_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -27,6 +28,7 @@ pub async fn get_preinstall_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn install_preinstall_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -49,11 +51,13 @@ pub async fn install_preinstall_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cancel_plugin_processes(app_handle: AppHandle) {
     plugin::cancel(&app_handle).await;
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn install_plugin_specs(
     app_handle: AppHandle,
     window: Window,
@@ -70,6 +74,7 @@ pub async fn install_plugin_specs(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_local_plugin_hmr(
     app_handle: AppHandle,
     window: Window,
@@ -82,6 +87,7 @@ pub async fn get_local_plugin_hmr(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn set_local_plugin_hmr(
     app_handle: AppHandle,
     window: Window,
@@ -103,6 +109,7 @@ pub async fn set_local_plugin_hmr(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn inspect_plugin_specs(
     app_handle: AppHandle,
     window: Window,
@@ -114,6 +121,7 @@ pub async fn inspect_plugin_specs(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn allow_plugin_versions(
     app_handle: AppHandle,
     window: Window,
@@ -128,6 +136,7 @@ pub async fn allow_plugin_versions(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn allow_plugin_policy_versions(
     app_handle: AppHandle,
     window: Window,
@@ -143,6 +152,7 @@ pub async fn allow_plugin_policy_versions(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn skip_preinstall_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -156,6 +166,7 @@ pub async fn skip_preinstall_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn ensure_internal_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -166,6 +177,7 @@ pub async fn ensure_internal_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn cancel_internal_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -175,6 +187,7 @@ pub async fn cancel_internal_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_preinstall_pending(
     app_handle: AppHandle,
     window: Window,
@@ -184,6 +197,7 @@ pub fn get_preinstall_pending(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(), String> {
     let url = plugin::repo_url_of(&app_handle, &id)
         .ok_or_else(|| format!("PREINSTALL_INVALID_ID: {id}"))?;
@@ -194,6 +208,7 @@ pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn get_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -211,6 +226,7 @@ pub async fn get_dsh_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn refresh_plugin_updates(
     app_handle: AppHandle,
     window: Window,
@@ -220,6 +236,7 @@ pub async fn refresh_plugin_updates(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn update_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -235,6 +252,7 @@ pub async fn update_dsh_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remove_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -250,6 +268,7 @@ pub async fn remove_dsh_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn report_plugin_error(
     app_handle: AppHandle,
     window: Window,
@@ -282,6 +301,7 @@ pub fn report_plugin_error(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn detect_plugin_recovery(
     app_handle: AppHandle,
     window: Window,
@@ -296,6 +316,7 @@ pub async fn detect_plugin_recovery(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn upgrade_recovery_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -311,6 +332,7 @@ pub async fn upgrade_recovery_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn recover_plugin(
     app_handle: AppHandle,
     window: Window,
@@ -328,6 +350,7 @@ pub async fn recover_plugin(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn disable_dsh_plugin(
     app_handle: AppHandle,
     window: Window,
@@ -338,6 +361,7 @@ pub async fn disable_dsh_plugin(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn enable_dsh_plugin(
     app_handle: AppHandle,
     window: Window,
@@ -357,6 +381,7 @@ async fn run_plugin_toggle(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn snapshot_plugin(
     app_handle: AppHandle,
     window: Window,
@@ -373,6 +398,7 @@ pub async fn snapshot_plugin(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn snapshot_plugins(
     app_handle: AppHandle,
     window: Window,
@@ -389,6 +415,7 @@ pub async fn snapshot_plugins(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_plugin_backup(
     app_handle: AppHandle,
     window: Window,
@@ -399,6 +426,7 @@ pub fn get_plugin_backup(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn restore_plugin(
     app_handle: AppHandle,
     window: Window,
@@ -414,6 +442,7 @@ pub async fn restore_plugin(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn pick_local_plugin_dir(app_handle: AppHandle) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
@@ -450,6 +479,7 @@ pub async fn pick_local_plugin_dir(app_handle: AppHandle) -> Result<Option<Strin
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn delete_plugin_backup(
     app_handle: AppHandle,
     window: Window,

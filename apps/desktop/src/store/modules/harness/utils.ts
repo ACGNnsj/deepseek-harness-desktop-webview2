@@ -1,12 +1,12 @@
 import type { ReadinessPollResult, ReadinessProbeResult, StartupPhase } from './readiness'
 import type { InternalPluginsPhasePayload, StartupError } from './types'
 import type { PatchEntryStripReport, PatchQuarantineReport } from '@/types/plugin'
-import type { HeapLimitInfo } from '@/types/runtime'
 import { promiseTimeout } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
 import Anser from 'anser'
 import i18next from 'i18next'
 import { containsHeapOomError, containsInotifyLimitError, containsPortInUseError, heapPeakFromLogs, pickErrorLines } from '@/components/logs.utils'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import {
   HEALTH_PROBE_FAST_RETRY_INTERVAL,
@@ -199,7 +199,7 @@ export async function attachStartupDiagnostics(err: unknown, processExited = fal
       diagnosed.inotifyLimitHint = i18next.t('errors.inotify_limit')
     }
     if (processExited && containsHeapOomError(lines)) {
-      const heap = await invoke<HeapLimitInfo | null>('get_heap_limit_info').catch(() => null)
+      const heap = await unwrapIpc(commands.getHeapLimitInfo()).catch(() => null)
       const peakMb = heapPeakFromLogs(lines)
       // 运行时上限已知且当前已经顶到上限时，不能再让用户「调大试试」——那正是
       // issue #1631 里填 15000 实际 4192 的死循环。

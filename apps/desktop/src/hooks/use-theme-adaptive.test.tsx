@@ -111,7 +111,7 @@ it('preserves injected light while the saved preference loads under a dark syste
   env.__DSH_SHELL_THEME__ = 'light'
   document.documentElement.dataset.theme = 'light'
   renderHook(() => useThemeAdaptive())
-  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('get_dsh_theme', undefined, undefined)
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('get_dsh_theme')
   expect(document.documentElement.dataset.theme).toBe('light')
   await act(async () => resolvePreference('light'))
   expect(document.documentElement.dataset.theme).toBe('light')

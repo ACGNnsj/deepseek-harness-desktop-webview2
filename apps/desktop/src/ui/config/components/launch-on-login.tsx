@@ -1,18 +1,18 @@
 import { Switch } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useTranslation } from 'react-i18next'
 import { queryKeys } from '@/config/query-keys'
+import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 
 export function ConfigLaunchOnLogin() {
   const { t } = useTranslation()
   const { data: enabled, refetch, isFetching } = useQuery({
     queryKey: queryKeys.launchOnLogin,
-    queryFn: () => invoke<boolean>('get_launch_on_login'),
+    queryFn: () => unwrapIpc(commands.getLaunchOnLogin()),
   })
   const { mutate: setEnabled, isPending } = useMutation({
-    mutationFn: (nextEnabled: boolean) => invoke<boolean>('set_launch_on_login', { enabled: nextEnabled }),
+    mutationFn: (nextEnabled: boolean) => unwrapIpc(commands.setLaunchOnLogin(nextEnabled)),
     onSuccess: () => {
       void refetch()
     },

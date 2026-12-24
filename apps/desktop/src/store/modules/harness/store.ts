@@ -818,7 +818,7 @@ export const harness = defineStore({
         mark('profiles')
         try {
           const result = await waitForActivityTask({
-            task: invoke('ensure_internal_plugins'),
+            task: unwrapIpc(commands.ensureInternalPlugins()),
             getActivity: () => ({
               sequence: pluginActivitySequence,
               reason: pluginActivityReason,
@@ -833,7 +833,7 @@ export const harness = defineStore({
           }
           if (result.timeout) {
             try {
-              await invoke('cancel_internal_plugins')
+              await unwrapIpc(commands.cancelInternalPlugins())
             }
             catch (cancelError) {
               console.error('[Harness] failed to cancel timed-out internal plugin install:', cancelError)
@@ -884,7 +884,7 @@ export const harness = defineStore({
         // 清单随安装包发布、每次安装被强制覆盖，旧内容不可比对，
         // 由 Rust 侧记录内容指纹到 app-data（.store.dat），启动时比对是否有变更。
         mark('internal-plugins')
-        const preinstallPending = await invoke<boolean>('get_preinstall_pending')
+        const preinstallPending = await unwrapIpc(commands.getPreinstallPending())
         mark(`preinstall-pending:${preinstallPending}`)
         if (preinstallPending) {
           this.status = 'preinstall'

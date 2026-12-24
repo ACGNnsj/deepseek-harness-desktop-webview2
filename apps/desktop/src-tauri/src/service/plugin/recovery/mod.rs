@@ -101,7 +101,7 @@ pub(crate) fn is_actionable_plugin_ref(s: &str) -> bool {
 }
 
 /// 启动失败时前端读到的日志行（已清洗 ANSI），序列化给前端（camelCase）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRecoveryInfo {
     /// 定位到的插件 id（npm 包名），可能为空（未定位到具体插件）

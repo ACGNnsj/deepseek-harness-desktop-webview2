@@ -11,10 +11,10 @@ import type { PluginsManagerEvent, PluginsManagerEventMap } from '@/store/module
 import type { DshPlugin } from '@/types'
 import { useMount, useWatch } from '@reause/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { useStore } from 'valtio-define'
 import { queryKeys } from '@/config/query-keys'
 import { useListen } from '@/hooks/use-listen'
+import { commands, unwrapIpc } from '@/ipc'
 import { plugins } from '@/store/modules/plugins'
 
 export interface UseDshPluginsManagerOptions {
@@ -56,7 +56,7 @@ export function useDshPluginsManager(options: UseDshPluginsManagerOptions = {}):
   const queryClient = useQueryClient()
   const { data, isLoading, error } = useQuery({
     queryKey: queryKeys.plugins,
-    queryFn: () => invoke<DshPlugin[]>('get_dsh_plugins'),
+    queryFn: () => unwrapIpc(commands.getDshPlugins()),
   })
 
   async function run(
