@@ -14,19 +14,27 @@ import { describe, expect, it } from 'vitest'
  */
 const SRC_ROOT = join(process.cwd(), 'apps/desktop/src')
 const SKIP_DIRS = new Set(['ipc', 'injected'])
-const INVOKE_IMPORT = /import\s*\{[^}]*\binvoke\b[^}]*\}\s*from\s*['"]@tauri-apps\/api\/core['"]/
+const FORBIDDEN_IMPORTS = [
+  // named import: import { invoke } from '@tauri-apps/api/core'
+  /import\s*\{[^}]*\binvoke\b[^}]*\}\s*from\s*['"]@tauri-apps\/api\/core['"]/,
+  // namespace import: import * as core from '@tauri-apps/api/core' (core.invoke bypass)
+  /import\s*\*\s*as\s*\w+\s*from\s*['"]@tauri-apps\/api\/core['"]/,
+  // dynamic import: await import('@tauri-apps/api/core')
+  /import\s*\(\s*['"]@tauri-apps\/api\/core['"]\s*\)/,
+]
 
-function collectViolations(dir: string): string[] {
+function collectViolations(dir: string, topLevel = false): string[] {
   const violations: string[] = []
   for (const name of readdirSync(dir)) {
     const path = join(dir, name)
     if (statSync(path).isDirectory()) {
-      if (!SKIP_DIRS.has(name))
+      // skip dirs only apply at src top level (ipc/injected), not nested namesakes.
+      if (!(topLevel && SKIP_DIRS.has(name)))
         violations.push(...collectViolations(path))
     }
     else if (/\.(ts|tsx)$/.test(name) && !name.includes('.test.')) {
       const source = readFileSync(path, 'utf8')
-      if (INVOKE_IMPORT.test(source))
+      if (FORBIDDEN_IMPORTS.some(pattern => pattern.test(source)))
         violations.push(path.slice(SRC_ROOT.length + 1))
     }
   }
@@ -35,6 +43,6 @@ function collectViolations(dir: string): string[] {
 
 describe('ipc entry guard', () => {
   it('no raw invoke imports outside src/ipc', () => {
-    expect(collectViolations(SRC_ROOT)).toEqual([])
+    expect(collectViolations(SRC_ROOT, true)).toEqual([])
   })
 })
