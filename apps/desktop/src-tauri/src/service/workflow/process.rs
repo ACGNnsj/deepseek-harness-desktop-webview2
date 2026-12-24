@@ -1861,7 +1861,7 @@ mod tests {
             test_ctx().set_port(41010);
             instance.launching.store(true, Ordering::SeqCst);
             register_owned_process(&test_ctx(), None, || {
-                let signature = super::super::utils::spawn_output_readers(
+                let signature = super::super::utils::spawn_output_readers(&test_ctx(), 
                     child.stdout.take(),
                     child.stderr.take(),
                     root.path().join("stdout.log"),
@@ -1928,7 +1928,7 @@ mod tests {
             test_ctx().set_port(41013);
             instance.launching.store(true, Ordering::SeqCst);
             let drained = register_owned_process(&test_ctx(), None, || {
-                let drained = super::super::utils::spawn_output_readers(
+                let drained = super::super::utils::spawn_output_readers(&test_ctx(), 
                     Some(Cursor::new(b"Starting plugins...\n".to_vec())),
                     Some(Cursor::new(
                         b"dsh web: http://127.0.0.1:41013/?token=stderr\n".to_vec(),
@@ -1968,7 +1968,7 @@ mod tests {
             let mut output = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (stdout, _) = listener.accept().unwrap();
             register_owned_process(&test_ctx(), None, || {
-                super::super::utils::spawn_output_readers(
+                super::super::utils::spawn_output_readers(&test_ctx(), 
                     Some(stdout),
                     None::<Cursor<Vec<u8>>>,
                     root.path().join("old.log"),
@@ -2010,7 +2010,7 @@ mod tests {
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            super::super::utils::spawn_output_readers(
+            super::super::utils::spawn_output_readers(&test_ctx(), 
                 Some(Cursor::new(
                     b"dsh web: http://127.0.0.1:41012/?token=current\n".to_vec(),
                 )),

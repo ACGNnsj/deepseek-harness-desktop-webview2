@@ -229,6 +229,7 @@ async fn configure_harness_heap(
     reason = "Unix harness spawn needs the command inputs, log targets, and requested port"
 )]
 fn spawn_unix_harness(
+    ctx: &ProfileCtx,
     node_abs: &Path,
     args: Vec<OsString>,
     envs: &HashMap<String, String>,
@@ -354,6 +355,7 @@ fn spawn_unix_harness(
             });
         }
         let signature = super::utils::spawn_detached_output_reader(
+            ctx,
             log_path.to_path_buf(),
             start_offset,
             stderr_log_path,
@@ -382,6 +384,7 @@ fn spawn_unix_harness(
             .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
         let pid = child.id();
         let signature = spawn_output_readers(
+            ctx,
             child.stdout.take(),
             child.stderr.take(),
             log_path.to_path_buf(),
@@ -946,6 +949,14 @@ fn supervise_harness(
 
 /// 启动 Harness 服务进程
 pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
+    // 启动准备路径（档案目录预检、核心 bundle 修复、插件预检等）仍经
+    // active_profile() 隐式解析档案（归 PR3 迁移）；在其完成前保留与旧入口
+    // 一致的边界 scope，保证准备档案与 ctx 档案一致（多窗口下存储活动档案
+    // 可能与窗口档案不同）。
+    super::instances::scope(ctx.profile().to_owned(), launch_inner(ctx, app_handle)).await
+}
+
+async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
     // start 是常规启动入口，auto_start 关闭时前端还会走 launch_harness 直接调
     // launch；两处都必须先做逃逸探测（448 下插件核对必失败，见
     // [`escape_inherited_redirection_guard`]）。
@@ -1654,7 +1665,12 @@ pub(super) async fn launch_prepared(
                                 .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
                             let handle = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
                             let signature =
-                                spawn_output_readers(Some(stdout), Some(stderr), log_path.clone());
+                                spawn_output_readers(
+                                    &ctx,
+                                    Some(stdout),
+                                    Some(stderr),
+                                    log_path.clone(),
+                                );
                             Ok((
                                 OwnedProcess {
                                     pid,
@@ -1667,6 +1683,7 @@ pub(super) async fn launch_prepared(
                         #[cfg(unix)]
                         {
                             spawn_unix_harness(
+                                &ctx,
                                 &node_abs,
                                 args,
                                 &envs,
@@ -2079,6 +2096,7 @@ mod tests {
                                     };
                                     *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
+                                        &supervise_ctx,
                                         Some(stdout),
                                         Some(stderr),
                                         log.clone(),
@@ -2108,6 +2126,7 @@ mod tests {
                                     };
                                     *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
+                                        &supervise_ctx,
                                         child.stdout.take(),
                                         child.stderr.take(),
                                         log.clone(),

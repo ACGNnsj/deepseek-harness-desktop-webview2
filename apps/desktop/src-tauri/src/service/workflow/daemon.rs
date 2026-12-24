@@ -426,11 +426,13 @@ pub(crate) fn adopt_existing(
         marker.pid,
         marker.port
     );
-    let log_path = config::get_service_log_path(app_handle);
+    let log_path =
+        config::service_log_path_from(&config::get_base_dir(app_handle), marker_profile);
     let start_offset = fs::metadata(&log_path).map_or(0, |meta| meta.len());
     let stderr_log_path = super::utils::detached_stderr_log_path(&log_path);
     let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
     let _ = super::utils::spawn_detached_output_reader(
+        ctx,
         log_path,
         start_offset,
         stderr_log_path,
