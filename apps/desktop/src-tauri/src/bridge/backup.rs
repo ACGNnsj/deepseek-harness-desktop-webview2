@@ -20,20 +20,18 @@ pub async fn export_recovery_backup(
     window: Window,
     include_credentials: bool,
 ) -> Result<backup::BackupInfo, String> {
-    let profile = instances::window_profile(&app_handle, window.label());
-    instances::scope(profile.clone(), async move {
-        let mutation = crate::service::profile::mutation::acquire().await?;
-        crate::service::workflow::stop(app_handle.clone()).await?;
-        let source = crate::config::get_dsh_data_path(&app_handle);
-        let app_data = crate::config::get_base_dir(&app_handle);
-        mutation
-            .spawn_blocking(profile, move || {
-                backup::recovery::export(&source, &app_data, include_credentials)
-            })
-            .await
-            .map_err(|e| format!("RECOVERY_TASK: {e}"))?
-    })
-    .await
+    let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
+    let mutation = crate::service::profile::mutation::acquire().await?;
+    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+    instances::scope(ctx.profile().to_owned(), crate::service::workflow::stop(app_handle.clone())).await?;
+    let source = crate::config::get_dsh_data_path(&app_handle);
+    let app_data = crate::config::get_base_dir(&app_handle);
+    mutation
+        .spawn_blocking(ctx.profile().to_owned(), move || {
+            backup::recovery::export(&source, &app_data, include_credentials)
+        })
+        .await
+        .map_err(|e| format!("RECOVERY_TASK: {e}"))?
 }
 
 #[tauri::command]
@@ -81,24 +79,23 @@ pub async fn restore_profile(
     let current_profile = instances::window_profile(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire().await?;
     let profile = target_profile(&app_handle, current_profile, profile_id)?;
-    instances::scope(profile.clone(), async move {
-        let mode = if as_new {
-            backup::RestoreMode::AsNew
-        } else {
-            if instances::attached_elsewhere(&profile, window.label()) {
-                return Err("PROFILE_IN_USE: detach other windows before restoring profile".into());
-            }
-            crate::service::workflow::stop(app_handle.clone()).await?;
-            backup::RestoreMode::Overwrite
-        };
-        mutation
-            .spawn_blocking(profile, move || {
-                backup::restore_backup(&app_handle, &timestamp, mode)
-            })
-            .await
-            .map_err(|e| format!("RESTORE_TASK: {e}"))?
-    })
-    .await
+    let ctx = instances::ProfileCtx::for_profile(profile.clone());
+    let mode = if as_new {
+        backup::RestoreMode::AsNew
+    } else {
+        if instances::attached_elsewhere(&profile, window.label()) {
+            return Err("PROFILE_IN_USE: detach other windows before restoring profile".into());
+        }
+        // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
+        instances::scope(ctx.profile().to_owned(), crate::service::workflow::stop(app_handle.clone())).await?;
+        backup::RestoreMode::Overwrite
+    };
+    mutation
+        .spawn_blocking(profile, move || {
+            backup::restore_backup(&app_handle, &timestamp, mode)
+        })
+        .await
+        .map_err(|e| format!("RESTORE_TASK: {e}"))?
 }
 
 #[tauri::command]
@@ -113,9 +110,7 @@ pub async fn list_backups(
         instances::window_profile(&app_handle, window.label()),
         profile_id,
     )?;
-    tauri::async_runtime::spawn_blocking(move || {
-        instances::scope_sync(profile, || backup::list_backups(&app_handle))
-    })
+    tauri::async_runtime::spawn_blocking(move || backup::list_backups(&app_handle))
     .await
     .map_err(|e| format!("BACKUP_LIST_TASK: {e}"))?
 }

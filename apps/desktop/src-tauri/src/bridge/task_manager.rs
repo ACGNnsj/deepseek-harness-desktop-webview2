@@ -214,10 +214,11 @@ pub async fn get_task_manager_processes(
     webview: crate::Webview,
 ) -> Result<Vec<TaskManagerProcess>, String> {
     ensure_shell(&webview)?;
-    let profile =
-        workflow::instances::window_profile(webview.app_handle(), webview.window().label());
+    let ctx =
+        workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
     tauri::async_runtime::spawn_blocking(move || {
-        workflow::instances::scope_sync(profile, || {
+        // owned_process_pid 尚未迁 ctx（PR 2），临时边界 scope_sync。
+        workflow::instances::scope_sync(ctx.profile().to_owned(), || {
             let mut monitor = monitor().lock().unwrap_or_else(|error| error.into_inner());
             monitor.refresh();
             Ok(monitor.rows(std::process::id(), workflow::owned_process_pid()))
@@ -235,10 +236,10 @@ pub async fn end_task_manager_process(
     start_time: u64,
 ) -> Result<(), String> {
     ensure_shell(&webview)?;
-    let profile =
-        workflow::instances::window_profile(webview.app_handle(), webview.window().label());
+    let ctx =
+        workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
     let _transition = workflow::acquire_core_transition().await?;
-    tauri::async_runtime::spawn_blocking(move || workflow::instances::scope_sync(profile, || {
+    tauri::async_runtime::spawn_blocking(move || workflow::instances::scope_sync(ctx.profile().to_owned(), || {
         let mut current = Monitor::default();
         current.refresh();
         let rows = current.rows(std::process::id(), workflow::owned_process_pid());

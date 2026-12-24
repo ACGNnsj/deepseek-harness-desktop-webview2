@@ -178,11 +178,10 @@ pub async fn remote(
     payload: Option<Value>,
 ) -> Result<Value, String> {
     let (method, path) = remote_method(&method)?;
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    let port = crate::service::workflow::instances::scope_sync(profile.clone(), || {
-        crate::service::workflow::instances::port(&app_handle)
-    });
-    let host = crate::service::workflow::instances::scope(profile,
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let port = ctx.port(&app_handle);
+    // auth 尚未迁 ctx（PR 2），临时边界 scope。
+    let host = crate::service::workflow::instances::scope(ctx.profile().to_owned(),
         crate::service::workflow::auth::authenticated_host(&app_handle, port),
     ).await?;
     remote_request_authenticated(port, method, path, payload, Some(host.cookie_header())).await
@@ -244,8 +243,8 @@ pub async fn navigate_remote_harness(
         if crate::desktop::window::remote_shell_state(&app, &label).is_none() {
             return Ok(());
         }
-        let profile = crate::service::workflow::instances::window_profile(&app, &label);
-        let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));
+        let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app, &label);
+        let port = ctx.port(&app);
         let url = crate::config::get_dsh_service_url(port);
         // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
         let still_current = || registry.is_current_remote_navigation(&label, &ticket);

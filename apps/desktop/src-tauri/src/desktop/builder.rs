@@ -93,10 +93,11 @@ pub fn setup(app_handle: crate::AppHandle) {
             log::debug!("auto_start disabled, skipping startup");
             return;
         }
-        let profile =
-            crate::service::workflow::instances::window_profile(&app_for_start, MAIN_WINDOW_LABEL);
+        let ctx =
+            crate::service::workflow::instances::ProfileCtx::for_window(&app_for_start, MAIN_WINDOW_LABEL);
+        // workflow::start 尚未迁 ctx（PR 2），临时边界 scope。
         if let Err(e) = crate::service::workflow::instances::scope(
-            profile,
+            ctx.profile().to_owned(),
             crate::service::workflow::start(app_for_start),
         )
         .await
@@ -1977,12 +1978,13 @@ fn stop_harness_after_window_destroyed(
     // 执行停服还是跳过（获取状态转换失败、档案仍有窗口）都必须清掉标记，
     // 避免残留标记让应用存续期间的后续非显式退出误停 Harness。
     crate::WINDOW_DESTROYED_STOP_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
     tauri::async_runtime::spawn(async move {
         if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
             && !crate::service::workflow::instances::is_attached(&profile)
         {
             let _ = crate::service::workflow::instances::scope(
-                profile,
+                ctx.profile().to_owned(),
                 crate::service::workflow::stop(app),
             )
             .await;
