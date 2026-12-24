@@ -23,6 +23,7 @@ import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useHelpActions } from '@/hooks/use-help-menu'
 import { useListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
+import { commands } from '@/ipc'
 import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
@@ -137,7 +138,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
 
   async function createWindow() {
     try {
-      await invoke('create_app_window')
+      await commands.createAppWindow(null, null, null, null)
     }
     catch (error) {
       console.error('[Navbar] failed to create window:', error)
@@ -146,7 +147,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
 
   async function quitApp() {
     try {
-      await invoke('quit_app')
+      await commands.quitApp()
     }
     catch (error) {
       console.error('[Navbar] failed to quit app:', error)

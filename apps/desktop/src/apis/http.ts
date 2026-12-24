@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
+import type { JsonValue } from '@/ipc/generated'
+import { commands, unwrapIpc } from '@/ipc'
 
 export interface FetchOptions {
   baseURL?: string
@@ -8,8 +9,8 @@ export interface FetchOptions {
 }
 
 export function ofetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
-  return invoke<T>('remote', {
-    method: `${(options.method ?? 'get').toUpperCase()} ${options.baseURL ?? ''}${path}`,
-    payload: options.params ?? options.body ?? null,
-  })
+  return unwrapIpc(commands.remote(
+    `${(options.method ?? 'get').toUpperCase()} ${options.baseURL ?? ''}${path}`,
+    (options.params ?? options.body ?? null) as JsonValue | null,
+  )) as Promise<T>
 }

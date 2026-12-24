@@ -2193,6 +2193,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
     let builder = builder
         .setup(|app| {
             let app_handle = app.handle().clone();
+            crate::bridge::bindings::mount_events(&app_handle);
             crate::desktop::autostart::init(&app_handle)?;
             crate::config::detect_first_install(&app_handle);
             crate::service::update::prune_cached_installers(&app_handle);

@@ -192,7 +192,7 @@ describe('profile row actions', () => {
   it('opens a new window bound to the clicked profile', async () => {
     await mount()
     fireEvent.click(screen.getAllByRole('button', { name: 'profiles.open_window' })[1])
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('create_app_window', { profile: 'web-1' }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('create_app_window', { profile: 'web-1', presentation: null, sessionId: null, sidebarLayout: null }))
   })
 
   it('reveals backup and clone only after advanced options are enabled', async () => {

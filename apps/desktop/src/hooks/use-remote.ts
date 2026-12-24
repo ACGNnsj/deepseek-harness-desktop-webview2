@@ -1,11 +1,11 @@
 import type { GetApiTauriRemoteMachinesResponse } from '@/apis/remote.types'
 import { useEventListener, useUnmount, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useRef, useState } from 'react'
 import { getMachines, getMachinesEvents, postMachinesConnect, postMachinesDisconnect } from '@/apis/remote'
 import { queryKeys } from '@/config/query-keys'
+import { commands, unwrapIpc } from '@/ipc'
 import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 
@@ -138,7 +138,7 @@ export function useRemote() {
     navigationRef.current = target
     // 带单调递增序号：后端只认最新一条，晚到的旧导航不会把页面拉回远端。
     const seq = nextRemoteNavigationSeq()
-    void invoke('navigate_remote_harness', { machineId: targets.activeId, seq })
+    void unwrapIpc(commands.navigateRemoteHarness(targets.activeId, seq))
       .catch((error) => {
         if (navigationRef.current === target)
           navigationRef.current = null
@@ -216,7 +216,7 @@ export function useRemote() {
       // 总是带序号下发回本机：是否已在由后端在窗口闸门内判定并跳过重 host，
       // 这样既不会漏掉尚未落状态的远端在途导航，也不会对已在本机的页面无谓重载。
       const seq = nextRemoteNavigationSeq()
-      void invoke('navigate_remote_harness', { machineId: null, seq })
+      void unwrapIpc(commands.navigateRemoteHarness(null, seq))
         .catch((error) => {
           console.error('[remote] local navigation failed:', error)
         })

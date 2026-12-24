@@ -110,6 +110,7 @@ fn visible_clipboard_text(text: Option<String>, state: &ClipboardState) -> Optio
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn read_clipboard_text() -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(|| {
         let state = STATE.lock().unwrap_or_else(|error| error.into_inner());
@@ -126,15 +127,20 @@ pub async fn read_clipboard_text() -> Result<Option<String>, String> {
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, specta::Type)]
 pub struct ClipboardFilePath {
     pub name: String,
     pub path: String,
     pub is_dir: bool,
 }
 
+/// `clipboard-image-state` 事件载荷（仅 Windows 广播）。
+#[derive(Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
+pub struct ClipboardImageState(pub bool);
+
 #[cfg(windows)]
 #[tauri::command]
+#[specta::specta]
 pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, String> {
     tokio::task::spawn_blocking(read_clipboard_file_paths_blocking)
         .await
@@ -143,6 +149,7 @@ pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, Strin
 
 #[cfg(not(windows))]
 #[tauri::command]
+#[specta::specta]
 pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, String> {
     Ok(Vec::new())
 }
@@ -233,6 +240,7 @@ fn write_text(text: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn write_clipboard_text(text: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let _state = STATE.lock().unwrap_or_else(|error| error.into_inner());
@@ -344,6 +352,7 @@ fn native_image_state(has_dib: bool, has_png: bool) -> bool {
 
 #[cfg(windows)]
 #[tauri::command]
+#[specta::specta]
 pub async fn read_clipboard_native_image_state(app_handle: tauri::AppHandle) -> Result<bool, String> {
     // 首次探测时顺带懒启动系统剪贴板变更监听：之后由事件推送状态，
     // 前端不再依赖 focus/copy 的陈旧布尔缓存（子 WebView/剪贴板工具里复制的文本会让它过期）。
@@ -367,7 +376,7 @@ fn ensure_clipboard_change_listener(app: tauri::AppHandle) {
 /// 每次 `WM_CLIPBOARDUPDATE` 广播当前「是否含图片」给所有前端 webview。
 #[cfg(windows)]
 fn clipboard_listener_thread(app: tauri::AppHandle) {
-    use tauri::Emitter as _;
+    use tauri_specta::Event as _;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::DataExchange::AddClipboardFormatListener;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -424,7 +433,7 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
         // 注册成功即刻广播一次初始状态：此后变更都会排进 WM_CLIPBOARDUPDATE，
         // 前端不依赖注册前的旧探测值，也不会漏掉「探测后、注册前」的变更。
         let initial_state = native_image_state_blocking();
-        if let Err(error) = app.emit("clipboard-image-state", initial_state) {
+        if let Err(error) = ClipboardImageState(initial_state).emit(&app) {
             log::warn!("[clipboard] initial image state emit failed: {error}");
         }
         let mut msg: MSG = std::mem::zeroed();
@@ -435,7 +444,7 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
             }
             if msg.message == WM_CLIPBOARDUPDATE {
                 let state = native_image_state_blocking();
-                if let Err(error) = app.emit("clipboard-image-state", state) {
+                if let Err(error) = ClipboardImageState(state).emit(&app) {
                     log::warn!("[clipboard] image state emit failed: {error}");
                 }
             }
@@ -447,6 +456,7 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
 
 #[cfg(not(windows))]
 #[tauri::command]
+#[specta::specta]
 pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
     Ok(false)
 }

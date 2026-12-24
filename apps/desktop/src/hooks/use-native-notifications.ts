@@ -2,10 +2,10 @@ import type { NotificationActionEvent } from '@/hooks/use-notification-action'
 import type { NotificationClickEvent } from '@/hooks/use-notification-clicked'
 import type { NotificationOwnerMetadata, NotificationResult } from '@/utils/notification'
 import { useWatch } from '@reause/core'
-import { invoke } from '@tauri-apps/api/core'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getAllWindows, getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef } from 'react'
+import { commands, unwrapIpc } from '@/ipc'
 import {
   buildNotificationResult,
   electNotificationOwner,
@@ -138,7 +138,7 @@ export function useNativeNotifications(source: string) {
     if (!await owns(data))
       return
     try {
-      await invoke('activate_window')
+      await unwrapIpc(commands.activateWindow())
     }
     catch (error) {
       console.error('[notification] focus window failed:', error)

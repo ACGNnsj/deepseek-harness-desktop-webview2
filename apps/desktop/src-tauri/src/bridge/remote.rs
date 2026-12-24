@@ -170,6 +170,7 @@ async fn remote_request_authenticated(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn remote(
     window: crate::Window,
     app_handle: AppHandle,
@@ -188,12 +189,14 @@ pub async fn remote(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn get_remote_shell_state(webview: crate::Webview) -> Result<Option<crate::desktop::window::RemoteShellState>, String> {
     crate::desktop::window::require_shell(&webview)?;
     Ok(crate::desktop::window::remote_shell_state(webview.app_handle(), webview.window().label()))
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn navigate_remote_harness(
     app: AppHandle,
     webview: crate::Webview,
@@ -317,6 +320,7 @@ fn validate_loopback_http_url(raw: &str) -> Result<tauri::Url, String> {
 }
 
 #[tauri::command]
+#[specta::specta]
 pub fn remote_bridge_ping() -> String {
     "ok".to_string()
 }
@@ -336,6 +340,7 @@ fn profile_window_label(profile: &str, machine_id: &str) -> String {
 /// 打开（已开则聚焦）当前档案的远端窗口。
 ///
 #[tauri::command]
+#[specta::specta]
 pub async fn remote_open_window(
     window: crate::Window,
     app_handle: AppHandle,
