@@ -49,8 +49,8 @@ fn ready_launch_url(
         .ok_or_else(|| "HARNESS_NOT_READY: waiting for this Harness process launch URL".into())
 }
 
-pub fn launch_url(port: u16) -> Result<String, String> {
-    let instance = super::instances::instance();
+pub fn launch_url(ctx: &super::instances::ProfileCtx, port: u16) -> Result<String, String> {
+    let instance = ctx.instance();
     let process = instance
         .process
         .lock()
@@ -65,14 +65,11 @@ pub fn launch_url(port: u16) -> Result<String, String> {
 }
 
 pub(crate) fn login_url<R: tauri::Runtime>(
+    ctx: &super::instances::ProfileCtx,
     app: &crate::AppHandle<R>,
-    window_label: &str,
 ) -> Result<String, String> {
-    let profile = super::instances::window_profile(app, window_label);
-    super::instances::scope_sync(profile, || {
-        let port = super::instances::port(app);
-        launch_url(port)
-    })
+    let port = ctx.port(app);
+    launch_url(ctx, port)
 }
 
 async fn exchange_launch_url(launch: &str) -> Result<AuthenticatedWebHost, String> {
@@ -128,11 +125,11 @@ async fn exchange_launch_url(launch: &str) -> Result<AuthenticatedWebHost, Strin
 }
 
 pub(crate) async fn authenticated_host(
-    _app: &crate::AppHandle,
+    ctx: &super::instances::ProfileCtx,
     port: u16,
 ) -> Result<AuthenticatedWebHost, String> {
-    let instance = super::instances::instance();
-    let launch = launch_url(port)?;
+    let instance = ctx.instance();
+    let launch = launch_url(ctx, port)?;
     let mut cached = instance.authenticated_host.lock().await;
     if let Some((generation, host)) = cached.as_ref()
         && generation == &launch
@@ -142,7 +139,7 @@ pub(crate) async fn authenticated_host(
     let host = exchange_launch_url(&launch)
         .await
         .map_err(|error| format!("HARNESS_AUTH_FAILED: {error}"))?;
-    if launch_url(port)? != launch {
+    if launch_url(ctx, port)? != launch {
         return Err("HARNESS_AUTH_STALE: launch URL changed during authentication".into());
     }
     *cached = Some((launch, host.clone()));

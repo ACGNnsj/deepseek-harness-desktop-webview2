@@ -61,8 +61,8 @@ pub async fn set_active_profile(
         crate::desktop::window::forget_harness_restart(&app_handle, window.label());
     }
     if old != id && !crate::service::workflow::instances::is_attached(&old) {
-        crate::service::workflow::instances::scope(old, crate::service::workflow::stop(app_handle))
-            .await?;
+        let old_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(old.clone());
+        crate::service::workflow::stop(&old_ctx, app_handle).await?;
     }
     Ok(selected)
 }
@@ -84,10 +84,8 @@ pub async fn remove_profile(
     if id == current || crate::service::workflow::instances::is_attached(&id) {
         return Err("PROFILE_ACTIVE_NOT_REMOVABLE: the active profile cannot be removed".into());
     }
-    crate::service::workflow::instances::scope(id.clone(), async {
-        crate::service::workflow::stop(app_handle.clone()).await
-    })
-    .await?;
+    let remove_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(id.clone());
+    crate::service::workflow::stop(&remove_ctx, app_handle.clone()).await?;
     mutation
         .spawn_blocking(current, move || profile::remove(&app_handle, &id))
         .await
@@ -107,8 +105,10 @@ pub async fn reset_profile(
     if crate::service::workflow::instances::attached_elsewhere(&id, window.label()) {
         return Err("PROFILE_IN_USE: stop and detach profile before reset".into());
     }
+    // profile::reset 尚未迁 ctx（PR 3），保留边界 scope；stop 已显式传 ctx。
     crate::service::workflow::instances::scope(id.clone(), async move {
-        crate::service::workflow::stop(app_handle.clone()).await?;
+        let reset_ctx = crate::service::workflow::instances::ProfileCtx::for_profile(id.clone());
+        crate::service::workflow::stop(&reset_ctx, app_handle.clone()).await?;
         mutation
             .spawn_blocking(id.clone(), move || profile::reset(&app_handle, &id))
             .await

@@ -429,7 +429,7 @@ fn local_core_uses_pnpm_bin(bin: &Path) -> bool {
 
 pub async fn update_local_core<R: Runtime>(app_handle: AppHandle<R>) -> Result<String, String> {
     let _transition_guard = crate::service::workflow::acquire_core_transition().await?;
-    crate::service::workflow::instances::require_exclusive_profile()?;
+    crate::service::workflow::instances::current_or_default().require_exclusive()?;
     let Some(core) = local_core(&app_handle) else {
         return Err("CORE_LOCAL_NOT_FOUND: no local core to update".to_string());
     };

@@ -338,15 +338,19 @@ pub(super) fn owned_process_alive(pid: u32, expected_start: Option<&str>) -> boo
 /// 认领上一次桌面壳留下的独立 Harness。只有进程命令行确属本应用同一档案与
 /// 端口的服务、端口仍在监听、标记里的 launch URL 合法时才认领；其余一律拒绝，
 /// 交给原有清扫/启动路径处理。
-pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
+pub(crate) fn adopt_existing(
+    ctx: &super::instances::ProfileCtx,
+    app_handle: &crate::AppHandle,
+    marker_profile: Option<&str>,
+) -> bool {
     if !isolated_harness_enabled() {
         return false;
     }
-    let instance = super::instances::instance();
+    let instance = ctx.instance();
     if instance.launching.load(Ordering::SeqCst) {
         return false;
     }
-    let pid_path = super::sweep::harness_pid_path(app_handle);
+    let pid_path = super::sweep::harness_pid_path(app_handle, marker_profile);
     let Some(marker) = read_marker(&pid_path) else {
         return false;
     };
@@ -371,7 +375,8 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     if !super::utils::is_port_in_use(marker.port) {
         return false;
     }
-    let profile = super::instances::current_profile()
+    let profile = marker_profile
+        .map(str::to_owned)
         .unwrap_or_else(|| crate::service::profile::active_profile(app_handle));
     let entry = crate::service::core::active_dsh_binary(app_handle);
     // 先固定进程身份再验命令行，提交所有权前复核：两次采样之间进程退出被
@@ -413,19 +418,21 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
         *generation.lock().unwrap_or_else(|error| error.into_inner()) =
             Some((marker.port, launch_url.to_string()));
     }
-    super::instances::set_port(marker.port);
-    status::set_status(status::Status::Running);
-    status::emit_status(app_handle);
+    ctx.set_port(marker.port);
+    status::set_status(ctx, status::Status::Running);
+    status::emit_status(ctx, app_handle);
     log::info!(
         "Reconnected to detached Harness process {} on port {}; keeping the running session",
         marker.pid,
         marker.port
     );
-    let log_path = config::get_service_log_path(app_handle);
+    let log_path =
+        config::service_log_path_from(&config::get_base_dir(app_handle), marker_profile);
     let start_offset = fs::metadata(&log_path).map_or(0, |meta| meta.len());
     let stderr_log_path = super::utils::detached_stderr_log_path(&log_path);
     let stderr_start_offset = fs::metadata(&stderr_log_path).map_or(0, |meta| meta.len());
     let _ = super::utils::spawn_detached_output_reader(
+        ctx,
         log_path,
         start_offset,
         stderr_log_path,
@@ -437,7 +444,7 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
     );
     spawn_adopted_monitor(
         app_handle.clone(),
-        profile,
+        super::instances::ProfileCtx::for_profile(profile),
         pid_path,
         marker.pid,
         start_time,
@@ -447,7 +454,7 @@ pub(crate) fn adopt_existing(app_handle: &crate::AppHandle) -> bool {
 
 fn spawn_adopted_monitor(
     app_handle: crate::AppHandle,
-    profile: String,
+    monitor_ctx: super::instances::ProfileCtx,
     pid_path: std::path::PathBuf,
     pid: u32,
     start_time: Option<String>,
@@ -455,25 +462,22 @@ fn spawn_adopted_monitor(
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let still_owned = super::instances::scope_sync(profile.clone(), || {
-                owned_process_pid() == Some(pid)
-                    && owned_process_alive(pid, start_time.as_deref())
-            });
+            let still_owned = owned_process_pid(&monitor_ctx) == Some(pid)
+                && owned_process_alive(pid, start_time.as_deref());
             if !still_owned {
                 break;
             }
         }
-        super::instances::scope_sync(profile, || {
-            on_owned_process_exit_if(
-                |owned| owned.matches_identity(pid, start_time.as_deref()),
-                |owned| remove_marker_for_pid(&pid_path, owned.pid),
-                |_| None,
-                |payload| {
-                    status::emit_status(&app_handle);
-                    super::instances::emit(&app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
-                },
-            );
-        });
+        on_owned_process_exit_if(
+            &monitor_ctx,
+            |owned| owned.matches_identity(pid, start_time.as_deref()),
+            |owned| remove_marker_for_pid(&pid_path, owned.pid),
+            |_| None,
+            |payload| {
+                status::emit_status(&monitor_ctx, &app_handle);
+                monitor_ctx.emit(&app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
+            },
+        );
     });
 }
 

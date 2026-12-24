@@ -684,16 +684,19 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
 
 /// 停止并清扫旧核心进程，确保核心来源变更时不会继续使用旧入口。
 async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), String> {
-    workflow::instances::require_exclusive_profile()?;
-    if workflow::has_owned_process() {
-        workflow::stop(app_handle.clone()).await?;
+    workflow::instances::current_or_default().require_exclusive()?;
+    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
+        workflow::stop(
+            &workflow::instances::ProfileCtx::for_profile(
+                crate::service::profile::active_profile(app_handle),
+            ),
+            app_handle.clone(),
+        )
+        .await?;
     }
     let handle = app_handle.clone();
-    let profile = crate::service::profile::active_profile(app_handle);
     tauri::async_runtime::spawn_blocking(move || {
-        workflow::instances::scope_sync(profile, || {
-            workflow::terminate_stale_harness_processes(&handle)
-        })
+        workflow::terminate_stale_harness_processes(&handle)
     })
     .await
     .map_err(|e| format!("CORE_SWITCH_STOP_FAILED: {e}"))??;
@@ -801,11 +804,8 @@ async fn rename_active_with_resweep(
         };
         log::warn!("core dir locked (round {round}/{SWEEP_ROUNDS}), sweeping again: {e}");
         let handle = app_handle.clone();
-        let profile = crate::service::profile::active_profile(app_handle);
         tauri::async_runtime::spawn_blocking(move || {
-            workflow::instances::scope_sync(profile, || {
-                workflow::terminate_stale_harness_processes(&handle)
-            })
+            workflow::terminate_stale_harness_processes(&handle)
         })
         .await
         .map_err(std::io::Error::other)?
@@ -824,7 +824,7 @@ fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str
 
 async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
     let _transition_guard = workflow::acquire_core_transition().await?;
-    workflow::instances::require_exclusive_profile()?;
+    workflow::instances::current_or_default().require_exclusive()?;
     fs_guard::validate_id(slot)?;
 
     let active_asar_dir = dependencies_dir(app_handle).join("dsh");
@@ -862,7 +862,7 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         return Ok(());
     }
     let old_entry = super::active_dsh_binary(app_handle);
-    let was_running = workflow::has_owned_process();
+    let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
     let previous_root =
         config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
     let result = async {
@@ -888,9 +888,13 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         )
         .map_err(|rollback_error| format!("CORE_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         if was_running
-            && !workflow::has_owned_process()
+            && !workflow::has_owned_process(&workflow::instances::current_or_default())
             && config::core_entry_exists(&old_entry)
-            && let Err(restart) = workflow::start(app_handle.clone()).await
+            && let Err(restart) = workflow::start(
+                &workflow::instances::current_or_default(),
+                app_handle.clone(),
+            )
+            .await
         {
             return Err(match rollback {
                 Ok(()) => format!("{error}; restarting the previous core failed: {restart}"),
@@ -951,8 +955,15 @@ async fn switch_asar_version(
     }
 
     // 切换前停止运行中的服务，避免目录被进程句柄锁定
-    if workflow::has_owned_process() {
-        workflow::stop(app_handle.clone()).await.map_err(|e| {
+    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
+        workflow::stop(
+            &workflow::instances::ProfileCtx::for_profile(
+                crate::service::profile::active_profile(app_handle),
+            ),
+            app_handle.clone(),
+        )
+        .await
+        .map_err(|e| {
             format!(
                 "CORE_SWITCH_STOP_FAILED: failed to stop harness before core switch at {}: {e}",
                 active_dir.display()
@@ -961,11 +972,8 @@ async fn switch_asar_version(
     }
     {
         let handle = app_handle.clone();
-        let profile = crate::service::profile::active_profile(app_handle);
         tauri::async_runtime::spawn_blocking(move || {
-            workflow::instances::scope_sync(profile, || {
-                workflow::terminate_stale_harness_processes(&handle)
-            })
+            workflow::terminate_stale_harness_processes(&handle)
         })
         .await
         .map_err(|e| format!("CORE_SWITCH_STOP_FAILED: {e}"))??;
@@ -1119,7 +1127,7 @@ pub(crate) async fn switch_format_to(
     requested_tag: Option<&str>,
 ) -> Result<(), String> {
     let transition = workflow::acquire_core_transition().await?;
-    workflow::instances::require_exclusive_profile()?;
+    workflow::instances::current_or_default().require_exclusive()?;
     let setting = config::get_store_dat_setting(app_handle);
     if config::dependencies::bundled_core_dir(app_handle).is_some()
         || active_source(app_handle) != CoreSource::App
@@ -1152,7 +1160,7 @@ pub(crate) async fn switch_format_to(
         let target = deps.join("dsh");
         let backup = target.with_file_name(".dsh.backup");
         let old_entry = super::active_dsh_binary(app_handle);
-        let was_running = workflow::has_owned_process();
+        let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
         let result = async {
             stop_harness_for_core_switch(app_handle).await?;
             download::commit_staged_install(&staged_core, &target, &backup).await
@@ -1161,9 +1169,13 @@ pub(crate) async fn switch_format_to(
         if let Err(error) = result {
             drop(transition);
             if was_running
-                && !workflow::has_owned_process()
+                && !workflow::has_owned_process(&workflow::instances::current_or_default())
                 && config::core_entry_exists(&old_entry)
-                && let Err(restart) = workflow::start(app_handle.clone()).await
+                && let Err(restart) = workflow::start(
+                &workflow::instances::current_or_default(),
+                app_handle.clone(),
+            )
+            .await
             {
                 return Err(format!(
                     "CORE_ASAR_SWITCH_FAILED: {error}; restarting the previous core failed: {restart}"
@@ -1214,7 +1226,7 @@ pub(crate) async fn switch_format_to(
     let old_entry = super::active_dsh_binary(app_handle);
     let previous_root =
         config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
-    let was_running = workflow::has_owned_process();
+    let was_running = workflow::has_owned_process(&workflow::instances::current_or_default());
     let result = async {
         stop_harness_for_core_switch(app_handle).await?;
         config::dependencies::try_record(
@@ -1240,9 +1252,13 @@ pub(crate) async fn switch_format_to(
         .map_err(|rollback_error| format!("CORE_ASAR_SWITCH_ROLLBACK_FAILED: {rollback_error}"));
         drop(transition);
         if was_running
-            && !workflow::has_owned_process()
+            && !workflow::has_owned_process(&workflow::instances::current_or_default())
             && config::core_entry_exists(&old_entry)
-            && let Err(restart) = workflow::start(app_handle.clone()).await
+            && let Err(restart) = workflow::start(
+                &workflow::instances::current_or_default(),
+                app_handle.clone(),
+            )
+            .await
         {
             return Err(match rollback {
                 Ok(()) => format!("{error}; restarting the previous core failed: {restart}"),
@@ -1385,8 +1401,14 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
     }
 
     // 慢路径：目录仍被句柄锁定（可能是上一份激活副本的残留进程加载着它）。
-    if workflow::has_owned_process()
-        && let Err(e) = workflow::stop(app_handle.clone()).await
+    if workflow::has_owned_process(&workflow::instances::current_or_default())
+        && let Err(e) = workflow::stop(
+            &workflow::instances::ProfileCtx::for_profile(
+                crate::service::profile::active_profile(app_handle),
+            ),
+            app_handle.clone(),
+        )
+        .await
     {
         log::warn!("failed to stop harness before core removal: {e}");
     }
@@ -1720,7 +1742,7 @@ pub async fn execute_cleanup(
 }
 
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
-    if workflow::has_owned_process() {
+    if workflow::has_owned_process(&workflow::instances::current_or_default()) {
         log::info!("CORE_SLOT_PRUNE_SKIP: owned core process is running, will retry on next launch");
         return Ok(());
     }

@@ -181,10 +181,7 @@ pub async fn remote(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let port = ctx.port(&app_handle);
-    // auth 尚未迁 ctx（PR 2），临时边界 scope。
-    let host = crate::service::workflow::instances::scope(ctx.profile().to_owned(),
-        crate::service::workflow::auth::authenticated_host(&app_handle, port),
-    ).await?;
+    let host = crate::service::workflow::auth::authenticated_host(&ctx, port).await?;
     remote_request_authenticated(port, method, path, payload, Some(host.cookie_header())).await
 }
 

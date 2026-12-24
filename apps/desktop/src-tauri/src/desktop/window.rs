@@ -572,10 +572,7 @@ pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String
         return Ok(true);
     }
     let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
-    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-    let result = crate::service::workflow::instances::scope(ctx.profile().to_owned(),
-        crate::service::workflow::stop(app.clone()),
-    ).await;
+    let result = crate::service::workflow::stop(&ctx, app.clone()).await;
     if !registry.is_current(&label, session.id) {
         return Err("HARNESS_RESTART_STALE".into());
     }
@@ -802,10 +799,7 @@ async fn authenticate_harness_host(
     if url.port() != Some(port) {
         return Err("HARNESS_DOCUMENT_ORIGIN_MISMATCH".into());
     }
-    // auth 尚未迁 ctx（PR 2），临时边界 scope。
-    crate::service::workflow::instances::scope(ctx.profile().to_owned(),
-        crate::service::workflow::auth::authenticated_host(app, port),
-    ).await
+    crate::service::workflow::auth::authenticated_host(&ctx, port).await
 }
 
 fn register_harness_document(

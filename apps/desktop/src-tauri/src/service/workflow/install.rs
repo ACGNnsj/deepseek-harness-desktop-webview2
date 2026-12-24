@@ -61,12 +61,13 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
 /// 返回是否真正落盘更新了 Harness（dsh 任务实际下载并解压）；仅重装
 /// Node/pnpm/Git 或全部任务被跳过时返回 false，供调用方决定是否重启页面。
 pub async fn install(
+    ctx: &super::instances::ProfileCtx,
     app_handle: &crate::AppHandle,
     mut dsh_latest: Option<download::LatestDshPkg>,
     dsh_version: Option<String>,
 ) -> Result<bool, String> {
     let _transition = super::process::acquire_core_transition_for_install().await?;
-    super::instances::require_exclusive_profile()?;
+    ctx.require_exclusive()?;
     log::info!("Starting installation process");
     // dsh 任务实际下载解压时置 true
     let mut dsh_updated = false;
@@ -75,9 +76,9 @@ pub async fn install(
     // 原生模块 DLL（如 sharp 的 libvips-42.dll）加载进内存并锁住文件，
     // 不停止的话覆盖解压必然失败（Windows os error 32）。
     // 进程归属以启动时记录的 PID 为准，不根据端口结束未知程序。
-    if has_owned_process() {
+    if has_owned_process(ctx) {
         log::info!("Stopping running Harness service before installation");
-        stop(app_handle.clone()).await?;
+        stop(ctx, app_handle.clone()).await?;
     }
     // 只停本应用持有的进程还不够：历史崩溃/强杀残留的孤儿 Harness 实例
     // （不在 .harness.pid 标记中）同样从 dependencies/dsh 启动、占用目录文件
@@ -86,10 +87,7 @@ pub async fn install(
     // 枚举/结束涉及 powershell 枚举与 taskkill（同步阻塞），移出 Tokio 线程。
     {
         let handle = app_handle.clone();
-        let profile = crate::service::profile::active_profile(app_handle);
-        tauri::async_runtime::spawn_blocking(move || {
-            super::instances::scope_sync(profile, || terminate_stale_harness_processes(&handle))
-        })
+        tauri::async_runtime::spawn_blocking(move || terminate_stale_harness_processes(&handle))
         .await
         .map_err(|e| format!("STOP_FAILED: {e}"))??;
     }
@@ -321,8 +319,8 @@ mod tests {
             .find("let _transition = super::process::acquire_core_transition_for_install().await?;")
             .unwrap();
         for effect in [
-            "super::instances::require_exclusive_profile()?",
-            "if has_owned_process()",
+            "ctx.require_exclusive()?",
+            "if has_owned_process(ctx) {",
             "download::ensure_extract",
         ] {
             assert!(

@@ -19,6 +19,7 @@ use super::process::{
     on_owned_process_exit_at, register_owned_process, stop, take_startup_sweep,
     terminate_stale_harness_processes,
 };
+use super::instances::ProfileCtx;
 use super::status;
 #[cfg(windows)]
 use super::sweep::{dsh_bin_open_error, relaunch_marker_path, relaunch_via_shell_escape};
@@ -141,12 +142,12 @@ fn spawn_log_relay(
     Ok(())
 }
 
-fn skip_existing_launch(app_handle: &crate::AppHandle) -> bool {
-    if has_owned_process() {
+fn skip_existing_launch(ctx: &ProfileCtx, app_handle: &crate::AppHandle) -> bool {
+    if has_owned_process(ctx) {
         log::info!("Owned Harness process is already running, skipping launch");
         return true;
     }
-    if super::daemon::adopt_existing(app_handle) {
+    if super::daemon::adopt_existing(ctx, app_handle, Some(ctx.profile())) {
         log::info!("Adopted detached Harness process, skipping launch");
         return true;
     }
@@ -228,6 +229,7 @@ async fn configure_harness_heap(
     reason = "Unix harness spawn needs the command inputs, log targets, and requested port"
 )]
 fn spawn_unix_harness(
+    ctx: &ProfileCtx,
     node_abs: &Path,
     args: Vec<OsString>,
     envs: &HashMap<String, String>,
@@ -353,6 +355,7 @@ fn spawn_unix_harness(
             });
         }
         let signature = super::utils::spawn_detached_output_reader(
+            ctx,
             log_path.to_path_buf(),
             start_offset,
             stderr_log_path,
@@ -381,6 +384,7 @@ fn spawn_unix_harness(
             .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
         let pid = child.id();
         let signature = spawn_output_readers(
+            ctx,
             child.stdout.take(),
             child.stderr.take(),
             log_path.to_path_buf(),
@@ -399,7 +403,7 @@ fn spawn_unix_harness(
 
 pub(super) struct LaunchPlan {
     pub(super) setting: config::Setting,
-    pub(super) profile: String,
+    pub(super) ctx: ProfileCtx,
     pub(super) dsh_binary: PathBuf,
     pub(super) core_dir: PathBuf,
     pub(super) profile_root: PathBuf,
@@ -557,23 +561,26 @@ fn node_options_has_system_ca_flag(node_options: &str) -> bool {
 }
 
 /// 从起始端口向上查找第一个空闲端口，绝不结束未知的端口占用进程。
-fn find_available_port(start: u16, dsh_binary: &Path) -> Result<u16, String> {
-    find_available_port_by(start, |port| {
-        prepare_port(dsh_binary, port).map(|free| !free)
-    })
+fn find_available_port(
+    ctx: &ProfileCtx,
+    start: u16,
+    dsh_binary: &Path,
+) -> Result<u16, String> {
+    find_available_port_by(start, |port| prepare_port(ctx, dsh_binary, port).map(|free| !free))
 }
 
-fn prepare_port(dsh_binary: &Path, port: u16) -> Result<bool, String> {
+fn prepare_port(ctx: &ProfileCtx, dsh_binary: &Path, port: u16) -> Result<bool, String> {
     if !super::utils::is_port_in_use(port) {
         return Ok(true);
     }
     #[cfg(windows)]
     {
-        super::process::reclaim_orphan_port(dsh_binary, port)
+        super::process::reclaim_orphan_port(ctx, dsh_binary, port)
     }
     #[cfg(not(windows))]
     {
         let _ = dsh_binary;
+        let _ = ctx;
         log::warn!(
             "PORT_OWNER: port={port} pid={:?} ownership=unknown",
             super::sweep::port_owner_pid(port)
@@ -647,7 +654,10 @@ pub(crate) fn escape_inherited_redirection_guard(
 }
 
 /// 检测并启动 Harness 服务
-pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
+pub async fn start(
+    ctx: &ProfileCtx,
+    app_handle: crate::AppHandle,
+) -> Result<(), String> {
     // 先于 `installed` 判断：未安装时安装流程也在当前进程里跑 pnpm，继承的强制
     // 策略同样会让新建的 junction 读不回来，必须在任何安装动作前脱离。
     #[cfg(windows)]
@@ -678,31 +688,34 @@ pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    if has_owned_process() {
+    if has_owned_process(ctx) {
         log::info!("Owned Harness process is already running");
-        status::set_status(status::Status::Running);
-        status::emit_status(&app_handle);
+        status::set_status(ctx, status::Status::Running);
+        status::emit_status(ctx, &app_handle);
         return Ok(());
     }
 
     log::info!("Starting Harness service");
-    status::set_status(status::Status::Starting);
-    status::emit_status(&app_handle);
-    launch(app_handle).await?;
+    status::set_status(ctx, status::Status::Starting);
+    status::emit_status(ctx, &app_handle);
+    launch(ctx, app_handle).await?;
     // 之后由 scheduler/task/tick_check_dsh_process/mod.rs 检测状态
 
     Ok(())
 }
 
 /// 重启 Harness 服务
-pub async fn restart(app_handle: crate::AppHandle) -> Result<(), String> {
+pub async fn restart(
+    ctx: &ProfileCtx,
+    app_handle: crate::AppHandle,
+) -> Result<(), String> {
     log::info!("Restarting Harness service");
 
     // 1. 停止现有服务
-    stop(app_handle.clone()).await?;
+    stop(ctx, app_handle.clone()).await?;
 
     // 2. 重新启动
-    start(app_handle).await?;
+    start(ctx, app_handle).await?;
 
     Ok(())
 }
@@ -796,6 +809,7 @@ fn wait_harness(
     reason = "supervision needs the exit sink, log target, readiness sender, guards, and four injected steps"
 )]
 fn supervise_harness(
+    ctx: &ProfileCtx,
     mut on_exit: impl FnMut(u32, Option<i64>, Option<&Path>),
     log_path: &PathBuf,
     started: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
@@ -821,7 +835,7 @@ fn supervise_harness(
     let mut previous_exit = None;
     for attempt in 1..=3 {
         let report_path = fatal_report_path(log_path);
-        let registered = register_owned_process(previous_exit.map(|(pid, _)| pid), || {
+        let registered = register_owned_process(ctx, previous_exit.map(|(pid, _)| pid), || {
             if previous_exit.is_some() {
                 reset();
             }
@@ -934,7 +948,15 @@ fn supervise_harness(
 }
 
 /// 启动 Harness 服务进程
-pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
+pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
+    // 启动准备路径（档案目录预检、核心 bundle 修复、插件预检等）仍经
+    // active_profile() 隐式解析档案（归 PR3 迁移）；在其完成前保留与旧入口
+    // 一致的边界 scope，保证准备档案与 ctx 档案一致（多窗口下存储活动档案
+    // 可能与窗口档案不同）。
+    super::instances::scope(ctx.profile().to_owned(), launch_inner(ctx, app_handle)).await
+}
+
+async fn launch_inner(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<(), String> {
     // start 是常规启动入口，auto_start 关闭时前端还会走 launch_harness 直接调
     // launch；两处都必须先做逃逸探测（448 下插件核对必失败，见
     // [`escape_inherited_redirection_guard`]）。
@@ -959,11 +981,11 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         *phase_started = now;
     };
     let mut setting = config::get_store_dat_setting(&app_handle);
-    setting.port = super::instances::port(&app_handle);
+    setting.port = ctx.port(&app_handle);
     let transition = super::process::acquire_core_transition_for_install();
     tokio::pin!(transition);
     let _transition_guard = loop {
-        if launch_guard().load(Ordering::SeqCst) && has_owned_process() {
+        if launch_guard(ctx).load(Ordering::SeqCst) && has_owned_process(ctx) {
             return Ok(());
         }
         tokio::select! {
@@ -997,17 +1019,17 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 及新进程登记必须处于同一临界区，避免切换在检查后插入。
 
     // 避免重复启动（配合启动守卫，确保并发调用只拉起一个进程）
-    if skip_existing_launch(&app_handle) {
+    if skip_existing_launch(ctx, &app_handle) {
         return Ok(());
     }
-    if launch_guard()
+    if launch_guard(ctx)
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
         log::info!("Harness launch already in progress, skipping");
         return Ok(());
     }
-    let _launch_guard = LaunchGuard(launch_guard());
+    let _launch_guard = LaunchGuard(launch_guard(ctx));
     // 只有持有启动守卫的这条路径清扫残留：并发启动的其它调用已在守卫处返回，
     // 不会误杀刚拉起的进程。崩溃/强杀残留的孤儿 Harness 实例（不在
     // .harness.pid 标记中）持续占用配置端口与 dependencies/dsh 的文件句柄，
@@ -1020,22 +1042,19 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 一次全量枚举约 0.3–0.6s），因此只在尚未清扫时才执行。
     {
         let handle = app_handle.clone();
-        let profile = crate::service::profile::active_profile(&app_handle);
         tauri::async_runtime::spawn_blocking(move || {
-            super::instances::scope_sync(profile, || {
-                if take_startup_sweep() {
-                    let result = terminate_stale_harness_processes(&handle);
-                    if result.is_err() {
-                        super::process::retry_startup_sweep();
-                    }
-                    result
-                } else {
-                    log::debug!(
-                        "Skipping pre-launch stale Harness sweep: already swept during this launch"
-                    );
-                    Ok(())
+            if take_startup_sweep() {
+                let result = terminate_stale_harness_processes(&handle);
+                if result.is_err() {
+                    super::process::retry_startup_sweep();
                 }
-            })
+                result
+            } else {
+                log::debug!(
+                    "Skipping pre-launch stale Harness sweep: already swept during this launch"
+                );
+                Ok(())
+            }
         })
         .await
         .map_err(|error| format!("HARNESS_SWEEP_FAILED: {error}"))??;
@@ -1048,12 +1067,10 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     let heal_target = setting.manual_port.unwrap_or(config::default_port());
     let requested_port = heal_target;
     let entry = dsh_binary_path.clone();
-    let profile = crate::service::profile::active_profile(&app_handle);
+    let heal_ctx = ctx.clone();
     let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
-        super::instances::scope_sync(profile, || {
-            wait_for_port_release(heal_target, PORT_RELEASE_WAIT);
-            prepare_port(&entry, heal_target)
-        })
+        wait_for_port_release(heal_target, PORT_RELEASE_WAIT);
+        prepare_port(&heal_ctx, &entry, heal_target)
     })
     .await
     .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
@@ -1065,7 +1082,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
             healed_port
         );
         setting.port = healed_port;
-        super::instances::set_port(setting.port);
+        ctx.set_port(setting.port);
     }
 
     // 端口冲突时从当前值开始逐个递增，并持久化最终选择供所有调用方复用。
@@ -1077,14 +1094,12 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     // 有界轮询是阻塞等待，交给阻塞线程池，避免占用启动所在的 Tokio 执行线程。
     let port = setting.port;
     let entry = dsh_binary_path.clone();
-    let profile = crate::service::profile::active_profile(&app_handle);
+    let port_ctx = ctx.clone();
     let available_port = tauri::async_runtime::spawn_blocking(move || {
-        super::instances::scope_sync(profile, || {
-            if port != heal_target {
-                wait_for_port_release(port, PORT_RELEASE_WAIT);
-            }
-            find_available_port(port, &entry)
-        })
+        if port != heal_target {
+            wait_for_port_release(port, PORT_RELEASE_WAIT);
+        }
+        find_available_port(&port_ctx, port, &entry)
     })
     .await
     .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
@@ -1095,9 +1110,9 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
             available_port
         );
         setting.port = available_port;
-        super::instances::set_port(setting.port);
+        ctx.set_port(setting.port);
     }
-    super::instances::set_port(setting.port);
+    ctx.set_port(setting.port);
     mark_phase("stale_sweep_and_port", &mut phase_started);
 
     // 构造环境变量：隔离的 $DSH_HOME + 隐私默认（关闭遥测）
@@ -1186,11 +1201,10 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         return Err(e);
     }
     mark_phase("prepare_active_runtime", &mut phase_started);
-    let profile = crate::service::profile::active_profile(&app_handle);
     let plan = LaunchPlan {
         setting,
-        profile_root: crate::service::profile::profile_dir_of(&app_handle, &profile),
-        profile,
+        profile_root: crate::service::profile::profile_dir_of(&app_handle, ctx.profile()),
+        ctx: ctx.clone(),
         dsh_binary: dsh_binary_path,
         core_dir: crate::service::core::active_core_dir(&app_handle),
         dsh_home,
@@ -1198,7 +1212,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         bin_dir: crate::service::cli::get_bin_dir(&app_handle),
         pnpm_root: config::get_pnpm_install_path(&app_handle),
         pnpm_binary: config::get_pnpm_binary_path(&app_handle),
-        pid_path: super::sweep::harness_pid_path(&app_handle),
+        pid_path: super::sweep::harness_pid_path(&app_handle, Some(ctx.profile())),
         resources: app_handle.path().resource_dir().ok(),
         git_dir: config::get_git_cmd_dir(&app_handle),
         user_pnpm: crate::service::cli::find_user_pnpm(&app_handle),
@@ -1433,7 +1447,7 @@ pub(super) async fn launch_prepared(
     };
     let LaunchPlan {
         setting,
-        profile: active_profile,
+        ctx,
         dsh_binary: dsh_binary_path,
         core_dir,
         profile_root,
@@ -1449,6 +1463,7 @@ pub(super) async fn launch_prepared(
         core_version,
         requested_port,
     } = plan;
+    let active_profile = ctx.profile().to_owned();
     let native_bridge = if needs_native_bridge(&dsh_binary_path) {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
     } else {
@@ -1571,12 +1586,14 @@ pub(super) async fn launch_prepared(
     std::thread::Builder::new()
         .name("harness-startup".into())
         .spawn(move || {
-            super::instances::scope_sync(active_profile.clone(), || {
+            {
                 let mut started = Some(started_tx);
                 let exit_pid_path = pid_path.clone();
                 let result = supervise_harness(
+                    &ctx,
                     |pid, code, report_path| {
                         let released = on_owned_process_exit_at(
+                            &ctx,
                             pid,
                             |_| {
                                 if let Some(report_path) = report_path {
@@ -1586,8 +1603,8 @@ pub(super) async fn launch_prepared(
                             },
                             |payload| {
                                 if let Some(app) = notifications.get() {
-                                    status::emit_status(app);
-                                    super::instances::emit(
+                                    status::emit_status(&ctx, app);
+                                    ctx.emit(
                                         app,
                                         HARNESS_PROCESS_EXITED_EVENT,
                                         payload,
@@ -1648,7 +1665,12 @@ pub(super) async fn launch_prepared(
                                 .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
                             let handle = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
                             let signature =
-                                spawn_output_readers(Some(stdout), Some(stderr), log_path.clone());
+                                spawn_output_readers(
+                                    &ctx,
+                                    Some(stdout),
+                                    Some(stderr),
+                                    log_path.clone(),
+                                );
                             Ok((
                                 OwnedProcess {
                                     pid,
@@ -1661,6 +1683,7 @@ pub(super) async fn launch_prepared(
                         #[cfg(unix)]
                         {
                             spawn_unix_harness(
+                                &ctx,
                                 &node_abs,
                                 args,
                                 &envs,
@@ -1686,7 +1709,7 @@ pub(super) async fn launch_prepared(
                         let _ = started.send(Err(error));
                     }
                 }
-            });
+            }
         })
         .map_err(|error| format!("PROCESS_START_FAILED: spawn startup supervisor: {error}"))?;
     let result = started_rx
@@ -2017,10 +2040,12 @@ mod tests {
                 let mut started = Some(started_tx);
                 let mut probe_entered_tx = Some(probe_entered_tx);
                 let result = super::super::utils::with_output_reader_failure(reader, || {
+                    let supervise_ctx =
+                        super::super::instances::ProfileCtx::for_profile(profile.clone());
                     super::super::instances::scope_sync(profile, || {
-                        supervise_harness(
+                        supervise_harness(&supervise_ctx, 
                             |pid, code, report_path| {
-                                on_owned_process_exit_at(
+                                on_owned_process_exit_at(&supervise_ctx, 
                                     pid,
                                     |_| {
                                         if let Some(report_path) = report_path {
@@ -2071,6 +2096,7 @@ mod tests {
                                     };
                                     *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
+                                        &supervise_ctx,
                                         Some(stdout),
                                         Some(stderr),
                                         log.clone(),
@@ -2100,6 +2126,7 @@ mod tests {
                                     };
                                     *spawned_process.lock().unwrap() = Some(owned.clone());
                                     let signature = spawn_output_readers(
+                                        &supervise_ctx,
                                         child.stdout.take(),
                                         child.stderr.take(),
                                         log.clone(),

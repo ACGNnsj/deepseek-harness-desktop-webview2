@@ -1197,14 +1197,10 @@ pub async fn open_installer(app_handle: &AppHandle, path: String) -> Result<(), 
             .map_err(|e| format!("UPDATE_FILE: failed to prepare installer: {e}"))??;
     #[cfg(target_os = "linux")]
     let replaces_appimage = installer.running_appimage.is_some();
-    for profile in workflow::instances::profiles() {
-        workflow::instances::scope(profile, async {
-            if workflow::has_owned_process() {
-                workflow::stop(app_handle.clone()).await?;
-            }
-            Ok::<(), String>(())
-        })
-        .await?;
+    for ctx in workflow::instances::all_contexts() {
+        if workflow::has_owned_process(&ctx) {
+            workflow::stop(&ctx, app_handle.clone()).await?;
+        }
     }
     open_installer_now(app_handle, installer)?;
     // 安装包已交给系统 → 清除「待安装」标记，避免退出应用时重复拉起安装器。
@@ -1894,16 +1890,16 @@ mod tests {
             .find("workflow::acquire_core_transition().await?")
             .unwrap();
         let profiles = opening
-            .find("for profile in workflow::instances::profiles()")
+            .find("for ctx in workflow::instances::all_contexts()")
             .unwrap();
         let preparation = opening
             .find("prepare_installer(&preparation_handle, &path)")
             .unwrap();
         let scope = opening
-            .find("workflow::instances::scope(profile, async {")
+            .find("workflow::has_owned_process(&ctx)")
             .unwrap();
         let stop = opening
-            .find("workflow::stop(app_handle.clone()).await?")
+            .find("workflow::stop(&ctx, app_handle.clone()).await?")
             .unwrap();
         let handoff = opening
             .find("open_installer_now(app_handle, installer)?")

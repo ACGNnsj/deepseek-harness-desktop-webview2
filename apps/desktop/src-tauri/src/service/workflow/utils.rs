@@ -60,8 +60,8 @@ pub(crate) fn with_exclusive_service_log_clear<T>(
     result
 }
 
-pub async fn is_dsh_running(port: u16) -> bool {
-    super::auth::launch_url(port).is_ok()
+pub async fn is_dsh_running(ctx: &super::instances::ProfileCtx, port: u16) -> bool {
+    super::auth::launch_url(ctx, port).is_ok()
 }
 
 /// 有界等待端口回落为空闲；端口本来就空闲时立即返回。
@@ -147,6 +147,7 @@ fn check_output_reader_spawn() -> io::Result<()> {
 }
 
 pub fn spawn_output_readers<R1, R2>(
+    ctx: &super::instances::ProfileCtx,
     stdout: Option<R1>,
     stderr: Option<R2>,
     log_path: PathBuf,
@@ -157,7 +158,7 @@ where
 {
     if let Some(stdout) = stdout {
         let log_path = log_path.clone();
-        let instance = super::instances::instance();
+        let instance = ctx.instance();
         let generation = instance
             .launch_url
             .lock()
@@ -242,6 +243,7 @@ pub(crate) fn detached_control_log_path(log_path: &Path) -> PathBuf {
 
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) fn spawn_detached_output_reader(
+    ctx: &super::instances::ProfileCtx,
     log_path: PathBuf,
     start_offset: u64,
     stderr_log_path: PathBuf,
@@ -251,7 +253,7 @@ pub(super) fn spawn_detached_output_reader(
     pid_path: PathBuf,
     start_time: Option<String>,
 ) -> io::Result<mpsc::Receiver<bool>> {
-    let instance = super::instances::instance();
+    let instance = ctx.instance();
     let generation = instance
         .launch_url
         .lock()
@@ -1011,6 +1013,7 @@ mod tests {
         data.extend_from_slice(&vec![b'x'; 256 * 1024]);
         data.extend_from_slice(b"\nlast stderr line\n");
         let duplicate = spawn_output_readers(
+            &super::super::instances::current_or_default(),
             Some(std::io::Cursor::new(b"stdout ready\n".to_vec())),
             Some(std::io::Cursor::new(data)),
             log.clone(),
@@ -1023,6 +1026,7 @@ mod tests {
         assert!(content.contains("last stderr line\n"));
 
         let clean = spawn_output_readers(
+            &super::super::instances::current_or_default(),
             Some(std::io::Cursor::new(b"duplicate loader entry\n".to_vec())),
             Some(std::io::Cursor::new(b"unrelated error\n".to_vec())),
             log,

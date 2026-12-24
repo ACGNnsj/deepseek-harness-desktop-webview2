@@ -16,6 +16,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use super::instances::ProfileCtx;
 use super::status;
 use super::sweep::harness_pid_path;
 use super::utils::wait_for_port_release;
@@ -35,8 +36,8 @@ pub(super) struct HarnessProcessExitedPayload {
 const PORT_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// 启动守卫：并发调用 `launch` 时只允许一个真正拉起 dsh 进程
-pub(crate) fn launch_guard() -> Arc<AtomicBool> {
-    Arc::clone(&super::instances::instance().launching)
+pub(crate) fn launch_guard(ctx: &ProfileCtx) -> Arc<AtomicBool> {
+    Arc::clone(&ctx.instance().launching)
 }
 
 /// 当前进程内由桌面端创建的 Harness 根进程（PID + Windows 句柄）。
@@ -112,11 +113,12 @@ pub(super) fn retry_startup_sweep() {
 }
 
 pub(super) fn register_owned_process<T>(
+    ctx: &ProfileCtx,
     previous_pid: Option<u32>,
     spawn: impl FnOnce() -> Result<(OwnedProcess, T), String>,
 ) -> Result<Option<T>, String> {
     register_owned_process_at(
-        &super::instances::instance(),
+        ctx.instance(),
         super::instances::registration_gate(),
         previous_pid,
         spawn,
@@ -149,8 +151,8 @@ fn register_owned_process_at<T>(
     Ok(Some(value))
 }
 
-fn take_owned_process() -> Option<OwnedProcess> {
-    let instance = super::instances::instance();
+fn take_owned_process(ctx: &ProfileCtx) -> Option<OwnedProcess> {
+    let instance = ctx.instance();
     let mut guard = instance.process.lock().unwrap_or_else(|e| e.into_inner());
     instance.launching.store(false, Ordering::SeqCst);
     instance.reset_launch_url();
@@ -224,8 +226,8 @@ async fn acquire_core_transition_within(
 
 /// 是否持有 Harness 进程。与其它访问器一致：锁被毒化（panic 残留）时取回
 /// 毒化守卫继续读取，而不是把「已登记进程」误报为「无」。
-pub fn has_owned_process() -> bool {
-    crate::service::workflow::instances::instance()
+pub fn has_owned_process(ctx: &ProfileCtx) -> bool {
+    ctx.instance()
         .process
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -235,13 +237,14 @@ pub fn has_owned_process() -> bool {
 /// 原子核对「当前持有托管进程」后把状态提升为 Running（不覆盖 Installing），返回是否转换。
 /// 与 `on_owned_process_exit_if` 等同序持锁：先 process 再 status，避免进程被认领/回收
 /// 交错时用过期判断覆盖新状态。
-pub(crate) fn promote_running_if_owned() -> bool {
-    let instance = crate::service::workflow::instances::instance();
+pub(crate) fn promote_running_if_owned(ctx: &ProfileCtx) -> bool {
+    let instance = ctx.instance();
     let process = instance.process.lock().unwrap_or_else(|e| e.into_inner());
     if process.is_none() {
         return false;
     }
     status::transition_if(
+        ctx,
         |current| *current != status::Status::Running && *current != status::Status::Installing,
         status::Status::Running,
     )
@@ -250,20 +253,21 @@ pub(crate) fn promote_running_if_owned() -> bool {
 /// 原子核对「当前没有托管进程」且状态仍为 Running 时置为 Stopped，返回是否转换。
 /// 无进程判断与状态转换在同一把 process 锁内完成：`adopt_existing` 也先持该锁登记
 /// 进程再置 Running，因此不会出现认领完成后被巡检误置 Stopped 的窗口。
-pub(crate) fn stop_if_no_owned_process() -> bool {
-    let instance = crate::service::workflow::instances::instance();
+pub(crate) fn stop_if_no_owned_process(ctx: &ProfileCtx) -> bool {
+    let instance = ctx.instance();
     let process = instance.process.lock().unwrap_or_else(|e| e.into_inner());
     if process.is_some() {
         return false;
     }
     status::transition_if(
+        ctx,
         |current| *current == status::Status::Running,
         status::Status::Stopped,
     )
 }
 
-pub fn owned_process_pid() -> Option<u32> {
-    crate::service::workflow::instances::instance()
+pub fn owned_process_pid(ctx: &ProfileCtx) -> Option<u32> {
+    ctx.instance()
         .process
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -271,9 +275,9 @@ pub fn owned_process_pid() -> Option<u32> {
         .map(|process| process.pid)
 }
 fn owned_harness_pids() -> Vec<u32> {
-    super::instances::profiles()
+    super::instances::all_contexts()
         .into_iter()
-        .filter_map(|profile| super::instances::scope_sync(profile, owned_process_pid))
+        .filter_map(|ctx| owned_process_pid(&ctx))
         .collect()
 }
 
@@ -288,13 +292,14 @@ fn owned_harness_pids() -> Vec<u32> {
 /// 幂等：多次调用只会生效一次，后续调用返回 None。
 #[cfg(test)]
 pub(super) fn on_owned_process_exit<R: tauri::Runtime>(
+    ctx: &ProfileCtx,
     app_handle: &AppHandle<R>,
     pid: u32,
     exit_code: impl FnOnce(&OwnedProcess) -> Option<i64>,
 ) -> Option<OwnedProcess> {
-    on_owned_process_exit_at(pid, exit_code, |payload| {
-        status::emit_status(app_handle);
-        super::instances::emit(app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
+    on_owned_process_exit_at(ctx, pid, exit_code, |payload| {
+        status::emit_status(ctx, app_handle);
+        ctx.emit(app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
     })
 }
 
@@ -334,21 +339,23 @@ fn signal_description(signal: i32) -> String {
 }
 
 pub(super) fn on_owned_process_exit_at(
+    ctx: &ProfileCtx,
     pid: u32,
     exit_code: impl FnOnce(&OwnedProcess) -> Option<i64>,
     notify: impl FnOnce(HarnessProcessExitedPayload),
 ) -> Option<OwnedProcess> {
-    on_owned_process_exit_if(|owned| owned.pid == pid, |_| {}, exit_code, notify)
+    on_owned_process_exit_if(ctx, |owned| owned.pid == pid, |_| {}, exit_code, notify)
 }
 
 pub(super) fn on_owned_process_exit_if(
+    ctx: &ProfileCtx,
     matches: impl FnOnce(&OwnedProcess) -> bool,
     on_owned: impl FnOnce(&OwnedProcess),
     exit_code: impl FnOnce(&OwnedProcess) -> Option<i64>,
     notify: impl FnOnce(HarnessProcessExitedPayload),
 ) -> Option<OwnedProcess> {
     let (owned, exit_code) = {
-        let instance = super::instances::instance();
+        let instance = ctx.instance();
         let mut guard = instance
             .process
             .lock()
@@ -406,9 +413,9 @@ pub(super) fn on_owned_process_exit_if(
 ///
 /// 返回是否真的结束了一个进程：调用方据此决定要不要等端口释放。没有持有进程时
 /// 是纯 no-op，不该白等——退出与安装器路径都在用户可见的关键路径上。
-fn terminate_owned_process() -> Result<bool, ()> {
+fn terminate_owned_process(ctx: &ProfileCtx) -> Result<bool, ()> {
     // 一次性取出 PID+句柄（成对），杜绝「PID 已清空/句柄未清」的漏杀窗口
-    let Some(owned) = take_owned_process() else {
+    let Some(owned) = take_owned_process(ctx) else {
         return Ok(false);
     };
 
@@ -418,7 +425,7 @@ fn terminate_owned_process() -> Result<bool, ()> {
         if let Err(error) = terminate_windows_process(owned.pid, handle, kill_pid_tree) {
             log::error!("{error}");
             log::error!("Harness process {} is still running after stop", owned.pid);
-            let instance = super::instances::instance();
+            let instance = ctx.instance();
             let mut guard = instance
                 .process
                 .lock()
@@ -1131,7 +1138,11 @@ pub(super) fn terminate_windows_process(
 }
 
 #[cfg(windows)]
-pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, String> {
+pub(super) fn reclaim_orphan_port(
+    ctx: &ProfileCtx,
+    dsh_bin: &Path,
+    port: u16,
+) -> Result<bool, String> {
     use super::sweep::port_owner_pid;
     use super::utils::is_port_in_use;
     if !is_port_in_use(port) {
@@ -1141,9 +1152,9 @@ pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, Str
         log::warn!("PORT_OWNER: port={port} pid=unknown ownership=unknown");
         return Ok(false);
     };
-    if super::instances::profiles()
-        .into_iter()
-        .any(|profile| super::instances::scope_sync(profile, owned_process_pid) == Some(pid))
+    if super::instances::all_contexts()
+        .iter()
+        .any(|other| owned_process_pid(other) == Some(pid))
     {
         return Ok(false);
     }
@@ -1157,7 +1168,7 @@ pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, Str
     let entry = dsh_bin
         .to_str()
         .ok_or("HARNESS_SWEEP_FAILED: invalid entry path")?;
-    let targets = orphan_harness_pids(&output, entry, owned_process_pid());
+    let targets = orphan_harness_pids(&output, entry, owned_process_pid(ctx));
     log::warn!(
         "PORT_OWNER: port={port} pid={pid} ownership={} process={}",
         if targets.is_empty() {
@@ -1472,46 +1483,43 @@ pub(super) fn warn_if_inotify_watch_limit_low() {
 }
 
 /// 停止 Harness 服务
-pub async fn stop<R: tauri::Runtime>(app_handle: crate::AppHandle<R>) -> Result<(), String> {
-    let profile = super::instances::current_profile()
-        .unwrap_or_else(|| crate::service::profile::active_profile(&app_handle));
-    super::instances::scope(profile.clone(), async move {
-        log::info!("Stopping Harness service...");
-        // 重置启动守卫，确保后续 launch 可以重新拉起；仅结束持有的根进程树。
-        // 进程终止涉及 WaitForSingleObject（至多 5s）与 taskkill/kill 等同步阻塞
-        // 调用，移出 Tokio 执行线程避免卡住其他并发任务（WARN-7/P2-#20）。
-        launch_guard().store(false, Ordering::SeqCst);
-        let terminated = tauri::async_runtime::spawn_blocking(move || {
-            super::instances::scope_sync(profile, terminate_owned_process)
-        })
-        .await
-        .map_err(|e| format!("STOP_FAILED: {e}"))?
-        .map_err(|()| "STOP_FAILED: Harness process did not stop".to_string())?;
-        // 清理孤儿清扫标记：正常停止的实例不应被下次启动当作残留
-        let _ = fs::remove_file(harness_pid_path(&app_handle));
+pub async fn stop<R: tauri::Runtime>(
+    ctx: &ProfileCtx,
+    app_handle: crate::AppHandle<R>,
+) -> Result<(), String> {
+    log::info!("Stopping Harness service...");
+    // 重置启动守卫，确保后续 launch 可以重新拉起；仅结束持有的根进程树。
+    // 进程终止涉及 WaitForSingleObject（至多 5s）与 taskkill/kill 等同步阻塞
+    // 调用，移出 Tokio 执行线程避免卡住其他并发任务（WARN-7/P2-#20）。
+    launch_guard(ctx).store(false, Ordering::SeqCst);
+    let terminate_ctx = ctx.clone();
+    let terminated = tauri::async_runtime::spawn_blocking(move || {
+        terminate_owned_process(&terminate_ctx)
+    })
+    .await
+    .map_err(|e| format!("STOP_FAILED: {e}"))?
+    .map_err(|()| "STOP_FAILED: Harness process did not stop".to_string())?;
+    // 清理孤儿清扫标记：正常停止的实例不应被下次启动当作残留
+    let _ = fs::remove_file(harness_pid_path(&app_handle, Some(ctx.profile())));
 
-        let port = super::instances::port(&app_handle);
+    let port = ctx.port(&app_handle);
+    #[cfg(windows)]
+    let entry = crate::service::core::active_dsh_binary(&app_handle);
+    let reclaim_ctx = ctx.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        if terminated && wait_for_port_release(port, PORT_RELEASE_WAIT) {
+            return Ok(());
+        }
         #[cfg(windows)]
-        let entry = crate::service::core::active_dsh_binary(&app_handle);
-        let profile = super::instances::current_profile().unwrap();
-        tauri::async_runtime::spawn_blocking(move || {
-            super::instances::scope_sync(profile, || -> Result<(), String> {
-                if terminated && wait_for_port_release(port, PORT_RELEASE_WAIT) {
-                    return Ok(());
-                }
-                #[cfg(windows)]
-                reclaim_orphan_port(&entry, port)?;
-                Ok(())
-            })
-        })
-        .await
-        .map_err(|error| format!("STOP_FAILED: {error}"))??;
-
-        status::set_status(status::Status::Stopped);
-        status::emit_status(&app_handle);
+        reclaim_orphan_port(&reclaim_ctx, &entry, port)?;
         Ok(())
     })
     .await
+    .map_err(|error| format!("STOP_FAILED: {error}"))??;
+
+    status::set_status(ctx, status::Status::Stopped);
+    status::emit_status(ctx, &app_handle);
+    Ok(())
 }
 
 /// 交付安装包前的同步停服：结束持有的 Harness 进程树 → 等端口释放 → 清清扫标记。
@@ -1525,21 +1533,26 @@ pub async fn stop<R: tauri::Runtime>(app_handle: crate::AppHandle<R>) -> Result<
 /// 同步、可在退出路径调用（无 async 运行时依赖）：进程从 SIGKILL 返回那一刻已死，
 /// 但内核回收监听套接字仍有短暂滞后，故结束过进程后补一次有界等待，让紧随其后的
 /// 安装器/新实例看到端口已释放。没持有进程时不等待，避免在用户可见路径上白耗。
-fn stop_instance_for_installer(app_handle: &crate::AppHandle) -> Result<(), String> {
+fn stop_instance_for_installer(
+    ctx: &ProfileCtx,
+    app_handle: &crate::AppHandle,
+) -> Result<(), String> {
     stop_instance_at(
-        &harness_pid_path(app_handle),
-        super::instances::port(app_handle),
+        ctx,
+        &harness_pid_path(app_handle, Some(ctx.profile())),
+        ctx.port(app_handle),
         #[cfg(windows)]
         &crate::service::core::active_dsh_binary(app_handle),
     )
 }
 
 pub(super) fn stop_instance_at(
+    ctx: &ProfileCtx,
     pid_path: &Path,
     port: u16,
     #[cfg(windows)] entry: &Path,
 ) -> Result<(), String> {
-    let terminated = terminate_owned_process()
+    let terminated = terminate_owned_process(ctx)
         .map_err(|()| "STOP_FAILED: Harness process did not stop".to_string())?;
     #[cfg(not(windows))]
     if !terminated {
@@ -1551,7 +1564,7 @@ pub(super) fn stop_instance_at(
     if !wait_for_port_release(port, PORT_RELEASE_WAIT) {
         #[cfg(windows)]
         {
-            reclaim_orphan_port(entry, port)?;
+            reclaim_orphan_port(ctx, entry, port)?;
         }
     }
     log::info!("Harness stopped for installer handoff");
@@ -1563,15 +1576,15 @@ pub(super) fn stop_instance_at(
 /// 退出路径上不更新状态，只结束当前应用持有的 Harness 进程树（与安装器交接共用
 /// [`stop_for_installer`]，保证两条路径行为一致）。
 pub fn stop_for_installer(app_handle: &crate::AppHandle) -> Result<(), String> {
-    let mut profiles = super::instances::profiles();
-    if profiles.is_empty() {
-        profiles.push(crate::service::profile::active_profile(app_handle));
+    let mut contexts = super::instances::all_contexts();
+    if contexts.is_empty() {
+        contexts.push(super::instances::ProfileCtx::for_profile(
+            crate::service::profile::active_profile(app_handle),
+        ));
     }
     let mut result = Ok(());
-    for profile in profiles {
-        if let Err(error) =
-            super::instances::scope_sync(profile, || stop_instance_for_installer(app_handle))
-        {
+    for ctx in &contexts {
+        if let Err(error) = stop_instance_for_installer(ctx, app_handle) {
             result = Err(error);
         }
     }
@@ -1588,6 +1601,11 @@ pub fn stop_on_exit(app_handle: &crate::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 测试内取「当前作用域（或默认）档案」的显式句柄，与旧 `instance()` 回退语义一致。
+    fn test_ctx() -> ProfileCtx {
+        super::super::instances::current_or_default()
+    }
 
     #[tokio::test]
     async fn stop_keeps_instance_effects_scoped_without_waiting_for_another_profiles_port() {
@@ -1672,9 +1690,9 @@ mod tests {
         let marker_a = instances::scope_sync("profile-a".into(), || {
             *instances::instance().process.lock().unwrap() = Some(owned);
             *instances::instance().port.lock().unwrap() = Some(port);
-            launch_guard().store(true, Ordering::SeqCst);
-            status::set_status(status::Status::Running);
-            harness_pid_path(app)
+            launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
+            status::set_status(&test_ctx(), status::Status::Running);
+            harness_pid_path(app, Some("profile-a"))
         });
         fs::write(&marker_a, "profile-a marker").unwrap();
 
@@ -1683,20 +1701,23 @@ mod tests {
                 profile::set_active(app, "profile-b").unwrap();
             }
             let marker_b = instances::scope_sync("profile-b".into(), || {
-                assert!(!has_owned_process());
+                assert!(!has_owned_process(&test_ctx()));
                 assert_eq!(*instances::instance().port.lock().unwrap(), None);
-                assert_eq!(instances::port(app), port);
-                launch_guard().store(true, Ordering::SeqCst);
-                status::set_status(status::Status::Starting);
-                harness_pid_path(app)
+                assert_eq!(test_ctx().port(app), port);
+                launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
+                status::set_status(&test_ctx(), status::Status::Starting);
+                harness_pid_path(app, Some("profile-b"))
             });
             fs::write(&marker_b, "profile-b marker").unwrap();
             let deadline = std::time::Duration::from_secs(if cfg!(windows) { 10 } else { 1 });
             tokio::time::timeout(deadline, async {
                 if explicit_scope {
-                    instances::scope("profile-b".into(), stop(app.clone())).await
+                    let scoped_ctx = instances::ProfileCtx::for_profile("profile-b");
+                    instances::scope("profile-b".into(), stop(&scoped_ctx, app.clone())).await
                 } else {
-                    stop(app.clone()).await
+                    let active_ctx =
+                        instances::ProfileCtx::for_profile(profile::active_profile(app));
+                    stop(&active_ctx, app.clone()).await
                 }
             })
             .await
@@ -1705,16 +1726,16 @@ mod tests {
 
             assert!(!marker_b.exists());
             instances::scope_sync("profile-b".into(), || {
-                assert!(!has_owned_process());
-                assert!(!launch_guard().load(Ordering::SeqCst));
-                assert_eq!(status::get_status(), status::Status::Stopped);
+                assert!(!has_owned_process(&test_ctx()));
+                assert!(!launch_guard(&test_ctx()).load(Ordering::SeqCst));
+                assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
             });
             assert_eq!(fs::read_to_string(&marker_a).unwrap(), "profile-a marker");
             instances::scope_sync("profile-a".into(), || {
-                assert_eq!(owned_process_pid(), Some(std::process::id()));
-                assert!(launch_guard().load(Ordering::SeqCst));
-                assert_eq!(status::get_status(), status::Status::Running);
-                assert_eq!(instances::port(app), port);
+                assert_eq!(owned_process_pid(&test_ctx()), Some(std::process::id()));
+                assert!(launch_guard(&test_ctx()).load(Ordering::SeqCst));
+                assert_eq!(status::get_status(&test_ctx()), status::Status::Running);
+                assert_eq!(test_ctx().port(app), port);
             });
             let connection =
                 std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -1732,10 +1753,11 @@ mod tests {
         let marker = root.path().join("harness.pid");
         fs::write(&marker, "stale marker").unwrap();
         super::super::instances::scope_sync("stop-without-app-test".into(), || {
-            launch_guard().store(true, Ordering::SeqCst);
-            assert!(!has_owned_process());
+            launch_guard(&test_ctx()).store(true, Ordering::SeqCst);
+            assert!(!has_owned_process(&test_ctx()));
             assert_eq!(
                 stop_instance_at(
+                    &test_ctx(),
                     &marker,
                     0,
                     #[cfg(windows)]
@@ -1743,8 +1765,8 @@ mod tests {
                 ),
                 Ok(())
             );
-            assert!(!launch_guard().load(Ordering::SeqCst));
-            assert!(!has_owned_process());
+            assert!(!launch_guard(&test_ctx()).load(Ordering::SeqCst));
+            assert!(!has_owned_process(&test_ctx()));
         });
         assert_eq!(marker.exists(), !cfg!(windows));
     }
@@ -1785,14 +1807,14 @@ mod tests {
             .next()
             .unwrap();
         assert!(
-            reclaim.find("super::instances::profiles()").unwrap()
+            reclaim.find("super::instances::all_contexts()").unwrap()
                 < reclaim
                     .find("windows_process_snapshot(Some(pid), None)")
                     .unwrap()
         );
         assert!(
             reclaim
-                .contains("super::instances::scope_sync(profile, owned_process_pid) == Some(pid)")
+                .contains("owned_process_pid(other) == Some(pid)")
         );
     }
 
@@ -1836,10 +1858,10 @@ mod tests {
             .spawn().unwrap();
         super::super::instances::scope_sync("owned-stdout-ready".into(), || {
             let instance = super::super::instances::instance();
-            super::super::instances::set_port(41010);
+            test_ctx().set_port(41010);
             instance.launching.store(true, Ordering::SeqCst);
-            register_owned_process(None, || {
-                let signature = super::super::utils::spawn_output_readers(
+            register_owned_process(&test_ctx(), None, || {
+                let signature = super::super::utils::spawn_output_readers(&test_ctx(), 
                     child.stdout.take(),
                     child.stderr.take(),
                     root.path().join("stdout.log"),
@@ -1851,21 +1873,23 @@ mod tests {
             .unwrap();
             child.wait().unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
-            while super::super::auth::launch_url(41010).is_err() && Instant::now() < deadline {
+            while super::super::auth::launch_url(&test_ctx(), 41010).is_err()
+                && Instant::now() < deadline
+            {
                 std::thread::yield_now();
             }
             assert_eq!(
-                super::super::auth::launch_url(41010).unwrap(),
+                super::super::auth::launch_url(&test_ctx(), 41010).unwrap(),
                 "http://127.0.0.1:41010/?token=owned-ready"
             );
             assert!(
-                super::super::auth::launch_url(41011)
+                super::super::auth::launch_url(&test_ctx(), 41011)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
             super::super::instances::scope_sync("owned-stdout-other-profile".into(), || {
                 assert!(
-                    super::super::auth::launch_url(41010)
+                    super::super::auth::launch_url(&test_ctx(), 41010)
                         .unwrap_err()
                         .starts_with("HARNESS_NOT_OWNED")
                 );
@@ -1874,14 +1898,14 @@ mod tests {
                 .build()
                 .unwrap();
             let health = runtime
-                .block_on(super::super::health::proxy_health_check(41010))
+                .block_on(super::super::health::proxy_health_check(&test_ctx(), 41010))
                 .unwrap();
             assert_eq!(health.status, "healthy - Harness process ready");
             assert_eq!(health.boot_html, "");
             assert_eq!(health.service_url, "http://127.0.0.1:41010");
-            on_owned_process_exit_at(child.id(), |_| Some(0), |_| {}).unwrap();
+            on_owned_process_exit_at(&test_ctx(), child.id(), |_| Some(0), |_| {}).unwrap();
             assert!(
-                super::super::auth::launch_url(41010)
+                super::super::auth::launch_url(&test_ctx(), 41010)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_OWNED")
             );
@@ -1901,10 +1925,10 @@ mod tests {
         .unwrap();
         super::super::instances::scope_sync("stdout-ready-required".into(), || {
             let instance = super::super::instances::instance();
-            super::super::instances::set_port(41013);
+            test_ctx().set_port(41013);
             instance.launching.store(true, Ordering::SeqCst);
-            let drained = register_owned_process(None, || {
-                let drained = super::super::utils::spawn_output_readers(
+            let drained = register_owned_process(&test_ctx(), None, || {
+                let drained = super::super::utils::spawn_output_readers(&test_ctx(), 
                     Some(Cursor::new(b"Starting plugins...\n".to_vec())),
                     Some(Cursor::new(
                         b"dsh web: http://127.0.0.1:41013/?token=stderr\n".to_vec(),
@@ -1922,11 +1946,11 @@ mod tests {
                     .unwrap()
             );
             assert!(
-                super::super::auth::launch_url(41013)
+                super::super::auth::launch_url(&test_ctx(), 41013)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            take_owned_process().unwrap();
+            take_owned_process(&test_ctx()).unwrap();
         });
     }
 
@@ -1938,13 +1962,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         super::super::instances::scope_sync("late-stdout-generation".into(), || {
             let instance = super::super::instances::instance();
-            super::super::instances::set_port(41012);
+            test_ctx().set_port(41012);
             instance.launching.store(true, Ordering::SeqCst);
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let mut output = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (stdout, _) = listener.accept().unwrap();
-            register_owned_process(None, || {
-                super::super::utils::spawn_output_readers(
+            register_owned_process(&test_ctx(), None, || {
+                super::super::utils::spawn_output_readers(&test_ctx(), 
                     Some(stdout),
                     None::<Cursor<Vec<u8>>>,
                     root.path().join("old.log"),
@@ -1955,7 +1979,7 @@ mod tests {
             .unwrap()
             .unwrap();
             let previous_generation = instance.launch_url.lock().unwrap().clone();
-            register_owned_process(Some(41), || {
+            register_owned_process(&test_ctx(), Some(41), || {
                 assert!(
                     instance
                         .launch_url
@@ -1982,11 +2006,11 @@ mod tests {
                 "http://127.0.0.1:41012/?token=stale"
             );
             assert!(
-                super::super::auth::launch_url(41012)
+                super::super::auth::launch_url(&test_ctx(), 41012)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_READY")
             );
-            super::super::utils::spawn_output_readers(
+            super::super::utils::spawn_output_readers(&test_ctx(), 
                 Some(Cursor::new(
                     b"dsh web: http://127.0.0.1:41012/?token=current\n".to_vec(),
                 )),
@@ -1995,21 +2019,23 @@ mod tests {
             )
             .unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
-            while super::super::auth::launch_url(41012).is_err() && Instant::now() < deadline {
+            while super::super::auth::launch_url(&test_ctx(), 41012).is_err()
+                && Instant::now() < deadline
+            {
                 std::thread::yield_now();
             }
             assert_eq!(
-                super::super::auth::launch_url(41012).unwrap(),
+                super::super::auth::launch_url(&test_ctx(), 41012).unwrap(),
                 "http://127.0.0.1:41012/?token=current"
             );
-            assert!(on_owned_process_exit_at(41, |_| Some(0), |_| {}).is_none());
+            assert!(on_owned_process_exit_at(&test_ctx(), 41, |_| Some(0), |_| {}).is_none());
             assert_eq!(
-                super::super::auth::launch_url(41012).unwrap(),
+                super::super::auth::launch_url(&test_ctx(), 41012).unwrap(),
                 "http://127.0.0.1:41012/?token=current"
             );
-            take_owned_process().unwrap();
+            take_owned_process(&test_ctx()).unwrap();
             assert!(
-                super::super::auth::launch_url(41012)
+                super::super::auth::launch_url(&test_ctx(), 41012)
                     .unwrap_err()
                     .starts_with("HARNESS_NOT_OWNED")
             );
@@ -2057,7 +2083,7 @@ mod tests {
             let handle = app.handle().clone();
             let exit = scope.spawn(move || {
                 super::super::instances::scope_sync(profile.into(), || {
-                    on_owned_process_exit(&handle, 42, |_| {
+                    on_owned_process_exit(&test_ctx(), &handle, 42, |_| {
                         entered_tx.send(()).unwrap();
                         resume_rx.recv_timeout(timeout).unwrap();
                         fs::write(callback_marker, "ERROR HARNESS_FATAL_REPORT: fatal.json\n")
@@ -2073,7 +2099,7 @@ mod tests {
             );
             let observer = scope.spawn(|| {
                 super::super::instances::scope_sync(profile.into(), || {
-                    (has_owned_process(), marker.is_file())
+                    (has_owned_process(&test_ctx()), marker.is_file())
                 })
             });
             resume_tx.send(()).unwrap();
@@ -2086,44 +2112,47 @@ mod tests {
     #[test]
     fn registration_rejects_cancelled_launch_and_replaces_only_expected_pid() {
         super::super::instances::scope_sync("registration-test".into(), || {
-            let launching = launch_guard();
+            let launching = launch_guard(&test_ctx());
             launching.store(true, Ordering::SeqCst);
-            assert!(take_owned_process().is_none());
+            assert!(take_owned_process(&test_ctx()).is_none());
             assert!(!launching.load(Ordering::SeqCst));
             assert!(
-                register_owned_process::<()>(None, || panic!("cancelled spawn"))
+                register_owned_process::<()>(&test_ctx(), None, || panic!("cancelled spawn"))
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(), None);
+            assert_eq!(owned_process_pid(&test_ctx()), None);
 
             launching.store(true, Ordering::SeqCst);
             assert_eq!(
-                register_owned_process(None, || Ok((test_owned(41), 41))).unwrap(),
+                register_owned_process(&test_ctx(), None, || Ok((test_owned(41), 41))).unwrap(),
                 Some(41)
             );
             assert_eq!(
-                register_owned_process(Some(41), || Ok((test_owned(42), 42))).unwrap(),
+                register_owned_process(&test_ctx(), Some(41), || Ok((test_owned(42), 42))).unwrap(),
                 Some(42)
             );
             assert!(
-                register_owned_process::<()>(Some(41), || panic!("stale retry spawn"))
+                register_owned_process::<()>(&test_ctx(), Some(41), || panic!("stale retry spawn"))
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(), Some(42));
+            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
             assert_eq!(
-                register_owned_process::<()>(Some(42), || Err("spawn failed".into())).unwrap_err(),
+                register_owned_process::<()>(&test_ctx(), Some(42), || Err("spawn failed".into()))
+                    .unwrap_err(),
                 "spawn failed"
             );
-            assert_eq!(owned_process_pid(), Some(42));
-            assert_eq!(take_owned_process().map(|owned| owned.pid), Some(42));
+            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
+            assert_eq!(take_owned_process(&test_ctx()).map(|owned| owned.pid), Some(42));
             assert!(
-                register_owned_process::<()>(Some(42), || panic!("cancelled retry spawn"))
+                register_owned_process::<()>(&test_ctx(), Some(42), || {
+                    panic!("cancelled retry spawn")
+                })
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(owned_process_pid(), None);
+            assert_eq!(owned_process_pid(&test_ctx()), None);
         });
     }
 
@@ -2190,12 +2219,12 @@ mod tests {
     #[test]
     fn launch_guard_clears_its_own_profile_outside_original_scope() {
         let guard = super::super::instances::scope_sync("guard-owner-test".into(), || {
-            let launching = launch_guard();
+            let launching = launch_guard(&test_ctx());
             launching.store(true, Ordering::SeqCst);
             LaunchGuard(launching)
         });
         super::super::instances::scope_sync("guard-drop-test".into(), || {
-            let launching = launch_guard();
+            let launching = launch_guard(&test_ctx());
             launching.store(true, Ordering::SeqCst);
             drop(guard);
             assert!(launching.load(Ordering::SeqCst));
@@ -2227,15 +2256,15 @@ mod tests {
         std::thread::scope(|scope| {
             let exit = scope.spawn(move || {
                 super::super::instances::scope_sync(profile.into(), || {
-                    on_owned_process_exit_at(
+                    on_owned_process_exit_at(&test_ctx(), 
                         41,
                         |_| {
                             exiting_tx.send(()).unwrap();
                             Some(1)
                         },
                         |payload| {
-                            assert_eq!(owned_process_pid(), None);
-                            assert_eq!(status::get_status(), status::Status::Stopped);
+                            assert_eq!(owned_process_pid(&test_ctx()), None);
+                            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
                             notified_tx.send(payload).unwrap();
                         },
                     )
@@ -2268,24 +2297,24 @@ mod tests {
         });
 
         super::super::instances::scope_sync(profile.into(), || {
-            assert_eq!(status::get_status(), status::Status::Stopped);
+            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
             assert!(
-                register_owned_process(None, || Ok((test_owned(42), ())))
+                register_owned_process(&test_ctx(), None, || Ok((test_owned(42), ())))
                     .unwrap()
                     .is_some()
             );
-            status::set_status(status::Status::Running);
+            status::set_status(&test_ctx(), status::Status::Running);
             assert!(
-                on_owned_process_exit_at(
+                on_owned_process_exit_at(&test_ctx(), 
                     41,
                     |_| panic!("stale exit must not report"),
                     |_| panic!("stale exit must not notify"),
                 )
                 .is_none()
             );
-            assert_eq!(owned_process_pid(), Some(42));
-            assert_eq!(status::get_status(), status::Status::Running);
-            take_owned_process();
+            assert_eq!(owned_process_pid(&test_ctx()), Some(42));
+            assert_eq!(status::get_status(&test_ctx()), status::Status::Running);
+            take_owned_process(&test_ctx());
         });
     }
 
@@ -2339,7 +2368,12 @@ mod tests {
         super::super::instances::scope_sync(profile.into(), || {
             let mut notified = None;
             let exited =
-                on_owned_process_exit_at(52, |_| Some(-11), |payload| notified = Some(payload));
+                on_owned_process_exit_at(
+                &test_ctx(),
+                52,
+                |_| Some(-11),
+                |payload| notified = Some(payload),
+            );
             assert_eq!(exited.map(|owned| owned.pid), Some(52));
             assert_eq!(
                 notified,
@@ -2348,8 +2382,8 @@ mod tests {
                     exit_code: None
                 })
             );
-            assert_eq!(status::get_status(), status::Status::Stopped);
-            assert_eq!(owned_process_pid(), None);
+            assert_eq!(status::get_status(&test_ctx()), status::Status::Stopped);
+            assert_eq!(owned_process_pid(&test_ctx()), None);
         });
     }
 
@@ -2671,7 +2705,7 @@ setTimeout(() => process.exit(0), 60000);
                 );
                 if mode == "hosted" {
                     assert_eq!(selected, vec![]);
-                    assert!(!reclaim_orphan_port(&bin, port).unwrap());
+                    assert!(!reclaim_orphan_port(&test_ctx(), &bin, port).unwrap());
                     terminate_stale_harness_processes_at(&bin).unwrap();
                     for (pid, handle) in &handles {
                         assert_eq!(
@@ -2694,7 +2728,7 @@ setTimeout(() => process.exit(0), 60000);
                     );
                     assert_ne!(selected[0].1, 0);
                     if mode == "port" {
-                        assert!(reclaim_orphan_port(&bin, port).unwrap());
+                        assert!(reclaim_orphan_port(&test_ctx(), &bin, port).unwrap());
                     } else {
                         terminate_stale_harness_processes_at(&bin).unwrap();
                     }
@@ -2770,7 +2804,8 @@ setTimeout(() => process.exit(0), 60000);
                 .unwrap()
                 .parse::<u16>()
                 .unwrap();
-            assert!(!reclaim_orphan_port(&bin, port).expect("live peer port must be preserved"));
+            assert!(!reclaim_orphan_port(&test_ctx(), &bin, port)
+                    .expect("live peer port must be preserved"));
             terminate_stale_harness_processes_at(&bin).expect("temporary core sweep");
             assert!(
                 child.try_wait().unwrap().is_none(),
@@ -2856,7 +2891,8 @@ setTimeout(() => process.exit(0), 60000);
                     .unwrap();
                 assert!(super::super::utils::is_port_in_use(port));
                 assert!(
-                    reclaim_orphan_port(&bin, port).expect("reclaim temporary orphan listener")
+                    reclaim_orphan_port(&test_ctx(), &bin, port)
+                        .expect("reclaim temporary orphan listener")
                 );
                 assert!(!super::super::utils::is_port_in_use(port));
                 assert_eq!(
