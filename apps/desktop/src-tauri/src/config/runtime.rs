@@ -1,4 +1,6 @@
-use crate::app_services::{RuntimeCaches, ensure_services};
+use crate::app_services::ensure_services;
+#[cfg(test)]
+use crate::app_services::RuntimeCaches;
 use crate::AppHandle;
 use serde::Serialize;
 use std::env;

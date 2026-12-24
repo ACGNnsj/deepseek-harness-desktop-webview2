@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+#[cfg(not(windows))]
+use std::sync::OnceLock;
 use tauri::Manager;
 
 use crate::service::workflow;

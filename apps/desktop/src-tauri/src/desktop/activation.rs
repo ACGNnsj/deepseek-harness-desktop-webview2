@@ -7,7 +7,8 @@
 //! `bring_to_front` 是托盘、`RunEvent::Reopen`、single-instance、通知点击四条
 //! 恢复路径的唯一入口，只组合官方窗口 API（unminimize / show / set_focus）。
 
-use crate::app_services::{ensure_services};
+#[cfg(target_os = "macos")]
+use crate::app_services::ensure_services;
 use crate::{AppHandle, Window};
 pub use crate::config::{CLOSE_ACTION_QUIT, CLOSE_ACTION_TRAY};
 

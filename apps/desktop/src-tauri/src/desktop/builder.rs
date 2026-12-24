@@ -1,5 +1,6 @@
 #[cfg(target_os = "macos")]
 use crate::app_services::{ensure_services};
+#[cfg(target_os = "macos")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 

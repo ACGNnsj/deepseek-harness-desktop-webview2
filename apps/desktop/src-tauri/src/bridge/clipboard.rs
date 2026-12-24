@@ -1,8 +1,8 @@
 use crate::app_services::{ensure_services};
 #[cfg(target_os = "linux")]
 pub(crate) mod x11_owner {
+    use crate::app_services::ensure_services;
     use std::sync::mpsc::{self, SyncSender};
-    use std::sync::Mutex as StdMutex;
 
     pub(crate) struct Request {
         text: String,
