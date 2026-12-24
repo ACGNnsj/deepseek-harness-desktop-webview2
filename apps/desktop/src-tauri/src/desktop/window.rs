@@ -1,8 +1,5 @@
 use crate::{AppHandle, Webview};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
-};
+use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 use tauri::Manager;
 use tauri::{Emitter, Runtime, Url, webview::DownloadEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -671,25 +668,21 @@ pub(crate) fn set_remote_shell_if_current<R: Runtime>(
     true
 }
 
-/// 宿主窗口没了，挂在它上面的 browser guest 也要一起收：登记还在而窗口已销毁时，
+/// 宿主文档释放时收掉它名下的 browser guest：登记还在而文档已释放时，
 /// 下次 acquire 拿到的 lease 会指向一个永远不显示、也无法关闭的孤儿 webview。
-pub(super) fn forget_browser_guests(app: &AppHandle, owner: &str) {
-    close_browser_guests(app, |entry| entry.owner == owner);
-}
-
-pub(super) fn forget_window_browser_guests(app: &AppHandle, window_label: &str) {
-    close_browser_guests(app, |entry| entry.window_label == window_label);
-}
-
-fn close_browser_guests(app: &AppHandle, matches: impl Fn(&BrowserGuestEntry) -> bool) {
-    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
+pub(super) fn forget_browser_guests(app: &AppHandle, window_label: &str, owner: &str) {
+    let Some(session) = super::window_session::ensure_registry(app).get(window_label) else {
         return;
     };
-    let entries = {
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        guard.take_matching(matches)
-    };
-    for entry in &entries {
+    let entries = session.take_browser_guests(|entry| entry.owner == owner);
+    close_browser_guest_entries(app, &entries);
+}
+
+pub(crate) fn close_browser_guest_entries(
+    app: &AppHandle,
+    entries: &[BrowserGuestEntry],
+) {
+    for entry in entries {
         if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
         }
@@ -1096,20 +1089,37 @@ struct BrowserGuestStatus {
     error: Option<BrowserGuestError>,
 }
 
-struct BrowserGuestEntry {
+pub(crate) struct BrowserGuestEntry {
     owner: String,
-    window_label: String,
     label: String,
     history: Vec<String>,
     cursor: usize,
     title: String,
     loading: bool,
     error: Option<BrowserGuestError>,
-    data_directory: std::path::PathBuf,
-    last_bounds: Option<(f64, f64, f64, f64, bool)>,
+    pub(crate) data_directory: std::path::PathBuf,
+    pub(crate) last_bounds: Option<(f64, f64, f64, f64, bool)>,
 }
 
 impl BrowserGuestEntry {
+    pub(crate) fn new(
+        owner: String,
+        label: String,
+        data_directory: std::path::PathBuf,
+    ) -> Self {
+        Self {
+            owner,
+            label,
+            history: Vec::default(),
+            cursor: 0,
+            title: String::default(),
+            loading: false,
+            error: None,
+            data_directory,
+            last_bounds: None,
+        }
+    }
+
     fn status(&self, lease: &str) -> BrowserGuestStatus {
         BrowserGuestStatus {
             lease: lease.to_owned(),
@@ -1166,28 +1176,6 @@ fn browser_guest_error(status: i32) -> Option<BrowserGuestError> {
     })
 }
 
-#[derive(Default)]
-struct BrowserGuestState {
-    leases: HashMap<String, BrowserGuestEntry>,
-    /// 正在被一键清理删除的 guest 数据目录：acquire 在此期间不得为同目录登记 lease。
-    reserved_dirs: HashSet<std::path::PathBuf>,
-}
-
-impl BrowserGuestState {
-    fn take_matching(&mut self, matches: impl Fn(&BrowserGuestEntry) -> bool) -> Vec<BrowserGuestEntry> {
-        let leases: Vec<String> = self
-            .leases
-            .iter()
-            .filter(|(_, entry)| matches(entry))
-            .map(|(lease, _)| lease.clone())
-            .collect();
-        leases
-            .into_iter()
-            .filter_map(|lease| self.leases.remove(&lease))
-            .collect()
-    }
-}
-
 /// 一键清理扫描到的 browser guest 缓存候选（删除包含登录数据，只在用户手动确认时执行）。
 pub(crate) struct BrowserGuestCleanupScan {
     /// 无活跃 lease 的 `dsh-browser-*` 数据目录与体积，待删除。
@@ -1223,21 +1211,7 @@ fn orphan_browser_guest_dirs(
 }
 
 fn live_browser_guest_dirs(app: &AppHandle) -> std::collections::HashSet<std::path::PathBuf> {
-    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
-        return std::collections::HashSet::new();
-    };
-    let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    guard
-        .leases
-        .values()
-        .map(|entry| entry.data_directory.clone())
-        .chain(guard.reserved_dirs.iter().cloned())
-        .collect()
-}
-
-/// 该 guest 数据目录是否仍有活跃 lease（正在打开的浏览器面板）。
-pub(crate) fn browser_guest_dir_in_use(app: &AppHandle, dir: &std::path::Path) -> bool {
-    live_browser_guest_dirs(app).contains(dir)
+    super::window_session::ensure_registry(app).live_browser_guest_dirs()
 }
 
 /// 扫描可清理的 guest 缓存目录并统计体积（同步遍历，调用方应放进 `spawn_blocking`）。
@@ -1277,29 +1251,23 @@ pub(crate) enum BrowserGuestDirDelete {
 /// 登记成功后 `acquire_browser_guest` 不会再为同目录登记新 lease（见其插入点复查），
 /// 删除期间目录不会被新打开的面板占用。
 fn try_reserve_browser_guest_dir(app: &AppHandle, dir: &std::path::Path) -> bool {
-    if app.try_state::<Mutex<BrowserGuestState>>().is_none() {
-        app.manage(Mutex::new(BrowserGuestState::default()));
-    }
-    let state = app.state::<Mutex<BrowserGuestState>>();
-    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    if guard.reserved_dirs.contains(dir)
-        || guard
-            .leases
-            .values()
-            .any(|entry| entry.data_directory == dir)
-    {
-        return false;
-    }
-    guard.reserved_dirs.insert(dir.to_path_buf());
-    true
+    super::window_session::ensure_registry(app).try_reserve_browser_guest_dir(dir)
 }
 
 fn release_browser_guest_dir_reservation(app: &AppHandle, dir: &std::path::Path) {
-    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
-        return;
-    };
-    let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    guard.reserved_dirs.remove(dir);
+    super::window_session::ensure_registry(app).release_browser_guest_dir_reservation(dir);
+}
+
+/// 删除保留的 Drop 守卫：任务被取消（future 析构）时也释放保留，避免进程内泄漏。
+struct BrowserGuestDirReservation<'a> {
+    app: &'a AppHandle,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for BrowserGuestDirReservation<'_> {
+    fn drop(&mut self) {
+        release_browser_guest_dir_reservation(self.app, &self.dir);
+    }
 }
 
 /// 删除无 lease 的 guest 数据目录：先登记删除保留（阻止同目录新 lease），
@@ -1312,6 +1280,10 @@ pub(crate) async fn delete_browser_guest_dir_if_idle(
     if !try_reserve_browser_guest_dir(app, dir) {
         return BrowserGuestDirDelete::InUse;
     }
+    let _reservation = BrowserGuestDirReservation {
+        app,
+        dir: dir.to_path_buf(),
+    };
     const MAX_ATTEMPTS: u32 = 40;
     const RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
     let mut outcome = BrowserGuestDirDelete::Failed;
@@ -1330,32 +1302,49 @@ pub(crate) async fn delete_browser_guest_dir_if_idle(
             Err(_) => tokio::time::sleep(RETRY_DELAY).await,
         }
     }
-    release_browser_guest_dir_reservation(app, dir);
     outcome
 }
 
 /// acquire 失败回滚：目录是本次刚建的、且没有其它 lease 正在使用（并发 acquire
 /// 同一 key 时对方已登记 lease）时才删这个空目录；目录非空时 remove_dir 自然失败。
 async fn rollback_created_guest_dir(app: &AppHandle, dir: &std::path::Path, created_fresh: bool) {
-    if !created_fresh || browser_guest_dir_in_use(app, dir) {
+    if !created_fresh
+        || super::window_session::ensure_registry(app).has_live_browser_guest_dir(dir)
+    {
         return;
     }
     let failed_dir = dir.to_path_buf();
     let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir(failed_dir)).await;
 }
 
-fn browser_guest_update(app: &AppHandle, lease: &str, change: impl FnOnce(&mut BrowserGuestEntry)) {
-    let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() else {
+fn browser_guest_update(
+    app: &AppHandle,
+    window_label: &str,
+    session_id: u64,
+    lease: &str,
+    change: impl FnOnce(&mut BrowserGuestEntry),
+) {
+    let registry = super::window_session::ensure_registry(app);
+    let Some(session) = registry.get(window_label) else {
         return;
     };
+    if session.id != session_id {
+        return;
+    }
     let (owner, status) = {
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        let Some(entry) = guard.leases.get_mut(lease) else {
+        let mut state = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(entry) = state.browser_guests.get_mut(lease) else {
             return;
         };
         change(entry);
         (entry.owner.clone(), entry.status(lease))
     };
+    if !registry.is_current(window_label, session_id) {
+        return;
+    }
     let _ = app.emit_to(
         tauri::EventTarget::webview(owner),
         "dsh-browser-guest-state",
@@ -1363,13 +1352,20 @@ fn browser_guest_update(app: &AppHandle, lease: &str, change: impl FnOnce(&mut B
     );
 }
 
-fn browser_guest_label(app: &AppHandle, owner: &str, lease: &str) -> Result<String, String> {
-    let state = app
-        .try_state::<Mutex<BrowserGuestState>>()
-        .ok_or("BROWSER_GUEST_NOT_FOUND")?;
-    let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-    match guard.leases.get(lease) {
-        Some(entry) if entry.owner == owner => Ok(entry.label.clone()),
+fn browser_guest_label(
+    app: &AppHandle,
+    window_label: &str,
+    owner: &str,
+    lease: &str,
+) -> Result<(String, u64), String> {
+    let registry = super::window_session::ensure_registry(app);
+    let session = registry.get(window_label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+    let guard = session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    match guard.browser_guests.get(lease) {
+        Some(entry) if entry.owner == owner => Ok((entry.label.clone(), session.id)),
         _ => Err("BROWSER_GUEST_NOT_FOUND".into()),
     }
 }
@@ -1385,7 +1381,13 @@ fn require_browser_guest_caller(webview: &Webview) -> Result<(), String> {
 // WebView2 只在 NavigationCompleted 上暴露导航错误；wry 的 on_page_load 丢掉了它，
 // 所以这里自己挂 COM 事件，把失败原因转成前端认识的 Chromium 错误码。
 #[cfg(windows)]
-fn watch_browser_guest_navigation(app: AppHandle, guest: &tauri::Webview, lease: String) {
+fn watch_browser_guest_navigation(
+    app: AppHandle,
+    guest: &tauri::Webview,
+    lease: String,
+    window_label: String,
+    session_id: u64,
+) {
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS;
     use webview2_com::NavigationCompletedEventHandler;
     let _ = guest.with_webview(move |platform| {
@@ -1402,7 +1404,7 @@ fn watch_browser_guest_navigation(app: AppHandle, guest: &tauri::Webview, lease:
                 return Ok(());
             }
             let code = status.0;
-            browser_guest_update(&app, &lease, move |entry| {
+            browser_guest_update(&app, &window_label, session_id, &lease, move |entry| {
                 entry.error = browser_guest_error(code);
             });
             Ok(())
@@ -1428,9 +1430,17 @@ pub async fn acquire_browser_guest(
     // 契约里保留 Electron 的分区名（前端只转发）；WebView2 的隔离靠下面的 data_directory。
     let partition = format!("persist:dsh-browser-{key}");
     let app = webview.app_handle().clone();
-    if app.try_state::<Mutex<BrowserGuestState>>().is_none() {
-        app.manage(Mutex::new(BrowserGuestState::default()));
-    }
+    let window_label = webview.window().label().to_owned();
+    let owner = webview.label().to_owned();
+    let registry = super::window_session::ensure_registry(&app);
+    let session = match registry.get(&window_label) {
+        Some(session) => session,
+        // 会话尚未建立但窗口确实存在（首次 acquire）时才创建；窗口已被销毁的
+        // 迟到 IPC 不得复活僵尸会话（Destroyed 已不会再为这个实例触发）。
+        None if app.get_window(&window_label).is_some() => registry.get_or_create(&window_label),
+        None => return Err("BROWSER_GUEST_WINDOW_DESTROYED".into()),
+    };
+    let session_id = session.id;
     static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
     let lease = format!("browser-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
     let data_directory = app
@@ -1440,12 +1450,8 @@ pub async fn acquire_browser_guest(
         .join("browser")
         .join(format!("dsh-browser-{key}"));
     // 建目录前先快速预检：一键清理正在删除该目录时直接拒绝，避免先建空壳再被拒。
-    {
-        let state = app.state::<Mutex<BrowserGuestState>>();
-        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        if guard.reserved_dirs.contains(&data_directory) {
-            return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
-        }
+    if registry.is_browser_guest_dir_reserved(&data_directory) {
+        return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
     }
     let dir_for_create = data_directory.clone();
     let created_fresh = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
@@ -1456,36 +1462,18 @@ pub async fn acquire_browser_guest(
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
-    let owner = webview.label().to_owned();
-    // 一键清理正在删除这个目录时拒绝登记，等清理结束由前端重试即可。
-    // 预检之后目录可能被清理预留抢占：锁外回滚本次刚建的空壳，别留空目录。
-    let cleanup_in_progress = {
-        let state = app.state::<Mutex<BrowserGuestState>>();
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        if guard.reserved_dirs.contains(&data_directory) {
-            true
-        } else {
-            guard.leases.insert(
-                lease.clone(),
-                BrowserGuestEntry {
-                    owner: owner.clone(),
-                    window_label: webview.window().label().to_owned(),
-                    label: lease.clone(),
-                    history: Vec::default(),
-                    cursor: 0,
-                    title: String::default(),
-                    loading: false,
-                    error: None,
-                    data_directory: data_directory.clone(),
-                    last_bounds: None,
-                },
-            );
-            false
-        }
-    };
-    if cleanup_in_progress {
+    // 登记时在 registry 内复查目录未被清理保留、且窗口实例未被销毁/重建；
+    // 任一失败都回滚本次刚建的空壳，别留空目录。
+    let entry = BrowserGuestEntry::new(
+        owner.clone(),
+        lease.clone(),
+        data_directory.clone(),
+    );
+    if let Err(error) =
+        registry.register_browser_guest_lease(&window_label, session_id, lease.clone(), entry)
+    {
         rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
-        return Err("BROWSER_GUEST_CLEANUP_IN_PROGRESS: guest cache is being cleaned up, please retry".into());
+        return Err(error.to_string());
     }
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     let load_app = app.clone();
@@ -1495,12 +1483,18 @@ pub async fn acquire_browser_guest(
     let window_app = app.clone();
     let window_lease = lease.clone();
     let window_owner = owner.clone();
+    let new_window_label = window_label.clone();
+    let load_window_label = window_label.clone();
+    let title_window_label = window_label.clone();
     let mut builder = tauri::WebviewBuilder::new(&lease, tauri::WebviewUrl::External(blank))
         .data_directory(data_directory.clone())
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .on_navigation(move |url| browser_guest_navigation_allowed(url))
         .on_new_window(move |url, _| {
-            if matches!(url.scheme(), "http" | "https") {
+            if matches!(url.scheme(), "http" | "https")
+                && super::window_session::ensure_registry(&window_app)
+                    .is_current(&new_window_label, session_id)
+            {
                 let _ = window_app.emit_to(
                     tauri::EventTarget::webview(window_owner.clone()),
                     "dsh-browser-open-requested",
@@ -1512,7 +1506,7 @@ pub async fn acquire_browser_guest(
         .on_page_load(move |view, payload| {
             let loading = payload.event() == tauri::webview::PageLoadEvent::Started;
             let url = view.url().map(|url| url.to_string()).unwrap_or_default();
-            browser_guest_update(&load_app, &load_lease, move |entry| {
+            browser_guest_update(&load_app, &load_window_label, session_id, &load_lease, move |entry| {
                 entry.loading = loading;
                 if loading {
                     entry.error = None;
@@ -1522,7 +1516,7 @@ pub async fn acquire_browser_guest(
             });
         })
         .on_document_title_changed(move |_view, title| {
-            browser_guest_update(&title_app, &title_lease, move |entry| {
+            browser_guest_update(&title_app, &title_window_label, session_id, &title_lease, move |entry| {
                 entry.title = title;
             });
         })
@@ -1539,31 +1533,29 @@ pub async fn acquire_browser_guest(
     ) {
         Ok(guest) => guest,
         Err(error) => {
-            if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
-                state
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .leases
-                    .remove(&lease);
-            }
+            session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .browser_guests
+                .remove(&lease);
             rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
             return Err(error.to_string());
         }
     };
     if let Err(error) = guest.hide() {
         let _ = guest.close();
-        if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
-            state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .leases
-                .remove(&lease);
-        }
+        session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .browser_guests
+            .remove(&lease);
         rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
         return Err(error.to_string());
     }
     #[cfg(windows)]
-    watch_browser_guest_navigation(app.clone(), &guest, lease.clone());
+    watch_browser_guest_navigation(app.clone(), &guest, lease.clone(), window_label, session_id);
     crate::desktop::deep_link::drain_pending_oauth(&app, webview.label());
     Ok(BrowserGuestReservation { lease, partition })
 }
@@ -1579,7 +1571,8 @@ pub async fn navigate_browser_guest(
     url: String,
 ) -> Result<(), String> {
     let app = webview.app_handle().clone();
-    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    let window_label = webview.window().label().to_owned();
+    let (label, _session_id) = browser_guest_label(&app, &window_label, webview.label(), &lease)?;
     let parsed = Url::parse(&url).map_err(|error| format!("BROWSER_GUEST_INVALID_URL: {error}"))?;
     if !browser_guest_navigation_allowed(&parsed) {
         return Err("BROWSER_GUEST_INVALID_URL: only http(s) without credentials is allowed".into());
@@ -1595,9 +1588,10 @@ pub async fn browser_guest_history(
     action: String,
 ) -> Result<(), String> {
     let app = webview.app_handle().clone();
-    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    let window_label = webview.window().label().to_owned();
+    let (label, session_id) = browser_guest_label(&app, &window_label, webview.label(), &lease)?;
     if action == "clear" {
-        browser_guest_update(&app, &lease, |entry| {
+        browser_guest_update(&app, &window_label, session_id, &lease, |entry| {
             if let Some(current) = entry.history.get(entry.cursor).cloned() {
                 entry.history = vec![current];
             }
@@ -1606,11 +1600,14 @@ pub async fn browser_guest_history(
         return Ok(());
     }
     let target = {
-        let state = app
-            .try_state::<Mutex<BrowserGuestState>>()
+        let session = super::window_session::ensure_registry(&app)
+            .get(&window_label)
             .ok_or("BROWSER_GUEST_NOT_FOUND")?;
-        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        let entry = guard.leases.get(&lease).ok_or("BROWSER_GUEST_NOT_FOUND")?;
+        let guard = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let entry = guard.browser_guests.get(&lease).ok_or("BROWSER_GUEST_NOT_FOUND")?;
         match action.as_str() {
             "back" if entry.cursor > 0 => Some(entry.history[entry.cursor - 1].clone()),
             "forward" if entry.cursor + 1 < entry.history.len() => {
@@ -1645,7 +1642,11 @@ pub async fn update_browser_guest(
         return Err("BROWSER_GUEST_INVALID_BOUNDS".into());
     }
     let app = webview.app_handle().clone();
-    let label = browser_guest_label(&app, webview.label(), &lease)?;
+    let window_label = webview.window().label().to_owned();
+    let (label, _session_id) = browser_guest_label(&app, &window_label, webview.label(), &lease)?;
+    let session = super::window_session::ensure_registry(&app)
+        .get(&window_label)
+        .ok_or("BROWSER_GUEST_NOT_FOUND")?;
     // 不做 CSS 矩形预检：CSS 未变但窗口跨 DPI/跨屏时逻辑矩形已变，预检会把
     // JS 侧（键含 screenX/screenY/DPR）放行过来的更新提前挡掉。JS 脏检查已滤
     // 掉绝大多数冗余推送，直接走下面的逻辑矩形脏检查即可。
@@ -1675,27 +1676,28 @@ pub async fn update_browser_guest(
         (height * zoom).max(1.),
         visible,
     );
-    let already_applied = app.try_state::<Mutex<BrowserGuestState>>().is_some_and(|state| {
-        let guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        guard
-            .leases
-            .get(&lease)
-            .is_some_and(|entry| entry.last_bounds == Some(bounds_key))
-    });
+    let already_applied = session
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .browser_guests
+        .get(&lease)
+        .is_some_and(|entry| entry.last_bounds == Some(bounds_key));
     if already_applied {
         return Ok(());
     }
-    let record_bounds = |app: &AppHandle| {
-        if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
-            let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-            if let Some(entry) = guard.leases.get_mut(&lease) {
-                entry.last_bounds = Some(bounds_key);
-            }
+    let record_bounds = || {
+        let mut guard = session
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(entry) = guard.browser_guests.get_mut(&lease) {
+            entry.last_bounds = Some(bounds_key);
         }
     };
     if !visible || width == 0. || height == 0. {
         guest.hide().map_err(|error| error.to_string())?;
-        record_bounds(&app);
+        record_bounds();
         return Ok(());
     }
     guest
@@ -1710,37 +1712,37 @@ pub async fn update_browser_guest(
         .set_zoom(config::normalize_zoom_factor(zoom))
         .map_err(|error| error.to_string())?;
     guest.show().map_err(|error| error.to_string())?;
-    record_bounds(&app);
+    record_bounds();
     Ok(())
 }
 
 /// 界面缩放变更后使全部 guest 的 bounds 缓存失效，下一次 `update_browser_guest`
 /// 必定按新 zoom 重算逻辑矩形（JS 侧 ResizeObserver/scroll 会自然补推一次）。
 pub(crate) fn clear_browser_guest_bounds_cache(app: &AppHandle) {
-    if let Some(state) = app.try_state::<Mutex<BrowserGuestState>>() {
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        for entry in guard.leases.values_mut() {
-            entry.last_bounds = None;
-        }
-    }
+    super::window_session::ensure_registry(app).clear_browser_guest_bounds_cache();
 }
 
 #[tauri::command]
 pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
     let app = webview.app_handle().clone();
-    let removed = app.try_state::<Mutex<BrowserGuestState>>().and_then(|state| {
-        let mut guard = state.lock().unwrap_or_else(|error| error.into_inner());
-        let owned = guard
-            .leases
-            .get(&lease)
-            .is_some_and(|entry| entry.owner == webview.label());
-        if !owned {
-            return None;
-        }
-        // 分区目录按 #78 保留登录态，释放只关 webview 不删目录；手动一键清理时另行删除。
-        let entry = guard.leases.remove(&lease)?;
-        Some(entry)
-    });
+    let window_label = webview.window().label().to_owned();
+    let removed = super::window_session::ensure_registry(&app)
+        .get(&window_label)
+        .and_then(|session| {
+            let mut guard = session
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let owned = guard
+                .browser_guests
+                .get(&lease)
+                .is_some_and(|entry| entry.owner == webview.label());
+            if !owned {
+                return None;
+            }
+            // 分区目录按 #78 保留登录态，释放只关 webview 不删目录；手动一键清理时另行删除。
+            guard.browser_guests.remove(&lease)
+        });
     if let Some(entry) = removed {
         if let Some(guest) = app.get_webview(&entry.label) {
             let _ = guest.close();
@@ -1845,7 +1847,7 @@ pub async fn release_harness_webview(
     if let Some(document) = document.flatten() {
         document.lock().unwrap().closed = true;
     }
-    forget_browser_guests(&app, &label);
+    forget_browser_guests(&app, &owner, &label);
     Ok(())
 }
 
@@ -2318,21 +2320,14 @@ mod session_navigation_tests {
 
 #[cfg(test)]
 mod browser_guest_tests {
-    use super::{BrowserGuestEntry, BrowserGuestState, BrowserGuestStatus, orphan_browser_guest_dirs};
+    use super::{BrowserGuestEntry, BrowserGuestStatus, orphan_browser_guest_dirs};
 
     fn entry() -> BrowserGuestEntry {
-        BrowserGuestEntry {
-            owner: "harness-1".into(),
-            window_label: "main".into(),
-            label: "browser-1".into(),
-            history: Vec::default(),
-            cursor: 0,
-            title: String::default(),
-            loading: false,
-            error: None,
-            data_directory: std::path::PathBuf::from("guest-data"),
-            last_bounds: None,
-        }
+        BrowserGuestEntry::new(
+            "harness-1".into(),
+            "browser-1".into(),
+            std::path::PathBuf::from("guest-data"),
+        )
     }
 
     fn status(entry: &BrowserGuestEntry) -> BrowserGuestStatus {
@@ -2414,24 +2409,30 @@ mod browser_guest_tests {
 
     #[test]
     fn reclaim_takes_guests_by_owner_or_window() {
-        let mut state = BrowserGuestState::default();
-        state.leases.insert("browser-1".into(), entry());
-        state.leases.insert(
+        let registry = crate::desktop::window_session::WindowRegistry::default();
+        let main = registry.get_or_create("main");
+        let other = registry.get_or_create("other");
+        main.state
+            .lock()
+            .unwrap()
+            .browser_guests
+            .insert("browser-1".into(), entry());
+        other.state.lock().unwrap().browser_guests.insert(
             "browser-2".into(),
-            BrowserGuestEntry {
-                owner: "harness-2".into(),
-                window_label: "other".into(),
-                label: "browser-2".into(),
-                ..entry()
-            },
+            BrowserGuestEntry::new(
+                "harness-2".into(),
+                "browser-2".into(),
+                std::path::PathBuf::from("guest-data"),
+            ),
         );
-        let taken = state.take_matching(|entry| entry.owner == "harness-2");
-        assert_eq!(taken.len(), 1);
-        assert_eq!(taken[0].label, "browser-2");
-        let taken_main = state.take_matching(|entry| entry.window_label == "main");
+        let taken_other = other.take_browser_guests(|entry| entry.owner == "harness-2");
+        assert_eq!(taken_other.len(), 1);
+        assert_eq!(taken_other[0].label, "browser-2");
+        let taken_main = main.take_browser_guests(|_| true);
         assert_eq!(taken_main.len(), 1);
         assert_eq!(taken_main[0].label, "browser-1");
-        assert!(state.leases.is_empty());
+        assert!(main.state.lock().unwrap().browser_guests.is_empty());
+        assert!(other.state.lock().unwrap().browser_guests.is_empty());
     }
 
     #[test]
