@@ -351,7 +351,7 @@ pub async fn snapshot_plugin(
     id: String,
 ) -> Result<plugin::snapshot::SnapshotInfo, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
+    let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::create(&ctx, &app_handle, &id)
@@ -368,7 +368,7 @@ pub async fn snapshot_plugins(
     ids: Vec<String>,
 ) -> Result<Vec<plugin::snapshot::SnapshotResult>, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
+    let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::create_many(&ctx, &app_handle, &ids)
@@ -446,7 +446,7 @@ pub async fn delete_plugin_backup(
     id: String,
 ) -> Result<(), String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    let operation = plugin::acquire_operation_lock(&PluginServices::default()).await?;
+    let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         plugin::snapshot::delete(&ctx, &app_handle, &id)

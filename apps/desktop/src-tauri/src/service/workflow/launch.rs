@@ -815,6 +815,7 @@ fn wait_harness(
 )]
 fn supervise_harness(
     ctx: &ProfileCtx,
+    workflow: &WorkflowServices,
     mut on_exit: impl FnMut(u32, Option<i64>, Option<&Path>),
     log_path: &PathBuf,
     started: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
@@ -938,7 +939,7 @@ fn supervise_harness(
             Ok(true)
         );
         if code == Some(1) && duplicate && attempt < 3 {
-            log_fatal_report(log_path, &report_path, &WorkflowServices::default());
+            log_fatal_report(log_path, &report_path, workflow);
             log::warn!(
                 "DUPLICATE_LOADER_ENTRY: dsh exited early with duplicate loader entry \
                  (pid={pid}, code=1); resetting profile root and relaunching (attempt {attempt}/3)"
@@ -1612,14 +1613,14 @@ pub(super) async fn launch_prepared(
                 let exit_pid_path = pid_path.clone();
                 let result = supervise_harness(
                     &ctx,
+                    &workflow,
                     |pid, code, report_path| {
                         let released = on_owned_process_exit_at(
                             &ctx,
                             pid,
                             |_| {
                                 if let Some(report_path) = report_path {
-                                    log_fatal_report(&log_path, report_path,
-                                        &WorkflowServices::default());
+                                    log_fatal_report(&log_path, report_path, &workflow);
                                 }
                                 code
                             },
@@ -1693,7 +1694,7 @@ pub(super) async fn launch_prepared(
                             let signature =
                                 spawn_output_readers(
                                     &ctx,
-                                    &WorkflowServices::default(),
+                                    &workflow,
                                     Some(stdout),
                                     Some(stderr),
                                     log_path.clone(),
@@ -2070,7 +2071,10 @@ mod tests {
                 let result = super::super::utils::with_output_reader_failure(reader, || {
                     let supervise_ctx =
                         super::super::instances::ProfileCtx::for_profile(profile.clone());
-                    supervise_harness(&supervise_ctx, 
+                    supervise_harness(
+                        &supervise_ctx,
+                        &WorkflowServices::default(),
+                        
                         |pid, code, report_path| {
                             on_owned_process_exit_at(&supervise_ctx, 
                                 pid,
