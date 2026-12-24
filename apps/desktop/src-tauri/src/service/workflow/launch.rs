@@ -232,6 +232,7 @@ async fn configure_harness_heap(
 )]
 fn spawn_unix_harness(
     ctx: &ProfileCtx,
+    workflow: &WorkflowServices,
     node_abs: &Path,
     args: Vec<OsString>,
     envs: &HashMap<String, String>,
@@ -357,8 +358,8 @@ fn spawn_unix_harness(
             });
         }
         let signature = super::utils::spawn_detached_output_reader(
-        &ensure_services(&app_handle).workflow,
             ctx,
+            workflow,
             log_path.to_path_buf(),
             start_offset,
             stderr_log_path,
@@ -387,8 +388,8 @@ fn spawn_unix_harness(
             .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
         let pid = child.id();
         let signature = spawn_output_readers(
-        &ensure_services(&app_handle).workflow,
             ctx,
+            workflow,
             child.stdout.take(),
             child.stderr.take(),
             log_path.to_path_buf(),
@@ -1709,6 +1710,7 @@ pub(super) async fn launch_prepared(
                         {
                             spawn_unix_harness(
                                 &ctx,
+                                workflow,
                                 &node_abs,
                                 args,
                                 &envs,
