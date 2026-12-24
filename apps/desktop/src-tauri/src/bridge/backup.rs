@@ -22,12 +22,7 @@ pub async fn export_recovery_backup(
 ) -> Result<backup::BackupInfo, String> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire().await?;
-    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-    instances::scope(
-        ctx.profile().to_owned(),
-        crate::service::workflow::stop(app_handle.clone()),
-    )
-    .await?;
+    crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     let source = crate::config::get_dsh_data_path(&app_handle);
     let app_data = crate::config::get_base_dir(&app_handle);
     mutation
@@ -92,12 +87,7 @@ pub async fn restore_profile(
         if instances::attached_elsewhere(&profile, window.label()) {
             return Err("PROFILE_IN_USE: detach other windows before restoring profile".into());
         }
-        // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-        instances::scope(
-            ctx.profile().to_owned(),
-            crate::service::workflow::stop(app_handle.clone()),
-        )
-        .await?;
+        crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
         backup::RestoreMode::Overwrite
     };
     let restore_profile = profile.clone();

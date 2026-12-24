@@ -98,13 +98,7 @@ pub fn setup(app_handle: crate::AppHandle) {
                 &app_for_start,
                 MAIN_WINDOW_LABEL,
             );
-        // workflow::start 尚未迁 ctx（PR 2），临时边界 scope。
-        if let Err(e) = crate::service::workflow::instances::scope(
-            ctx.profile().to_owned(),
-            crate::service::workflow::start(app_for_start),
-        )
-        .await
-        {
+        if let Err(e) = crate::service::workflow::start(&ctx, app_for_start).await {
             log::error!("start failed: {}", e);
         }
     });
@@ -1986,11 +1980,7 @@ fn stop_harness_after_window_destroyed(
         if let Ok(_transition) = crate::service::workflow::acquire_core_transition().await
             && !crate::service::workflow::instances::is_attached(&profile)
         {
-            let _ = crate::service::workflow::instances::scope(
-                ctx.profile().to_owned(),
-                crate::service::workflow::stop(app),
-            )
-            .await;
+            let _ = crate::service::workflow::stop(&ctx, app).await;
         }
         crate::WINDOW_DESTROYED_STOP_REQUESTED.store(false, std::sync::atomic::Ordering::SeqCst);
     });

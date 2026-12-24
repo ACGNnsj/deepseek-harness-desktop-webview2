@@ -67,12 +67,7 @@ pub async fn migrate_dependencies_root(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire().await?;
     ctx.require_exclusive()?;
-    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-    crate::service::workflow::instances::scope(
-        ctx.profile().to_owned(),
-        crate::service::workflow::stop(app_handle.clone()),
-    )
-    .await?;
+    crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     deps_root::sweep_stale_harness(&app_handle, ctx.profile()).await;
     let app = app_handle.clone();
     let outcome = deps_root::migrate(

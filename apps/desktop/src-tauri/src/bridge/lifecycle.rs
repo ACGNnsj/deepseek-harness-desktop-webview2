@@ -84,9 +84,12 @@ fn install_lock() -> &'static tokio::sync::Mutex<()> {
 
 /// 安装失败后把状态从 Installing 复位，避免后续调用被“正在安装”卡死。
 /// 仅在失败路径调用；成功路径保持原有状态语义（由前端随后 launch 续接）。
-fn reset_install_status(app_handle: &AppHandle) {
-    workflow::status::set_status(workflow::status::Status::Stopped);
-    workflow::status::emit_status(app_handle);
+fn reset_install_status(
+    ctx: &crate::service::workflow::instances::ProfileCtx,
+    app_handle: &AppHandle,
+) {
+    workflow::status::set_status(ctx, workflow::status::Status::Stopped);
+    workflow::status::emit_status(ctx, app_handle);
 }
 
 /// 按当前设置同步命令行集成（shim + PATH 注册）。
@@ -121,6 +124,7 @@ pub async fn install_dependencies(
 ) -> Result<bool, String> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    let ctx = crate::service::workflow::instances::ProfileCtx::for_profile(profile.clone());
     crate::service::workflow::instances::scope(profile, async move {
 
     // 并发/重入防护：使用独立互斥锁而非依赖 Status::Installing——
@@ -183,11 +187,11 @@ pub async fn install_dependencies(
     // 最新版本，避免一次依赖自愈意外触发核心更新。
     if dsh_files_ok && pnpm_ok && (!npm_ok || !git_ok) {
         log::info!("Auxiliary dependency missing, provisioning without core update check");
-        workflow::status::set_status(workflow::status::Status::Installing);
-        workflow::status::emit_status(&app_handle);
-        if let Err(e) = workflow::install(&app_handle, None, None).await {
+        workflow::status::set_status(&ctx, workflow::status::Status::Installing);
+        workflow::status::emit_status(&ctx, &app_handle);
+        if let Err(e) = workflow::install(&ctx, &app_handle, None, None).await {
             log::error!("Auxiliary dependency installation failed, resetting status: {e}");
-            reset_install_status(&app_handle);
+            reset_install_status(&ctx, &app_handle);
             return Err(e);
         }
         sync_cli_link(&app_handle);
@@ -356,19 +360,19 @@ pub async fn install_dependencies(
     }
 
     log::info!("Dependencies missing or outdated, starting installation process");
-    workflow::status::set_status(workflow::status::Status::Installing);
-    workflow::status::emit_status(&app_handle);
+    workflow::status::set_status(&ctx, workflow::status::Status::Installing);
+    workflow::status::emit_status(&ctx, &app_handle);
     // 返回 dsh 是否真正落盘更新：仅重装 npm/pnpm/Git 或全部任务被跳过（例如
     // 版本相同仅记录滞后）时为 false，前端据此决定是否重启页面/保留更新提示。
     // 已装核心高于最新稳定版时上面已把安装目标清空，workflow 不会把它当过期降级。
     let install_target = dsh_latest.and_then(Result::ok);
-    let updated = match workflow::install(&app_handle, install_target, dsh_version).await {
+    let updated = match workflow::install(&ctx, &app_handle, install_target, dsh_version).await {
         Ok(updated) => updated,
         Err(e) => {
             // 安装失败把状态复位，避免后续 install_dependencies 命中
             // “正在安装”被静默跳过（否则必须重启应用才能重试）
             log::error!("Installation failed, resetting status: {e}");
-            reset_install_status(&app_handle);
+            reset_install_status(&ctx, &app_handle);
             return Err(e);
         }
     };
@@ -508,11 +512,9 @@ pub async fn launch_harness(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        workflow::launch(app_handle).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    workflow::launch(&ctx, app_handle).await
 }
 
 /// 停止 Harness 服务
@@ -522,12 +524,9 @@ pub async fn shutdown_harness(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(
-        profile,
-        async move { workflow::stop(app_handle).await },
-    )
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    workflow::stop(&ctx, app_handle).await
 }
 
 /// 重启 Harness 服务
@@ -537,11 +536,9 @@ pub async fn restart_harness(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        workflow::restart(app_handle).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    workflow::restart(&ctx, app_handle).await
 }
 
 /// 隔离解析失败的补丁层：当前档案层 + home 层（错误页「隔离损坏的补丁文件」入口）。
@@ -595,8 +592,8 @@ pub fn get_dsh_status(
     app_handle: AppHandle,
     window: crate::Window,
 ) -> workflow::status::Status {
-    let profile = workflow::instances::window_profile(&app_handle, window.label());
-    workflow::instances::scope_sync(profile, workflow::status::get_status)
+    let ctx = workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    workflow::status::get_status(&ctx)
 }
 
 /// 运行时文件是否已全部在盘（Dsh / pnpm / npm；Windows 还要求 Git 可用，

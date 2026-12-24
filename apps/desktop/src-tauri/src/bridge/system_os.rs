@@ -17,23 +17,18 @@ pub async fn proxy_health_check(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<crate::service::workflow::HealthCheck, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let port = crate::service::workflow::instances::port(&app_handle);
-        crate::service::workflow::proxy_health_check(port).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    crate::service::workflow::proxy_health_check(&ctx, ctx.port(&app_handle)).await
 }
 
 /// Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
 #[tauri::command]
 #[specta::specta]
 pub fn harness_output_progress(app_handle: AppHandle, window: crate::Window) -> u64 {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope_sync(
-        profile,
-        crate::service::workflow::harness_output_progress,
-    )
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    crate::service::workflow::harness_output_progress(&ctx)
 }
 
 /// 就绪提交窗口的 ownership 复核：只读后端进程槽位与启动守卫，不发 HTTP。
@@ -45,11 +40,9 @@ pub fn harness_ownership(
     app_handle: AppHandle,
     window: crate::Window,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope_sync(
-        profile,
-        crate::service::workflow::recheck_ownership,
-    )
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    crate::service::workflow::recheck_ownership(&ctx)
 }
 
 /// 运行时/版本/诊断信息（侧边栏展示）
@@ -59,14 +52,12 @@ pub async fn get_runtime_info(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<config::RuntimeInfo, String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let port = crate::service::workflow::instances::port(&app_handle);
-        let mut info = config::runtime_info(&app_handle, port);
-        info.dsh_version = core::active_version(&app_handle).or(info.dsh_version);
-        Ok(info)
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let port = ctx.port(&app_handle);
+    let mut info = config::runtime_info(&app_handle, port);
+    info.dsh_version = core::active_version(&app_handle).or(info.dsh_version);
+    Ok(info)
 }
 
 /// 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
@@ -77,7 +68,9 @@ pub async fn open_in_browser(
     app_handle: AppHandle,
 ) -> Result<(), String> {
     ensure_local_login_document(&app_handle, window.label())?;
-    let url = crate::service::workflow::auth::login_url(&app_handle, window.label())?;
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let url = crate::service::workflow::auth::login_url(&ctx, &app_handle)?;
     app_handle
         .opener()
         .open_url(url, None::<&str>)
@@ -117,7 +110,9 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
     window_label: &str,
 ) -> Result<(), String> {
     ensure_local_login_document(app_handle, window_label)?;
-    let url = crate::service::workflow::auth::login_url(app_handle, window_label)?;
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(app_handle, window_label);
+    let url = crate::service::workflow::auth::login_url(&ctx, app_handle)?;
     crate::bridge::clipboard::write_protected_clipboard_text(url).await
 }
 
@@ -132,13 +127,10 @@ pub async fn copy_service_url(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let url =
-            config::get_dsh_service_url(crate::service::workflow::instances::port(&app_handle));
-        crate::bridge::write_clipboard_text(url).await
-    })
-    .await
+    let ctx =
+        crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    let url = config::get_dsh_service_url(ctx.port(&app_handle));
+    crate::bridge::write_clipboard_text(url).await
 }
 
 

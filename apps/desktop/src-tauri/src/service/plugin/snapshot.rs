@@ -666,8 +666,15 @@ pub async fn restore(app_handle: &AppHandle, id: &str) -> Result<(), String> {
     verify_archive_integrity(&archive_path, &manifest)?;
 
     // 操作锁 + 停止服务（与安装/卸载一致，还原期间避免资源竞争）
-    if crate::service::workflow::has_owned_process()
-        && let Err(e) = crate::service::workflow::stop(app_handle.clone()).await
+    if crate::service::workflow::has_owned_process(
+        &crate::service::workflow::instances::current_or_default(),
+    ) && let Err(e) = crate::service::workflow::stop(
+        &crate::service::workflow::instances::ProfileCtx::for_profile(
+            crate::service::profile::active_profile(&app_handle),
+        ),
+        app_handle.clone(),
+    )
+    .await
     {
         log::warn!("failed to stop harness before plugin restore: {e}");
     }

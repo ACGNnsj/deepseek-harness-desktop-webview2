@@ -364,7 +364,9 @@ async fn ensure_scoped(app_handle: &AppHandle) -> Result<(), String> {
         .into_iter()
         .filter(|p| p.internal && !p.unsupported_on(core_version.as_deref()))
         .collect();
-    if crate::service::workflow::has_owned_process() {
+    if crate::service::workflow::has_owned_process(
+        &crate::service::workflow::instances::current_or_default(),
+    ) {
         if config::manifest::read(app_handle).is_none() {
             return Err("INTERNAL_PLUGIN_RESTART_REQUIRED: 内置插件清单不可读；请恢复应用资源后通过正常启动重试。".into());
         }

@@ -120,12 +120,7 @@ pub async fn migrate_data_dir(
     let recorded =
         data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
     reject_unreadable_markers(recorded.clone())?;
-    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-    crate::service::workflow::instances::scope(
-        ctx.profile().to_owned(),
-        crate::service::workflow::stop(app_handle.clone()),
-    )
-    .await?;
+    crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
     data_dir::migrate(app, PathBuf::from(parent), leaf, mutation, ctx.profile().to_owned()).await
@@ -146,12 +141,7 @@ pub async fn rollback_data_dir(
     let recorded =
         data_dir::all_harness_markers(&crate::config::get_dsh_data_path(&app_handle));
     reject_unreadable_markers(recorded.clone())?;
-    // workflow::stop 尚未迁 ctx（PR 2），临时边界 scope。
-    crate::service::workflow::instances::scope(
-        ctx.profile().to_owned(),
-        crate::service::workflow::stop(app_handle.clone()),
-    )
-    .await?;
+    crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
     data_dir::rollback(app, backup.map(PathBuf::from), mutation, ctx.profile().to_owned()).await

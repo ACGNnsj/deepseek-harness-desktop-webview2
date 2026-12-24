@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering;
 
 use crate::config;
 
+use super::instances::ProfileCtx;
 use super::process::{has_owned_process, launch_guard};
 
 #[derive(serde::Serialize, specta::Type)]
@@ -19,11 +20,11 @@ fn not_owned_probe_signal(launch_in_progress: bool) -> &'static str {
     }
 }
 
-pub async fn proxy_health_check(port: u16) -> Result<HealthCheck, String> {
-    if !has_owned_process() {
-        return Err(not_owned_probe_signal(launch_guard().load(Ordering::SeqCst)).to_string());
+pub async fn proxy_health_check(ctx: &ProfileCtx, port: u16) -> Result<HealthCheck, String> {
+    if !has_owned_process(ctx) {
+        return Err(not_owned_probe_signal(launch_guard(ctx).load(Ordering::SeqCst)).to_string());
     }
-    super::auth::launch_url(port)?;
+    super::auth::launch_url(ctx, port)?;
     Ok(HealthCheck {
         status: "healthy - Harness process ready".into(),
         boot_html: String::new(),
@@ -42,16 +43,16 @@ fn ownership_recheck_signal(owned: bool, launch_in_progress: bool) -> Result<(),
 ///
 /// 冷启动时 Harness 会在导入插件期间持续输出，端口探测却一直返回同一个失败
 /// 原因；前端据此区分「仍在推进」与「卡住不动」，避免慢机器上误报启动失败。
-pub fn harness_output_progress() -> u64 {
-    super::instances::instance()
+pub fn harness_output_progress(ctx: &ProfileCtx) -> u64 {
+    ctx.instance()
         .output_progress
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .load(Ordering::Relaxed)
 }
 
-pub fn recheck_ownership() -> Result<(), String> {
-    ownership_recheck_signal(has_owned_process(), launch_guard().load(Ordering::SeqCst))
+pub fn recheck_ownership(ctx: &ProfileCtx) -> Result<(), String> {
+    ownership_recheck_signal(has_owned_process(ctx), launch_guard(ctx).load(Ordering::SeqCst))
 }
 
 #[cfg(test)]

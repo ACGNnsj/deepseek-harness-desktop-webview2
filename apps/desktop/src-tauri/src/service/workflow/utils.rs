@@ -60,8 +60,8 @@ pub(crate) fn with_exclusive_service_log_clear<T>(
     result
 }
 
-pub async fn is_dsh_running(port: u16) -> bool {
-    super::auth::launch_url(port).is_ok()
+pub async fn is_dsh_running(ctx: &super::instances::ProfileCtx, port: u16) -> bool {
+    super::auth::launch_url(ctx, port).is_ok()
 }
 
 /// 有界等待端口回落为空闲；端口本来就空闲时立即返回。

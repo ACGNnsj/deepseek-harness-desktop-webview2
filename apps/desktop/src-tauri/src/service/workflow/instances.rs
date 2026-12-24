@@ -246,12 +246,6 @@ fn other_window(profile: &str, label: &str, include: impl Fn(&str) -> bool) -> b
         .any(|(window, value)| window != label && value == profile && include(window))
 }
 
-pub fn require_exclusive_profile() -> Result<(), String> {
-    let profile =
-        current_profile().unwrap_or_else(|| crate::service::profile::DEFAULT_PROFILE.into());
-    require_exclusive_for_profile(&profile)
-}
-
 pub fn require_exclusive_for_profile(profile: &str) -> Result<(), String> {
     let _gate = registration_gate()
         .lock()
@@ -328,14 +322,6 @@ pub fn emit_for_profile<R: tauri::Runtime, S: serde::Serialize + Clone>(
     }
 }
 
-pub fn port<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> u16 {
-    instance()
-        .port
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .unwrap_or_else(|| crate::config::get_store_dat_setting(app).port)
-}
-
 /// 主窗口文档即 DSH 时，本机服务在 origin 层面的地址；其它窗口返回 `None`。
 pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
     use tauri::Manager;
@@ -351,13 +337,6 @@ pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
         .cloned()?;
     let port = ProfileCtx::for_profile(profile).port(app);
     tauri::Url::parse(&crate::config::get_dsh_service_url(port)).ok()
-}
-
-pub fn set_port(port: u16) {
-    *instance()
-        .port
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = Some(port);
 }
 
 #[cfg(test)]
@@ -376,7 +355,7 @@ mod tests {
     #[tokio::test]
     async fn profile_instances_reuse_and_isolate_runtime_state() {
         scope("instance-test-a".into(), async {
-            set_port(41001);
+            ProfileCtx::for_profile("instance-test-a").set_port(41001);
             *instance().status.lock().unwrap() = Status::Running;
             let first = instance();
             assert!(Arc::ptr_eq(&first, &instance()));
@@ -384,7 +363,7 @@ mod tests {
                 assert!(!Arc::ptr_eq(&first, &instance()));
                 assert_eq!(*instance().port.lock().unwrap(), None);
                 assert_eq!(*instance().status.lock().unwrap(), Status::Initial);
-                set_port(41002);
+                ProfileCtx::for_profile("instance-test-b").set_port(41002);
             })
             .await;
             assert_eq!(*instance().port.lock().unwrap(), Some(41001));
