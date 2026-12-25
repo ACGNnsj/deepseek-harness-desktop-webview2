@@ -1,6 +1,6 @@
 mod appearance;
 pub use appearance::Appearance;
-pub mod asar;
+pub use dsh_asar as asar;
 mod constants;
 pub mod dependencies;
 pub mod i18n;

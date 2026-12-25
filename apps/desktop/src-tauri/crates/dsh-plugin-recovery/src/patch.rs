@@ -7,7 +7,7 @@ use serde_yaml::Value;
 const SECONDARY_HANDLE: &str = "%TAG !! !dsh-secondary-\n";
 const JS_TAG: &str = "!dsh-secondary-js";
 
-pub(crate) fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml::Error> {
+pub fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml::Error> {
     let plain = serde_yaml::from_str(raw)?;
     if !raw.contains("!!") {
         return Ok(plain);
@@ -30,7 +30,7 @@ pub(crate) fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml::Error> {
     Ok(keep_js_tags(plain, serde_yaml::from_str(&remapped)?))
 }
 
-pub(crate) fn render_patch_layer(value: &Value) -> Result<String, serde_yaml::Error> {
+pub fn render_patch_layer(value: &Value) -> Result<String, serde_yaml::Error> {
     serde_yaml::to_string(value).map(|rendered| rendered.replace(JS_TAG, "!!js"))
 }
 

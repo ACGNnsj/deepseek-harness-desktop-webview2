@@ -4,10 +4,10 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use super::super::install::{IncompatibleVersion, incompatible_versions};
-use super::is_package_name;
+use crate::{IncompatibleVersion, incompatible_versions};
+use crate::is_package_name;
 
-pub(super) fn version_refusals(text: &str) -> Vec<IncompatibleVersion> {
+pub fn version_refusals(text: &str) -> Vec<IncompatibleVersion> {
     static CLI: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r#"^(?:dsh: installation rejected: |"#,
@@ -79,7 +79,7 @@ static RE_DUP_PREFIX_ROUTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"duplicate prefix route\s+["']([^"']+)["']"#).expect("literal"));
 
 /// 从日志文本中提取插件引用（多个错误特征的正则，去重）。
-pub(super) fn extract_plugin_refs(text: &str) -> Vec<String> {
+pub fn extract_plugin_refs(text: &str) -> Vec<String> {
     let mut refs = HashSet::new();
     for re in PLUGIN_REF_PATTERNS.iter() {
         for cap in re.captures_iter(text) {
@@ -104,7 +104,7 @@ pub(super) fn extract_plugin_refs(text: &str) -> Vec<String> {
     refs.into_iter().collect()
 }
 
-pub(super) fn extract_duplicate_loader_entry(text: &str) -> Option<String> {
+pub fn extract_duplicate_loader_entry(text: &str) -> Option<String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"duplicate loader entry id:\s*["']?([^"'\s]+)["']?"#).expect("static regex")
     });
@@ -113,7 +113,7 @@ pub(super) fn extract_duplicate_loader_entry(text: &str) -> Option<String> {
         .map(|m| m.as_str().trim().to_string())
 }
 
-pub(super) fn extract_slot_conflict(text: &str) -> Option<String> {
+pub fn extract_slot_conflict(text: &str) -> Option<String> {
     static RE_SINGLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"single slot\s+["']([^"']+)["']\s+already has a registration"#)
             .expect("static regex")
@@ -132,7 +132,7 @@ pub(super) fn extract_slot_conflict(text: &str) -> Option<String> {
 }
 
 /// 对日志文本分类失败原因，返回（判别键, 动态详情）。
-pub(super) fn classify_reason(text: &str) -> (String, String) {
+pub fn classify_reason(text: &str) -> (String, String) {
     if let Some(c) = RE_DUP_PREFIX_ROUTE.captures(text) {
         let route = c.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
         return ("duplicate_route".into(), route);

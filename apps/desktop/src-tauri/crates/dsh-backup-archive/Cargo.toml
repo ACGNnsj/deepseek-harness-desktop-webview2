@@ -1,0 +1,13 @@
+[package]
+name = "dsh-backup-archive"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust backup archive create/extract routines for dsh"
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+tar = "0.4"
+zstd = { version = "0.13", features = [ "zstdmt" ] }
+
+[dev-dependencies]
+tempfile = "3"

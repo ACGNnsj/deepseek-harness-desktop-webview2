@@ -84,7 +84,7 @@ pub const DSH_HOME_DEV_DIR_NAME: &str = ".dsh.dev";
 /// 启动前的目录解析也读取有效构建配置，避免夜间版读写正式版日志和 Store。
 pub const APP_IDENTIFIER: &str = env!("DSH_APP_IDENTIFIER");
 
-pub const HARNESS_PID_MARKER_NAMES: [&str; 2] = [".harness.pid", ".harness-nightly.pid"];
+pub use dsh_backup_archive::HARNESS_PID_MARKER_NAMES;
 
 /// 开发构建在 AppData 下使用的独立子目录。Node、Harness、pnpm、Git 等可执行
 /// 核心不应与 release 共用，否则开发版更新/切换核心会替换正在运行的生产文件。

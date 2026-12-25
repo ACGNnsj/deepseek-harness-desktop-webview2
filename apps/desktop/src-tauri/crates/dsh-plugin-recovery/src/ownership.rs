@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use super::super::IncompatibleVersion;
-use super::is_actionable_plugin_ref;
-use super::is_package_name;
+use crate::IncompatibleVersion;
+use crate::is_actionable_plugin_ref;
+use crate::is_package_name;
 
 /// 读取 role 包自身的 package.json，返回一个轻量视图。
 #[derive(Default)]
@@ -73,7 +73,7 @@ fn configured_roots(dir: &Path) -> Vec<String> {
     configured_root_bundles(&v)
 }
 
-pub(super) fn version_targets(profile: &Path, versions: &[IncompatibleVersion]) -> Vec<String> {
+pub fn version_targets(profile: &Path, versions: &[IncompatibleVersion]) -> Vec<String> {
     let mut seen = HashSet::new();
     configured_roots(profile)
         .into_iter()
@@ -230,7 +230,7 @@ fn packages_providing_slot(profile: &Path, slot: &str) -> Vec<String> {
 
 /// 把日志提取到的引用归属回 profile 配置的根插件；只在一对一（证据唯一）时返回，
 /// 否则返回空（绝不瞎猜）。
-pub(super) fn resolve_recovery_plugins(
+pub fn resolve_recovery_plugins(
     profile: &Path,
     detected_refs: &[String],
     duplicate_entry: Option<&str>,

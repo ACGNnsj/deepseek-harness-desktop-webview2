@@ -3,7 +3,10 @@
 //! 档案备份仅打包当前 profile，存放在 `$DSH_HOME/.backups/`，支持还原与保留份数裁剪。
 //! [`recovery`] 另行导出含会话的完整数据到应用数据目录，不参与档案还原或裁剪。
 
-pub mod archive;
+pub mod archive {
+    pub use dsh_backup_archive::{create_archive, extract_archive, extract_archive_gzip};
+    pub(in crate::service::backup) use dsh_backup_archive::create_recovery_archive;
+}
 pub mod recovery;
 pub mod retention;
 
