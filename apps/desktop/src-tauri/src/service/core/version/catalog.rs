@@ -151,6 +151,33 @@ fn fallback_active_row(
     }
 }
 
+/// 版本行的路径与存在性：就地激活副本优先，其次已安装槽位。
+fn release_row_presence(
+    active_dir: &Path,
+    active_present: bool,
+    slot: Option<&Path>,
+    in_place: bool,
+) -> (bool, String, String) {
+    let path = if in_place {
+        active_dir.to_string_lossy().into_owned()
+    } else {
+        slot.map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let present = if in_place {
+        active_present
+    } else {
+        slot.is_some()
+    };
+    (present, path.clone(), path)
+}
+
+/// 磁盘上可识别的核心槽位目录名（激活目录 `dsh` 及其它文件返回 None）。
+fn slot_tag(name: &str) -> Option<&str> {
+    (name.starts_with("dsh-") || name.starts_with("src-") || name.starts_with(".retired-"))
+        .then_some(name)
+}
+
 /// 按给定版本行数据源构造核心列表（`release_metas` 为空即离线/本地视图）。
 pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
@@ -253,15 +280,8 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
             active_rendered = true;
         }
         let removable = !in_place && !slot_active && slot.is_some();
-        let (present, path, dir) = if in_place {
-            let s = active_dir.to_string_lossy().into_owned();
-            (active_present, s.clone(), s)
-        } else if let Some(slot) = slot {
-            let s = slot.to_string_lossy().into_owned();
-            (true, s.clone(), s)
-        } else {
-            (false, String::default(), String::default())
-        };
+        let (present, path, dir) =
+            release_row_presence(&active_dir, active_present, slot.as_deref(), in_place);
         rows.push(HarnessCore {
             id: format!("app-{tag}"),
             source: CoreSource::App,
@@ -313,15 +333,8 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             // 槽位目录名即 tag（`dsh-0.1.0-rc.8-...`）。`dsh` 为激活目录，跳过。
-            let tag = if name.starts_with("dsh-")
-                || name.starts_with("src-")
-                || name.starts_with(".retired-")
-            {
-                Some(name.clone())
-            } else {
-                None
-            };
-            let Some(tag) = tag else { continue };
+            let Some(tag) = slot_tag(&name) else { continue };
+            let tag = tag.to_string();
             if !entry.path().is_dir() {
                 continue;
             }

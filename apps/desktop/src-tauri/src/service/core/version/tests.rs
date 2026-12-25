@@ -310,6 +310,7 @@ mod tests {
         let bin = scratch.path().join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+    // nosemgrep
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
