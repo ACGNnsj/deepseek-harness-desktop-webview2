@@ -47,7 +47,7 @@ pub async fn allow_version_exemptions(
         return Err("PLUGIN_EXEMPTION_EMPTY: no plugin version exemption to grant".to_string());
     }
     let _operation = acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
-    let window = crate::utils::operation_window(app_handle, ctx.profile())
+    let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let node = crate::service::workflow::node_executable(app_handle)?;
     let dsh_bin = core::active_dsh_binary(app_handle);

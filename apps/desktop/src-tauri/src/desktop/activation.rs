@@ -186,7 +186,7 @@ pub fn on_window_resized<R: Runtime>(window: &Window<R>) {
     }
 }
 
-/// 恢复前台前切回 Regular：由 `utils::show_main_window` 在 `show()` 之前调用，
+/// 恢复前台前切回 Regular：由 `desktop::window::show_main_window` 在 `show()` 之前调用，
 /// 一次覆盖托盘菜单「打开面板」/ 托盘左键 / `RunEvent::Reopen` / single-instance
 /// 四条恢复路径。
 ///

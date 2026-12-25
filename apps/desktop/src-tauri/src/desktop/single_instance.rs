@@ -129,7 +129,7 @@ fn dispatch(inbox: &Arc<Mutex<Inbox>>, app: &AppHandle) -> Result<(), String> {
             if let Some(deep_link) = handle.try_state::<DeepLink<tauri::Wry>>() {
                 deep_link.handle_cli_arguments(request.args.iter());
             }
-            crate::utils::show_main_window(&handle);
+            crate::desktop::window::show_main_window(&handle);
         }
     })
     .map_err(|error| format!("SINGLE_INSTANCE_DISPATCH_FAILED: {error}"))
@@ -361,7 +361,7 @@ pub struct SingleInstance {
 
 impl SingleInstance {
     pub fn attach(&self, app: &AppHandle) -> Result<(), String> {
-        if crate::utils::shell_window(app).is_none()
+        if crate::desktop::window::shell_window(app).is_none()
             || app.try_state::<DeepLink<tauri::Wry>>().is_none()
         {
             return Err("SINGLE_INSTANCE_NOT_READY: attach after the main window and deep-link plugin are ready".into());

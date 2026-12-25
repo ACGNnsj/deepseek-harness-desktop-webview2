@@ -13,6 +13,7 @@
 //! - [`status`] / [`utils`] / [`win_inspector`] / [`win_spawn`]：既有子模块
 
 pub mod instances;
+pub use instances::{operation_window, shell_window};
 pub mod status;
 pub mod utils;
 pub(crate) mod win_inspector;
@@ -36,9 +37,10 @@ pub use install::install;
 pub(crate) use install::dsh_task_outdated;
 pub use launch::{launch, restart, start};
 pub(crate) use launch::escape_inherited_redirection_guard;
-pub(crate) use runtime::{node_command, node_executable, runtime_heap_cap};
+pub(crate) use runtime::{node_command, runtime_heap_cap};
+pub(crate) use crate::config::node_executable;
 #[cfg(test)]
-pub(crate) use runtime::test_runtime_executable;
+pub(crate) use crate::config::test_runtime_executable;
 pub use process::{
     acquire_core_transition, core_dir_holders, has_owned_process, owned_process_pid, stop, stop_for_installer,
     stop_on_exit, terminate_stale_harness_processes, try_acquire_core_transition,
@@ -46,6 +48,8 @@ pub use process::{
 };
 pub(crate) use process::{promote_running_if_owned, stop_if_no_owned_process};
 pub use sweep::sweep_orphan_harness;
+#[cfg(all(windows, any(not(debug_assertions), test)))]
+pub(crate) use sweep::{set_single_instance_hooks, SingleInstanceHooks};
 pub(crate) use daemon::{should_stop_on_exit, should_stop_on_window_destroyed};
 
 pub(crate) fn redirection_trust_enforced() -> bool {

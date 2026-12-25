@@ -23,9 +23,10 @@ pub(crate) use source::{
 };
 pub(crate) use version::prune_stale_slots;
 pub(crate) use version::switch_format_to;
+pub(crate) use version::{delete_core_cleanup_slots, scan_core_cleanup};
 pub use version::{
-    CleanupPreview, CleanupReport, download_version, execute_cleanup, install_version, list,
-    preview_cleanup, remove_version, set_active,
+    CleanupPreview, CleanupReport, download_version, install_version, list, remove_version,
+    set_active,
 };
 // 目录链接实现（Windows 符号链接 → 无特权时的 junction 回退）供插件模块复用：
 // pnpm 建链后回读失败时，桌面端自行落盘内置插件入口（见 plugin::internal::materialize）。

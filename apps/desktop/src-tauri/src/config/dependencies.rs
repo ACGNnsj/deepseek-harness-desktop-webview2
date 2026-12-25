@@ -13,7 +13,7 @@
 //! 逻辑无需改动。写入单点收口到 [`record`]，且内容不变时不落盘。
 //!
 //! 「整个依赖根装在哪」另有两处来源：用户自定义的依赖根（store 的 `dependencies_root`，
-//! issue #1285，见 [`crate::service::deps_root`]）优先，其次才是
+//! issue #1285，见 `service/deps_root`）优先，其次才是
 //! `<AppData>/dependencies`。两者都只决定**托管根的默认位置**，不覆盖单键映射。
 
 use crate::app_services::{ensure_services};

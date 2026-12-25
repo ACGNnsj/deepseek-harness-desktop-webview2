@@ -96,7 +96,7 @@ mod runtime_tests {
 
     #[test]
     fn mapped_zones_keep_the_bundled_runtime_on_the_windows_offset() {
-        let Some(runtime) = crate::service::workflow::test_runtime_executable() else {
+        let Some(runtime) = crate::config::test_runtime_executable() else {
             return;
         };
         for (windows, zone, offset) in [

@@ -239,6 +239,25 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
         .and_then(|e| e.raw_os_error())
 }
 
+/// 单实例所有权交接回调，由 `desktop::builder` 在启动时注入。
+/// `service` 层不直接引用 `desktop`，避免反向依赖；未注入时跳过交接。
+#[cfg(all(windows, any(not(debug_assertions), test)))]
+#[derive(Clone, Copy)]
+pub(crate) struct SingleInstanceHooks {
+    pub release: fn(),
+    pub reclaim: fn(&crate::AppHandle) -> Result<(), String>,
+}
+
+#[cfg(all(windows, any(not(debug_assertions), test)))]
+pub(crate) static SINGLE_INSTANCE_HOOKS: std::sync::OnceLock<SingleInstanceHooks> =
+    std::sync::OnceLock::new();
+
+#[cfg(all(windows, any(not(debug_assertions), test)))]
+#[allow(dead_code)]
+pub(crate) fn set_single_instance_hooks(hooks: SingleInstanceHooks) {
+    let _ = SINGLE_INSTANCE_HOOKS.set(hooks);
+}
+
 /// 通过 explorer 转交启动请求，脱离 RedirectionGuard 强制执行上下文后退出本进程。
 ///
 /// Windows 11 25H2 的 RedirectionGuard 对「非提权进程创建的符号链接/联接点」盖信任章，
@@ -300,7 +319,9 @@ pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result
     // 必须先释放单实例所有权再拉起新实例：否则新实例会先 claim 到旧窗口、把启动
     // 请求转发回来就退出，而旧实例随即 exit，最终两个进程都不再运行。
     #[cfg(not(debug_assertions))]
-    crate::desktop::single_instance::release_for_relaunch();
+    if let Some(hooks) = SINGLE_INSTANCE_HOOKS.get() {
+        (hooks.release)();
+    }
     match std::process::Command::new("explorer.exe").arg(&exe).spawn() {
         Ok(_) => {
             log::warn!(
@@ -316,7 +337,11 @@ pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result
                 "RedirectionGuard(448) detected but explorer spawn failed ({e}), falling back"
             );
             #[cfg(not(debug_assertions))]
-            if let Err(error) = crate::desktop::single_instance::reclaim(app_handle) {
+            let reclaim_result = SINGLE_INSTANCE_HOOKS
+                .get()
+                .map(|hooks| (hooks.reclaim)(app_handle));
+            #[cfg(not(debug_assertions))]
+            if let Some(Err(error)) = reclaim_result {
                 log::error!(
                     "REDIRECTION_GUARD_RELAUNCH_RECLAIM_FAILED: {error}（explorer spawn: {e}）; exiting to avoid a duplicate instance without single-instance ownership"
                 );

@@ -189,6 +189,34 @@ pub fn window_profile<R: tauri::Runtime>(app: &crate::AppHandle<R>, label: &str)
     profile.unwrap_or_else(|| crate::service::profile::active_profile(app))
 }
 
+/// 主窗口只在关窗时隐藏到托盘（见 builder 的 on_window_event），故取到即可显示；
+/// 窗口确实不存在时只记日志，不重建。
+pub fn shell_window<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+) -> Option<tauri::Window<R>> {
+    use tauri::Manager;
+    app.get_window("main").or_else(|| {
+        app.windows().into_values().find(|window| {
+            window.label().starts_with("window-") || window.label().starts_with("remote-")
+        })
+    })
+}
+
+pub fn operation_window<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+    profile: &str,
+) -> Option<tauri::Window<R>> {
+    use tauri::Manager;
+    app.get_window("main")
+        .filter(|window| window_uses_profile(window.label(), profile))
+        .or_else(|| {
+            app.windows().into_values().find(|window| {
+                (window.label().starts_with("window-") || window.label().starts_with("remote-"))
+                    && window_uses_profile(window.label(), profile)
+            })
+        })
+}
+
 pub fn window_uses_profile(label: &str, profile: &str) -> bool {
     registry()
         .lock()

@@ -280,7 +280,7 @@ async fn install_with_guard(
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
     }
 
-    let window = crate::utils::operation_window(app_handle, ctx.profile())
+    let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
 
     // 选定/补齐安装用的 pnpm：返回是否应强制使用捆绑版（版本感知，见 ensure_pnpm）
