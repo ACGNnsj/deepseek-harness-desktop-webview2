@@ -1,7 +1,5 @@
 use super::*;
 
-/// 当前持有的 Harness 根进程意外退出时通知前端的专用事件。
-
 /// Harness 根进程退出事件载荷。退出码在 Unix 被信号终止或系统查询失败时为空。
 #[derive(Clone, Debug, serde::Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]

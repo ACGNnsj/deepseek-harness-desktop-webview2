@@ -48,8 +48,6 @@ fn plugin_env_removals(envs: &HashMap<String, String>) -> Vec<&'static str> {
         .collect()
 }
 
-/// 前端监听的控制台事件名（进程输出行）
-
 const EMITTER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 进程输出行事件载荷
