@@ -20,7 +20,7 @@ use super::errors;
 pub(crate) use super::installed::profile_dir;
 
 pub use dsh_plugin_recovery::{
-    PluginRecoveryInfo, RECOVERY_REQUIRED_EVENT, is_actionable_plugin_ref, is_core_package,
+    PluginRecoveryInfo, is_actionable_plugin_ref, is_core_package,
     is_package_name,
 };
 pub(crate) use dsh_plugin_recovery::{

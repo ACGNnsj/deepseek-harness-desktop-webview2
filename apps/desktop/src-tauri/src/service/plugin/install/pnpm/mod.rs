@@ -6,7 +6,6 @@
 //! 探测只是「优先复用用户 pnpm」的优化：探测进程被强杀并回收干净后的失败
 //! （超时/读管道失败/broken shim）一律降级为 `Ok(None)`，由 [`ensure_pnpm`] 回退
 //! 捆绑版 pnpm；只有进程状态无法确认时才 fail-closed 返回 `Err`（issue #449）。
-use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
@@ -29,7 +28,6 @@ use super::profile_dir;
 use super::PidGuard;
 use super::PreinstallLogPayload;
 use super::ProcessOwner;
-use super::PREINSTALL_LOG_EVENT;
 pub(crate) const MIN_TRUSTED_PNPM_MAJOR: u32 = 10;
 #[cfg(windows)]
 const WINDOWS_SPACE_PROBE_ARG: &str = "--config.dsh-probe=with space";

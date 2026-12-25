@@ -14,7 +14,7 @@ const CLOSE_ACTION_LABEL_KEYS = {
 /**
  * 关闭按钮行为（隐藏到托盘 / 退出）。
  *
- * 读：`setting` store（与 Rust 共享 `.store.dat`，后端改动经 `setting_updated` 回流）。
+ * 读：`setting` store（与 Rust 共享 `.store.dat`，后端改动经 `setting-updated` 回流）。
  * 写：仍走 `update_app_config`，让后端统一归一化并在锁内落盘——前端直接改 store
  * 会与 Rust 的整对象写入互相覆盖。
  * 因此这里既不需要配置查询，也不需要写入后手动刷新。

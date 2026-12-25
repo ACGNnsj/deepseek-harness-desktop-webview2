@@ -5,7 +5,6 @@
 //!   `process.rs`），此处对注册的 PID 强制结束整组（含 pnpm / git 等子进程）；
 //! - Windows：对创建时记录的精确 PID 执行 `taskkill /T /F`，不再按命令行模糊
 //!   枚举，避免误杀其它插件操作或用户进程。
-use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;

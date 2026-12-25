@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use super::single::single_plugin_args;
 use super::*;
 

@@ -16,6 +16,7 @@ const ALLOWED_PREFIXES = ['tauri://', 'dsh://']
 const RAW_LISTEN_IMPORT = /import\s*\{[^}]*\blisten\b[^}]*\}\s*from\s*['"]@tauri-apps\/api\/event['"]/
 const RAW_NAMESPACE_IMPORT = /import\s*\*\s*as\s*\w+\s*from\s*['"]@tauri-apps\/api\/event['"]/
 const RAW_DYNAMIC_IMPORT = /import\s*\(\s*['"]@tauri-apps\/api\/event['"]\s*\)/
+const USE_LISTEN_NON_LITERAL = /\buseListen(?:<[^>]*>)?\s*\(\s*[^'"\s)]/
 const USE_LISTEN_CALL = /\buseListen(?:<[^>]*>)?\s*\(\s*(['"])([^'"]*)\1/g
 const LISTEN_CALL = /\blisten(?:<[^>]*>)?\s*\(\s*(['"])([^'"]*)\1/g
 
@@ -42,7 +43,7 @@ function collectViolations(dir: string, topLevel = false): string[] {
 
       if (hasRawImport && (listenNames.length === 0 || !listenNames.every(allowed)))
         violations.push(rel)
-      if (!useListenNames.every(allowed))
+      if (USE_LISTEN_NON_LITERAL.test(source) || !useListenNames.every(allowed))
         violations.push(rel)
     }
   }

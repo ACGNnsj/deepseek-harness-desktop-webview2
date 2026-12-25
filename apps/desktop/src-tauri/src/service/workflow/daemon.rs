@@ -11,7 +11,7 @@ use std::time::Duration;
 use crate::config;
 
 use super::process::{
-    HARNESS_PROCESS_EXITED_EVENT, OwnedProcess, on_owned_process_exit_if, owned_process_pid,
+    OwnedProcess, on_owned_process_exit_if, owned_process_pid,
 };
 use super::status;
 

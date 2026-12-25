@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use super::*;
 
 /// 档案 `node_modules/.modules.yaml` 记录的 `storeDir` 原文（含 `v11` 这类版本段）。

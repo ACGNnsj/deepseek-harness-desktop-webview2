@@ -1,7 +1,6 @@
 //! 安装产物核验与修复：逐插件核验 `node_modules/<安装名>/package.json` 真实落盘
 //! （防「假成功」），并就地补构建缺失的声明入口（`ensure_plugin_entry_built`，
 //! 见 `dsh.plugin.json` / `package.json` 的 `main`/`exports` 解析）。
-use tauri_specta::Event as _;
 
 use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle, Window};
@@ -18,7 +17,7 @@ use super::installed_name;
 use super::load_presets;
 use super::profile_dir;
 use super::InstallTarget;
-use super::{new_process_owner, run_plugin_process, PreinstallLogPayload, PREINSTALL_LOG_EVENT};
+use super::{new_process_owner, run_plugin_process, PreinstallLogPayload};
 
 pub(super) fn verify_installed_products(
     ctx: &ProfileCtx,

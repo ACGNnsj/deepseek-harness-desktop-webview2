@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use super::*;
 
 /// 检查是否有桌面端新版本。

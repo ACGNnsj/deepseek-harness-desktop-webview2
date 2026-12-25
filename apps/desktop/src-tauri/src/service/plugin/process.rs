@@ -4,7 +4,6 @@
 //! dsh 派生的子进程各建可见控制台窗口（黑窗闪烁），因此复用
 //! `service/workflow/win_spawn` 的隐藏控制台方案并额外跟踪进程句柄以等待退出；
 //! Unix 上直接以管道捕获标准输出/错误。
-use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
@@ -50,7 +49,6 @@ fn plugin_env_removals(envs: &HashMap<String, String>) -> Vec<&'static str> {
 }
 
 /// 前端监听的控制台事件名（进程输出行）
-pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
 
 const EMITTER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 

@@ -25,7 +25,7 @@ use super::cancel::terminate_owned_install;
 use super::install::{install_internal, trust_policy_rejection};
 use super::installed::{ProfilePackageJson, installed_name, profile_dir};
 use super::preset::{PreinstallPluginInfo, bundled_dep_spec, bundled_plugin_dir, load_presets};
-use super::process::{PREINSTALL_LOG_EVENT, PreinstallLogPayload, ProcessOwner, new_process_owner};
+use super::process::{PreinstallLogPayload, ProcessOwner, new_process_owner};
 use crate::config;
 
 use manifest::internal_plugin_entry_is_ready;

@@ -17,7 +17,6 @@
 //! - [`fs_ops`]：树统计、递归复制、备份发现所需的纯文件系统动作
 //! - [`state`]：上次迁移记录与 `.moved-*` 命名规则
 //! - [`migrate`]：迁移/回滚的编排（校验、复制、改名、改写环境变量）
-use tauri_specta::Event as _;
 
 use crate::{AppHandle};
 use std::io::ErrorKind;

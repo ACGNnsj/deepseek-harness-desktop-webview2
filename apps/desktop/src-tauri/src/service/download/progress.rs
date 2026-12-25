@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use crate::{Window};
 use serde::Serialize;
 use std::sync::Mutex;

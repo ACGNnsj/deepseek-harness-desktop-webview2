@@ -30,7 +30,6 @@
 //! - [`allowlist`]：构建放行白名单解析与 pnpm-workspace.yaml 写回
 //! - [`diagnose`]：失败输出解析（网络 / git 传输层 / ANSI 清洗与消息挑选）
 //! - [`artifact`]：安装产物落盘核验（防「假成功」）+ 声明入口就地补构建
-use tauri_specta::Event as _;
 
 use crate::app_services::{RuntimeCaches, ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
@@ -53,7 +52,7 @@ pub(crate) use super::preset::{
     PreinstallPluginInfo, bundled_dep_spec, bundled_plugin_dir, load_presets,
 };
 pub(crate) use super::process::{
-    PREINSTALL_LOG_EVENT, PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
+    PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
     acquire_process_lock, new_process_owner, register_install_cancel, run_plugin_process,
 };
 pub(crate) use super::recovery::is_actionable_plugin_ref;

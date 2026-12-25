@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use super::*;
 
 #[cfg(target_os = "macos")]

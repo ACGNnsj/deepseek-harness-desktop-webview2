@@ -4,7 +4,7 @@ import { useTypedListen } from '@/hooks/use-listen'
 import { events } from '@/ipc'
 
 /**
- * 订阅后端 `setting_updated` 事件并失效指定查询。
+ * 订阅后端 `setting-updated` 事件并失效指定查询。
  *
  * cores / profiles / plugins / backups 四个查询都要「后端设置一变就重拉」，
  * 此前各自写一份 `useTypedListen(events.settingUpdated, () => invalidateQueries(...))`；

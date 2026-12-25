@@ -1,4 +1,3 @@
-use tauri_specta::Event as _;
 use crate::app_services::{ensure_services};
 use crate::{AppHandle};
 use std::fs;

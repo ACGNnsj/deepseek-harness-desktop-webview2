@@ -43,7 +43,7 @@ export function ConfigCore() {
   const { t } = useTranslation()
 
   // —— 核心列表数据层 ——
-  // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting_updated`，这里监听该事件
+  // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting-updated`，这里监听该事件
   // 一并失效重拉，保证「核心被外部 CLI 更新后重开面板即最新」。
   const queryClient = useQueryClient()
   const { data: coreList, isLoading, error: coreError, refetch } = useQuery({

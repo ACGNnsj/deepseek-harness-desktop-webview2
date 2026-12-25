@@ -16,7 +16,7 @@ use tauri::Manager;
 #[cfg(unix)]
 use super::process::{signal_exit_code, warn_if_inotify_watch_limit_low};
 use super::process::{
-    HARNESS_PROCESS_EXITED_EVENT, LaunchGuard, OwnedProcess, has_owned_process, launch_guard,
+    LaunchGuard, OwnedProcess, has_owned_process, launch_guard,
     on_owned_process_exit_at, register_owned_process, stop, take_startup_sweep,
     terminate_stale_harness_processes,
 };
