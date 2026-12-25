@@ -20,6 +20,53 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         true,
         Some("CmdOrCtrl+,"),
     )?;
+    let is_fullscreen = app
+        .get_window("main")
+        .and_then(|window| window.is_fullscreen().ok())
+        .unwrap_or(false);
+    let fullscreen_label = crate::config::i18n::t(fullscreen_menu_label_key(is_fullscreen));
+    let fullscreen = MenuItem::with_id(
+        app,
+        "desktop-fullscreen",
+        &fullscreen_label,
+        true,
+        Some("Ctrl+Super+F"),
+    )?;
+    let run_menu = build_run_menu(app)?;
+    let view_menu = build_view_menu(app, &fullscreen)?;
+    let system_application_menu = build_system_application_menu(app, &config)?;
+    let help_menu = build_help_menu(app)?;
+    let file_menu = build_file_menu(app)?;
+    let edit_menu = build_edit_menu(app)?;
+    let window_menu = build_window_menu(app)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &system_application_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &run_menu,
+            &window_menu,
+            &help_menu,
+        ],
+    )?;
+    let _ = app.set_menu(menu)?;
+    window_menu.set_as_windows_menu_for_nsapp()?;
+    help_menu.set_as_help_menu_for_nsapp()?;
+    let services = ensure_services(app);
+    *services
+        .desktop
+        .macos_fullscreen_menu_item
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(fullscreen);
+    app.emit("macos-menu-rebuilt", ())?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn build_run_menu(app: &crate::AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let profiles = MenuItem::with_id(
         app,
         "desktop-profiles",
@@ -49,18 +96,6 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let run_separator = PredefinedMenuItem::separator(app)?;
-    let is_fullscreen = app
-        .get_window("main")
-        .and_then(|window| window.is_fullscreen().ok())
-        .unwrap_or(false);
-    let fullscreen_label = crate::config::i18n::t(fullscreen_menu_label_key(is_fullscreen));
-    let fullscreen = MenuItem::with_id(
-        app,
-        "desktop-fullscreen",
-        &fullscreen_label,
-        true,
-        Some("Ctrl+Super+F"),
-    )?;
     let run_menu = Submenu::with_id_and_items(
         app,
         "desktop-run-menu",
@@ -68,6 +103,14 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         true,
         &[&profiles, &plugins, &harness, &run_separator, &restart],
     )?;
+    Ok(run_menu)
+}
+
+#[cfg(target_os = "macos")]
+fn build_view_menu(
+    app: &crate::AppHandle,
+    fullscreen: &tauri::menu::MenuItem<tauri::Wry>,
+) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let view_commands = MACOS_VIEW_COMMANDS
         .iter()
         .map(|(id, key)| {
@@ -122,10 +165,17 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
             &reload_separator,
             &reload_page,
             &fullscreen_separator,
-            &fullscreen,
+            fullscreen,
         ],
     )?;
+    Ok(view_menu)
+}
 
+#[cfg(target_os = "macos")]
+fn build_system_application_menu(
+    app: &crate::AppHandle,
+    config: &tauri::menu::MenuItem<tauri::Wry>,
+) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let about = MenuItem::with_id(
         app,
         "desktop-about",
@@ -163,7 +213,7 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         &[
             &about,
             &about_separator,
-            &config,
+            config,
             &check_update,
             &settings_separator,
             &services,
@@ -175,7 +225,11 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
             &quit,
         ],
     )?;
+    Ok(system_application_menu)
+}
 
+#[cfg(target_os = "macos")]
+fn build_help_menu(app: &crate::AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let run_logs = MenuItem::with_id(
         app,
         "desktop-copy-run-logs",
@@ -244,7 +298,11 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
             &task_manager,
         ],
     )?;
+    Ok(help_menu)
+}
 
+#[cfg(target_os = "macos")]
+fn build_file_menu(app: &crate::AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let new_window = MenuItem::with_id(
         app,
         "desktop-new-window",
@@ -281,7 +339,11 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
             &close,
         ],
     )?;
+    Ok(file_menu)
+}
 
+#[cfg(target_os = "macos")]
+fn build_edit_menu(app: &crate::AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let undo = PredefinedMenuItem::undo(app, Some(&crate::config::i18n::t("menu.undo")))?;
     let redo = PredefinedMenuItem::redo(app, Some(&crate::config::i18n::t("menu.redo")))?;
     let edit_separator = PredefinedMenuItem::separator(app)?;
@@ -305,7 +367,11 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
             &select_all,
         ],
     )?;
+    Ok(edit_menu)
+}
 
+#[cfg(target_os = "macos")]
+fn build_window_menu(app: &crate::AppHandle) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     let minimize =
         PredefinedMenuItem::minimize(app, Some(&crate::config::i18n::t("menu.minimize")))?;
     let zoom = PredefinedMenuItem::maximize(app, Some(&crate::config::i18n::t("menu.zoom")))?;
@@ -321,31 +387,9 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         true,
         &[&minimize, &zoom, &window_separator, &bring_all_to_front],
     )?;
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &system_application_menu,
-            &file_menu,
-            &edit_menu,
-            &view_menu,
-            &run_menu,
-            &window_menu,
-            &help_menu,
-        ],
-    )?;
-    let _ = app.set_menu(menu)?;
-    window_menu.set_as_windows_menu_for_nsapp()?;
-    help_menu.set_as_help_menu_for_nsapp()?;
-    let services = ensure_services(app);
-    *services
-        .desktop
-        .macos_fullscreen_menu_item
-        .lock()
-        .unwrap_or_else(|error| error.into_inner()) = Some(fullscreen);
-    app.emit("macos-menu-rebuilt", ())?;
-    Ok(())
+    Ok(window_menu)
 }
+
 
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn fullscreen_menu_label_key(is_fullscreen: bool) -> &'static str {

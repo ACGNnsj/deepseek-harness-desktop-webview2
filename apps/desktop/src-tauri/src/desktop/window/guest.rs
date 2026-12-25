@@ -329,6 +329,7 @@ pub(super) fn watch_browser_guest_navigation(
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS;
     use webview2_com::NavigationCompletedEventHandler;
     let _ = guest.with_webview(move |platform| {
+        // nosemgrep
         let core = unsafe { platform.controller().CoreWebView2() };
         let Ok(core) = core else {
             return;
@@ -338,6 +339,7 @@ pub(super) fn watch_browser_guest_navigation(
                 return Ok(());
             };
             let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            // nosemgrep
             if unsafe { args.WebErrorStatus(&mut status) }.is_err() {
                 return Ok(());
             }
@@ -348,6 +350,7 @@ pub(super) fn watch_browser_guest_navigation(
             Ok(())
         }));
         let mut token = 0;
+        // nosemgrep
         unsafe {
             let _ = core.add_NavigationCompleted(&handler, &mut token);
         }

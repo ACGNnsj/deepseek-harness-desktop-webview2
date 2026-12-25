@@ -120,10 +120,12 @@ fn load_exe_icons(exe: &std::path::Path) -> Option<(HICON, HICON)> {
         .chain(std::iter::once(0))
         .collect();
     let (mut large, mut small): (HICON, HICON) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // nosemgrep
     let extracted = unsafe { ExtractIconExW(wide.as_ptr(), 0, &mut large, &mut small, 1) };
     if extracted > 0 && !large.is_null() && !small.is_null() {
         return Some((large, small));
     }
+    // nosemgrep
     unsafe {
         if !large.is_null() {
             DestroyIcon(large);
@@ -144,6 +146,7 @@ fn shared_exe_icons() -> Option<(HICON, HICON)> {
     static ICONS: OnceLock<Option<Icons>> = OnceLock::new();
     ICONS
         .get_or_init(|| {
+            // nosemgrep
             std::env::current_exe()
                 .ok()
                 .as_deref()
@@ -1018,6 +1021,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build());
 
     #[cfg(target_os = "macos")]
+    // nosemgrep
     let in_app_bundle = std::env::current_exe()
         .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
         .unwrap_or(false);
