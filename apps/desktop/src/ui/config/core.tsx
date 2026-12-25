@@ -1,17 +1,13 @@
-import type { TFunction } from 'i18next'
-import type { ModalProps } from '@/components/modal'
 import type { InstallProgress } from '@/store/modules/harness'
-import type { CleanupPreview, CleanupReport, DependenciesRootProgress, HarnessCore } from '@/types'
-import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
-import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
+import type { CleanupPreview, DependenciesRootProgress, HarnessCore } from '@/types'
+import { ArrowRotateRight } from '@gravity-ui/icons'
+import { Button, Description, ListBox, Select, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle, useWatch } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
-import { Empty } from '@/components/empty'
-import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
 import { PathValue } from '@/components/path-value'
@@ -21,14 +17,16 @@ import { useListen } from '@/hooks/use-listen'
 import { loadRemoteMachines } from '@/hooks/use-remote'
 import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
-import { compareVersions, isCoreUnsupported, MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
+import { MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
+import { CoreCleanupCard } from './components/core-cleanup-card'
+import { CoreDownloadPanel } from './components/core-download-panel'
+import { appendDepsLog, depsProgressPercentage, startCoreDownload } from './components/core-download-panel.logic'
+import { CoreVersionList } from './components/core-version-list'
+import { displayVersion, isUnavailableApp, isUnsupportedLocal } from './components/core-version-list.logic'
 import { RemoteCoreList } from './components/remote-core'
-
-/** 迁移进度面板保留的日志行数 */
-const PROGRESS_LOG_LIMIT = 8
 
 const LOCAL_TARGET_ID = 'local'
 const REMOTE_TARGET_PREFIX = 'remote:'
@@ -38,98 +36,6 @@ function reportError(context: string) {
   return (error: unknown) => {
     console.error(context, error)
   }
-}
-
-interface CleanupRunDeps {
-  busy: boolean
-  t: TFunction<'translation', undefined>
-  openDialog: (props: ModalProps) => Promise<unknown>
-  refetchPreview: () => Promise<{ data: CleanupPreview | undefined, error: unknown }>
-  execute: (preview: CleanupPreview) => Promise<CleanupReport>
-  refetchCores: () => Promise<unknown>
-  invalidatePreview: () => Promise<unknown>
-  notify: typeof toast
-}
-
-/** 一键清理执行流：强制刷新预览 → 确认 → 执行 → 回执（从组件抽出以控制复杂度）。 */
-async function runCleanup(deps: CleanupRunDeps) {
-  if (deps.busy)
-    return
-  // 确认前强制刷新一次预览：执行端按实时扫描删除，确认框范围必须以最新扫描为准；
-  // 刷新失败就中止，不沿用缓存里可能已过期（切换过核心）的数字去执行。
-  const refreshed = await deps.refetchPreview()
-  const preview = refreshed.data
-  if (preview === undefined) {
-    console.error('[ConfigCore] cleanup preview failed:', refreshed.error)
-    deps.notify(deps.t('core.cleanup_scan_failed'), {})
-    return
-  }
-  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0) {
-    deps.notify(deps.t('core.cleanup_nothing'), {})
-    return
-  }
-  try {
-    await deps.openDialog({
-      status: 'danger',
-      title: deps.t('core.cleanup_confirm_title'),
-      description: (
-        <div className="space-y-2">
-          <p>
-            {deps.t('core.cleanup_confirm_desc', {
-              slots: preview.oldSlotCount,
-              slotBytes: formatBytes(preview.oldSlotBytes),
-              guests: preview.guestDirCount,
-              guestBytes: formatBytes(preview.guestBytes),
-              totalBytes: formatBytes(preview.totalBytes),
-            })}
-          </p>
-          <p>{deps.t('core.cleanup_confirm_warn')}</p>
-        </div>
-      ),
-      confirmText: deps.t('core.cleanup_button'),
-    })
-  }
-  catch (e) {
-    silence(e, 'core cleanup: dialog cancelled')
-    return
-  }
-  try {
-    const report = await deps.execute(preview)
-    await deps.refetchCores()
-    const freed = formatBytes(report.freedSlotBytes + report.freedGuestBytes)
-    const failed = report.failedSlots + report.failedGuestDirs
-    if (failed > 0)
-      deps.notify(deps.t('core.cleanup_partial_toast', { failed, bytes: freed }), { variant: 'warning', timeout: 10_000 })
-    else
-      deps.notify(deps.t('core.cleanup_done_toast', { bytes: freed }), {})
-  }
-  catch (err) {
-    console.error('[ConfigCore] cleanup failed:', err)
-    if (String(err).startsWith('CLEANUP_SCOPE_CHANGED:')) {
-      await deps.invalidatePreview()
-      deps.notify(deps.t('core.cleanup_scope_changed_toast'), { variant: 'warning', timeout: 10_000 })
-    }
-    else {
-      deps.notify(deps.t('core.cleanup_failed'), {})
-    }
-  }
-}
-
-/** 清理区状态文案（从组件抽出以控制复杂度）。 */
-function cleanupStatusText(t: TFunction<'translation', undefined>, preview: CleanupPreview | undefined, error: unknown): string {
-  if (error != null)
-    return t('core.cleanup_scan_failed')
-  if (preview === undefined)
-    return t('core.cleanup_scanning')
-  if (preview.oldSlotCount === 0 && preview.guestDirCount === 0)
-    return t('core.cleanup_nothing')
-  return t('core.cleanup_reclaimable', {
-    slots: preview.oldSlotCount,
-    slotBytes: formatBytes(preview.oldSlotBytes),
-    guests: preview.guestDirCount,
-    guestBytes: formatBytes(preview.guestBytes),
-    totalBytes: formatBytes(preview.totalBytes),
-  })
 }
 
 export function ConfigCore() {
@@ -225,8 +131,6 @@ export function ConfigCore() {
 
   /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
-  /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
-  const [showIncompatible, setShowIncompatible] = useState(false)
   const [refreshing, toggleRefreshing] = useToggle()
   const [advanced, toggleAdvanced] = useToggle()
   /** 依赖根迁移进度（事件推送；迁移结束由 onSuccess/onError 清空） */
@@ -244,49 +148,14 @@ export function ConfigCore() {
       setTargetId(LOCAL_TARGET_ID)
   })
 
-  // 本地核心未检测到时不渲染 local 行（保留 local_missing_hint 提示）
-  // 后端列表在部分缓存/旧版本返回路径中可能仍保持远程顺序，前端统一按版本从高到低排序。
-  // 随包内核（离线包）固定置顶并标记「本地」，其后是本地核心与预打包核心。
-  const rows = cores
-    .filter(core => !(core.source === 'local' && !core.present))
-    .sort((a, b) => {
-      if (a.bundled !== b.bundled)
-        return a.bundled ? -1 : 1
-      if (a.source !== b.source)
-        return a.source === 'local' ? -1 : 1
-      if (a.source === 'local')
-        return 0
-      // 后端可能从历史 package.json 得到带 src-/dsh-src- 前缀的版本，
-      // 排序时使用 tag 作为兜底，避免当前激活版本被排到末尾。
-      return -compareVersions(a.version || a.tag, b.version || b.tag)
-    })
   const localCore = cores.find(c => c.source === 'local')
   /** 随包内核随安装包分发、无法重下：这类构建不允许切换核心格式 */
   const bundledBuild = cores.some(core => core.bundled)
   const localCoreActive = cores.some(core => core.active && core.source === 'local')
-  const currentRows = rows.filter(core => !core.orphaned)
-  const orphanRows = rows.filter(core => core.orphaned)
-  const orderedRows = [...currentRows, ...orphanRows]
-  const incompatibleRows = orderedRows.filter(core => isUnsupportedCore(core))
-  const displayRows = [...orderedRows.filter(core => !isUnsupportedCore(core)), ...incompatibleRows]
-  /** 「已废弃」分组头锚点：取重排后的首个已废弃行，避免分组头落进折叠区里 */
-  const firstOrphanRow = displayRows.find(core => core.orphaned)
-
-  // 本地核心是否有新版可更新：仅当存在更新的预打包发布时才显示「更新本地核心」。
-  // 版本行按 releases 最新在前，取第一个**非预览版** app 版本作为"当前最新可用
-  // 版本"（预览版不参与更新判定；本地版本已是最新时不再展示更新入口，避免
-  // "已最新仍提示更新"）。
-  const localVersion = localCore?.version ?? ''
-  // 随包内核永远是最新候选的首行，但它是安装包自带的那份，不代表远程已有更新。
-  const latestVersion = cores.find(c => c.source === 'app' && !c.bundled && !c.preview)?.version ?? ''
-  const hasLocalUpdate = !!(localCore?.present && localVersion && latestVersion && compareVersions(localVersion, latestVersion) < 0)
 
   /** 依赖根：查询未落地时不渲染该行，避免闪一个空路径 */
   const depsRootPath = depsRoot?.root ?? ''
   const depsRootMovable = depsRoot?.movable ?? false
-  const depsProgressPercentage = depsProgress !== null && depsProgress.totalBytes > 0
-    ? (depsProgress.copiedBytes / depsProgress.totalBytes) * 100
-    : undefined
 
   const migrateDepsRoot = useMutation({
     mutationFn: async (path: string) => {
@@ -317,23 +186,10 @@ export function ConfigCore() {
     },
   })
 
-  /** 把进度载荷翻成一行日志 */
-  function describeDepsProgress(payload: DependenciesRootProgress): string {
-    if (payload.phase === 'scan')
-      return t('core.deps_root_phase_scan')
-    if (payload.phase === 'copy')
-      return t('core.deps_root_phase_copy', { files: payload.copiedFiles, total: payload.totalFiles, bytes: formatBytes(payload.copiedBytes) })
-    if (payload.phase === 'verify')
-      return t('core.deps_root_phase_verify')
-    if (payload.phase === 'finalize')
-      return t('core.deps_root_phase_finalize')
-    return t('core.deps_root_phase_done')
-  }
-
   useListen<DependenciesRootProgress>('deps-root://progress', (event) => {
     const payload = event.payload
     setDepsProgress(payload)
-    setDepsLogs(prev => [...prev, describeDepsProgress(payload)].slice(-PROGRESS_LOG_LIMIT))
+    setDepsLogs(prev => appendDepsLog(prev, payload, t))
   })
   useListen<InstallProgress>('install-progress', (event) => {
     const active = formatSwitchToastRef.current
@@ -449,7 +305,7 @@ export function ConfigCore() {
   function onDownload(core: HarnessCore) {
     if (busy)
       return
-    store.coreDownload.start(core.tag, displayVersion(core), coreAsar ?? true).catch(reportError('[ConfigCore] core download failed:'))
+    startCoreDownload(core, coreAsar ?? true, reportError('[ConfigCore] core download failed:'))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -497,18 +353,9 @@ export function ConfigCore() {
     }
   }
 
-  async function onCleanup() {
-    await runCleanup({
-      // 预览刷新中禁止重复进入：弹窗前的实时扫描可能耗时数秒，防连点弹多窗。
-      busy: busy || cleanupPreviewFetching,
-      t,
-      openDialog,
-      refetchPreview: refetchCleanupPreview,
-      execute: preview => cleanup.mutateAsync(preview),
-      refetchCores: refetch,
-      invalidatePreview: () => queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }),
-      notify: toast,
-    })
+  function onSelectCore(core: HarnessCore) {
+    const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
+    activate.catch(reportError('[ConfigCore] activate failed:'))
   }
 
   async function onRefresh() {
@@ -762,197 +609,41 @@ export function ConfigCore() {
                       </If>
                     </div>
                   </If>
-                  <If cond={depsProgress !== null}>
-                    <div className="mt-2">
-                      <Panel.Progress percentage={depsProgressPercentage} logs={depsLogs} />
-                    </div>
-                  </If>
+                  <CoreDownloadPanel
+                    progress={depsProgress}
+                    percentage={depsProgressPercentage(depsProgress)}
+                    logs={depsLogs}
+                  />
                 </div>
               </If>
-              {/* 本地核心提示：未检测到时说明如何安装。放在列表首位，先解释「为什么没有本地行」 */}
-              <If cond={!localCore?.present}>
-                <Empty size="sm">{t('core.local_missing_hint')}</Empty>
-              </If>
-              {displayRows.map(core => (
-                <Fragment key={core.id}>
-                  {/* 「不兼容版本」分组头：默认折叠，点标题展开/收起 */}
-                  <If cond={core === incompatibleRows[0]}>
-                    <button
-                      type="button"
-                      className="flex items-center gap-1 px-1 pt-2 text-left text-xs font-medium text-muted"
-                      aria-expanded={showIncompatible}
-                      onClick={() => setShowIncompatible(value => !value)}
-                    >
-                      <ChevronRight className={showIncompatible ? 'size-3.5 rotate-90' : 'size-3.5'} />
-                      {t('core.incompatible_title', { count: incompatibleRows.length })}
-                    </button>
-                  </If>
-                  <If cond={core.orphaned && (core === firstOrphanRow)}>
-                    <div className="px-1 pt-2 text-xs font-medium text-muted">
-                      {t('core.orphaned_title')}
-                    </div>
-                  </If>
-                  <Item
-                    className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                    onClick={core.present && !core.active && !isUnavailableApp(core)
-                      ? () => {
-                          const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
-                          activate.catch(reportError('[ConfigCore] activate failed:'))
-                        }
-                      : undefined}
-                    footer={(
-                      <If cond={core.source === 'app' && !!core.error}>
-                        <Description className="text-xs text-danger">
-                          {t(core.error === 'CORE_VERSION_LEGACY_DIRECTORY' || core.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
-                        </Description>
-                      </If>
-                    )}
-                    left={(
-                      <>
-                        <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">
-                          {displayVersion(core)}
-                        </Label>
-                        {/* 随包内核（离线包）与用户 CLI 安装的本地核心都标记「本地」 */}
-                        <If cond={core.source === 'local' || core.bundled}>
-                          <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
-                            {t('core.local')}
-                          </Chip>
-                        </If>
-                        <If cond={core.orphaned}>
-                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
-                            {t('core.orphaned')}
-                          </Chip>
-                        </If>
-                        {/* 预览版标记：Pre-release label 或 tag 命名判定的预览版，可下载安装但不参与更新提示 */}
-                        <If cond={core.preview}>
-                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
-                            {t('core.preview')}
-                          </Chip>
-                        </If>
-                        <If cond={isUnsupportedLocal(core)}>
-                          <Chip size="sm" variant="soft" color="danger" className="shrink-0 font-medium">
-                            {t('core.local_unsupported')}
-                          </Chip>
-                        </If>
-                        {/* 已下载：Chip 右侧的文件夹图标，点击打开所在目录 */}
-                        <If cond={core.present}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-6 w-6 shrink-0 p-0"
-                            isDisabled={busy}
-                            aria-label={t('core.open_dir')}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              openCoreDir(core)
-                            }}
-                          >
-                            <FolderOpen className="size-3.5" />
-                          </Button>
-                        </If>
-                        <If cond={!core.present}>
-                          <Description className="min-w-0 text-xs text-muted">
-                            {t('core.not_downloaded')}
-                          </Description>
-                        </If>
-                      </>
-                    )}
-                    right={(
-                      <>
-                        {/* 已下载：切换（选中当前使用版本） */}
-                        <If cond={core.present}>
-                          <Checkbox
-                            isSelected={core.active}
-                            isDisabled={busy || isUnavailableApp(core)}
-                            onChange={() => {
-                              const activate = formatDraftPending ? onFormatSwitch(core) : onActivate(core)
-                              activate.catch(reportError('[ConfigCore] activate failed:'))
-                            }}
-                            aria-label={core.version || core.id}
-                            className="shrink-0"
-                          >
-                            <Checkbox.Content>
-                              <Checkbox.Control>
-                                <Checkbox.Indicator />
-                              </Checkbox.Control>
-                            </Checkbox.Content>
-                          </Checkbox>
-                        </If>
-                        {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                        <If cond={!core.present && core.source === 'app'}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onDownload(core)
-                            }}
-                          >
-                            <DownloadIcon className="size-3.5" />
-                            {t('core.download')}
-                          </Button>
-                        </If>
-                        {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
-                        <If cond={core.present && !core.active && core.removable}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onRemove(core)
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                            {t('core.uninstall')}
-                          </Button>
-                        </If>
-                        {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
-                        <If cond={core.source === 'local' && core.present && hasLocalUpdate}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onUpdateLocal()
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
-                            {t('core.update_local')}
-                          </Button>
-                        </If>
-                      </>
-                    )}
-                  />
-                </Fragment>
-              ))}
+              <CoreVersionList
+                cores={cores}
+                busy={busy}
+                busyId={busyId}
+                onSelectCore={onSelectCore}
+                onDownload={onDownload}
+                onOpenCoreDir={openCoreDir}
+                onRemove={onRemove}
+                onUpdateLocal={() => { void onUpdateLocal() }}
+              />
             </div>
           </Panel.Loadable>
-          {/* 一键清理：旧核心槽位与浏览器 guest 缓存，执行前先展示可回收量 */}
-          <div className="flex items-start justify-between gap-3 px-1">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink">{t('core.cleanup_title')}</span>
-              <Description className="text-[11px] text-muted/70">
-                {cleanupStatusText(t, cleanupPreview, cleanupPreviewError)}
-              </Description>
-            </div>
-            <Button
-              size="sm"
-              variant="tertiary"
-              className="h-7 shrink-0 text-xs"
-              data-testid="dsh-config-core-cleanup"
-              isDisabled={busy || cleanupPreviewFetching || (cleanupPreview !== undefined && cleanupPreview.oldSlotCount === 0 && cleanupPreview.guestDirCount === 0)}
-              onPress={onCleanup}
-            >
-              <If cond={cleanup.isPending} then={<Spinner size="sm" color="current" />} />
-              {t('core.cleanup_button')}
-            </Button>
-          </div>
+          <CoreCleanupCard
+            t={t}
+            preview={cleanupPreview}
+            error={cleanupPreviewError}
+            previewFetching={cleanupPreviewFetching}
+            busy={busy}
+            cleanupPending={cleanup.isPending}
+            runDeps={{
+              openDialog,
+              refetchPreview: refetchCleanupPreview,
+              execute: preview => cleanup.mutateAsync(preview),
+              refetchCores: refetch,
+              invalidatePreview: () => queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }),
+              notify: toast,
+            }}
+          />
         </>
       </If>
       <If cond={selectedMachineId !== undefined}>
@@ -960,21 +651,4 @@ export function ConfigCore() {
       </If>
     </div>
   )
-}
-
-/** 版本展示：优先版本号，缺失回落来源 id */
-function displayVersion(version: HarnessCore): string {
-  return version.version || (version.source === 'local' ? 'local' : 'app')
-}
-
-function isUnavailableApp(core: HarnessCore): boolean {
-  return core.source === 'app' && (!!core.error || isUnsupportedCore(core))
-}
-
-function isUnsupportedLocal(core: HarnessCore): boolean {
-  return core.source === 'local' && core.present && isUnsupportedCore(core)
-}
-
-function isUnsupportedCore(core: HarnessCore): boolean {
-  return isCoreUnsupported(core.version || core.tag)
 }
