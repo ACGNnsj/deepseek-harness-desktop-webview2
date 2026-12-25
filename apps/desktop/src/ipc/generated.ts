@@ -227,6 +227,10 @@ async createAppWindow(sessionId: string | null, presentation: string | null, sid
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * 壳层导航栏「文件 → 退出」：与托盘「退出」同语义，走 `exit(0)` 完整退出
+ * （触发 `RunEvent::ExitRequested` 的主窗口几何保存与 `RunEvent::Exit` 的进程回收）。
+ */
 async quitApp() : Promise<void> {
     await TAURI_INVOKE("quit_app");
 },
