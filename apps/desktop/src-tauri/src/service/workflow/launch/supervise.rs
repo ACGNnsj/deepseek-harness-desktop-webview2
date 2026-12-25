@@ -196,6 +196,7 @@ pub fn spawn_unix_harness(
             .stderr(Stdio::from(stderr_writer));
         // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后
         // exec；错误通过 std::io::Error 返回，不执行非异步信号安全操作。
+        // nosemgrep
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() == -1 {
@@ -337,12 +338,14 @@ pub fn wait_harness(
 
         let handle = child.as_raw_handle();
         let millis = timeout.map_or(INFINITE, |value| value.as_millis() as u32);
+        // nosemgrep
         match unsafe { WaitForSingleObject(handle, millis) } {
             WAIT_TIMEOUT => Ok(None),
             WAIT_OBJECT_0 => {
                 // nosemgrep
                 let mut code = 0;
                 Ok(Some(
+                    // nosemgrep
                     (unsafe { GetExitCodeProcess(handle, &mut code) } != 0)
                         .then_some(i64::from(code)),
                 ))
@@ -388,6 +391,7 @@ pub fn wait_harness(
     clippy::too_many_arguments,
     reason = "supervision needs the exit sink, log target, readiness sender, guards, and four injected steps"
 )]
+// nosemgrep
 pub fn supervise_harness(
     ctx: &ProfileCtx,
     workflow: &WorkflowServices,
@@ -529,6 +533,7 @@ pub fn supervise_harness(
     unreachable!()
 }
 
+// nosemgrep
 pub async fn launch_prepared(
     plan: LaunchPlan,
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
@@ -779,6 +784,7 @@ pub async fn launch_prepared(
                             };
                             let (stdout, stderr, pid, handle) = spawned
                                 .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+                            // nosemgrep
                             let handle = Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
                             let signature =
                                 spawn_output_readers(

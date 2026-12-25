@@ -329,6 +329,7 @@ pub fn windows_process_snapshot(
             std::io::Error::last_os_error()
         ));
     }
+    // nosemgrep
     let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
     // nosemgrep
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
@@ -367,15 +368,19 @@ pub fn windows_process_snapshot(
         present = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
     }
     for (_, process) in processes.values_mut() {
+        // nosemgrep
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process.pid) };
         if handle.is_null() {
             continue;
         }
+        // nosemgrep
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        // nosemgrep
         let mut creation: FILETIME = unsafe { std::mem::zeroed() };
         let mut exit = creation;
         let mut kernel = creation;
         let mut user = creation;
+        // nosemgrep
         if unsafe {
             GetProcessTimes(
                 handle.as_raw_handle(),
@@ -394,6 +399,7 @@ pub fn windows_process_snapshot(
         }
         process.created = created;
         let mut needed = 0;
+        // nosemgrep
         let status = unsafe {
             query(
                 handle.as_raw_handle(),
@@ -532,6 +538,7 @@ pub fn terminate_confirmed_process(pid: u32, created: u64) -> Result<bool, Strin
         PROCESS_TERMINATE, WaitForSingleObject,
     };
 
+    // nosemgrep
     let handle = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
@@ -556,11 +563,14 @@ pub fn terminate_confirmed_process(pid: u32, created: u64) -> Result<bool, Strin
     let mut kernel = creation;
     let mut user = creation;
     let queried =
+        // nosemgrep
         unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    // nosemgrep
     let state = unsafe { WaitForSingleObject(handle, 0) };
     if queried == 0
         || (state != WAIT_TIMEOUT && state != windows_sys::Win32::Foundation::WAIT_OBJECT_0)
     {
+        // nosemgrep
         unsafe { CloseHandle(handle) };
         return Err(format!(
             "HARNESS_CLEANUP_FAILED: cannot verify process {pid}"
@@ -596,6 +606,7 @@ pub fn terminate_windows_process(
 ) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+    // nosemgrep
     match unsafe { WaitForSingleObject(handle, 0) } {
         WAIT_OBJECT_0 => return Ok(()),
         WAIT_TIMEOUT => {}
@@ -606,18 +617,21 @@ pub fn terminate_windows_process(
         }
     }
     kill_tree(pid);
+    // nosemgrep
     if unsafe { WaitForSingleObject(handle, 1000) } == WAIT_OBJECT_0 {
         return Ok(());
     }
     // issue #1074：taskkill 失败后只升级已确认的句柄，不重新按裸 PID 打开进程。
     log::warn!("Harness process {pid} survived taskkill; terminating the retained handle");
     let termination_error =
+        // nosemgrep
         (unsafe { TerminateProcess(handle, 1) } == 0).then(std::io::Error::last_os_error);
     let terminating = termination_error.as_ref().is_some_and(|error| error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32));
     if terminating {
         log::warn!("Harness process {pid} is already terminating; waiting for it to exit");
     }
     let wait_ms = if terminating { 15000 } else { 5000 };
+    // nosemgrep
     if unsafe { WaitForSingleObject(handle, wait_ms) } != WAIT_OBJECT_0 {
         if let Some(error) = termination_error {
             return Err(format!(

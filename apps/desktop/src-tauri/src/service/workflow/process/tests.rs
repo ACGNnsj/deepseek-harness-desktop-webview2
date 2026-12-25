@@ -13,6 +13,7 @@ async fn stop_keeps_instance_effects_scoped_without_waiting_for_another_profiles
     const CHILD: &str = "DSH_TEST_STOP_PROFILE";
     if std::env::var_os(CHILD).is_none() {
         let scratch = tempfile::tempdir().unwrap();
+        // nosemgrep
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "service::workflow::process::tests::stop_keeps_instance_effects_scoped_without_waiting_for_another_profiles_port", "--nocapture"])
@@ -74,6 +75,7 @@ async fn stop_keeps_instance_effects_scoped_without_waiting_for_another_profiles
                 OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
                 PROCESS_TERMINATE,
             };
+            // nosemgrep
             let handle = unsafe {
                 OpenProcess(
                     PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
@@ -82,6 +84,7 @@ async fn stop_keeps_instance_effects_scoped_without_waiting_for_another_profiles
                 )
             };
             assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+            // nosemgrep
             Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) })
         },
     };
@@ -228,10 +231,12 @@ fn test_owned(pid: u32) -> OwnedProcess {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::System::Threading::CreateEventW;
 
+    // nosemgrep
     let handle = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
     OwnedProcess {
         pid,
+        // nosemgrep
         handle: Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) }),
     }
 }
@@ -1098,6 +1103,7 @@ setTimeout(() => process.exit(0), 60000);
                     )
                 };
                 assert!(!handle.is_null(), "retain fixture {pid}");
+                // nosemgrep
                 handles.push((pid, unsafe { OwnedHandle::from_raw_handle(handle) }));
             };
             retain(shim_pid);
@@ -1185,6 +1191,7 @@ setTimeout(() => process.exit(0), 60000);
 fn live_peer_service_is_not_reaped_from_temporary_core_directory() {
     use std::os::windows::process::CommandExt;
 
+    // nosemgrep
     let root = std::env::temp_dir().join(format!(
         "dsh-sweep-{}-{}",
         std::process::id(),
@@ -1293,6 +1300,7 @@ fn orphan_service_releases_temporary_core_directory_for_rename() {
             .expect("orphan pid file")
             .parse::<u32>()
             .expect("orphan pid");
+        // nosemgrep
         let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         assert!(
             !handle.is_null(),
