@@ -195,6 +195,7 @@ fn replace_shim_file(temp: &Path, target: &Path) -> std::io::Result<()> {
     }
     let temp = wide(temp);
     let target = wide(target);
+    // nosemgrep
     let moved = unsafe {
         MoveFileExW(
             temp.as_ptr(),

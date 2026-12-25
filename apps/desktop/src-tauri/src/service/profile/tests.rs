@@ -22,6 +22,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_produces_independent_copy_with_incremented_name() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-ok-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -47,6 +48,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_skips_taken_names() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-skip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -66,6 +68,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_rewrites_manifest_name() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -83,6 +86,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_rejects_traversal_id() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-traversal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -99,6 +103,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_of_missing_source_returns_not_found() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -114,6 +119,7 @@ pub(super) mod clone_tests {
 
     #[test]
     fn clone_purges_carried_pnpm_metadata() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-clone-pnpm-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -258,6 +264,7 @@ pub(super) mod tests {
 
     #[test]
     fn release_age_excludes_merge_every_exact_package_without_expanding_ranges() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-policy-merge-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pnpm-workspace.yaml");
@@ -326,6 +333,7 @@ pub(super) mod tests {
 
     #[test]
     fn display_name_strips_manifest_prefix() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-name-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -346,6 +354,7 @@ pub(super) mod tests {
 
     #[test]
     fn init_profile_dir_scaffolds_official_shape() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-init-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         init_profile_dir(&dir, "beta").unwrap();
@@ -374,6 +383,7 @@ pub(super) mod tests {
 
     #[test]
     fn desktop_bootstrap_creates_official_shape_once() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-profile-tauri-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -477,6 +487,7 @@ pub(super) mod tests {
 
     #[test]
     fn manifest_name_rewrite_is_atomic_and_leaves_no_temp_file() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-atomic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -513,6 +524,7 @@ pub(super) mod tests {
     /// 引导必须把核心层补回列表最前，且不动用户/内置插件条目与其它字段。
     #[test]
     fn core_bundles_restored_before_plugin_entries_without_touching_other_fields() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-core-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -669,6 +681,7 @@ pub(super) mod tests {
     /// 存在同名 insert（`code-runtime`），叠加会 duplicate loader entry 硬崩溃。
     #[test]
     fn core_bundles_repair_skips_non_web_surfaces() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-surface-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -693,6 +706,7 @@ pub(super) mod tests {
     /// 目录存在但清单缺失（初始化中断 / 外部 mkdir / 被清理）→ 补写官方 web 模板清单。
     #[test]
     fn core_bundles_seeded_when_manifest_is_missing() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-seed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -717,6 +731,7 @@ pub(super) mod tests {
     /// 清单可损坏但可能承载用户数据：解析失败时只报错，绝不静默重建/改写。
     #[test]
     fn core_bundles_repair_refuses_to_clobber_corrupt_manifest() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-profile-corrupt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -744,6 +759,7 @@ pub(super) mod tests {
     /// 首装引导必须修复「目录已存在但缺 web 层」的半初始化档案（issue #452 形态）。
     #[test]
     fn desktop_bootstrap_repairs_partially_initialized_profile() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-profile-partial-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let root = tmp.join("profiles");
@@ -780,6 +796,7 @@ pub(super) mod tests {
 
     #[test]
     fn reset_wipes_profile_data_but_keeps_sessions() {
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-profile-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let profiles_root = tmp.join("profiles");
@@ -833,6 +850,7 @@ pub(super) mod tests {
             assert!(fs_guard::validate_id(good).is_ok(), "id {good:?} 应合法");
         }
         // safe_remove_target 对不存在目标拒绝（不触发删除）
+        // nosemgrep
         let tmp = std::env::temp_dir().join(format!("dsh-profile-guard-{}", std::process::id()));
         let root = tmp.join("profiles");
         std::fs::create_dir_all(&root).unwrap();

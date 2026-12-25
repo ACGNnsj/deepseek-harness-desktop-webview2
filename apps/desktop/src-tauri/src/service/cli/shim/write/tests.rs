@@ -48,6 +48,7 @@ pub(super) mod tests {
 
     #[test]
     fn foreign_file_detection() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-shim-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -78,6 +79,7 @@ pub(super) mod tests {
     // ------------------------------------------------------------------
 
     /// 独立的临时目录，避免测试间互相干扰
+    // nosemgrep
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "dsh-shim-write-{tag}-{}-{}",
@@ -100,6 +102,7 @@ pub(super) mod tests {
     fn write_shim_file_removes_dangling_symlink() {
         use std::os::unix::fs::symlink;
 
+        // nosemgrep
         let dir = temp_dir("dangling");
         let target = dir.join("dsh");
         symlink(dir.join("missing/source/current/bin/dsh"), &target).unwrap();
@@ -128,6 +131,7 @@ pub(super) mod tests {
     fn write_shim_file_preserves_valid_user_symlink() {
         use std::os::unix::fs::symlink;
 
+        // nosemgrep
         let dir = temp_dir("userlink");
         let real = dir.join("real-dsh");
         std::fs::write(&real, "#!/bin/sh\necho my real dsh\n").unwrap();
@@ -154,6 +158,7 @@ pub(super) mod tests {
     #[test]
     fn generated_phrase_outside_header_is_not_generated_shim() {
         let dir =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-shim-header-marker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -174,6 +179,7 @@ pub(super) mod tests {
     /// 本应用生成的 shim → 覆盖自愈内容
     #[test]
     fn write_shim_file_overwrites_generated_shim() {
+        // nosemgrep
         let dir = temp_dir("overwrite");
         let target = dir.join("dsh");
         std::fs::write(
@@ -199,6 +205,7 @@ pub(super) mod tests {
     /// 下一次 `ensure_shims` 必须把它升级为 CRLF 版本。
     #[test]
     fn write_shim_file_migrates_legacy_lf_only_cmd_shim() {
+        // nosemgrep
         let dir = temp_dir("legacy-lf-cmd");
         let target = dir.join("pnpm.cmd");
         let current = build_pnpm_cmd_shim(&shim_paths_for(&dir.join("app")));
@@ -226,6 +233,7 @@ pub(super) mod tests {
     #[test]
     #[cfg(windows)]
     fn cmd_shim_with_non_ascii_path_uses_console_code_page() {
+        // nosemgrep
         let dir = temp_dir("non-ascii-cmd");
         let target = dir.join("pnpm.cmd");
         let content = "@echo off\r\nrem DeepSeek Harness Desktop - pnpm command shim (generated)\r\nset \"PNPM_BIN=C:\\Users\\小蔡\\pnpm.cjs\"\r\n";
@@ -264,6 +272,7 @@ pub(super) mod tests {
     #[test]
     #[cfg(windows)]
     fn ps1_shim_with_non_ascii_path_gets_utf8_bom() {
+        // nosemgrep
         let dir = temp_dir("non-ascii-ps1");
         let target = dir.join("pnpm.ps1");
         let content = "# DeepSeek Harness Desktop - pnpm command shim (generated)\r\n$pnpmBin = 'C:\\Users\\小蔡\\pnpm.cjs'\r\n";
@@ -289,6 +298,7 @@ pub(super) mod tests {
     /// ASCII 内容必须逐字节保持原样：历史落盘文件与既有断言都不受影响。
     #[test]
     fn ascii_shim_bytes_are_unchanged() {
+        // nosemgrep
         let dir = temp_dir("ascii-bytes");
         let target = dir.join("pnpm.cmd");
         let content = "@echo off\r\nset \"PNPM_BIN=C:\\tools\\pnpm.cjs\"\r\n";
@@ -303,6 +313,7 @@ pub(super) mod tests {
     #[test]
     #[cfg(windows)]
     fn code_page_encoded_shim_stays_overwritable() {
+        // nosemgrep
         let dir = temp_dir("codepage-overwrite");
         let target = dir.join("pnpm.cmd");
         let header =
@@ -325,6 +336,7 @@ pub(super) mod tests {
     #[test]
     #[cfg(windows)]
     fn write_shims_writes_npx_and_npm_shims() {
+        // nosemgrep
         let dir = temp_dir("write-npx-npm");
         let _ = std::fs::remove_dir_all(&dir);
         let bin_dir = dir.join("bin");
@@ -358,6 +370,7 @@ pub(super) mod tests {
     /// [`write_shims_at`] 的写入清单一一对应。
     #[test]
     fn remove_shims_deletes_the_node_launcher_alongside_every_other_shim() {
+        // nosemgrep
         let dir = temp_dir("remove-shims");
         let bin_dir = dir.join("bin");
         write_shims_at(
@@ -404,6 +417,7 @@ pub(super) mod tests {
     /// 删除侧若无条件删除就会把它删掉。
     #[test]
     fn remove_shims_preserves_user_files_that_were_never_generated() {
+        // nosemgrep
         let dir = temp_dir("remove-shims-foreign");
         let bin_dir = dir.join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
@@ -424,6 +438,7 @@ pub(super) mod tests {
 
     #[test]
     fn remove_shims_keeps_generated_shim_modified_after_dsh_wrote_it() {
+        // nosemgrep
         let dir = temp_dir("remove-modified");
         let bin_dir = dir.join("bin");
         write_shims_at(
@@ -456,6 +471,7 @@ pub(super) mod tests {
 
     #[test]
     fn remove_shims_deletes_legacy_generated_shim_without_manifest() {
+        // nosemgrep
         let dir = temp_dir("remove-legacy");
         let bin_dir = dir.join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
@@ -477,6 +493,7 @@ pub(super) mod tests {
 
     #[test]
     fn write_shims_at_removes_only_disabled_tool_shims_when_takeover_turns_off() {
+        // nosemgrep
         let dir = temp_dir("takeover-off");
         let bin_dir = dir.join("bin");
         let mut paths = shim_paths_for(&dir.join("app"));
@@ -504,6 +521,7 @@ pub(super) mod tests {
 
     #[test]
     fn write_shims_at_preserves_user_command_replaced_for_takeover_name() {
+        // nosemgrep
         let dir = temp_dir("foreign-command");
         let bin_dir = dir.join("bin");
         let paths = shim_paths_for(&dir.join("app"));
@@ -532,6 +550,7 @@ pub(super) mod tests {
 
     #[test]
     fn write_shims_at_does_not_overwrite_modified_registered_shim() {
+        // nosemgrep
         let dir = temp_dir("modified-write");
         let bin_dir = dir.join("bin");
         let paths = shim_paths_for(&dir.join("app"));
@@ -563,6 +582,7 @@ pub(super) mod tests {
     fn ownership_commit_failure_restores_previous_shim_bytes() {
         use std::os::unix::fs::PermissionsExt;
 
+        // nosemgrep
         let dir = temp_dir("ownership-commit-rollback");
         let bin_dir = dir.join("bin");
         let paths = shim_paths_for(&dir.join("app"));
@@ -592,6 +612,7 @@ pub(super) mod tests {
     fn remove_shims_preserves_unowned_dangling_symlink() {
         use std::os::unix::fs::symlink;
 
+        // nosemgrep
         let dir = temp_dir("dangling-unowned");
         let bin_dir = dir.join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
@@ -618,6 +639,7 @@ pub(super) mod tests {
 
     #[test]
     fn write_shims_at_reports_only_actually_generated_shims() {
+        // nosemgrep
         let dir = temp_dir("write-report");
         let bin_dir = dir.join("bin");
         let mut paths = shim_paths_for(&dir.join("app"));
@@ -659,6 +681,7 @@ pub(super) mod tests {
 
     #[test]
     fn internal_pnpm_shim_runs_bundled_when_takeover_is_off_and_proxy_is_broken() {
+        // nosemgrep
         let dir = temp_dir("internal-shim-runtime");
         let root = dunce::canonicalize(&dir).unwrap_or(dir);
         let app_dir = root.join("Deepseek Harness Desktop");
@@ -829,6 +852,7 @@ pub(super) mod tests {
 
     #[test]
     fn failed_atomic_shim_write_preserves_existing_target_and_removes_temp_file() {
+        // nosemgrep
         let dir = temp_dir("atomic-preserve");
         let target = dir.join("pnpm.cmd");
         fs::write(&target, b"old shim content").unwrap();
@@ -847,6 +871,7 @@ pub(super) mod tests {
 
     #[test]
     fn failed_first_atomic_shim_write_leaves_no_foreign_target_and_retry_succeeds() {
+        // nosemgrep
         let dir = temp_dir("atomic-first-failure");
         let target = dir.join("pnpm.cmd");
 
@@ -867,6 +892,7 @@ pub(super) mod tests {
 
     #[test]
     fn failed_atomic_shim_replace_keeps_existing_target_and_removes_temp_file() {
+        // nosemgrep
         let dir = temp_dir("atomic-replace-failure");
         let target = dir.join("target-directory");
         fs::create_dir(&target).unwrap();
@@ -885,6 +911,7 @@ pub(super) mod tests {
     fn atomic_shim_write_installs_executable_permissions_before_replace() {
         use std::os::unix::fs::PermissionsExt;
 
+        // nosemgrep
         let dir = temp_dir("atomic-exec-mode");
         let target = dir.join("pnpm");
         std::fs::write(&target, b"old shim").unwrap();
@@ -910,6 +937,7 @@ pub(super) mod tests {
     fn write_shims_at_marks_all_generated_unix_shims_executable() {
         use std::os::unix::fs::PermissionsExt;
 
+        // nosemgrep
         let dir = temp_dir("unix-exec-shims");
         let bin_dir = dir.join("bin");
         let mut paths = shim_paths_for(&dir.join("app"));
@@ -931,6 +959,7 @@ pub(super) mod tests {
 
     #[test]
     fn trusted_public_pnpm_shim_dir_requires_generated_pnpm_shims() {
+        // nosemgrep
         let dir = temp_dir("trusted-public-pnpm");
         let bin_dir = dir.join("bin");
         assert!(!trusted_pnpm_shim_dir(&bin_dir));

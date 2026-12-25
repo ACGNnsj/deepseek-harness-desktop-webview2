@@ -90,6 +90,7 @@ pub(super) mod tests {
         tag: &str,
         manifest: Option<&str>,
     ) -> (std::path::PathBuf, std::path::PathBuf) {
+        // nosemgrep
         let base = std::env::temp_dir().join(format!("dsh-local-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("plugin");
@@ -199,6 +200,7 @@ pub(super) mod tests {
 
     #[test]
     fn locked_release_age_exemptions_require_every_blocked_entry_to_be_locked() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-heal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

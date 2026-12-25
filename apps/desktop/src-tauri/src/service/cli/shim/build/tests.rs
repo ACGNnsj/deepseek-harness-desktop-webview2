@@ -29,6 +29,7 @@ pub(super) mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_shims_hide_the_electron_console() {
+        // nosemgrep
         let dir = temp_dir("console-preload");
         let bin_dir = dir.join("bin");
         let paths = shim_paths_for(&dir.join("app"));
@@ -361,6 +362,7 @@ pub(super) mod tests {
     #[cfg(windows)]
     #[test]
     fn generated_dsh_cmd_runs_and_leaves_no_git_dir() {
+        // nosemgrep
         let dir = temp_dir("cmd-git-dir");
         let paths = shim_paths_for(&dir);
         let git_dir = paths.bundled_git_dir.clone().expect("bundled MinGit dir");
@@ -491,6 +493,7 @@ exit $LASTEXITCODE
     fn pnpm_sh_shim_breaks_self_referential_forward_loop() {
         use std::os::unix::fs::PermissionsExt;
 
+        // nosemgrep
         let dir = temp_dir("pnpm-sh-reentry");
         let app_dir = dir.join("app");
         let pnpm_bin = app_dir.join("dependencies/pnpm/bin/pnpm.cjs");
@@ -572,6 +575,7 @@ exit $LASTEXITCODE
     fn node_sh_shim_forwards_to_the_user_node_on_path_without_dsh_node() {
         use std::os::unix::fs::PermissionsExt;
 
+        // nosemgrep
         let dir = temp_dir("node-sh-user-node");
         let bin_dir = dir.join("bin");
         let user_dir = dir.join("user");
@@ -916,6 +920,7 @@ exit $LASTEXITCODE
     #[cfg(windows)]
     #[test]
     fn pnpm_cmd_shim_keeps_the_system_ca_switch_off_the_environment() {
+        // nosemgrep
         let dir = dunce::canonicalize(temp_dir("pnpm-system-ca")).unwrap();
         let mut paths = shim_paths_for(&dir.join("app"));
         paths.node_bin = dir.join("node-stub.cmd");

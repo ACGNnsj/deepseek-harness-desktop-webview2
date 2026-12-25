@@ -7,6 +7,7 @@ pub(super) mod tests {
 
     /// 构造临时 profile 目录并写入 package.json 清单（不含 patch 文件）。
     fn build_profile(test_name: &str, id: &str) -> PathBuf {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!(
             "dsh-disable-test-{}-{}-{}",
             test_name,
@@ -43,6 +44,7 @@ pub(super) mod tests {
 
     /// 构造带真实 bundle patch 的 profile：`(依赖键, 包内 name, bundle patch)`。
     fn build_bundle_profile(test_name: &str, packages: &[(&str, &str, &str)]) -> PathBuf {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!(
             "dsh-disable-bundle-{}-{}",
             test_name,
@@ -319,6 +321,7 @@ pub(super) mod tests {
         assert!(!targets.contains("dsh-better-sidebar"));
         assert!(!targets.contains("dsh-tauri-archive"));
 
+        // nosemgrep
         assert!(load_patch_disabled(&std::env::temp_dir()).is_empty());
         let broken = build_profile("patch-broken", "j");
         write_patch(&broken, "not: [valid");

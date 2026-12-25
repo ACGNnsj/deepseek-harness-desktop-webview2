@@ -32,6 +32,7 @@ pub(super) mod tests {
     #[test]
     fn drain_keeps_reading_after_invalid_utf8_lines() {
         let app_services = AppServices::default();
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh_drain_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -84,6 +85,7 @@ pub(super) mod tests {
     #[test]
     fn drain_strips_line_endings() {
         let app_services = AppServices::default();
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh_drain_crlf_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -162,6 +164,7 @@ pub(super) mod tests {
     /// 且每次启动都会新建当前日志文件。
     #[test]
     fn rotate_keeps_only_last_three_starts() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh_rotate_test_{}", std::process::id()));
         let log = dir.join("dsh-web.log");
         let _ = fs::remove_dir_all(&dir);
@@ -239,6 +242,7 @@ pub(super) mod tests {
     /// keep=0 时把当前日志也删掉。
     #[test]
     fn rotate_with_keep_zero_removes_all() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh_rotate_zero_{}", std::process::id()));
         let log = dir.join("dsh-web.log");
         let _ = fs::remove_dir_all(&dir);

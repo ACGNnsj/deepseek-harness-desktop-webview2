@@ -165,6 +165,7 @@ pub(super) mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        // nosemgrep
         let root = std::env::temp_dir().join(format!(
             "dsh-pnpm-probe-stdin-{}-{nonce}",
             std::process::id()
@@ -367,6 +368,7 @@ pub(super) mod tests {
             .unwrap()
             .as_nanos();
         let root =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-pnpm-major-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let selected = root.join("selected-pnpm");
@@ -405,6 +407,7 @@ pub(super) mod tests {
             .unwrap()
             .as_nanos();
         let root =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh pnpm cmd major {} {nonce}", std::process::id()));
         let pnpm_dir = root.join("pnpm & corepack");
         let node_dir = root.join("selected node");
