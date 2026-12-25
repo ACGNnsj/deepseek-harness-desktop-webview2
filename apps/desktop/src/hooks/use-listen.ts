@@ -31,7 +31,9 @@ export function useTypedListen<T>(typedEvent: TypedEvent<T>, handler: EventCallb
         else
           unlisten = fn
       })
-      .catch(err => console.error('[useTypedListen] failed to listen:', err))
+      .catch((err) => {
+        console.error('[useTypedListen] failed to listen:', err)
+      })
 
     return () => {
       disposed = true
