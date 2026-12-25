@@ -17,11 +17,11 @@ import {
 export const restartActions = {
   restoreRestartOperation(): Promise<boolean> {
     return restoreRestartFlight.run(async () => {
-      if (runtime.restartOperationId !== undefined)
+      if (typeof runtime.restartOperationId === 'string')
         return true
       try {
         const operation = await unwrapIpc(commands.getHarnessRestart())
-        if (runtime.restartOperationId !== undefined)
+        if (typeof runtime.restartOperationId === 'string')
           return true
         if (!operation)
           return false

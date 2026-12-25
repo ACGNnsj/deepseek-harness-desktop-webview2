@@ -170,7 +170,7 @@ export const bootActions = {
     const launchToken = token ?? ++runtime.bootToken
     if (launchToken !== runtime.bootToken)
       return
-    if (token === undefined)
+    if (typeof token === 'undefined')
       this.resetFrontendPreload()
     this.frontendBootHtml = null
     this.status = 'ready'
