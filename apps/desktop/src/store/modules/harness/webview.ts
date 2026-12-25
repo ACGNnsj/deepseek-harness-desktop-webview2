@@ -173,7 +173,6 @@ export const webviewActions = {
   },
 } satisfies ThisType<HarnessStore>
 
-let webviewWatch: { key: number, loaded: boolean, timer: ReturnType<typeof setTimeout> } | null = null
 export function installWebviewWatchdog(harness: HarnessStore & { $subscribe: (fn: () => void) => void, $state: HarnessState }) {
   harness.$subscribe(() => {
   // 主窗口文档即 DSH 时没有原生子视图，`harness-webview-state` 不会回来；看门狗在这种
@@ -192,27 +191,27 @@ export function installWebviewWatchdog(harness: HarnessStore & { $subscribe: (fn
       webviewError,
     }
     if (!watching) {
-      if (webviewWatch) {
+      if (runtime.webviewWatch) {
         console.warn('[Harness] webview watchdog cancelled', context)
-        clearTimeout(webviewWatch.timer)
-        webviewWatch = null
+        clearTimeout(runtime.webviewWatch.timer)
+        runtime.webviewWatch = null
       }
       return
     }
-    if (webviewWatch?.key === webviewKey && webviewWatch.loaded === webviewLoaded)
+    if (runtime.webviewWatch?.key === webviewKey && runtime.webviewWatch.loaded === webviewLoaded)
       return
-    if (webviewWatch) {
-      clearTimeout(webviewWatch.timer)
+    if (runtime.webviewWatch) {
+      clearTimeout(runtime.webviewWatch.timer)
     }
     const timeoutMs = webviewLoaded ? WEBVIEW_FRAME_GRACE_TIMEOUT : WEBVIEW_LOAD_TIMEOUT
     console.warn('[Harness] webview watchdog armed', { ...context, timeoutMs })
-    webviewWatch = {
+    runtime.webviewWatch = {
       key: webviewKey,
       loaded: webviewLoaded,
       timer: setTimeout(() => {
         if (harness.webviewKey !== webviewKey || harness.status !== 'ready' || !harness.serviceHealthy || harness.webviewAlive || harness.webviewError)
           return
-        webviewWatch = null
+        runtime.webviewWatch = null
         console.warn('[Harness] webview watchdog expired', {
           status: harness.status,
           serviceHealthy: harness.serviceHealthy,

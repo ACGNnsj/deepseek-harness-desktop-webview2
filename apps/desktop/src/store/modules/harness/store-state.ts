@@ -30,9 +30,6 @@ export const initialInstaller: InstallerState = {
   logs: [],
 }
 
-/** 启动流程令牌：boot 并发/重复调用时只采纳最后一次的结果 */
-/** 最终健康复核到 ready 提交之间的启动代；退出事件可使该提交失效。 */
-/** 首次自动启动去重（React StrictMode 会重复挂载 effect） */
 export const restartFlight = new SingleFlight<void>()
 export const webviewReloadGate = new BoundedReloadGate(WEBVIEW_RELOAD_MAX_ATTEMPTS)
 export const restoreRestartFlight = new SingleFlight<boolean>()
@@ -54,13 +51,18 @@ export function pluginVersionFailure(message: string) {
 }
 
 export const runtime = {
+  /** 启动流程令牌：boot 并发/重复调用时只采纳最后一次的结果 */
+  bootToken: 0,
+  /** 最终健康复核到 ready 提交之间的启动代；退出事件可使该提交失效。 */
+  readinessCommitToken: null as number | null,
+  /** 首次自动启动去重（React StrictMode 会重复挂载 effect） */
+  bootStarted: false,
+  /** 看门狗计时器与是否正在观察的那一代 webview 状态 */
+  webviewWatch: null as { key: number, loaded: boolean, timer: ReturnType<typeof setTimeout> } | null,
   webviewRefreshTimer: undefined as ReturnType<typeof setTimeout> | undefined,
   policyApprovalKey: undefined as string | undefined,
   restartOperationId: undefined as string | undefined,
   restartPhase: undefined as 'leaving' | 'stopping' | 'loading' | undefined,
-  bootToken: 0,
-  readinessCommitToken: null as number | null,
-  bootStarted: false,
   pluginActivitySequence: 0,
   pluginActivityReason: '',
 }
