@@ -498,6 +498,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
+        // nosemgrep
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

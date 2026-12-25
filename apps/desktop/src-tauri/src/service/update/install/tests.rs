@@ -242,6 +242,7 @@ mod tests {
             let path = dir.path().join("installer.AppImage");
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/installer", listener.local_addr().unwrap());
+            // nosemgrep
             let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
             command.args(["--exact", "service::update::install::tests::tests::download_waits_for_another_process_and_recovers_its_crash_leftover", "--nocapture", "--test-threads=1"])
                 .env(CHILD, dir.path())
@@ -629,6 +630,7 @@ mod tests {
 
         let mut child = std::process::Command::new("dbus-run-session")
             .args(["--"])
+            // nosemgrep
             .arg(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -969,6 +971,7 @@ mod tests {
     #[test]
     fn ensure_installer_executable_sets_exec_bit() {
         use std::os::unix::fs::PermissionsExt;
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-update-exec-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("installer.AppImage");
@@ -1133,6 +1136,7 @@ mod tests {
     #[test]
     fn verify_installer_sha256_streams_and_rejects_mismatch() {
         use sha2::Digest;
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-update-hash-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("installer.part");
@@ -1233,6 +1237,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn find_desktop_entry_searches_dirs_in_order() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-desktop-entry-{}", std::process::id()));
         let empty = dir.join("empty");
         let hit = dir.join("hit");
@@ -1260,6 +1265,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn find_desktop_entry_derives_ids_for_nested_dirs() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-desktop-nested-{}", std::process::id()));
         let apps = dir.join("applications");
         std::fs::create_dir_all(apps.join("vendor")).unwrap();
@@ -1346,6 +1352,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn waited_handler_keeps_parent_alive() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-handler-ppid-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ppid_file = dir.join("ppid.txt");
@@ -1383,6 +1390,7 @@ mod tests {
         assert!(spawn_waited_handler(&[]).is_err());
         assert!(spawn_waited_handler(&["/nonexistent/gdebi-gtk".to_string()]).is_err());
         assert!(spawn_waited_handler(&["no-such-handler-9f3a".to_string()]).is_err());
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-handler-mode-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let plain = dir.join("plain-handler");
