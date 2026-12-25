@@ -3,6 +3,7 @@ use super::constants::*;
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use tauri::{Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
@@ -162,8 +163,31 @@ pub fn normalize_harness_max_heap_mb(value: Option<u32>) -> Option<u32> {
     value.filter(|mb| (HARNESS_HEAP_MIN_MB..=HARNESS_HEAP_MAX_MB).contains(mb))
 }
 
+/// 桌面端默认档案（内置，不可删除，首装默认选中）
+pub const DEFAULT_PROFILE: &str = "desktop";
+
+/// 指定档案的目录（`$DSH_HOME/profiles/<id>`）
+pub fn profile_dir_of<R: tauri::Runtime>(app_handle: &AppHandle<R>, id: &str) -> PathBuf {
+    super::runtime::get_dsh_data_path(app_handle)
+        .join("profiles")
+        .join(id)
+}
+
+/// 当前使用的档案 id。
+pub fn active_profile<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> String {
+    let stored = get_store_dat_setting(app_handle).active_profile;
+    if !stored.is_empty()
+        && stored != DEFAULT_PROFILE
+        && profile_dir_of(app_handle, &stored).is_dir()
+    {
+        stored
+    } else {
+        DEFAULT_PROFILE.to_string()
+    }
+}
+
 fn default_active_profile() -> String {
-    crate::service::profile::DEFAULT_PROFILE.to_string()
+    DEFAULT_PROFILE.to_string()
 }
 
 /// 命令行集成默认开启（开发者工具场景，安装完成即可用）

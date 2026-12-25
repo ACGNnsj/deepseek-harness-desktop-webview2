@@ -1,55 +1,7 @@
-use crate::{AppHandle, Window};
 use std::path::Path;
 #[cfg(windows)]
 use std::path::PathBuf;
 
-use tauri::{Manager, Runtime};
-
-pub fn show_window<R: Runtime>(window: &Window<R>) {
-    crate::desktop::activation::bring_to_front(window);
-}
-
-/// 主窗口只在关窗时隐藏到托盘（见 builder 的 on_window_event），故取到即可显示；
-/// 窗口确实不存在时只记日志，不重建。
-pub fn shell_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
-    app.get_window("main").or_else(|| {
-        app.windows().into_values().find(|window| {
-            window.label().starts_with("window-") || window.label().starts_with("remote-")
-        })
-    })
-}
-
-pub fn operation_window<R: Runtime>(app: &AppHandle<R>, profile: &str) -> Option<Window<R>> {
-    use crate::service::workflow::instances;
-    app.get_window("main")
-        .filter(|window| instances::window_uses_profile(window.label(), profile))
-        .or_else(|| {
-            app.windows().into_values().find(|window| {
-                (window.label().starts_with("window-") || window.label().starts_with("remote-"))
-                    && instances::window_uses_profile(window.label(), profile)
-            })
-        })
-}
-
-pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = shell_window(app) {
-        // 关窗驻留是应用级 hide（NSApp hide:），不先 unhide 则 window.show() 不可见。
-        #[cfg(target_os = "macos")]
-        if let Err(error) = app.show() {
-            log::warn!("[window] APP_SHOW_FAILED: {error}");
-        }
-        // Accessory 下 window.show() 有历史问题（tauri #5122），必须先切回 regular。
-        #[cfg(target_os = "macos")]
-        crate::desktop::activation::set_regular_policy(app);
-        show_window(&window);
-        // set_regular_policy 无条件清掉了推迟标志，全屏恢复后需按需挂回，
-        // 否则用户退出全屏时 Accessory 永不生效。
-        #[cfg(target_os = "macos")]
-        crate::desktop::activation::rearm_pending_accessory_if_fullscreen(&window);
-    } else {
-        log::warn!("[window] main window not found, skip show");
-    }
-}
 
 /// 解码子进程输出的一行。
 ///
@@ -59,7 +11,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 /// 代码页解码，仍失败才回落 lossy。
 ///
 /// 任何情况下都不能中断读取：管道读端一关，dsh 主进程写 stderr 就收到 EPIPE
-/// 并静默退出（见 `service::workflow::utils::drain_subprocess_output`）。
+/// 并静默退出（见 `service/workflow/utils::drain_subprocess_output`）。
 pub fn decode_process_line(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_owned();
@@ -489,51 +441,6 @@ mod tests {
                 ),
                 Some(OsString::from_vec(b"/opt/\xff/lib".to_vec())),
             );
-        }
-    }
-
-    #[tokio::test]
-    async fn operation_window_never_falls_back_to_another_profile() {
-        use crate::service::workflow::instances;
-        use tauri::Manager;
-        let app = tauri::test::mock_builder()
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-        for label in ["main", "window-operation-test", "remote-operation-test"] {
-            let window =
-                tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
-                    .build()
-                    .unwrap()
-                    .as_ref()
-                    .window();
-            window
-                .add_child(
-                    tauri::webview::WebviewBuilder::new(
-                        format!("guest-{label}"),
-                        tauri::WebviewUrl::default(),
-                    ),
-                    tauri::LogicalPosition::new(0.0, 0.0),
-                    tauri::LogicalSize::new(800.0, 600.0),
-                )
-                .unwrap();
-            assert!(app.get_webview_window(label).is_none());
-        }
-        assert_eq!(super::shell_window(app.handle()).unwrap().label(), "main");
-        instances::bind_window("main", "operation-main-profile");
-        instances::bind_window("window-operation-test", "operation-extra-profile");
-        instances::bind_window("remote-operation-test", "operation-remote-profile");
-        assert!(super::operation_window(app.handle(), "operation-missing-profile").is_none());
-        for (profile, expected) in [
-            ("operation-main-profile", Some("main")),
-            ("operation-extra-profile", Some("window-operation-test")),
-            ("operation-remote-profile", Some("remote-operation-test")),
-            ("operation-missing-profile", None),
-        ] {
-            let window = super::operation_window(app.handle(), profile);
-            assert_eq!(window.as_ref().map(|window| window.label()), expected);
-        }
-        for label in ["main", "window-operation-test", "remote-operation-test"] {
-            instances::release_window(label);
         }
     }
 

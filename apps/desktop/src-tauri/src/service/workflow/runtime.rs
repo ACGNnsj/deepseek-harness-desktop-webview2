@@ -1,89 +1,11 @@
-#[cfg(test)]
-use std::sync::OnceLock;
 use crate::app_services::{WorkflowServices};
 use crate::AppHandle;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-use tauri::Manager;
 
 use super::heap::{self, RuntimeHeapCap};
-
-/// 运行时上限探测结果：进程内只探测一次，失败也缓存。
-///
-/// 失败多半是环境性的（NODE_OPTIONS 预加载、运行时缺失、探测超时），重复探测只会让
-/// 每次启动/设置查询再等一轮，甚至承担 30 秒超时；下次启动应用时再试。
-#[cfg(windows)]
-const NODE_BIN_NAME: &str = "node.exe";
-#[cfg(not(windows))]
-const NODE_BIN_NAME: &str = "node";
-
-fn candidate_in_dir(dir: &Path) -> Option<PathBuf> {
-    let direct = dir.join(NODE_BIN_NAME);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    let bin = dir.join("bin").join(NODE_BIN_NAME);
-    if bin.is_file() {
-        return Some(bin);
-    }
-    None
-}
-
-fn find_system_node() -> Option<PathBuf> {
-    if let Some(env_node) = std::env::var_os("DSH_NODE") {
-        let path = PathBuf::from(env_node);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            if let Some(found) = candidate_in_dir(&dir) {
-                return Some(found);
-            }
-        }
-    }
-    #[cfg(windows)]
-    {
-        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
-            if let Some(base) = std::env::var_os(var).map(PathBuf::from) {
-                for sub in ["nodejs", "Programs\nodejs"] {
-                    if let Some(found) = candidate_in_dir(&base.join(sub)) {
-                        return Some(found);
-                    }
-                }
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        for dir in ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"] {
-            if let Some(found) = candidate_in_dir(Path::new(dir)) {
-                return Some(found);
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn node_executable<R: tauri::Runtime>(
-    app_handle: &AppHandle<R>,
-) -> Result<PathBuf, String> {
-    let base_dir = crate::config::get_base_dir(app_handle);
-    if let Some(found) = candidate_in_dir(&base_dir.join("node")) {
-        return Ok(found);
-    }
-    if let Ok(resource_dir) = app_handle.path().resource_dir() {
-        for sub in ["runtime", "node"] {
-            if let Some(found) = candidate_in_dir(&resource_dir.join(sub)) {
-                return Ok(found);
-            }
-        }
-    }
-    find_system_node().ok_or_else(|| "NODE_EXECUTABLE_MISSING: node runtime was not found".to_string())
-}
-
+use crate::config::node_executable;
 
 /// 随包运行时真实能兑现的堆上限（MB）。
 ///
@@ -193,7 +115,3 @@ pub(crate) fn node_command<R: tauri::Runtime>(
     Ok(cmd)
 }
 
-#[cfg(test)]
-pub(crate) fn test_runtime_executable() -> Option<PathBuf> {
-    find_system_node()
-}

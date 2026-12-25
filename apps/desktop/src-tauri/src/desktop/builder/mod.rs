@@ -25,7 +25,7 @@ pub use tray::*;
 #[cfg(target_os = "macos")]
 use tauri::menu::Submenu;
 
-use crate::utils::show_main_window;
+use crate::desktop::window::show_main_window;
 
 pub const SHELL_NAV_HEIGHT: u32 = 44;
 
@@ -973,6 +973,13 @@ mod macos_bundle_tests {
 }
 
 pub fn builder() -> tauri::Builder<tauri::Wry> {
+    #[cfg(all(windows, any(not(debug_assertions), test)))]
+    crate::service::workflow::set_single_instance_hooks(
+        crate::service::workflow::SingleInstanceHooks {
+            release: crate::desktop::single_instance::release_for_relaunch,
+            reclaim: crate::desktop::single_instance::reclaim,
+        },
+    );
     let builder = tauri::Builder::new();
 
     let builder = builder
@@ -999,7 +1006,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
 
     #[cfg(all(not(windows), not(debug_assertions)))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        crate::utils::show_main_window(app);
+        crate::desktop::window::show_main_window(app);
     }));
 
     let builder = builder

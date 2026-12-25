@@ -311,13 +311,83 @@ pub fn node_version_compatible(version: &str) -> bool {
     }
 }
 
+#[cfg(windows)]
+const NODE_BIN_NAME: &str = "node.exe";
+#[cfg(not(windows))]
+const NODE_BIN_NAME: &str = "node";
+
+fn candidate_in_dir(dir: &Path) -> Option<PathBuf> {
+    let direct = dir.join(NODE_BIN_NAME);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let bin = dir.join("bin").join(NODE_BIN_NAME);
+    if bin.is_file() {
+        return Some(bin);
+    }
+    None
+}
+
+fn find_system_node() -> Option<PathBuf> {
+    if let Some(env_node) = std::env::var_os("DSH_NODE") {
+        let path = PathBuf::from(env_node);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if let Some(found) = candidate_in_dir(&dir) {
+                return Some(found);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(var).map(PathBuf::from) {
+                for sub in ["nodejs", "Programs\\nodejs"] {
+                    if let Some(found) = candidate_in_dir(&base.join(sub)) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for dir in ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"] {
+            if let Some(found) = candidate_in_dir(Path::new(dir)) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// 运行 dsh/pnpm 的唯一运行时：随包分发的 Electron（`ELECTRON_RUN_AS_NODE=1`）。
 ///
-/// 拉起进程一律经 [`crate::service::workflow::launch::node_command`]，它由
+/// 拉起进程一律经 `service/workflow/launch::node_command`，它由
 /// `ElectronClient` 给出同一个二进制并已带好 Node 模式环境；本函数只服务需要
 /// 提前知道路径的场景（CLI shim 烘焙、诊断展示）。
 pub fn node_executable<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf, String> {
-    crate::service::workflow::node_executable(app_handle)
+    let base_dir = get_base_dir(app_handle);
+    if let Some(found) = candidate_in_dir(&base_dir.join("node")) {
+        return Ok(found);
+    }
+    if let Ok(resource_dir) = app_handle.path().resource_dir() {
+        for sub in ["runtime", "node"] {
+            if let Some(found) = candidate_in_dir(&resource_dir.join(sub)) {
+                return Ok(found);
+            }
+        }
+    }
+    find_system_node().ok_or_else(|| "NODE_EXECUTABLE_MISSING: node runtime was not found".to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn test_runtime_executable() -> Option<PathBuf> {
+    find_system_node()
 }
 
 /// Harness 发行版安装目录
@@ -940,7 +1010,7 @@ mod tests {
 
     #[test]
     fn node_version_cache_executes_the_actual_node_probe_once() {
-        let Some(candidate) = crate::service::workflow::test_runtime_executable() else {
+        let Some(candidate) = super::test_runtime_executable() else {
             return;
         };
         let (_, actual) = probe_node_version(&candidate).expect("working Node.js required");

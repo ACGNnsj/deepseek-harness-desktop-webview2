@@ -125,7 +125,7 @@ pub const STORE_SETTING_KEY: &str = "setting";
 pub const STORE_WINDOW_STATE_KEY: &str = "window_state";
 /// Store 中记录「已下载、等待安装」的桌面端安装包路径的键。
 /// 刻意独立于 `setting` 键：`Setting` 会被前端整对象写回，该运行期标记
-/// 必须由 Rust 精确读写（见 service::update::pending）。
+/// 必须由 Rust 精确读写（见 `service/update/pending`）。
 pub const STORE_PENDING_INSTALLER_KEY: &str = "desktop_pending_installer";
 /// Store 中记录「风险机型的原生透明已做过一次性关闭」的键。
 /// 与 [`STORE_PENDING_INSTALLER_KEY`] 同理独立于 `setting`：`Setting` 会被前端整对象

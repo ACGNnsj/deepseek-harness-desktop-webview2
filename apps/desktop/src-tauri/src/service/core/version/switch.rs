@@ -553,7 +553,7 @@ pub(crate) async fn switch_format_to(
     let root = config::dependencies::npm_deps_root(app_handle);
     let dest = safe_slot_path(&root, &version)?;
     if !installed_npm_slot(&dest, app_handle) {
-        let window = crate::utils::operation_window(app_handle, ctx.profile())
+        let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
             .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
         let mut tracker = download::ProgressTracker::new(&window, 1);
         super::super::install_into(app_handle, &dest, &version, &mut tracker).await?;
@@ -650,7 +650,7 @@ pub async fn install_version(
     if installed_npm_slot(&dest, app_handle) {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
-    let window = crate::utils::operation_window(app_handle, ctx.profile())
+    let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
     super::super::install_into(app_handle, &dest, version, &mut tracker).await?;
@@ -670,7 +670,7 @@ pub(super) async fn download_core_into(
     let digest = info.digest.ok_or_else(|| {
         format!("CORE_INTEGRITY_UNAVAILABLE: trusted SHA-256 unavailable for {tag}, cannot download safely")
     })?;
-    let window = crate::utils::operation_window(app_handle, ctx.profile())
+    let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 2);
     tracker.start_phase("download", &format!("Downloading core version {tag}"));

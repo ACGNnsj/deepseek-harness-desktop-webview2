@@ -27,10 +27,7 @@ const DEFAULT_THEME: DshTheme = DshTheme::System;
 /// 读取 dsh 主题偏好；两代存放位置都缺失或解析失败时回退为跟随系统。
 pub fn get_dsh_theme(app_handle: &AppHandle) -> DshTheme {
     let home = get_dsh_data_path(app_handle);
-    let profile = crate::service::profile::profile_dir_of(
-        app_handle,
-        &crate::service::profile::active_profile(app_handle),
-    );
+    let profile = super::profile_dir_of(app_handle, &super::active_profile(app_handle));
     read_dsh_theme(&home, &profile)
 }
 

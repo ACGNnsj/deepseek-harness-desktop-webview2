@@ -276,115 +276,38 @@ pub struct CleanupReport {
     pub skipped_in_use_guest_dirs: usize,
 }
 
-/// 扫描一键清理候选：全部非激活旧槽位（不应用启动回收的保留数，含体积）与无 lease 的
-/// guest 目录。槽位与目录的同步遍历（每个旧槽位可达数万文件）放进阻塞线程池，
-/// 不占 Tokio worker。槽位在扫描时统计体积并随候选返回：预览回执与执行删除共用同一份
-/// 数字，执行时与确认预览不一致即中止，不重复遍历。
-pub(super) async fn scan_cleanup(
+/// 扫描一键清理候选中的旧核心槽位（含体积），与 guest 目录扫描分离以保持依赖单向。
+/// 槽位同步遍历（每个旧槽位可达数万文件）放进阻塞线程池，不占 Tokio worker。
+/// 槽位在扫描时统计体积并随候选返回：预览回执与执行删除共用同一份数字。
+pub(crate) async fn scan_core_cleanup(
     app_handle: &AppHandle,
-) -> Result<(CoreSlotScan, Vec<(String, PathBuf, u64)>, crate::desktop::window::BrowserGuestCleanupScan), String> {
+) -> Result<(usize, Vec<(String, PathBuf, u64)>), String> {
     let deps = dependencies_dir(app_handle);
     let active_tag = config::get_dsh_pkg_tag(app_handle);
     let app = app_handle.clone();
     tokio::task::spawn_blocking(move || -> Result<_, String> {
         let scan = scan_core_slots(&app, &deps, active_tag.as_deref())?;
+        let count = scan.candidate_count();
         let sized_candidates: Vec<(String, PathBuf, u64)> = scan
             .candidates()
             .iter()
             .map(|(name, path)| (name.clone(), path.clone(), download::dir_size_bytes(path)))
             .collect();
-        let guest_scan = crate::desktop::window::scan_browser_guest_cleanup(&app)?;
-        Ok((scan, sized_candidates, guest_scan))
+        Ok((count, sized_candidates))
     })
     .await
     .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))?
 }
 
-/// 设置页「一键清理」的预览（只统计，不删除任何文件）。
-pub async fn preview_cleanup(app_handle: &AppHandle) -> Result<CleanupPreview, String> {
-    let (scan, sized_candidates, guest_scan) = scan_cleanup(app_handle).await?;
-    let guest_bytes = guest_scan.candidates.iter().map(|(_, bytes)| *bytes).sum();
-    let slot_bytes: u64 = sized_candidates.iter().map(|(_, _, bytes)| *bytes).sum();
-    Ok(CleanupPreview {
-        old_slot_count: scan.candidate_count(),
-        old_slot_bytes: slot_bytes,
-        guest_dir_count: guest_scan.candidates.len(),
-        guest_bytes,
-        total_bytes: slot_bytes + guest_bytes,
-        in_use_guest_dirs: guest_scan.in_use_dirs,
-    })
-}
-
-/// 设置页「一键清理」执行：删除全部非激活旧核心槽位与无 lease 的
-/// WebView 缓存目录。手动触发时不应用启动回收的保留数（用户已在预览中确认范围）。
-/// 全程持有核心切换互斥锁（非阻塞获取，忙时快速失败）：切换进行中目标槽位
-/// 尚未成为激活版本，仅靠删除前复查激活态会把它误删；拿锁串行化后不会发生。
-/// guest 目录只删除预览扫描确认的候选（不得二次扫描扩大范围），
-/// 删除每轮重试前仍复查 lease/预留，避免执行期间新打开的面板被删。
-pub async fn execute_cleanup(
+/// 按预览扫描确认的槽位候选执行删除，返回 (removed, failed, freed_bytes)。
+pub(crate) async fn delete_core_cleanup_slots(
     app_handle: &AppHandle,
-    expected_old_slot_count: usize,
-    expected_guest_dir_count: usize,
-) -> Result<CleanupReport, String> {
-    let _transition_guard = workflow::try_acquire_core_transition(&ensure_services(&
-        app_handle).workflow)?;
+    candidates: &[(String, PathBuf, u64)],
+) -> (usize, usize, u64) {
     let deps = dependencies_dir(app_handle);
-    let (scan, sized_candidates, guest_preview) = scan_cleanup(app_handle).await?;
-    // 执行范围不得超出确认时预览的范围：以候选数量为准比对（删除集合由扫描名称决定，
-    // 逐项删除时还有激活/lease 复查）。字节数只作回执展示、不做精确比对——guest 目录在
-    // 面板关闭后仍会被 WebView2 写入 journal/cache，字节漂移不代表范围变化。
-    if scan.candidate_count() != expected_old_slot_count
-        || guest_preview.candidates.len() != expected_guest_dir_count
-    {
-        return Err(format!(
-            "CLEANUP_SCOPE_CHANGED: cleanup scope changed since preview (slots {}->{}, guests {}->{})",
-            expected_old_slot_count,
-            scan.candidate_count(),
-            expected_guest_dir_count,
-            guest_preview.candidates.len()
-        ));
-    }
-    let targets: Vec<String> = sized_candidates.iter().map(|(name, _, _)| name.clone()).collect();
-    let slot_outcome = delete_core_slots(app_handle, &deps, &sized_candidates, &targets).await;
-
-    // 只删除预览扫描确认的 guest 候选：槽位删除期间关闭的面板释放的 lease
-    // 不得把新目录纳入本次删除（用户未确认该范围）。
-    let mut report = CleanupReport {
-        removed_slots: slot_outcome.removed,
-        freed_slot_bytes: slot_outcome.freed_bytes,
-        failed_slots: slot_outcome.failed,
-        removed_guest_dirs: 0,
-        freed_guest_bytes: 0,
-        failed_guest_dirs: 0,
-        skipped_in_use_guest_dirs: guest_preview.in_use_dirs,
-    };
-    for (path, bytes) in &guest_preview.candidates {
-        match crate::desktop::window::delete_browser_guest_dir_if_idle(app_handle, path).await {
-            crate::desktop::window::BrowserGuestDirDelete::Removed => {
-                report.removed_guest_dirs += 1;
-                report.freed_guest_bytes += *bytes;
-                log::info!("Removed browser guest cache directory at {}", path.display());
-            }
-            crate::desktop::window::BrowserGuestDirDelete::InUse => {
-                report.skipped_in_use_guest_dirs += 1;
-            }
-            crate::desktop::window::BrowserGuestDirDelete::Failed => {
-                report.failed_guest_dirs += 1;
-                log::warn!("BROWSER_GUEST_CLEANUP_FAILED: could not remove {}", path.display());
-            }
-        }
-    }
-    log::info!(
-        "CLEANUP_DONE: removed_slots={} freed_slot_bytes={} failed_slots={} removed_guest_dirs={} freed_guest_bytes={} failed_guest_dirs={} skipped_in_use_guest_dirs={}",
-        report.removed_slots,
-        report.freed_slot_bytes,
-        report.failed_slots,
-        report.removed_guest_dirs,
-        report.freed_guest_bytes,
-        report.failed_guest_dirs,
-        report.skipped_in_use_guest_dirs
-    );
-    Ok(report)
+    let targets: Vec<String> = candidates.iter().map(|(name, _, _)| name.clone()).collect();
+    let outcome = delete_core_slots(app_handle, &deps, candidates, &targets).await;
+    (outcome.removed, outcome.failed, outcome.freed_bytes)
 }
 
 pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {

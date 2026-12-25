@@ -6,11 +6,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 pub mod migrate;
 pub(crate) mod mutation;
-/// 桌面端默认档案（内置，不可删除，首装默认选中）
-pub const DEFAULT_PROFILE: &str = "desktop";
+pub use crate::config::{DEFAULT_PROFILE, active_profile, profile_dir_of};
 pub const DESKTOP_PROFILE: &str = DEFAULT_PROFILE;
 /// dsh 自身的默认档案（上游模板，桌面端不特殊对待）
 pub const WEB_PROFILE: &str = "web";
@@ -76,29 +75,10 @@ pub struct Profile {
     /// 是否当前使用中的档案
     pub active: bool,
 }
-/// 指定档案的目录（`$DSH_HOME/profiles/<id>`）
-pub fn profile_dir_of<R: tauri::Runtime>(app_handle: &AppHandle<R>, id: &str) -> PathBuf {
-    config::get_dsh_data_path(app_handle)
-        .join("profiles")
-        .join(id)
-}
 /// pnpm 11 的最小发布时间策略会在 registry 元数据短暂不可用时把已审查的
 /// lockfile 条目误判为违规。zod 是当前 Harness runtime closure 中的已审查条目，
 /// 仅豁免 lockfile 使用的精确版本，避免关闭整个 supply-chain policy。
 const PROFILE_MINIMUM_RELEASE_AGE_EXCLUDES: [&str; 1] = ["zod@4.4.3"];
-/// 当前使用的档案 id。
-///
-pub fn active_profile<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> String {
-    let stored = config::get_store_dat_setting(app_handle).active_profile;
-    if !stored.is_empty()
-        && stored != DEFAULT_PROFILE
-        && profile_dir_of(app_handle, &stored).is_dir()
-    {
-        stored
-    } else {
-        DEFAULT_PROFILE.to_string()
-    }
-}
 /// 读取档案 manifest 的展示名：`dsh-profile-<id>` → `<id>`（首字母大写）。
 fn manifest_display_name(dir: &Path, id: &str) -> String {
     let raw = fs::read_to_string(dir.join("package.json"))

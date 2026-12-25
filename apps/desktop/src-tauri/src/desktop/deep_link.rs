@@ -82,10 +82,10 @@ pub fn init(app: &AppHandle) {
         for url in event.urls() {
             let url = url.as_str();
             if is_open_request(url) {
-                crate::utils::show_main_window(&handle);
+                crate::desktop::window::show_main_window(&handle);
             } else if is_oauth_callback(url) {
                 queue_oauth(&handle, url);
-                crate::utils::show_main_window(&handle);
+                crate::desktop::window::show_main_window(&handle);
             }
         }
     });

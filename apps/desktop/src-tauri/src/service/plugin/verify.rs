@@ -163,7 +163,7 @@ async fn repair_with_pnpm_install(
         .any(|arg| arg.as_os_str() == bundled.as_os_str());
     args.push(OsString::from("install"));
 
-    let window = crate::utils::operation_window(app_handle, ctx.profile())
+    let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let envs = build_plugin_envs(ctx, app_handle, prefer_bundled, false)?;
     log::info!(
