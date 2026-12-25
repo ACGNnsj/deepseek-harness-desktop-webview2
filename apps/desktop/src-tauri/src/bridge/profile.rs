@@ -259,7 +259,7 @@ mod tests {
     fn profile_binding_entrypoints_share_the_destructive_transition_lock() {
         for (source, entry, end) in [
             (
-                include_str!("../desktop/window.rs"),
+                include_str!("../desktop/window/remote.rs"),
                 "pub async fn create_app_window(",
                 "pub fn quit_app(",
             ),
