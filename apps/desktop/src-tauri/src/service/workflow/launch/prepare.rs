@@ -306,9 +306,7 @@ pub fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Resul
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 // nosemgrep
-pub async fn configure_launch_environment( // NOSONAR
-    #[allow(unused_variables)] caches: &RuntimeCaches,
-    #[allow(unused_variables)] workflow: WorkflowServices,
+pub async fn configure_launch_environment(
     plugin: &PluginServices,
     node_abs: &Path,
     bin_dir: PathBuf,

@@ -320,10 +320,9 @@ impl SupervisedNode {
                 let supervise_ctx =
                     super::super::instances::ProfileCtx::for_profile(profile.clone());
                 supervise_harness(
-                    &supervise_ctx,
-                    &WorkflowServices::default(),
-                    
-                    |pid, code, report_path| {
+        &supervise_ctx,
+        &WorkflowServices::default(),
+        |pid, code, report_path| {
                         on_owned_process_exit_at(&supervise_ctx, 
                             pid,
                             |_| {
@@ -336,10 +335,11 @@ impl SupervisedNode {
                             |_| {},
                         );
                     },
-                    &log,
-                    &mut started,
-                    guards,
-                    |_| {
+        &log,
+        &mut started,
+        SuperviseHooks {
+            guards: guards,
+            spawn: Box::new(|_| {
                         if spawn_count.fetch_add(1, Ordering::SeqCst) > 0
                             && !fs::read_to_string(path.join("cordis.yml"))
                                 .unwrap()
@@ -416,13 +416,13 @@ impl SupervisedNode {
                             );
                             Ok((owned, child, signature))
                         }
-                    },
-                    || {
+                    }),
+            reset: Box::new(|| {
                         reset_count.fetch_add(1, Ordering::SeqCst);
                         reset_active_profile_root(&path);
-                    },
-                    |pid| fs::write(path.join("harness.pid"), pid.to_string()).unwrap(),
-                    |child, timeout| {
+                    }),
+            persist: Box::new(|pid| fs::write(path.join("harness.pid"), pid.to_string()).unwrap()),
+            probe: Box::new(|child, timeout| {
                         if let Some(entered) = probe_entered_tx.take() {
                             entered.send(()).unwrap();
                             probe_release_rx.recv().map_err(|error| {
@@ -439,8 +439,9 @@ impl SupervisedNode {
                         } else {
                             wait_harness(child, timeout)
                         }
-                    },
-                )
+                    }),
+        },
+    )
             });
             if let Some(started) = started.take() {
                 let _ = started.send(result.clone());

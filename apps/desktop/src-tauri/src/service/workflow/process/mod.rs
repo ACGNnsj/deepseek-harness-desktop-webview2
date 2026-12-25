@@ -27,9 +27,11 @@ use super::utils::wait_for_port_release;
 mod inspect;
 mod owned;
 mod stop;
+mod win_snapshot;
 #[cfg(test)]
 mod tests;
 
 pub use inspect::*;
 pub use owned::*;
 pub use stop::*;
+pub use win_snapshot::*;

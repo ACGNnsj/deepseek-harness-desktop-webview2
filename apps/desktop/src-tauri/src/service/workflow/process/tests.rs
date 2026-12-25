@@ -1660,13 +1660,10 @@ fn native_process_snapshot_preserves_raw_command_line_and_filetime() {
         assert_eq!(entry.created, expected);
         assert!(entry.command_line.ends_with(&raw));
 
-        let source = include_str!("inspect.rs");
+        let source = include_str!("win_snapshot.rs");
         let snapshot = source
-            .split("fn windows_process_snapshot(")
+            .split("pub fn windows_process_snapshot(")
             .nth(1)
-            .unwrap()
-            .split("fn terminate_stale_harness_processes_at(")
-            .next()
             .unwrap();
         assert!(
             !snapshot.contains("Command::new("),
