@@ -1207,6 +1207,7 @@ name = "dsh-backup-archive"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "libc",
  "tar",
  "tempfile",
  "zstd 0.13.6",
