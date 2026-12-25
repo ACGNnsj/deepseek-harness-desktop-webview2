@@ -194,7 +194,7 @@ export function installWebviewWatchdog(harness: HarnessStore & { $subscribe: (fn
     if (!watching) {
       if (webviewWatch) {
         console.warn('[Harness] webview watchdog cancelled', context)
-        clearTimeout(webviewWatch?.timer)
+        clearTimeout(webviewWatch.timer)
         webviewWatch = null
       }
       return
@@ -202,7 +202,7 @@ export function installWebviewWatchdog(harness: HarnessStore & { $subscribe: (fn
     if (webviewWatch?.key === webviewKey && webviewWatch.loaded === webviewLoaded)
       return
     if (webviewWatch) {
-      clearTimeout(webviewWatch?.timer)
+      clearTimeout(webviewWatch.timer)
     }
     const timeoutMs = webviewLoaded ? WEBVIEW_FRAME_GRACE_TIMEOUT : WEBVIEW_LOAD_TIMEOUT
     console.warn('[Harness] webview watchdog armed', { ...context, timeoutMs })

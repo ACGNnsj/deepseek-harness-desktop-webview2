@@ -106,7 +106,7 @@ export const bootActions = {
 
   /** 服务探测通过后的统一收尾；token 用于阻止旧启动流程覆盖新状态 */
   async completeReadiness(token: number, probe?: ReadinessProbeResult): Promise<boolean> {
-    if (token !== runtime.bootToken)
+    if (!Object.is(token, runtime.bootToken))
       return false
 
     // poll 通过与 ready 提交之间仍可能退出，因此提交窗口开启前复核一次 ownership；
@@ -120,7 +120,7 @@ export const bootActions = {
     catch (err) {
       ownershipFailure = String(err)
     }
-    if (token !== runtime.bootToken)
+    if (!Object.is(token, runtime.bootToken))
       return false
     if (ownershipFailure?.includes('HARNESS_NOT_OWNED')) {
       this.serviceRunning = false
@@ -128,7 +128,7 @@ export const bootActions = {
     }
 
     const readyInfo = await unwrapIpc(commands.getRuntimeInfo())
-    if (token !== runtime.bootToken)
+    if (!Object.is(token, runtime.bootToken))
       return false
 
     this.serviceUrl = readyInfo.service_url
@@ -355,7 +355,7 @@ export const bootActions = {
           inactivityTimeoutMs: PLUGIN_INACTIVITY_TIMEOUT,
           absoluteTimeoutMs: PLUGIN_ABSOLUTE_TIMEOUT,
           intervalMs: PLUGIN_ACTIVITY_CHECK_INTERVAL,
-          shouldContinue: () => token === runtime.bootToken,
+          shouldContinue: () => Object.is(token, runtime.bootToken),
         })
         if (result.cancelled) {
           return
@@ -375,7 +375,7 @@ export const bootActions = {
         if (err instanceof Error && (err as StartupError).phase) {
           throw err
         }
-        if (token !== runtime.bootToken)
+        if (!Object.is(token, runtime.bootToken))
           return
         const message = err instanceof Error ? err.message : String(err)
         if (VERSION_FAILURE.test(message))
@@ -394,7 +394,7 @@ export const bootActions = {
         if (policyMessage.startsWith('PLUGIN_POLICY_BLOCKED:')) {
           const refusal = !policyMessage.includes('\n') ? parseBlockedRefusal(policyMessage) : null
           if (refusal?.kind !== 'policy' || !Array.isArray(refusal.versions)
-            || !refusal.versions.every(item => item && typeof item.name === 'string' && item.name.trim() !== ''
+            || !refusal.versions.every(item => typeof item.name === 'string' && item.name.trim() !== ''
               && typeof item.version === 'string' && semver.valid(item.version))) {
             throw startupError('plugin-install', message, 'failed')
           }
@@ -433,7 +433,7 @@ export const bootActions = {
       }
     }
     catch (err) {
-      if (token !== runtime.bootToken)
+      if (!Object.is(token, runtime.bootToken))
         return
       console.error('[Harness] startup failed:', err)
       await this.failStartup(err, token)
@@ -465,7 +465,7 @@ export const bootActions = {
                   return
                 }
                 toast.close(key)
-                if (token === runtime.bootToken)
+                if (Object.is(token, runtime.bootToken))
                   await this.restart()
               }
               catch (error) {
@@ -489,7 +489,7 @@ export const bootActions = {
   },
 
   async failStartup(err: unknown, token: number) {
-    const current = () => token === runtime.bootToken
+    const current = () => Object.is(token, runtime.bootToken)
     if (!current())
       return
     const message = err instanceof Error ? (err as StartupError).lastReason || err.message : String(err)
@@ -509,9 +509,9 @@ export const bootActions = {
   },
 
   /** 进入错误态（供本模块与 harness-updater 模块共用） */
-  fail(message: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning = false, patchLayerHint?: string, heapOomHint?: string) {
+  fail(message?: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning = false, patchLayerHint?: string, heapOomHint?: string) {
     // 空消息会让错误页只剩一个空白面板，用户与 E2E 都无从判断发生了什么。
-    this.errorMsg = (message ?? '').trim() === '' ? 'errors.unknown_startup_failure' : message
+    this.errorMsg = (message ?? '').trim() === '' ? 'errors.unknown_startup_failure' : (message ?? '')
     this.errorLogs = logs ?? []
     this.pluginConflictHint = pluginConflictHint ?? ''
     this.inotifyLimitHint = inotifyLimitHint ?? ''

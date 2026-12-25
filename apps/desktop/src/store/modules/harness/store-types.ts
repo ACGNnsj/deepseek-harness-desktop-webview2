@@ -58,7 +58,7 @@ export interface HarnessStore extends HarnessState {
   boot: () => Promise<void>
   prepareInstall: (title: string) => void
   failStartup: (err: unknown, token: number) => Promise<void>
-  fail: (message: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning?: boolean, patchLayerHint?: string, heapOomHint?: string) => void
+  fail: (message?: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning?: boolean, patchLayerHint?: string, heapOomHint?: string) => void
   switchProfile: (id: string) => Promise<void>
   restart: () => Promise<void>
   quarantineBrokenPatchLayers: () => Promise<void>

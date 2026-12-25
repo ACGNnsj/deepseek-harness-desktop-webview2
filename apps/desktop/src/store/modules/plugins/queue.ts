@@ -167,7 +167,9 @@ export const queueActions = {
       )
       const blocked: PluginProcess[] = []
       settled.forEach((outcome, index) => {
-        const process = targets[index]
+        const process = targets.at(index)
+        if (!process)
+          return
         if (outcome.status === 'fulfilled') {
           this.finish(group.id, process, { process, ok: true })
           return

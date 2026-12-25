@@ -65,7 +65,7 @@ export const NOOP_MESSAGE: Record<PluginProcessType, string> = {
 export const LOG_LIMIT = 200
 
 export function nextGroupId(type: PluginProcessType): string {
-  return `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  return `${type}-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`
 }
 
 export function errorMessage(error: unknown): string {

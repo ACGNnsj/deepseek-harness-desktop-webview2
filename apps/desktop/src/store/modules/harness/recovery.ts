@@ -209,7 +209,7 @@ export const recoveryActions = {
       await repair()
     }
     catch (err) {
-      console.error(PATCH_REPAIR_LOG[action], err)
+      console.error(action === 'quarantine' ? PATCH_REPAIR_LOG.quarantine : PATCH_REPAIR_LOG.strip, err)
       const error = await attachStartupDiagnostics(err)
       this.fail(
         error.message,

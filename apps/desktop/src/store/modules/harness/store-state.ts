@@ -44,7 +44,7 @@ export function pluginVersionFailure(message: string) {
   const cause = message.replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
   const refusal = parseBlockedRefusal(cause)
   if (refusal?.kind !== 'incompatible' || !Array.isArray(refusal.versions)
-    || !refusal.versions.every(item => item && [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
+    || !refusal.versions.every(item => [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
     return message
   }
   return refusal.versions.map(({ name, version, runtime_version }) => {
