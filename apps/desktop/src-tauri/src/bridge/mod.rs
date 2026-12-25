@@ -6,6 +6,7 @@
 
 pub(crate) mod bindings;
 pub(crate) mod commands_macro;
+pub mod error;
 pub mod events;
 
 pub mod backup;

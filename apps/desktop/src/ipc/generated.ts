@@ -367,7 +367,7 @@ async getCores(coreAsar: boolean | null) : Promise<HarnessCore[]> {
  * 切换活动核心（id: `local` | `app` | `app-<tag>`；持久化 + 预打包版本目录
  * 互换；自动重启由前端负责）
  */
-async setActiveCore(id: string) : Promise<Result<HarnessCore, string>> {
+async setActiveCore(id: string) : Promise<Result<HarnessCore, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_active_core", { id }) };
 } catch (e) {
@@ -378,7 +378,7 @@ async setActiveCore(id: string) : Promise<Result<HarnessCore, string>> {
 /**
  * 下载指定 tag 的预打包核心到历史槽位（不激活；切换由 `set_active_core` 完成）
  */
-async downloadCore(tag: string) : Promise<Result<HarnessCore, string>> {
+async downloadCore(tag: string) : Promise<Result<HarnessCore, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("download_core", { tag }) };
 } catch (e) {
@@ -386,7 +386,7 @@ async downloadCore(tag: string) : Promise<Result<HarnessCore, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async installCore(version: string) : Promise<Result<HarnessCore, string>> {
+async installCore(version: string) : Promise<Result<HarnessCore, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("install_core", { version }) };
 } catch (e) {
@@ -397,7 +397,7 @@ async installCore(version: string) : Promise<Result<HarnessCore, string>> {
 /**
  * 卸载已下载的历史版本（激活中的版本不可卸载）
  */
-async removeCore(id: string) : Promise<Result<null, string>> {
+async removeCore(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_core", { id }) };
 } catch (e) {
@@ -408,7 +408,7 @@ async removeCore(id: string) : Promise<Result<null, string>> {
 /**
  * 一键清理预览：旧核心槽位与 WebView 缓存的可回收量（只统计，不删除）。
  */
-async getCleanupPreview() : Promise<Result<CleanupPreview, string>> {
+async getCleanupPreview() : Promise<Result<CleanupPreview, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_cleanup_preview") };
 } catch (e) {
@@ -420,7 +420,7 @@ async getCleanupPreview() : Promise<Result<CleanupPreview, string>> {
  * 一键清理执行：删除全部非激活旧核心槽位与无 lease 的 WebView 缓存目录。
  * `expected_*_count` 为用户确认时预览的数量，扫描数量不一致即中止（CLEANUP_SCOPE_CHANGED）。
  */
-async executeCleanup(expectedOldSlotCount: number, expectedGuestDirCount: number) : Promise<Result<CleanupReport, string>> {
+async executeCleanup(expectedOldSlotCount: number, expectedGuestDirCount: number) : Promise<Result<CleanupReport, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("execute_cleanup", { expectedOldSlotCount, expectedGuestDirCount }) };
 } catch (e) {
@@ -434,7 +434,7 @@ async executeCleanup(expectedOldSlotCount: number, expectedGuestDirCount: number
 async getCoreAsar() : Promise<boolean> {
     return await TAURI_INVOKE("get_core_asar");
 },
-async setCoreAsar(enabled: boolean, tag: string | null) : Promise<Result<null, string>> {
+async setCoreAsar(enabled: boolean, tag: string | null) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_core_asar", { enabled, tag }) };
 } catch (e) {
@@ -442,7 +442,7 @@ async setCoreAsar(enabled: boolean, tag: string | null) : Promise<Result<null, s
     else return { status: "error", error: e  as any };
 }
 },
-async updateLocalCore() : Promise<Result<string, string>> {
+async updateLocalCore() : Promise<Result<string, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_local_core") };
 } catch (e) {
@@ -546,7 +546,7 @@ async migrateProfileData(sourceId: string, items: MigrationDataKind[]) : Promise
 /**
  * 检查桌面端自身是否有新版本（含安装包是否已下载）
  */
-async checkDesktopUpdate() : Promise<Result<DesktopUpdateInfo | null, string>> {
+async checkDesktopUpdate() : Promise<Result<DesktopUpdateInfo | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("check_desktop_update") };
 } catch (e) {
@@ -557,7 +557,7 @@ async checkDesktopUpdate() : Promise<Result<DesktopUpdateInfo | null, string>> {
 /**
  * 下载桌面端新版本安装包；已下载则直接返回。进度通过 `desktop-update-progress` 事件推送
  */
-async downloadDesktopUpdate() : Promise<Result<DesktopUpdateInfo, string>> {
+async downloadDesktopUpdate() : Promise<Result<DesktopUpdateInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("download_desktop_update") };
 } catch (e) {
@@ -568,7 +568,7 @@ async downloadDesktopUpdate() : Promise<Result<DesktopUpdateInfo, string>> {
 /**
  * 打开已下载的桌面端安装包（exe/msi/dmg...，交给系统默认处理器）
  */
-async openDesktopInstaller(path: string) : Promise<Result<null, string>> {
+async openDesktopInstaller(path: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_desktop_installer", { path }) };
 } catch (e) {
@@ -585,7 +585,7 @@ async isDesktopDistroManaged() : Promise<boolean> {
 /**
  * 关于对话框信息（版本 / 发布时间 / 版权 / 仓库）
  */
-async getDesktopAbout() : Promise<Result<DesktopAboutInfo, string>> {
+async getDesktopAbout() : Promise<Result<DesktopAboutInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_desktop_about") };
 } catch (e) {
@@ -593,7 +593,7 @@ async getDesktopAbout() : Promise<Result<DesktopAboutInfo, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getPreinstallPlugins() : Promise<Result<PreinstallPlugin[], string>> {
+async getPreinstallPlugins() : Promise<Result<PreinstallPlugin[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_preinstall_plugins") };
 } catch (e) {
@@ -601,7 +601,7 @@ async getPreinstallPlugins() : Promise<Result<PreinstallPlugin[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async installPreinstallPlugins(installIds: string[], uninstallIds: string[]) : Promise<Result<null, string>> {
+async installPreinstallPlugins(installIds: string[], uninstallIds: string[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("install_preinstall_plugins", { installIds, uninstallIds }) };
 } catch (e) {
@@ -612,7 +612,7 @@ async installPreinstallPlugins(installIds: string[], uninstallIds: string[]) : P
 async cancelPluginProcesses() : Promise<void> {
     await TAURI_INVOKE("cancel_plugin_processes");
 },
-async installPluginSpecs(specs: string[]) : Promise<Result<null, string>> {
+async installPluginSpecs(specs: string[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("install_plugin_specs", { specs }) };
 } catch (e) {
@@ -620,7 +620,7 @@ async installPluginSpecs(specs: string[]) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getLocalPluginHmr() : Promise<Result<LocalHmrStatus, string>> {
+async getLocalPluginHmr() : Promise<Result<LocalHmrStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_local_plugin_hmr") };
 } catch (e) {
@@ -628,7 +628,7 @@ async getLocalPluginHmr() : Promise<Result<LocalHmrStatus, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async setLocalPluginHmr(enabled: boolean) : Promise<Result<LocalHmrStatus, string>> {
+async setLocalPluginHmr(enabled: boolean) : Promise<Result<LocalHmrStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_local_plugin_hmr", { enabled }) };
 } catch (e) {
@@ -636,7 +636,7 @@ async setLocalPluginHmr(enabled: boolean) : Promise<Result<LocalHmrStatus, strin
     else return { status: "error", error: e  as any };
 }
 },
-async inspectPluginSpecs(specs: string[], dsh: string | null) : Promise<Result<PluginInspect[], string>> {
+async inspectPluginSpecs(specs: string[], dsh: string | null) : Promise<Result<PluginInspect[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("inspect_plugin_specs", { specs, dsh }) };
 } catch (e) {
@@ -644,7 +644,7 @@ async inspectPluginSpecs(specs: string[], dsh: string | null) : Promise<Result<P
     else return { status: "error", error: e  as any };
 }
 },
-async allowPluginVersions(versions: IncompatibleVersion[]) : Promise<Result<null, string>> {
+async allowPluginVersions(versions: IncompatibleVersion[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("allow_plugin_versions", { versions }) };
 } catch (e) {
@@ -652,7 +652,7 @@ async allowPluginVersions(versions: IncompatibleVersion[]) : Promise<Result<null
     else return { status: "error", error: e  as any };
 }
 },
-async allowPluginPolicyVersions(versions: PolicyBlockedVersion[], expectedProfile: string | null) : Promise<Result<null, string>> {
+async allowPluginPolicyVersions(versions: PolicyBlockedVersion[], expectedProfile: string | null) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("allow_plugin_policy_versions", { versions, expectedProfile }) };
 } catch (e) {
@@ -660,7 +660,7 @@ async allowPluginPolicyVersions(versions: PolicyBlockedVersion[], expectedProfil
     else return { status: "error", error: e  as any };
 }
 },
-async skipPreinstallPlugins() : Promise<Result<null, string>> {
+async skipPreinstallPlugins() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("skip_preinstall_plugins") };
 } catch (e) {
@@ -668,7 +668,7 @@ async skipPreinstallPlugins() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async ensureInternalPlugins() : Promise<Result<null, string>> {
+async ensureInternalPlugins() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("ensure_internal_plugins") };
 } catch (e) {
@@ -676,7 +676,7 @@ async ensureInternalPlugins() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async cancelInternalPlugins() : Promise<Result<null, string>> {
+async cancelInternalPlugins() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cancel_internal_plugins") };
 } catch (e) {
@@ -684,7 +684,7 @@ async cancelInternalPlugins() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getPreinstallPending() : Promise<Result<boolean, string>> {
+async getPreinstallPending() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_preinstall_pending") };
 } catch (e) {
@@ -692,7 +692,7 @@ async getPreinstallPending() : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async openPreinstallRepo(id: string) : Promise<Result<null, string>> {
+async openPreinstallRepo(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_preinstall_repo", { id }) };
 } catch (e) {
@@ -700,7 +700,7 @@ async openPreinstallRepo(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getDshPlugins() : Promise<Result<DshPlugin[], string>> {
+async getDshPlugins() : Promise<Result<DshPlugin[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_dsh_plugins") };
 } catch (e) {
@@ -708,7 +708,7 @@ async getDshPlugins() : Promise<Result<DshPlugin[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async refreshPluginUpdates() : Promise<Result<DshPlugin[], string>> {
+async refreshPluginUpdates() : Promise<Result<DshPlugin[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("refresh_plugin_updates") };
 } catch (e) {
@@ -716,7 +716,7 @@ async refreshPluginUpdates() : Promise<Result<DshPlugin[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async updateDshPlugins(ids: string[]) : Promise<Result<null, string>> {
+async updateDshPlugins(ids: string[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_dsh_plugins", { ids }) };
 } catch (e) {
@@ -724,7 +724,7 @@ async updateDshPlugins(ids: string[]) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async removeDshPlugins(ids: string[]) : Promise<Result<null, string>> {
+async removeDshPlugins(ids: string[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_dsh_plugins", { ids }) };
 } catch (e) {
@@ -732,7 +732,7 @@ async removeDshPlugins(ids: string[]) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async reportPluginError(id: string, error: string, action: string | null) : Promise<Result<null, string>> {
+async reportPluginError(id: string, error: string, action: string | null) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("report_plugin_error", { id, error, action }) };
 } catch (e) {
@@ -740,7 +740,7 @@ async reportPluginError(id: string, error: string, action: string | null) : Prom
     else return { status: "error", error: e  as any };
 }
 },
-async detectPluginRecovery(logs: string[]) : Promise<Result<PluginRecoveryInfo, string>> {
+async detectPluginRecovery(logs: string[]) : Promise<Result<PluginRecoveryInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("detect_plugin_recovery", { logs }) };
 } catch (e) {
@@ -748,7 +748,7 @@ async detectPluginRecovery(logs: string[]) : Promise<Result<PluginRecoveryInfo, 
     else return { status: "error", error: e  as any };
 }
 },
-async upgradeRecoveryPlugins(ids: string[]) : Promise<Result<null, string>> {
+async upgradeRecoveryPlugins(ids: string[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("upgrade_recovery_plugins", { ids }) };
 } catch (e) {
@@ -756,7 +756,7 @@ async upgradeRecoveryPlugins(ids: string[]) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async recoverPlugin(id: string) : Promise<Result<null, string>> {
+async recoverPlugin(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("recover_plugin", { id }) };
 } catch (e) {
@@ -764,7 +764,7 @@ async recoverPlugin(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async disableDshPlugin(id: string) : Promise<Result<null, string>> {
+async disableDshPlugin(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("disable_dsh_plugin", { id }) };
 } catch (e) {
@@ -772,7 +772,7 @@ async disableDshPlugin(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async enableDshPlugin(id: string) : Promise<Result<null, string>> {
+async enableDshPlugin(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("enable_dsh_plugin", { id }) };
 } catch (e) {
@@ -780,7 +780,7 @@ async enableDshPlugin(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async snapshotPlugin(id: string) : Promise<Result<SnapshotInfo, string>> {
+async snapshotPlugin(id: string) : Promise<Result<SnapshotInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("snapshot_plugin", { id }) };
 } catch (e) {
@@ -788,7 +788,7 @@ async snapshotPlugin(id: string) : Promise<Result<SnapshotInfo, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async snapshotPlugins(ids: string[]) : Promise<Result<SnapshotResult[], string>> {
+async snapshotPlugins(ids: string[]) : Promise<Result<SnapshotResult[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("snapshot_plugins", { ids }) };
 } catch (e) {
@@ -799,7 +799,7 @@ async snapshotPlugins(ids: string[]) : Promise<Result<SnapshotResult[], string>>
 async getPluginBackup(id: string) : Promise<PluginBackupInfo> {
     return await TAURI_INVOKE("get_plugin_backup", { id });
 },
-async restorePlugin(id: string) : Promise<Result<null, string>> {
+async restorePlugin(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_plugin", { id }) };
 } catch (e) {
@@ -807,7 +807,7 @@ async restorePlugin(id: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async pickLocalPluginDir() : Promise<Result<string | null, string>> {
+async pickLocalPluginDir() : Promise<Result<string | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("pick_local_plugin_dir") };
 } catch (e) {
@@ -815,7 +815,7 @@ async pickLocalPluginDir() : Promise<Result<string | null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async deletePluginBackup(id: string) : Promise<Result<null, string>> {
+async deletePluginBackup(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_plugin_backup", { id }) };
 } catch (e) {
@@ -1912,6 +1912,7 @@ export type InternalPluginsPhasePayload = { phase: string; detail: InternalPlugi
  * 因此只在 checking / installing 且确有当前条目时携带（issue #1503）。
  */
 entry?: string | null }
+export type IpcError = { code: string; message: string; detail: JsonValue | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * 当前本地插件热重载状态（前端展示用）。

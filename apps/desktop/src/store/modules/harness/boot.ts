@@ -10,12 +10,13 @@ import semver from 'semver'
 import { queryClient } from '@/config/client'
 import { queryKeys } from '@/config/query-keys'
 import { commands, events, unwrapIpc } from '@/ipc'
-
 import { installPercent } from '@/utils/install-percent'
+
 import { toast } from '@/utils/toast'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 import { harnessUpdater } from '../harness-updater'
 import { parseBlockedRefusal } from '../plugins'
+import { errorCode } from '../plugins/utils'
 import { preinstall } from '../preinstall'
 import { recovery } from '../recovery'
 import { setting } from '../setting'
@@ -29,9 +30,9 @@ import { waitForActivityTask } from './readiness'
 
 import {
   initialInstaller,
+  isVersionFailure,
   pluginVersionFailure,
   runtime,
-  VERSION_FAILURE,
   webviewReloadGate,
 } from './store-state'
 import {
@@ -377,7 +378,7 @@ export const bootActions = {
         if (!Object.is(token, runtime.bootToken))
           return
         const message = err instanceof Error ? err.message : String(err)
-        if (VERSION_FAILURE.test(message))
+        if (isVersionFailure(err))
           throw err
         if ([
           'PNPM_PROBE_TREE_CLEANUP_FAILED:',
@@ -390,8 +391,8 @@ export const bootActions = {
           throw startupError('plugin-install', message, 'failed')
         }
         const policyMessage = message.replace(/^INTERNAL_PLUGIN_INSTALL_FAILED: /, '')
-        if (policyMessage.startsWith('PLUGIN_POLICY_BLOCKED:')) {
-          const refusal = !policyMessage.includes('\n') ? parseBlockedRefusal(policyMessage) : null
+        if (errorCode(err) === 'PLUGIN_POLICY_BLOCKED') {
+          const refusal = !policyMessage.includes('\n') ? parseBlockedRefusal(err) : null
           if (refusal?.kind !== 'policy' || !Array.isArray(refusal.versions)
             || !refusal.versions.every(item => typeof item.name === 'string' && item.name.trim() !== ''
               && typeof item.version === 'string' && semver.valid(item.version))) {
@@ -492,10 +493,10 @@ export const bootActions = {
     if (!current())
       return
     const message = err instanceof Error ? (err as StartupError).lastReason || err.message : String(err)
-    if (VERSION_FAILURE.test(message)) {
+    if (isVersionFailure(err)) {
       await recovery.reviewStartupRecovery([message], current)
       if (current())
-        this.fail(pluginVersionFailure(message))
+        this.fail(pluginVersionFailure(err))
       return
     }
     const error = await attachStartupDiagnostics(err, message.includes('HARNESS_NOT_OWNED') || message.includes('Harness exited early'))

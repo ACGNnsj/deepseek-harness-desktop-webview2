@@ -1,5 +1,7 @@
 //! 预装与已安装插件的增删改查、管理。
 
+use crate::bridge::error::IpcError;
+
 #[cfg(test)]
 use crate::app_services::AppServices;
 use crate::app_services::{PluginServices, ensure_services};
@@ -25,7 +27,7 @@ fn mark_preinstall_done(app_handle: &AppHandle) {
 pub async fn get_preinstall_plugins(
     app_handle: AppHandle,
     window: Window,
-) -> Result<Vec<plugin::PreinstallPlugin>, String> {
+) -> Result<Vec<plugin::PreinstallPlugin>, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     Ok(plugin::list(&ctx, &app_handle))
 }
@@ -37,7 +39,7 @@ pub async fn install_preinstall_plugins(
     window: Window,
     install_ids: Vec<String>,
     uninstall_ids: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     if !uninstall_ids.is_empty() {
@@ -62,7 +64,7 @@ pub async fn install_plugin_specs(
     app_handle: AppHandle,
     window: Window,
     specs: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::install_specs(&ctx, &app_handle, &specs).await?;
@@ -75,7 +77,7 @@ pub async fn install_plugin_specs(
 pub async fn get_local_plugin_hmr(
     app_handle: AppHandle,
     window: Window,
-) -> Result<plugin::LocalHmrStatus, String> {
+) -> Result<plugin::LocalHmrStatus, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     Ok(plugin::local_plugin_hmr_status(&ctx, &app_handle))
 }
@@ -86,7 +88,7 @@ pub async fn set_local_plugin_hmr(
     app_handle: AppHandle,
     window: Window,
     enabled: bool,
-) -> Result<plugin::LocalHmrStatus, String> {
+) -> Result<plugin::LocalHmrStatus, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     config::update_store_dat_setting(&app_handle, |setting| {
         setting.local_plugin_hmr = enabled;
@@ -106,8 +108,8 @@ pub async fn inspect_plugin_specs(
     _window: Window,
     specs: Vec<String>,
     dsh: Option<String>,
-) -> Result<Vec<plugin::compat::PluginInspect>, String> {
-    plugin::inspect_specs(&app_handle, &specs, dsh).await
+) -> Result<Vec<plugin::compat::PluginInspect>, IpcError> {
+    plugin::inspect_specs(&app_handle, &specs, dsh).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -116,9 +118,9 @@ pub async fn allow_plugin_versions(
     app_handle: AppHandle,
     window: Window,
     versions: Vec<plugin::IncompatibleVersion>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::allow_version_exemptions(&ctx, &app_handle, &versions).await
+    plugin::allow_version_exemptions(&ctx, &app_handle, &versions).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -128,9 +130,9 @@ pub async fn allow_plugin_policy_versions(
     window: Window,
     versions: Vec<plugin::PolicyBlockedVersion>,
     expected_profile: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::allow_policy_versions(&ctx, &app_handle, &versions, expected_profile.as_deref()).await
+    plugin::allow_policy_versions(&ctx, &app_handle, &versions, expected_profile.as_deref()).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -138,7 +140,7 @@ pub async fn allow_plugin_policy_versions(
 pub async fn skip_preinstall_plugins(
     app_handle: AppHandle,
     _window: Window,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     mark_preinstall_done(&app_handle);
     Ok(())
 }
@@ -148,10 +150,10 @@ pub async fn skip_preinstall_plugins(
 pub async fn ensure_internal_plugins(
     app_handle: AppHandle,
     window: Window,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::ensure_internal_plugins(&ctx, &app_handle).await
+    plugin::ensure_internal_plugins(&ctx, &app_handle).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -159,9 +161,9 @@ pub async fn ensure_internal_plugins(
 pub async fn cancel_internal_plugins(
     app_handle: AppHandle,
     window: Window,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::cancel_internal_plugins(&app_handle, &ctx).await
+    plugin::cancel_internal_plugins(&app_handle, &ctx).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -169,19 +171,19 @@ pub async fn cancel_internal_plugins(
 pub fn get_preinstall_pending(
     app_handle: AppHandle,
     _window: Window,
-) -> Result<bool, String> {
+) -> Result<bool, IpcError> {
     Ok(plugin::preinstall_pending(&app_handle))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(), String> {
+pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(), IpcError> {
     let url = plugin::repo_url_of(&app_handle, &id)
         .ok_or_else(|| format!("PREINSTALL_INVALID_ID: {id}"))?;
     app_handle
         .opener()
         .open_url(url, None::<&str>)
-        .map_err(|e| e.to_string())
+        .map_err(|e| IpcError::from(e.to_string()))
 }
 
 #[tauri::command]
@@ -189,7 +191,7 @@ pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(
 pub async fn get_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
-) -> Result<Vec<plugin::DshPlugin>, String> {
+) -> Result<Vec<plugin::DshPlugin>, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     tauri::async_runtime::spawn_blocking(move || {
         let mut plugins = plugin::watch::list(&ctx, &app_handle);
@@ -197,7 +199,7 @@ pub async fn get_dsh_plugins(
         plugins
     })
     .await
-    .map_err(|e| format!("PLUGIN_LIST_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("PLUGIN_LIST_TASK: {e}")))
 }
 
 #[tauri::command]
@@ -205,9 +207,9 @@ pub async fn get_dsh_plugins(
 pub async fn refresh_plugin_updates(
     app_handle: AppHandle,
     window: Window,
-) -> Result<Vec<plugin::DshPlugin>, String> {
+) -> Result<Vec<plugin::DshPlugin>, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::update::refresh(&ctx, &app_handle).await
+    plugin::update::refresh(&ctx, &app_handle).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -216,7 +218,7 @@ pub async fn update_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
     ids: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::update_many(&ctx, &app_handle, &ids).await?;
     plugin::watch::force_emit(&ctx, &app_handle);
@@ -229,7 +231,7 @@ pub async fn remove_dsh_plugins(
     app_handle: AppHandle,
     window: Window,
     ids: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::remove_many(&ctx, &app_handle, &ids).await?;
     plugin::watch::force_emit(&ctx, &app_handle);
@@ -244,7 +246,7 @@ pub fn report_plugin_error(
     id: String,
     error: String,
     action: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::errors::record(
         &app_handle,
@@ -269,11 +271,11 @@ pub async fn detect_plugin_recovery(
     app_handle: AppHandle,
     window: Window,
     logs: Vec<String>,
-) -> Result<plugin::PluginRecoveryInfo, String> {
+) -> Result<plugin::PluginRecoveryInfo, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     tauri::async_runtime::spawn_blocking(move || plugin::detect_recovery(&ctx, &app_handle, &logs))
     .await
-    .map_err(|e| format!("PLUGIN_RECOVERY_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("PLUGIN_RECOVERY_TASK: {e}")))
 }
 
 #[tauri::command]
@@ -282,7 +284,7 @@ pub async fn upgrade_recovery_plugins(
     app_handle: AppHandle,
     window: Window,
     ids: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::upgrade_recovery(&ctx, &app_handle, &ids).await?;
     plugin::watch::force_emit(&ctx, &app_handle);
@@ -295,7 +297,7 @@ pub async fn recover_plugin(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
         ).await?;
@@ -305,7 +307,7 @@ pub async fn recover_plugin(
         Ok(())
     })
     .await
-    .map_err(|e| format!("PLUGIN_RECOVERY_TASK: {e}"))?
+    .map_err(|e| IpcError::from(format!("PLUGIN_RECOVERY_TASK: {e}")))?
 }
 
 #[tauri::command]
@@ -314,7 +316,7 @@ pub async fn disable_dsh_plugin(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     run_plugin_toggle(ctx, move |ctx| plugin::disable(ctx, &app_handle, &id)).await
 }
@@ -325,7 +327,7 @@ pub async fn enable_dsh_plugin(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     run_plugin_toggle(ctx, move |ctx| plugin::enable(ctx, &app_handle, &id)).await
 }
@@ -333,10 +335,10 @@ pub async fn enable_dsh_plugin(
 async fn run_plugin_toggle(
     ctx: instances::ProfileCtx,
     action: impl FnOnce(&instances::ProfileCtx) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || action(&ctx))
+) -> Result<(), IpcError> {
+    Ok(tauri::async_runtime::spawn_blocking(move || action(&ctx))
         .await
-        .map_err(|error| format!("PLUGIN_TOGGLE_TASK: {error}"))?
+        .map_err(|error| format!("PLUGIN_TOGGLE_TASK: {error}"))??)
 }
 
 #[tauri::command]
@@ -345,7 +347,7 @@ pub async fn snapshot_plugin(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<plugin::snapshot::SnapshotInfo, String> {
+) -> Result<plugin::snapshot::SnapshotInfo, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -353,7 +355,8 @@ pub async fn snapshot_plugin(
         plugin::snapshot::create(&ctx, &app_handle, &id)
     })
     .await
-    .map_err(|e| format!("SNAPSHOT_CREATE_TASK: {e}"))?
+    .map_err(|e| IpcError::from(format!("SNAPSHOT_CREATE_TASK: {e}")))?
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -362,7 +365,7 @@ pub async fn snapshot_plugins(
     app_handle: AppHandle,
     window: Window,
     ids: Vec<String>,
-) -> Result<Vec<plugin::snapshot::SnapshotResult>, String> {
+) -> Result<Vec<plugin::snapshot::SnapshotResult>, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -370,7 +373,7 @@ pub async fn snapshot_plugins(
         plugin::snapshot::create_many(&ctx, &app_handle, &ids)
     })
     .await
-    .map_err(|e| format!("SNAPSHOT_CREATE_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("SNAPSHOT_CREATE_TASK: {e}")))
 }
 
 #[tauri::command]
@@ -390,7 +393,7 @@ pub async fn restore_plugin(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     plugin::snapshot::restore(&ctx, &app_handle, &id).await?;
     plugin::watch::force_emit(&ctx, &app_handle);
@@ -399,7 +402,7 @@ pub async fn restore_plugin(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_local_plugin_dir(app_handle: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_local_plugin_dir(app_handle: AppHandle) -> Result<Option<String>, IpcError> {
     #[cfg(windows)]
     {
         use tauri::Manager;
@@ -421,7 +424,7 @@ pub async fn pick_local_plugin_dir(app_handle: AppHandle) -> Result<Option<Strin
             .map_err(|error| format!("PLUGIN_PICK_FOLDER_FAILED: {error}"))?;
         receiver
             .await
-            .map_err(|error| format!("PLUGIN_PICK_FOLDER_FAILED: {error}"))
+            .map_err(|error| IpcError::from(format!("PLUGIN_PICK_FOLDER_FAILED: {error}")))
     }
     #[cfg(not(windows))]
     {
@@ -440,7 +443,7 @@ pub async fn delete_plugin_backup(
     app_handle: AppHandle,
     window: Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let operation = plugin::acquire_operation_lock(&ensure_services(&app_handle).plugin).await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -449,6 +452,7 @@ pub async fn delete_plugin_backup(
     })
     .await
     .map_err(|e| format!("SNAPSHOT_DELETE_TASK: {e}"))?
+    .map_err(IpcError::from)
 }
 
 #[cfg(test)]

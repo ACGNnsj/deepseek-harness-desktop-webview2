@@ -6,6 +6,7 @@ import { queryKeys } from '@/config/query-keys'
 import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
 import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
+import { errorCode } from '@/store/modules/plugins/utils'
 import { DesktopAboutDialog } from '@/ui/dialog/about'
 import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
 import { writeClipboardText } from '@/utils/clipboard'
@@ -86,7 +87,7 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
     }
     catch (err) {
       // 媒介不支持就地替换是确定结论，不能报成「检查失败，请检查网络」（issue #1410）
-      if (String(err).includes('UPDATE_MEDIA_UNSUPPORTED')) {
+      if (errorCode(err) === 'UPDATE_MEDIA_UNSUPPORTED' || String(err).includes('UPDATE_MEDIA_UNSUPPORTED')) {
         toast(t('update.media_unsupported'), { variant: 'danger' })
         return
       }

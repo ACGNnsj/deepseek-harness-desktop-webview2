@@ -5,8 +5,9 @@ import type {
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { commands, events, unwrapIpc } from '@/ipc'
-
 import { toast } from '@/utils/toast'
+
+import { errorCode } from '../plugins/utils'
 import { setting } from '../setting'
 
 let checkTask: Promise<DesktopUpdateInfo | null> | null = null
@@ -158,8 +159,7 @@ export const desktopUpdater = defineStore({
         catch (err) {
           console.error('[DesktopUpdater] failed to open installer:', err)
           const current = this.updateInfo
-          const error = err instanceof Error ? err.message : String(err)
-          if (current?.path === path && /^(?:UPDATE_CACHE_UNVERIFIED|UPDATE_NOT_FOUND):/.test(error))
+          if (current?.path === path && ['UPDATE_CACHE_UNVERIFIED', 'UPDATE_NOT_FOUND'].includes(errorCode(err) ?? ''))
             this.updateInfo = { ...current, downloaded: false }
           toast(i18next.t('update.desktop_open_failed'), {
             variant: 'danger',

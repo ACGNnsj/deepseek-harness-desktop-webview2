@@ -8,34 +8,67 @@ export interface NormalizedRef {
   version?: string
 }
 
-const INCOMPATIBLE_PREFIX = 'PLUGIN_VERSION_INCOMPATIBLE:'
-const POLICY_BLOCKED_PREFIX = 'PLUGIN_POLICY_BLOCKED:'
-const UPDATE_HOLD_PREFIX = 'PLUGIN_UPDATE_NO_CHANGE:'
-const UPDATE_FAILED_PREFIX = 'PLUGIN_UPDATE_FAILED:'
+export const INCOMPATIBLE_CODE = 'PLUGIN_VERSION_INCOMPATIBLE'
+export const POLICY_BLOCKED_CODE = 'PLUGIN_POLICY_BLOCKED'
+export const UPDATE_HOLD_CODE = 'PLUGIN_UPDATE_NO_CHANGE'
+export const UPDATE_FAILED_CODE = 'PLUGIN_UPDATE_FAILED'
 const INCOMPATIBLE_MESSAGE = /PLUGIN_VERSION_INCOMPATIBLE:|is incompatible with dsh/i
 
-/**
- * 取一条载荷：升级的两段（显式安装、隐式 `--latest`）各自的结算会被宿主用换行拼成同一条
- * 错误（见 `update_failure_payload`），因此前缀可能落在任意一行，不能只看首行——否则第二行
- * 之后的结果全部解析不到，整批会退化成「升级插件 X 失败」。
- */
-function payloadOf(error: string, prefix: string): string | null {
-  const line = error.split('\n').find(item => item.startsWith(prefix))
-  return line === undefined ? null : line.slice(prefix.length)
+/** 提取 IPC 错误码：结构化 `IpcCommandError` 直读 `code`，旧字符串错误回落前缀。 */
+export function errorCode(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null
+    && typeof (error as { code?: unknown }).code === 'string') {
+    return (error as { code: string }).code
+  }
+  const message = (error instanceof Error ? error.message : String(error))
+    .replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
+  return /^([A-Z][A-Z0-9_]+)(?::|$)/.exec(message)?.[1]
 }
 
-export function parseVersions<T>(error: string, prefix: string): T[] | null {
-  const payload = payloadOf(error, prefix)
-  if (payload === null)
-    return null
+function isCodeMap(detail: unknown): boolean {
+  if (typeof detail !== 'object' || detail === null || Array.isArray(detail))
+    return false
+  const keys = Object.keys(detail)
+  return keys.length > 0 && keys.every(key => /^[A-Z][A-Z0-9_]+$/.test(key))
+}
+
+function payloadOf(error: unknown, code: string): unknown | undefined {
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { code?: unknown, detail?: unknown }
+    if (record.detail !== undefined && record.detail !== null) {
+      if (typeof record.detail === 'object' && !Array.isArray(record.detail)) {
+        const found = Object.entries(record.detail as Record<string, unknown>)
+          .find(([key]) => key === code)
+        if (found)
+          return found[1]
+      }
+      // 多码详情映射（{ CODE: payload, ... }）缺目标键时不能整张返回，继续按原文行回退。
+      if (record.code === code && !isCodeMap(record.detail))
+        return record.detail
+    }
+  }
+  // 兼容仍以字符串拒绝的旧调用点与非结构化命令。
+  const message = (error instanceof Error ? error.message : String(error))
+    .replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
+  const prefix = `${code}:`
+  const line = message.split('\n').find(item => item.startsWith(prefix))
+  if (line === undefined)
+    return undefined
+  return JSON.parse(line.slice(prefix.length)) as unknown
+}
+
+export function parseVersions<T>(error: unknown, code: string): T[] | null {
+  let payload: unknown
   try {
-    const parsed = JSON.parse(payload) as T[]
-    return parsed.length > 0 ? parsed : null
+    payload = payloadOf(error, code)
   }
   catch (err) {
-    console.error(`[PluginsManager] failed to parse ${prefix} payload:`, err)
+    console.error(`[PluginsManager] failed to parse ${code} payload:`, err)
     return null
   }
+  if (!Array.isArray(payload) || payload.length === 0)
+    return null
+  return payload as T[]
 }
 
 interface UpdateHoldEntry {
@@ -49,12 +82,18 @@ interface UpdateHoldEntry {
  * 单个 id 时是一份对象，多个 id 时是同样结构的数组 —— 两者都要能解析，否则整批会退化成
  * 「升级插件 X 失败」，把「授权一下就能装上的新版本」说成失败。
  */
-export function parseUpdateHold(error: string): BlockedRefusal | null {
-  const payload = payloadOf(error, UPDATE_HOLD_PREFIX)
-  if (payload === null)
+export function parseUpdateHold(error: unknown): BlockedRefusal | null {
+  let parsed: unknown
+  try {
+    parsed = payloadOf(error, UPDATE_HOLD_CODE)
+  }
+  catch (err) {
+    console.error(`[PluginsManager] failed to parse ${UPDATE_HOLD_CODE} payload:`, err)
+    return null
+  }
+  if (parsed === undefined)
     return null
   try {
-    const parsed = JSON.parse(payload) as unknown
     const entries: unknown[] = Array.isArray(parsed) ? parsed : [parsed]
     const versions: PolicyBlockedVersion[] = []
     const retryableNames: string[] = []
@@ -83,7 +122,7 @@ export function parseUpdateHold(error: string): BlockedRefusal | null {
     }
   }
   catch (err) {
-    console.error(`[PluginsManager] failed to parse ${UPDATE_HOLD_PREFIX} payload:`, err)
+    console.error(`[PluginsManager] failed to parse ${UPDATE_HOLD_CODE} payload:`, err)
     return null
   }
 }
@@ -101,12 +140,18 @@ export interface UpdateFailureEntry {
  * 目标也会跟着报失败（见 #914）。返回空数组表示这条错误没有逐项证据，调用方应保持原来的
  * 整组归因。
  */
-export function parseUpdateFailures(error: string): UpdateFailureEntry[] {
-  const payload = payloadOf(error, UPDATE_FAILED_PREFIX)
-  if (payload === null)
+export function parseUpdateFailures(error: unknown): UpdateFailureEntry[] {
+  let parsed: unknown
+  try {
+    parsed = payloadOf(error, UPDATE_FAILED_CODE)
+  }
+  catch (err) {
+    console.error(`[PluginsManager] failed to parse ${UPDATE_FAILED_CODE} payload:`, err)
+    return []
+  }
+  if (parsed === undefined)
     return []
   try {
-    const parsed = JSON.parse(payload) as unknown
     const entries: unknown[] = Array.isArray(parsed) ? parsed : [parsed]
     return entries.flatMap((entry) => {
       const item = (entry ?? {}) as { name?: unknown, message?: unknown }
@@ -116,18 +161,23 @@ export function parseUpdateFailures(error: string): UpdateFailureEntry[] {
     })
   }
   catch (err) {
-    console.error(`[PluginsManager] failed to parse ${UPDATE_FAILED_PREFIX} payload:`, err)
+    console.error(`[PluginsManager] failed to parse ${UPDATE_FAILED_CODE} payload:`, err)
     return []
   }
 }
 
-export function parseBlockedRefusal(error: string): BlockedRefusal | null {
-  const incompatible = parseVersions<IncompatibleVersion>(error, INCOMPATIBLE_PREFIX)
-  if (incompatible)
-    return { kind: 'incompatible', versions: incompatible }
-  const policy = parseVersions<PolicyBlockedVersion>(error, POLICY_BLOCKED_PREFIX)
-  if (policy)
-    return { kind: 'policy', versions: policy }
+export function parseBlockedRefusal(error: unknown): BlockedRefusal | null {
+  const code = errorCode(error)
+  if (code === INCOMPATIBLE_CODE || code === undefined) {
+    const incompatible = parseVersions<IncompatibleVersion>(error, INCOMPATIBLE_CODE)
+    if (incompatible)
+      return { kind: 'incompatible', versions: incompatible }
+  }
+  if (code === POLICY_BLOCKED_CODE || code === undefined) {
+    const policy = parseVersions<PolicyBlockedVersion>(error, POLICY_BLOCKED_CODE)
+    if (policy)
+      return { kind: 'policy', versions: policy }
+  }
   return parseUpdateHold(error)
 }
 
