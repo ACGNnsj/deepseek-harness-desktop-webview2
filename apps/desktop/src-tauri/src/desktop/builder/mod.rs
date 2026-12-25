@@ -438,9 +438,9 @@ impl InjectedScript {
 #[cfg(not(debug_assertions))]
 pub(crate) fn injected_script(script: InjectedScript) -> tauri::Result<String> {
     let source = match script {
-        InjectedScript::Browser => include_str!("../../../../../dist.injected/browser.js"),
-        InjectedScript::OpenInApp => include_str!("../../../../../dist.injected/open_in_app.js"),
-        InjectedScript::PluginBoot => include_str!("../../../../../dist.injected/plugin_boot.js"),
+        InjectedScript::Browser => include_str!("../../../../dist.injected/browser.js"),
+        InjectedScript::OpenInApp => include_str!("../../../../dist.injected/open_in_app.js"),
+        InjectedScript::PluginBoot => include_str!("../../../../dist.injected/plugin_boot.js"),
     };
     Ok(source.to_owned())
 }
