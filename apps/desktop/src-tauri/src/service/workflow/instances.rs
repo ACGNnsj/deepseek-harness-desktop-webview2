@@ -117,13 +117,27 @@ impl ProfileCtx {
             .unwrap_or_else(|error| error.into_inner()) = Some(port);
     }
 
-    pub fn emit<R: tauri::Runtime, S: serde::Serialize + Clone>(
+    /// 当前档案已登记窗口的标签列表。
+    pub fn window_labels(&self) -> Vec<String> {
+        registry()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .windows
+            .iter()
+            .filter(|(_, value)| value.as_str() == self.profile)
+            .map(|(label, _)| label.clone())
+            .collect()
+    }
+
+    /// 向当前档案的所有窗口发出强类型事件。
+    pub fn emit_event<R: tauri::Runtime, E: tauri_specta::Event + serde::Serialize + Clone>(
         &self,
         app: &crate::AppHandle<R>,
-        event: &str,
-        payload: S,
+        event: E,
     ) {
-        emit_for_profile(app, &self.profile, event, payload);
+        for label in self.window_labels() {
+            let _ = crate::bridge::events::emit_to(app, tauri::EventTarget::webview_window(label), event.clone());
+        }
     }
 
     pub fn require_exclusive(&self) -> Result<(), String> {
@@ -252,30 +266,6 @@ pub fn is_attached(profile: &str) -> bool {
         .windows
         .values()
         .any(|value| value == profile)
-}
-
-pub fn emit_for_profile<R: tauri::Runtime, S: serde::Serialize + Clone>(
-    app: &crate::AppHandle<R>,
-    profile: &str,
-    event: &str,
-    payload: S,
-) {
-    use tauri::Emitter;
-    let labels: Vec<String> = registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .windows
-        .iter()
-        .filter(|(_, value)| value.as_str() == profile)
-        .map(|(label, _)| label.clone())
-        .collect();
-    for label in labels {
-        let _ = app.emit_to(
-            tauri::EventTarget::webview_window(label),
-            event,
-            payload.clone(),
-        );
-    }
 }
 
 /// 主窗口文档即 DSH 时，本机服务在 origin 层面的地址；其它窗口返回 `None`。

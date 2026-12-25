@@ -431,12 +431,11 @@ pub(super) async fn ensure_inner(
             None
         };
         if let Some(line) = offline_reason {
-            ctx.emit(
+            ctx.emit_event(
                 app_handle,
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+                crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: line.to_string(),
-                },
+                }),
             );
             match materialize_internal_links(app_handle, &profile, &need) {
                 Ok(()) => {

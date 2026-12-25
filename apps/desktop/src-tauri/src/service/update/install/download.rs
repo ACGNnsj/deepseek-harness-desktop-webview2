@@ -1,3 +1,4 @@
+use tauri_specta::Event as _;
 use super::*;
 
 /// 检查是否有桌面端新版本。
@@ -46,7 +47,7 @@ pub async fn check(app_handle: &AppHandle) -> Result<Option<DesktopUpdateInfo>, 
 }
 
 /// 下载进度载荷（前端进度条展示）
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopDownloadProgress {
     pub percentage: f64,
@@ -275,7 +276,7 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
         &mirrors,
         &path,
         |progress| {
-            let _ = app_handle.emit("desktop-update-progress", progress);
+            let _ = crate::bridge::events::emit(&(*app_handle).clone(), crate::bridge::events::DesktopUpdateProgress(progress));
         },
     )
     .await?;

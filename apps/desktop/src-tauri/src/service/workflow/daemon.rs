@@ -477,7 +477,7 @@ fn spawn_adopted_monitor(
             |_| None,
             |payload| {
                 status::emit_status(&monitor_ctx, &app_handle);
-                monitor_ctx.emit(&app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
+                monitor_ctx.emit_event(&app_handle, crate::bridge::events::HarnessProcessExited(payload));
             },
         );
     });

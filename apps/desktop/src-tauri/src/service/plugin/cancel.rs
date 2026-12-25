@@ -5,6 +5,7 @@
 //!   `process.rs`），此处对注册的 PID 强制结束整组（含 pnpm / git 等子进程）；
 //! - Windows：对创建时记录的精确 PID 执行 `taskkill /T /F`，不再按命令行模糊
 //!   枚举，避免误杀其它插件操作或用户进程。
+use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
@@ -20,7 +21,7 @@ use super::process::{ActivePluginProcess, ProcessOwner};
 const PREINSTALL_CANCEL_EVENT: &str = "preinstall-cancelled";
 
 /// 取消事件载荷（预留扩展字段）
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreinstallCancelPayload {}
 
@@ -199,7 +200,7 @@ pub async fn cancel(app_handle: &AppHandle) {
     terminate_active_install(&ensure_services(app_handle).plugin).await;
 
     if let Some(window) = app_handle.get_window("main") {
-        let _ = window.emit(PREINSTALL_CANCEL_EVENT, PreinstallCancelPayload {});
+        let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallCancelled(PreinstallCancelPayload {}));
     }
 }
 

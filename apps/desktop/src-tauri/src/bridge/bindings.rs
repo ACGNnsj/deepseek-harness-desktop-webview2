@@ -11,6 +11,22 @@ fn events_builder<R: tauri::Runtime>() -> Builder<R> {
         crate::desktop::window::RemoteShellStateChanged,
         crate::desktop::window::HarnessWebviewState,
         crate::desktop::window::DshBrowserGuestState,
+        crate::bridge::events::SettingUpdated,
+        crate::bridge::events::DshThemeUpdated,
+        crate::bridge::events::DshPluginsUpdated,
+        crate::bridge::events::DesktopUpdateProgress,
+        crate::bridge::events::InstallProgress,
+        crate::bridge::events::HarnessProcessExited,
+        crate::bridge::events::InternalPluginsPhase,
+        crate::bridge::events::PreinstallLog,
+        crate::bridge::events::PreinstallCancelled,
+        crate::bridge::events::PluginRecoveryRequired,
+        crate::bridge::events::DataDirProgress,
+        crate::bridge::events::DepsRootProgress,
+        crate::bridge::events::MacosMenuAction,
+        crate::bridge::events::MacosMenuRebuilt,
+        crate::bridge::events::HarnessDownloadFinished,
+        crate::bridge::events::DshStatusUpdated,
     ])
 }
 

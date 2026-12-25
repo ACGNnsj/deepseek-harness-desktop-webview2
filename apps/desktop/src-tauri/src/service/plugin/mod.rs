@@ -41,6 +41,8 @@ mod hmr;
 mod install;
 mod installed;
 pub(crate) mod internal;
+pub(crate) use cancel::PreinstallCancelPayload;
+pub(crate) use install::PreinstallLogPayload;
 mod patch_entries;
 mod patch_guard;
 mod preset;

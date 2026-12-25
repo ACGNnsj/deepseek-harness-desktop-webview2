@@ -55,9 +55,14 @@ vi.mock('@/hooks/use-dsh-shortcuts', () => ({
   shortcutHint: vi.fn(),
   useDshShortcuts: () => [mocks.shortcuts, mocks.setShortcuts],
 }))
-vi.mock('@/hooks/use-listen', () => ({ useListen: (event: string, handler: (event: { payload: unknown }) => void) => {
-  mocks.listeners.set(event, handler)
-} }))
+vi.mock('@/hooks/use-listen', () => ({
+  useListen: (event: string, handler: (event: { payload: unknown }) => void) => {
+    mocks.listeners.set(event, handler)
+  },
+  useTypedListen: (typedEvent: { eventName: string }, handler: (event: { payload: unknown }) => void) => {
+    mocks.listeners.set(typedEvent.eventName, handler)
+  },
+}))
 vi.mock('@/ui/plugin/recovery', () => ({ Recovery: () => null }))
 vi.mock('./startup/setup', () => ({ Setup: () => null }))
 vi.mock('./startup/preinstall', () => ({ PreinstallSetup: () => null }))

@@ -1,11 +1,11 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
-import type { IncompatibleVersion, PolicyBlockedVersion, PreinstallLogPayload, PreinstallPlugin, PreinstallSelection } from './types'
-import { listen } from '@tauri-apps/api/event'
+import type { IncompatibleVersion, PolicyBlockedVersion, PreinstallPlugin, PreinstallSelection } from './types'
 import { type as osType } from '@tauri-apps/plugin-os'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { hooks } from '@/config/hooks'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { harness } from '../harness'
 import { harnessUpdater } from '../harness-updater'
 import { parseBlockedRefusal } from '../plugins/utils'
@@ -93,7 +93,7 @@ export const preinstall = defineStore({
 
     /** 预装安装日志流：dsh plugin 进程输出逐行追加 */
     async listenLog(): Promise<UnlistenFn> {
-      return listen<PreinstallLogPayload>('preinstall-log', (e) => {
+      return events.preinstallLog.listen((e) => {
         this.pushLog(e.payload.line)
       })
     },
@@ -207,7 +207,7 @@ export const preinstall = defineStore({
       // 避免每次取消都永久注册一个 `preinstall-cancelled` 监听（泄漏）。
       let unlisten: (() => void) | undefined
       try {
-        unlisten = await listen<unknown>('preinstall-cancelled', () => {
+        unlisten = await events.preinstallCancelled.listen(() => {
           this.installing = false
           this.cancelling = false
         })

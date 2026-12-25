@@ -42,6 +42,7 @@ pub(crate) use runtime::test_runtime_executable;
 pub use process::{
     acquire_core_transition, core_dir_holders, has_owned_process, owned_process_pid, stop, stop_for_installer,
     stop_on_exit, terminate_stale_harness_processes, try_acquire_core_transition,
+    HarnessProcessExitedPayload,
 };
 pub(crate) use process::{promote_running_if_owned, stop_if_no_owned_process};
 pub use sweep::sweep_orphan_harness;

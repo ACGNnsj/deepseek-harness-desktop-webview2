@@ -10,9 +10,9 @@ import { useStore } from 'valtio-define'
 import { Ellipsis } from '@/components/ellipsis'
 import { Empty } from '@/components/empty'
 import { Logs } from '@/components/logs'
-import { useListen } from '@/hooks/use-listen'
+import { useTypedListen } from '@/hooks/use-listen'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { writeClipboardText } from '@/utils/clipboard'
 import { PLUGIN_ICONS } from './preinstall.icons'
@@ -221,7 +221,7 @@ export function PreinstallSetup() {
   })
 
   // dsh plugin 进程输出经 `preinstall-log` 回流；卸载即注销，不残留监听
-  useListen<{ line: string }>('preinstall-log', (event) => {
+  useTypedListen(events.preinstallLog, (event) => {
     store.preinstall.pushLog(event.payload.line)
   })
 

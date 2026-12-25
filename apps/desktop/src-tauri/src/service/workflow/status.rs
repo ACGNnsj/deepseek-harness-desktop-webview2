@@ -19,7 +19,7 @@ pub fn set_status(ctx: &ProfileCtx, status: Status) {
 }
 
 pub fn emit_status<R: tauri::Runtime>(ctx: &ProfileCtx, app_handle: &AppHandle<R>) {
-    ctx.emit(app_handle, "dsh-status-updated", get_status(ctx));
+    ctx.emit_event(app_handle, crate::bridge::events::DshStatusUpdated(get_status(ctx)));
 }
 
 pub fn get_status(ctx: &ProfileCtx) -> Status {

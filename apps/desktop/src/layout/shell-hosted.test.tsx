@@ -45,7 +45,7 @@ vi.mock('@/store', async () => {
 vi.mock('@/hooks/use-appearance', () => ({ useAppearance: () => '' }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}, vi.fn()] }))
 vi.mock('@/hooks/use-dsh-shortcuts', () => ({ DSH_VIEW_COMMANDS: [], shortcutHint: vi.fn(), useDshShortcuts: () => [{ rows: [] }, vi.fn()] }))
-vi.mock('@/hooks/use-listen', () => ({ useListen: vi.fn() }))
+vi.mock('@/hooks/use-listen', () => ({ useListen: vi.fn(), useTypedListen: vi.fn() }))
 vi.mock('@/hooks/use-native-notifications', () => ({ useNativeNotifications: () => ({ handleAction: vi.fn(), handleClick: vi.fn() }) }))
 vi.mock('@/hooks/use-notification-action', () => ({ useNotificationAction: vi.fn() }))
 vi.mock('@/hooks/use-notification-clicked', () => ({ useNotificationClicked: vi.fn() }))

@@ -1,3 +1,4 @@
+use tauri_specta::Event as _;
 use super::single::single_plugin_args;
 use super::*;
 
@@ -170,12 +171,9 @@ pub(super) async fn run_plugin_with_allow_build_retry(
             retries += 1;
             add_allow_build_keys(ctx, app_handle, &new_keys)?;
             log::info!("pnpm allowBuilds updated with {new_keys:?}, retrying {action} ({retries})");
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!("[pnpm] 已放行插件构建（allowBuilds），重试{action}…"),
-                },
-            );
+                }));
             continue;
         }
         // 到达重试上限仍解析到待放行键：pnpm 的 exit 0 在 allowBuilds 场景不可信，
@@ -239,14 +237,11 @@ pub(super) async fn run_plugin_install_with_transient_retry(
                  metadata could not be fetched; retrying ({policy_attempt}/{POLICY_VERIFICATION_RETRIES}) \
                  after {delay:?}"
             );
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!(
                         "[harness] registry 元数据拉取失败，依赖校验未通过，正在重试（{policy_attempt}/{POLICY_VERIFICATION_RETRIES}）…"
                     ),
-                },
-            );
+                }));
             if sleep_or_cancelled(delay, cancel).await {
                 return Err(
                     "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string()
@@ -266,14 +261,11 @@ pub(super) async fn run_plugin_install_with_transient_retry(
                 "dsh plugin {action} hit a transient filesystem error (exit code {exit_code}); \
                  retrying ({attempt}/{TRANSIENT_FS_RETRIES}) after {delay:?}"
             );
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!(
                         "[harness] 插件安装遇到瞬时文件系统错误，正在重试（{attempt}/{TRANSIENT_FS_RETRIES}）…"
                     ),
-                },
-            );
+                }));
             if sleep_or_cancelled(delay, cancel).await {
                 return Err(
                     "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string()

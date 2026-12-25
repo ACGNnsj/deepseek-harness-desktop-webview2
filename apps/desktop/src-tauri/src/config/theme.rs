@@ -1,3 +1,4 @@
+use tauri_specta::Event as _;
 use crate::app_services::{ensure_services};
 use crate::{AppHandle};
 use std::fs;
@@ -169,7 +170,7 @@ pub fn check_and_emit_theme(app_handle: &AppHandle) {
     }
     *last = Some(theme);
     log::debug!("dsh theme preference changed: {:?}", theme);
-    let _ = app_handle.emit("dsh-theme-updated", &theme);
+    let _ = crate::bridge::events::emit(&(*app_handle).clone(), crate::bridge::events::DshThemeUpdated(theme));
     #[cfg(target_os = "macos")]
     apply_window_theme(app_handle, theme);
 }

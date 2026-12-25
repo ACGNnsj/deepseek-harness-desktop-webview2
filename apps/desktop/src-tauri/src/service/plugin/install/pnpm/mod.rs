@@ -6,6 +6,7 @@
 //! 探测只是「优先复用用户 pnpm」的优化：探测进程被强杀并回收干净后的失败
 //! （超时/读管道失败/broken shim）一律降级为 `Ok(None)`，由 [`ensure_pnpm`] 回退
 //! 捆绑版 pnpm；只有进程状态无法确认时才 fail-closed 返回 `Err`（issue #449）。
+use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
@@ -182,12 +183,9 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
         return Ok(());
     }
 
-    let _ = window.emit(
-        PREINSTALL_LOG_EVENT,
-        PreinstallLogPayload {
+    let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
             line: "[pnpm] bundled pnpm not found, downloading before plugin install".to_string(),
-        },
-    );
+        }));
 
     let tracker = download::ProgressTracker::new(window, 2);
     let url = download::Pnpm.get_download_url()?;
@@ -205,12 +203,9 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
     // 捆绑 pnpm 落盘后，该依赖的安装根即托管根（映射表随之更新）。
     config::dependencies::record(app_handle, config::dependencies::DEP_PNPM, Some(dest));
 
-    let _ = window.emit(
-        PREINSTALL_LOG_EVENT,
-        PreinstallLogPayload {
+    let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
             line: "[pnpm] bundled pnpm ready".to_string(),
-        },
-    );
+        }));
     Ok(())
 }
 /// 捆绑版 pnpm 的主版本（读 `dependencies/pnpm/package.json` 的 version 字段）；

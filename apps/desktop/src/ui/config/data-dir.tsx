@@ -11,8 +11,8 @@ import { Panel } from '@/components/panel'
 import { PathValue } from '@/components/path-value'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
-import { useListen } from '@/hooks/use-listen'
-import { commands, unwrapIpc } from '@/ipc'
+import { useTypedListen } from '@/hooks/use-listen'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
@@ -110,8 +110,8 @@ export function ConfigDataDir() {
     return t('data_dir.phase_done')
   }
 
-  useListen<DataDirProgress>('data-dir://progress', (event) => {
-    const payload = event.payload
+  useTypedListen(events.dataDirProgress, (event) => {
+    const payload = event.payload as unknown as DataDirProgress
     setProgress(payload)
     setLogs(prev => [...prev, describeProgress(payload)].slice(-LOG_LIMIT))
   })

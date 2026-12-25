@@ -1439,14 +1439,46 @@ async syncViewMenu(entries: ViewMenuEntry[]) : Promise<Result<null, string>> {
 
 export const events = __makeEvents__<{
 clipboardImageState: ClipboardImageState,
+dataDirProgress: DataDirProgress,
+depsRootProgress: DepsRootProgress,
+desktopUpdateProgress: DesktopUpdateProgress,
 dshBrowserGuestState: DshBrowserGuestState,
+dshPluginsUpdated: DshPluginsUpdated,
+dshStatusUpdated: DshStatusUpdated,
+dshThemeUpdated: DshThemeUpdated,
+harnessDownloadFinished: HarnessDownloadFinished,
+harnessProcessExited: HarnessProcessExited,
 harnessWebviewState: HarnessWebviewState,
-remoteShellStateChanged: RemoteShellStateChanged
+installProgress: InstallProgress,
+internalPluginsPhase: InternalPluginsPhase,
+macosMenuAction: MacosMenuAction,
+macosMenuRebuilt: MacosMenuRebuilt,
+pluginRecoveryRequired: PluginRecoveryRequired,
+preinstallCancelled: PreinstallCancelled,
+preinstallLog: PreinstallLog,
+remoteShellStateChanged: RemoteShellStateChanged,
+settingUpdated: SettingUpdated
 }>({
 clipboardImageState: "clipboard-image-state",
+dataDirProgress: "data-dir-progress",
+depsRootProgress: "deps-root-progress",
+desktopUpdateProgress: "desktop-update-progress",
 dshBrowserGuestState: "dsh-browser-guest-state",
+dshPluginsUpdated: "dsh-plugins-updated",
+dshStatusUpdated: "dsh-status-updated",
+dshThemeUpdated: "dsh-theme-updated",
+harnessDownloadFinished: "harness-download-finished",
+harnessProcessExited: "harness-process-exited",
 harnessWebviewState: "harness-webview-state",
-remoteShellStateChanged: "remote-shell-state-changed"
+installProgress: "install-progress",
+internalPluginsPhase: "internal-plugins-phase",
+macosMenuAction: "macos-menu-action",
+macosMenuRebuilt: "macos-menu-rebuilt",
+pluginRecoveryRequired: "plugin-recovery-required",
+preinstallCancelled: "preinstall-cancelled",
+preinstallLog: "preinstall-log",
+remoteShellStateChanged: "remote-shell-state-changed",
+settingUpdated: "setting-updated"
 })
 
 /** user-defined constants **/
@@ -1564,6 +1596,10 @@ export type CoreSource =
  */
 export type DataDirEntry = { name: string; path: string; files: number; bytes: number }
 /**
+ * 数据目录迁移 / 回滚进度。
+ */
+export type DataDirProgress = ProgressPayload
+/**
  * 数据目录状态（`supported` 为 false 时前端只展示说明、不展示任何动作）。
  */
 export type DataDirStatus = { supported: boolean; 
@@ -1625,9 +1661,21 @@ custom: boolean;
  */
 movable: boolean }
 /**
+ * 依赖根迁移进度。
+ */
+export type DepsRootProgress = ProgressPayload
+/**
  * 关于对话框信息。
  */
 export type DesktopAboutInfo = { version: string; publishedAt: string; copyright: string; repo: string; poweredBy: string }
+/**
+ * 下载进度载荷（前端进度条展示）
+ */
+export type DesktopDownloadProgress = { percentage: number; downloaded: number; total: number; 
+/**
+ * 附加提示（如切换下载源），无提示时为 None
+ */
+message?: string | null }
 /**
  * 检查是否有桌面端新版本。
  */
@@ -1640,6 +1688,23 @@ version: string;
  * 当前已安装版本号（无 `v` 前缀）
  */
 currentVersion: string; tag: string; publishedAt: string; url: string; assetName: string; path: string; downloaded: boolean }
+/**
+ * 桌面端更新包下载进度。
+ */
+export type DesktopUpdateProgress = DesktopDownloadProgress
+export type DownloadFinishedPayload = { 
+/**
+ * 原始下载地址（dsh 的 /api/session.export?sessionId=...）
+ */
+url: string; 
+/**
+ * 保存到本地的完整路径；失败或平台拿不到路径时为 None
+ */
+path: string | null; 
+/**
+ * 下载是否成功
+ */
+success: boolean }
 /**
  * `dsh-browser-guest-state` 事件载荷。
  */
@@ -1711,10 +1776,22 @@ hasSnapshot: boolean;
  */
 error?: PluginError | null }
 /**
+ * 当前档案的插件列表变更。
+ */
+export type DshPluginsUpdated = DshPlugin[]
+/**
+ * Harness 运行状态变更。
+ */
+export type DshStatusUpdated = Status
+/**
  * dsh 主题偏好（0.1.7 起是当前档案 `cordis.patch.yml` 里 `ui-theme` 条目的
  * `config.preference`；更早的核心是 `$DSH_HOME/settings.yaml`）
  */
 export type DshTheme = "dark" | "light" | "system"
+/**
+ * 主题偏好变更。
+ */
+export type DshThemeUpdated = DshTheme
 export type FrontendLogEntry = { level: string; target: string; message: string }
 /**
  * 核心列表项（序列化 camelCase 给前端）
@@ -1770,6 +1847,18 @@ orphaned: boolean;
  */
 bundled: boolean; error: string | null }
 export type HarnessDocument = { label: string; loaded: boolean; alive: boolean; crashed: boolean }
+/**
+ * Harness 内置下载完成。
+ */
+export type HarnessDownloadFinished = DownloadFinishedPayload
+/**
+ * Harness 子进程退出。
+ */
+export type HarnessProcessExited = HarnessProcessExitedPayload
+/**
+ * Harness 根进程退出事件载荷。退出码在 Unix 被信号终止或系统查询失败时为空。
+ */
+export type HarnessProcessExitedPayload = { pid: number; exitCode: number | null }
 export type HarnessRestartOperation = { id: string; phase: HarnessRestartPhase }
 export type HarnessRestartOutcome = "success" | "error"
 export type HarnessRestartPhase = "leaving" | "stopping" | "loading"
@@ -1797,6 +1886,32 @@ name: string; version: string;
  * 被拒时所处的 dsh 运行时精确版本：授权必须与它完全一致，否则 dsh 拒绝写入
  */
 runtime_version: string }
+/**
+ * Harness / 核心安装总进度。
+ */
+export type InstallProgress = InstallProgressPayload
+export type InstallProgressPayload = { title: string; detail: string; log: string; type: string; percentage: number; progress: number }
+export type InternalPluginPhaseDetail = "waiting" | "checking" | "installing" | "heartbeat" | "done" | "timeout" | "cancelled"
+/**
+ * 内置插件阶段事件。
+ */
+export type InternalPluginsPhase = InternalPluginsPhasePayload
+/**
+ * 核对并强制安装缺失/路径不正确/被卸载的内置插件，在服务进程启动前调用。
+ * 
+ * 最佳努力：任何失败只记告警（调用方不阻断启动）；捆绑目录缺失（开发环境未跑
+ * build:plugins）时跳过，交由常规引导流程处理；批量待装列表为空则不触发任何安装。
+ * 唯一例外是继承了 RedirectionGuard 强制执行（448）：此时返回专用错误码终止启动，
+ * 既不删已有链接也不做无效重试，交回启动编排的逃逸重拉处理。
+ * 内置插件阶段事件载荷：除开始/结束外定期发送 heartbeat，令前端只在安装确实
+ * 无进展时触发 inactivity deadline，同时仍受绝对上限约束。
+ */
+export type InternalPluginsPhasePayload = { phase: string; detail: InternalPluginPhaseDetail; completed: number; total: number; 
+/**
+ * 当前正在核对/安装的条目（安装名）。启动卡死时前端据此指名卡在哪个插件，
+ * 因此只在 checking / installing 且确有当前条目时携带（issue #1503）。
+ */
+entry?: string | null }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
  * 当前本地插件热重载状态（前端展示用）。
@@ -1819,6 +1934,14 @@ patchPath: string | null;
  */
 roots: string[] }
 export type LocalizedDescription = { en?: string; cn?: string }
+/**
+ * macOS 原生菜单动作（菜单项 id）。
+ */
+export type MacosMenuAction = string
+/**
+ * macOS 原生菜单重建完成。
+ */
+export type MacosMenuRebuilt = null
 export type MigrateReport = { applied: MigrationDataKind[]; 
 /**
  * 目标已有、按「目标优先」未改动的项
@@ -1989,6 +2112,10 @@ detail: string;
  */
 rawError: string }
 /**
+ * 检测到插件加载失败，前端进入恢复流程。
+ */
+export type PluginRecoveryRequired = PluginRecoveryInfo
+/**
  * 真实的发布时长策略违规里的一条记录（[`policy_blocked_versions`] 的解析结果）。
  * 
  * 与 [`IncompatibleVersion`] 区分：这里说的是 pnpm 的 `minimumReleaseAge` 门禁，不是
@@ -2000,6 +2127,22 @@ export type PolicyBlockedVersion = {
  * `package.json` 的包名（scoped 包含 `@scope/` 前缀）
  */
 name: string; version: string }
+/**
+ * 取消事件载荷（预留扩展字段）
+ */
+export type PreinstallCancelPayload = Record<string, never>
+/**
+ * 预装插件安装被取消。
+ */
+export type PreinstallCancelled = PreinstallCancelPayload
+/**
+ * 预装插件实时日志行。
+ */
+export type PreinstallLog = PreinstallLogPayload
+/**
+ * 进程输出行事件载荷
+ */
+export type PreinstallLogPayload = { line: string }
 /**
  * 预装插件列表项（含已安装检测结果），序列化给前端
  */
@@ -2040,6 +2183,18 @@ builtin: boolean;
  * 是否当前使用中的档案
  */
 active: boolean }
+/**
+ * 进度事件载荷（camelCase 与前端字段一致）。
+ */
+export type ProgressPayload = { 
+/**
+ * `migrate` / `rollback`
+ */
+operation: string; 
+/**
+ * `scan` / `copy` / `verify` / `finalize` / `done`
+ */
+phase: string; copiedFiles: number; copiedBytes: number; totalFiles: number; totalBytes: number }
 /**
  * 代理连通性测试结果（`reason` 是固定的失败分类，不含任何原始错误文本）。
  */
@@ -2190,6 +2345,10 @@ plugin_registry?: string | null;
  * 核心 npm 渠道使用的 registry 地址；空值表示按地区自动选择官方源或 npmmirror。
  */
 core_npm_registry?: string | null }
+/**
+ * 设置变更（序列化后的 `Setting` JSON 值）。
+ */
+export type SettingUpdated = JsonValue
 /**
  * 快照信息（序列化 camelCase 给前端）。
  */

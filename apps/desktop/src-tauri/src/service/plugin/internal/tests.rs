@@ -134,7 +134,7 @@ mod tests {
                 seen_cancel,
                 |phase, detail, completed| {
                     phases.push(
-                        serde_json::to_value(InternalPluginsPhase {
+                        serde_json::to_value(InternalPluginsPhasePayload {
                             phase,
                             detail,
                             completed,
@@ -205,7 +205,7 @@ mod tests {
                     cancel,
                     |phase, detail, completed| {
                         phases.push(
-                            serde_json::to_value(InternalPluginsPhase {
+                            serde_json::to_value(InternalPluginsPhasePayload {
                                 phase,
                                 detail,
                                 completed,

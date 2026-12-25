@@ -1,12 +1,13 @@
+use tauri_specta::Event as _;
 use crate::{Window};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Runtime};
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct ProgressPayload {
+pub struct InstallProgressPayload {
     pub title: String,
     pub detail: String,
     pub log: String,
@@ -75,17 +76,14 @@ impl<'a, R: Runtime> ProgressTracker<'a, R> {
 
         let global_pct = global_percentage(self.current_phase, self.total_phases, stage_pct);
 
-        let _ = self.window.emit(
-            "install-progress",
-            ProgressPayload {
+        let _ = crate::bridge::events::emit(&self.window.clone(), crate::bridge::events::InstallProgress(InstallProgressPayload {
                 title: self.current_title.clone(),
                 r#type: self.current_type.clone(),
                 percentage: global_pct,
                 progress: stage_pct,
                 detail,
                 log,
-            },
-        );
+            }));
     }
 
     /// 跳过指定数量的阶段

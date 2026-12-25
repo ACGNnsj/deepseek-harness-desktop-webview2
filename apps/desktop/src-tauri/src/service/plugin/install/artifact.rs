@@ -1,6 +1,7 @@
 //! 安装产物核验与修复：逐插件核验 `node_modules/<安装名>/package.json` 真实落盘
 //! （防「假成功」），并就地补构建缺失的声明入口（`ensure_plugin_entry_built`，
 //! 见 `dsh.plugin.json` / `package.json` 的 `main`/`exports` 解析）。
+use tauri_specta::Event as _;
 
 use crate::service::workflow::instances::ProfileCtx;
 use crate::{AppHandle, Window};
@@ -267,15 +268,12 @@ pub(super) async fn ensure_plugin_entry_built(
     ];
     let mut all_output = String::new();
     for (label, args) in attempts {
-        let _ = window.emit(
-            PREINSTALL_LOG_EVENT,
-            PreinstallLogPayload {
+        let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                 line: format!(
                     "[pnpm] {id} 缺少构建产物（{}），正在补构建（{label}）…",
                     entry.display()
                 ),
-            },
-        );
+            }));
         let mut full_args = pre_args.clone();
         full_args.extend(args.iter().map(|a| OsString::from(*a)));
         // 单次 spawn 失败（pnpm 瞬时不可用等）不致命：记日志后尝试下一策略，

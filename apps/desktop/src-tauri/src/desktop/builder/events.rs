@@ -1,3 +1,4 @@
+use tauri_specta::Event as _;
 use super::*;
 
 pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
@@ -293,7 +294,8 @@ pub(super) fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::men
                 .into_values()
                 .find(|window| window.is_focused().unwrap_or(false))
                 && let Err(error) =
-                    app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
+                    crate::bridge::events::MacosMenuAction(event.id().as_ref().to_string())
+                        .emit_to(&(*app).clone(), window.label())
             {
                 log::warn!("[menu] failed to emit View action: {error}");
             }
@@ -306,7 +308,8 @@ pub(super) fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::men
                     .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
             );
             if let Some(label) = target {
-                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                if let Err(error) = crate::bridge::events::MacosMenuAction(event.id().as_ref().to_string())
+                    .emit_to(&(*app).clone(), label) {
                     log::warn!("[menu] failed to emit Help action: {error}");
                 }
             } else {
@@ -348,7 +351,8 @@ pub(super) fn handle_shell_menu_event(app: &crate::AppHandle, event: &tauri::men
                     .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
             );
             if let Some(label) = target {
-                if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref()) {
+                if let Err(error) = crate::bridge::events::MacosMenuAction(event.id().as_ref().to_string())
+                    .emit_to(&(*app).clone(), label) {
                     log::warn!("[menu] failed to emit macOS menu action: {error}");
                 }
             } else {

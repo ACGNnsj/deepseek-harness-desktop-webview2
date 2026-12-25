@@ -4,6 +4,7 @@
 //! dsh 派生的子进程各建可见控制台窗口（黑窗闪烁），因此复用
 //! `service/workflow/win_spawn` 的隐藏控制台方案并额外跟踪进程句柄以等待退出；
 //! Unix 上直接以管道捕获标准输出/错误。
+use tauri_specta::Event as _;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
@@ -54,7 +55,7 @@ pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
 const EMITTER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 进程输出行事件载荷
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreinstallLogPayload {
     pub line: String,
@@ -773,12 +774,9 @@ fn spawn_line_emitter<R: Read + Send + 'static>(
 ) {
     std::thread::spawn(move || {
         read_lines(reader, &captured, |line| {
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: line.to_string(),
-                },
-            );
+                }));
         });
         let _ = done.try_send(());
     });

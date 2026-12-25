@@ -3,15 +3,14 @@ import type { PolicyBlockedVersion } from '../preinstall'
 import type { ReadinessProbeResult } from './readiness'
 import type { HarnessStore } from './store-types'
 import type {
-  InstallProgress,
   StartupError,
 } from './types'
-import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import semver from 'semver'
 import { queryClient } from '@/config/client'
 import { queryKeys } from '@/config/query-keys'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { installPercent } from '@/utils/install-percent'
 import { toast } from '@/utils/toast'
 import { isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
@@ -87,7 +86,7 @@ export const bootActions = {
 
   /** 订阅当前持有的 Harness 根进程退出事件，及时撤下失效 webview。 */
   async listenInstallProgress(): Promise<UnlistenFn> {
-    return listen<InstallProgress>('install-progress', (e) => {
+    return events.installProgress.listen((e) => {
       const payload = e.payload
       const percentage = installPercent(payload.percentage, this.installer.percentage)
       if (percentage < this.installer.percentage)

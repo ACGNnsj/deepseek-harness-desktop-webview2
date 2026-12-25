@@ -1,7 +1,7 @@
 import type { AppSettingUpdate, ZoomAction } from './types'
-import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { APPEARANCE_DEFAULTS, normalizeAppearance } from '../../../../../../packages/builtin-plugin-tauri/src/shared/appearance'
 import { ZOOM_FACTOR_STEP } from './constants'
 import { normalizeZoomFactor } from './utils'
@@ -80,8 +80,8 @@ export const setting = defineStore({
   },
 })
 
-const unlisten = listen('setting_updated', (event) => {
-  const payload = event.payload as typeof setting.$state | undefined
+const unlisten = events.settingUpdated.listen((event) => {
+  const payload = event.payload as unknown as typeof setting.$state | undefined
   if (payload && typeof payload === 'object') {
     ++refreshRevision
     setting.$patch({ ...payload, hydrated: true })

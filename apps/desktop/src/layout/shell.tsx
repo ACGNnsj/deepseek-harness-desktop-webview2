@@ -11,11 +11,12 @@ import { useAppearance } from '@/hooks/use-appearance'
 import { useDarwinWindow } from '@/hooks/use-darwin-window'
 import { DSH_VIEW_COMMANDS, shortcutHint, useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { useDshStyle } from '@/hooks/use-dsh-style'
-import { useListen } from '@/hooks/use-listen'
+import { useListen, useTypedListen } from '@/hooks/use-listen'
 import { useNativeNotifications } from '@/hooks/use-native-notifications'
 import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { store } from '@/store'
 import { LazyConfigDialog } from '@/ui/dialog/lazy'
 import { Recovery } from '@/ui/plugin/recovery'
@@ -76,7 +77,7 @@ export function Shell() {
         void store.setting.zoom(payload.action).catch(error => console.error('[Shell] zoom shortcut failed:', error))
     }
   })
-  useListen<string>('macos-menu-action', ({ payload }) => {
+  useTypedListen(events.macosMenuAction, ({ payload }) => {
     if (type() === 'macos' && payload === 'desktop-reload-page')
       store.harness.reloadWebview()
   }, { target: { kind: 'Window', label: getCurrentWindow().label } })
@@ -138,7 +139,7 @@ export function Shell() {
       setDshShortcuts({ rows: [] })
   })
   useListen('tauri://focus', syncViewMenu, { target: getCurrentWindow().label })
-  useListen('macos-menu-rebuilt', syncViewMenu, { target: getCurrentWindow().label })
+  useTypedListen(events.macosMenuRebuilt, syncViewMenu)
   useListen<{ collapsed?: unknown }>('dsh://sidebar:collapsed', ({ payload }) => {
     setSidebarCollapsed(Boolean(payload.collapsed))
   })

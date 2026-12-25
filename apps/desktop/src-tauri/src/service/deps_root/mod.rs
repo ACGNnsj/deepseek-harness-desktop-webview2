@@ -10,6 +10,7 @@
 //!
 //! 与数据目录迁移的关键差异：这里不碰用户级环境变量，切换只发生在应用自己的 store
 //! 里，因此回滚就是「把记录改回旧值」——旧根此时还没动过。
+use tauri_specta::Event as _;
 
 use crate::app_services::{ensure_services};
 use crate::AppHandle;
@@ -135,7 +136,7 @@ pub(crate) async fn migrate(
     }
     let handle = app_handle.clone();
     let emit = move |payload: ProgressPayload| {
-        let _ = handle.emit(PROGRESS_EVENT, payload);
+        let _ = crate::bridge::events::emit(&handle.clone(), crate::bridge::events::DepsRootProgress(payload));
     };
     let app = app_handle.clone();
     mutation
