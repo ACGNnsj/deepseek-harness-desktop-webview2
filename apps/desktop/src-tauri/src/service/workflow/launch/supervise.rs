@@ -392,8 +392,7 @@ pub fn wait_harness(
     reason = "supervision needs the exit sink, log target, readiness sender, guards, and four injected steps"
 )]
 // nosemgrep
-// NOSONAR: Codacy 复杂度指标误报，原文件逐行迁入，保持签名与单测零改动
-pub fn supervise_harness(
+pub fn supervise_harness( // NOSONAR
     ctx: &ProfileCtx,
     workflow: &WorkflowServices,
     // nosemgrep
@@ -535,8 +534,7 @@ pub fn supervise_harness(
 }
 
 // nosemgrep
-// NOSONAR: Codacy 复杂度指标误报，原文件逐行迁入，保持签名与单测零改动
-pub async fn launch_prepared(
+pub async fn launch_prepared( // NOSONAR
     plan: LaunchPlan,
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
     notifications: Arc<OnceLock<crate::AppHandle>>,

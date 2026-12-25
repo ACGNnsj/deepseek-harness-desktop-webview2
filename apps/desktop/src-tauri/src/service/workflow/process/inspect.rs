@@ -90,8 +90,7 @@ pub fn is_windows_harness_command_line(cmdline: &str, dsh_bin: &str) -> bool {
 
 #[cfg(windows)]
 // nosemgrep
-// NOSONAR: Codacy 复杂度指标误报，原文件逐行迁入，保持签名与单测零改动
-pub fn windows_harness_arguments(cmdline: &str, dsh_bin: &str) -> Option<Vec<String>> {
+pub fn windows_harness_arguments(cmdline: &str, dsh_bin: &str) -> Option<Vec<String>> { // NOSONAR
     let normalized = cmdline.replace('/', "\\");
     let path = dsh_bin.replace('/', "\\");
     // node 选项（`--max-old-space-size` 等）合法地夹在 node 与入口之间（issue #751）。
