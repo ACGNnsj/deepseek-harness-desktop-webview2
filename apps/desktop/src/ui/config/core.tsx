@@ -622,8 +622,8 @@ export function ConfigCore() {
                 busyId={busyId}
                 onSelectCore={onSelectCore}
                 onDownload={onDownload}
-                onOpenCoreDir={openCoreDir}
-                onRemove={onRemove}
+                onOpenCoreDir={(core) => { void openCoreDir(core) }}
+                onRemove={(core) => { void onRemove(core) }}
                 onUpdateLocal={() => { void onUpdateLocal() }}
               />
             </div>

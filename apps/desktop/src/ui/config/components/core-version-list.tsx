@@ -82,7 +82,7 @@ export function CoreVersionList({
               type="button"
               className="flex items-center gap-1 px-1 pt-2 text-left text-xs font-medium text-muted"
               aria-expanded={showIncompatible}
-              onClick={() => setShowIncompatible(value => !value)}
+              onClick={() => { setShowIncompatible(value => !value) }}
             >
               <ChevronRight className={showIncompatible ? 'size-3.5 rotate-90' : 'size-3.5'} />
               {t('core.incompatible_title', { count: incompatibleRows.length })}
@@ -96,7 +96,7 @@ export function CoreVersionList({
           <Item
             className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
             onClick={core.present && !core.active && !isUnavailableApp(core)
-              ? () => onSelectCore(core)
+              ? () => { onSelectCore(core) }
               : undefined}
             footer={(
               <If cond={core.source === 'app' && !!core.error}>
@@ -162,7 +162,7 @@ export function CoreVersionList({
                   <Checkbox
                     isSelected={core.active}
                     isDisabled={busy || isUnavailableApp(core)}
-                    onChange={() => onSelectCore(core)}
+                    onChange={() => { onSelectCore(core) }}
                     aria-label={core.version || core.id}
                     className="shrink-0"
                   >

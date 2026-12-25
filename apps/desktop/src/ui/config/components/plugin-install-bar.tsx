@@ -34,7 +34,7 @@ export function PluginInstallBar({
           placeholder={t('plugins.install_placeholder')}
           aria-label={t('plugins.install_placeholder')}
           value={installRef}
-          onChange={e => setInstallRef(e.target.value)}
+          onChange={(e) => { setInstallRef(e.target.value) }}
           onKeyDown={(e) => {
             if (e.key === 'Enter')
               onInstall()

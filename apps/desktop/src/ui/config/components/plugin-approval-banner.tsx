@@ -23,5 +23,7 @@ export function queuedType(processes: PluginProcess[], id: string): PluginProces
 /** 队列里已有该插件的同义动作时也算忙（升级 = 更新、卸载 = 移除）。 */
 export function isQueuedAction(processes: PluginProcess[], id: string, action: string): boolean {
   const queued = queuedType(processes, id)
-  return queued !== null && QUEUED_ACTIONS[queued] === action
+  if (queued === null)
+    return false
+  return Object.entries(QUEUED_ACTIONS).some(([type, alias]) => type === queued && alias === action)
 }

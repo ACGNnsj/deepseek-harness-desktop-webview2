@@ -117,7 +117,7 @@ export function PluginListItem({
               variant="primary"
               color="accent"
               size="sm"
-              onClick={() => onUpgrade(plugin.id, plugin.latest)}
+              onClick={() => { onUpgrade(plugin.id, plugin.latest) }}
             >
               <span className="flex items-center gap-1">
                 <If cond={busyWith(plugin.id, 'update')} then={<Spinner size="sm" color="current" />} />
@@ -136,7 +136,7 @@ export function PluginListItem({
               variant="primary"
               color="accent"
               size="sm"
-              onClick={() => onEnable(plugin.id)}
+              onClick={() => { onEnable(plugin.id) }}
             >
               <span className="flex items-center gap-1">
                 <If cond={busyWith(plugin.id, 'enable')} then={<Spinner size="sm" color="current" />} />
@@ -148,7 +148,7 @@ export function PluginListItem({
             <Chip
               className={actionChip({ busy: rowBusy(plugin.id) })}
               size="sm"
-              onClick={() => onDisable(plugin.id)}
+              onClick={() => { onDisable(plugin.id) }}
             >
               <span className="flex items-center gap-1">
                 <If cond={busyWith(plugin.id, 'disable')} then={<Spinner size="sm" color="current" />} />
@@ -165,7 +165,7 @@ export function PluginListItem({
                 variant="primary"
                 color="accent"
                 size="sm"
-                onClick={() => onSnapshot(plugin.id, plugin.name, plugin.hasSnapshot)}
+                onClick={() => { onSnapshot(plugin.id, plugin.name, plugin.hasSnapshot) }}
               >
                 <span className="flex items-center gap-1">
                   <If cond={busyWith(plugin.id, 'snapshot')} then={<Spinner size="sm" color="current" />} />
@@ -178,7 +178,7 @@ export function PluginListItem({
                   variant="primary"
                   color="accent"
                   size="sm"
-                  onClick={() => onRestore(plugin.id, plugin.name)}
+                  onClick={() => { onRestore(plugin.id, plugin.name) }}
                 >
                   <span className="flex items-center gap-1">
                     <If cond={busyWith(plugin.id, 'restore')} then={<Spinner size="sm" color="current" />} />
@@ -188,7 +188,7 @@ export function PluginListItem({
                 <Chip
                   className={actionChip({ busy: rowBusy(plugin.id) })}
                   size="sm"
-                  onClick={() => onDeleteSnapshot(plugin.id, plugin.name)}
+                  onClick={() => { onDeleteSnapshot(plugin.id, plugin.name) }}
                 >
                   <span className="flex items-center gap-1">
                     <If cond={busyWith(plugin.id, 'delete-snapshot')} then={<Spinner size="sm" color="current" />} />
@@ -202,7 +202,7 @@ export function PluginListItem({
               variant="primary"
               color="danger"
               size="sm"
-              onClick={() => onRemove(plugin.id, plugin.name)}
+              onClick={() => { onRemove(plugin.id, plugin.name) }}
             >
               <span className="flex items-center gap-1">
                 <If cond={busyWith(plugin.id, 'remove')} then={<Spinner size="sm" color="current" />} />

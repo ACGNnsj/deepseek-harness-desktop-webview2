@@ -26,9 +26,16 @@ export function validExternalUrl(value: string): string | null {
   }
 }
 
+const NPM_SEGMENT = /^[a-z0-9][a-z0-9._~-]*$/
+
 export function npmPackageUrl(id: string): string | null {
   const name = id.trim()
-  if (!/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(name))
-    return null
-  return `https://www.npmjs.com/package/${name}`
+  const parts = name.split('/')
+  if (parts.length === 1 && NPM_SEGMENT.test(parts[0] ?? ''))
+    return `https://www.npmjs.com/package/${name}`
+  if (parts.length === 2 && (parts[0] ?? '').startsWith('@')
+    && NPM_SEGMENT.test((parts[0] ?? '').slice(1)) && NPM_SEGMENT.test(parts[1] ?? '')) {
+    return `https://www.npmjs.com/package/${name}`
+  }
+  return null
 }
