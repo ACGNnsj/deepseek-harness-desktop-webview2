@@ -72,10 +72,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function errorCode(message: string): string | undefined {
-  return /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]
-}
-
 export const presenterActions = {
   block(group: PluginGroup, process: PluginProcess, refusal: BlockedRefusal, presenter: boolean): void {
     process.status = 'unauthorized'

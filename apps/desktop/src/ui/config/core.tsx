@@ -16,6 +16,7 @@ import { useTypedListen } from '@/hooks/use-listen'
 import { loadRemoteMachines } from '@/hooks/use-remote'
 import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
+import { errorCode } from '@/store/modules/plugins/utils'
 import { MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
@@ -484,11 +485,12 @@ export function ConfigCore() {
     }
     catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (message === 'CORE_LOCAL_UPDATE_REQUIRES_APP' || message.startsWith('CORE_LOCAL_UPDATE_REQUIRES_APP:')) {
+      const code = errorCode(err)
+      if (code === 'CORE_LOCAL_UPDATE_REQUIRES_APP' || message.startsWith('CORE_LOCAL_UPDATE_REQUIRES_APP:')) {
         showLocalUpdateWarning()
         return
       }
-      if (message.startsWith('CORE_UPDATE_TARGET_OLDER:')) {
+      if (code === 'CORE_UPDATE_TARGET_OLDER' || message.startsWith('CORE_UPDATE_TARGET_OLDER:')) {
         toast(t('core.update_local_downgrade'), { variant: 'warning', timeout: 10_000 })
         return
       }

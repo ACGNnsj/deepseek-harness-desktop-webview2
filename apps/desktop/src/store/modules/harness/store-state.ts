@@ -5,6 +5,7 @@ import type {
 } from './types'
 import i18next from 'i18next'
 import { parseBlockedRefusal } from '../plugins'
+import { errorCode } from '../plugins/utils'
 import {
   WEBVIEW_RELOAD_MAX_ATTEMPTS,
 } from './constants'
@@ -37,9 +38,20 @@ export const finishRestartFlight = new SingleFlight<boolean>()
 
 export const VERSION_FAILURE = /^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )*PLUGIN_VERSION_INCOMPATIBLE:/
 
-export function pluginVersionFailure(message: string) {
-  const cause = message.replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
-  const refusal = parseBlockedRefusal(cause)
+export function isVersionFailure(error: unknown): boolean {
+  if (errorCode(error) === 'PLUGIN_VERSION_INCOMPATIBLE')
+    return true
+  const detail = typeof error === 'object' && error !== null
+    ? (error as { detail?: unknown }).detail
+    : null
+  if (detail && typeof detail === 'object' && 'PLUGIN_VERSION_INCOMPATIBLE' in detail)
+    return true
+  return VERSION_FAILURE.test(error instanceof Error ? error.message : String(error))
+}
+
+export function pluginVersionFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const refusal = parseBlockedRefusal(error)
   if (refusal?.kind !== 'incompatible' || !Array.isArray(refusal.versions)
     || !refusal.versions.every(item => [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
     return message

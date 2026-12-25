@@ -3,6 +3,8 @@
 //! 管理本地 CLI 核心与预打包的各个发布版本，支持切换活动核心、下载历史版本
 //! 到槽位、卸载已下载的历史版本，以及通过用户包管理器 CLI 更新本地核心。
 
+use crate::bridge::error::IpcError;
+
 use crate::AppHandle;
 use crate::service::core;
 
@@ -23,10 +25,10 @@ pub async fn set_active_core(
     window: crate::Window,
     app_handle: AppHandle,
     id: String,
-) -> Result<core::HarnessCore, String> {
+) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::set_active(&ctx, &app_handle, &id).await
+    core::set_active(&ctx, &app_handle, &id).await.map_err(IpcError::from)
 }
 
 /// 下载指定 tag 的预打包核心到历史槽位（不激活；切换由 `set_active_core` 完成）
@@ -36,10 +38,10 @@ pub async fn download_core(
     window: crate::Window,
     app_handle: AppHandle,
     tag: String,
-) -> Result<core::HarnessCore, String> {
+) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::download_version(&ctx, &app_handle, &tag).await
+    core::download_version(&ctx, &app_handle, &tag).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -48,35 +50,36 @@ pub async fn install_core(
     window: crate::Window,
     app_handle: AppHandle,
     version: String,
-) -> Result<core::HarnessCore, String> {
+) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::install_version(&ctx, &app_handle, &version).await
+    core::install_version(&ctx, &app_handle, &version).await.map_err(IpcError::from)
 }
 
 /// 卸载已下载的历史版本（激活中的版本不可卸载）
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), String> {
-    core::remove_version(&app_handle, &id).await
+pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), IpcError> {
+    core::remove_version(&app_handle, &id).await.map_err(IpcError::from)
 }
 
 /// guest 缓存扫描放进阻塞线程池，避免数万文件遍历占用 Tokio worker。
 async fn scan_browser_guest_cleanup(
     app_handle: &AppHandle,
-) -> Result<crate::desktop::window::BrowserGuestCleanupScan, String> {
+) -> Result<crate::desktop::window::BrowserGuestCleanupScan, IpcError> {
     let app = app_handle.clone();
     tokio::task::spawn_blocking(move || {
         crate::desktop::window::scan_browser_guest_cleanup(&app)
     })
     .await
     .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))?
+    .map_err(IpcError::from)
 }
 
 /// 一键清理预览：旧核心槽位与 WebView 缓存的可回收量（只统计，不删除）。
 #[tauri::command]
 #[specta::specta]
-pub async fn get_cleanup_preview(app_handle: AppHandle) -> Result<core::CleanupPreview, String> {
+pub async fn get_cleanup_preview(app_handle: AppHandle) -> Result<core::CleanupPreview, IpcError> {
     let (old_slot_count, sized_candidates) = core::scan_core_cleanup(&app_handle).await?;
     let guest_scan = scan_browser_guest_cleanup(&app_handle).await?;
     let old_slot_bytes: u64 = sized_candidates.iter().map(|(_, _, bytes)| *bytes).sum();
@@ -103,7 +106,7 @@ pub async fn execute_cleanup(
     app_handle: AppHandle,
     expected_old_slot_count: usize,
     expected_guest_dir_count: usize,
-) -> Result<core::CleanupReport, String> {
+) -> Result<core::CleanupReport, IpcError> {
     let _transition_guard = crate::service::workflow::try_acquire_core_transition(
         &crate::app_services::ensure_services(&app_handle).workflow,
     )?;
@@ -115,13 +118,13 @@ pub async fn execute_cleanup(
     if old_slot_count != expected_old_slot_count
         || guest_preview.candidates.len() != expected_guest_dir_count
     {
-        return Err(format!(
+        return Err(IpcError::from(format!(
             "CLEANUP_SCOPE_CHANGED: cleanup scope changed since preview (slots {}->{}, guests {}->{})",
             expected_old_slot_count,
             old_slot_count,
             expected_guest_dir_count,
             guest_preview.candidates.len()
-        ));
+        )));
     }
     let (removed_slots, failed_slots, freed_slot_bytes) =
         core::delete_core_cleanup_slots(&app_handle, &sized_candidates).await;
@@ -181,10 +184,10 @@ pub async fn set_core_asar(
     app_handle: AppHandle,
     enabled: bool,
     tag: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::switch_format_to(&ctx, &app_handle, enabled, tag.as_deref()).await
+    core::switch_format_to(&ctx, &app_handle, enabled, tag.as_deref()).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -192,8 +195,8 @@ pub async fn set_core_asar(
 pub async fn update_local_core(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<String, String> {
+) -> Result<String, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::update_local_core(&ctx, app_handle).await
+    core::update_local_core(&ctx, app_handle).await.map_err(IpcError::from)
 }

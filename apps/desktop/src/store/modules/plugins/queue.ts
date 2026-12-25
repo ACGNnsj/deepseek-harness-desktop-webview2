@@ -13,9 +13,9 @@ import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { triggerPluginsManagerEvent } from './events'
 
-import { errorCode, errorMessage, nextGroupId, NOOP_MESSAGE } from './presenter'
+import { errorMessage, nextGroupId, NOOP_MESSAGE } from './presenter'
 
-import { normalizeRef, normalizeRefs, parseBlockedRefusal, parseUpdateFailures, refusalNames } from './utils'
+import { errorCode, normalizeRef, normalizeRefs, parseBlockedRefusal, parseUpdateFailures, refusalNames } from './utils'
 
 const MAX_ATTEMPTS = 8
 
@@ -175,13 +175,13 @@ export const queueActions = {
           return
         }
         const message = errorMessage(outcome.reason)
-        const refusal = parseBlockedRefusal(message)
+        const refusal = parseBlockedRefusal(outcome.reason)
         if (refusal !== null && refusalNames(refusal).size > 0) {
           this.block(group, process, refusal, group.options.toast)
           blocked.push(process)
           return
         }
-        this.finish(group.id, process, { process, ok: false, error: message, code: errorCode(message) })
+        this.finish(group.id, process, { process, ok: false, error: message, code: errorCode(outcome.reason) })
       })
       return blocked
     }
@@ -204,11 +204,11 @@ export const queueActions = {
       // 等待，而 cancel 早已返回、再没人唤醒 resume，整条队列连同后续组会永久卡死。finish 用
       // 同一判据做幂等，这里也让归因只看仍留在组里的进程。
       const message = errorMessage(error)
-      const refusal = parseBlockedRefusal(message)
+      const refusal = parseBlockedRefusal(error)
       // 升级的结算里，宿主把「哪个目标真的没装上、原因是什么」逐条带出来（见
       // `PLUGIN_UPDATE_FAILED`）。没有这份逐项证据时只能按整组错误归结，于是一批里已经被
       // 宿主核验装上的目标也会跟着报失败，汇总里连重启入口都不出现（见 #914）。
-      const failures = new Map(parseUpdateFailures(message).map(entry => [entry.name, entry.message]))
+      const failures = new Map(parseUpdateFailures(error).map(entry => [entry.name, entry.message]))
       const settleFailure = (process: PluginProcess): boolean => {
         const detail = failures.get(process.name)
         if (detail === undefined)
@@ -290,7 +290,7 @@ export const queueActions = {
           process,
           ok: false,
           error: message,
-          code: errorCode(message),
+          code: errorCode(error),
         }),
       )
       return []

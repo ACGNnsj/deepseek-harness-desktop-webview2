@@ -44,14 +44,43 @@ export const events = new Proxy(generatedEvents, {
   },
 }) as unknown as WithListenOptions
 
+/** 结构化 IPC 命令错误：前端不再靠正则切 `CODE:` 前缀后 `JSON.parse`。 */
+export class IpcCommandError extends Error {
+  readonly code: string
+  readonly detail?: unknown
+
+  constructor(code: string, message: string, detail?: unknown) {
+    super(message)
+    this.name = 'IpcCommandError'
+    this.code = code
+    this.detail = detail
+  }
+
+  /** 保留原始 `CODE: ...` 文案，兼容仍按字符串匹配的调用点。 */
+  override toString(): string {
+    return this.message
+  }
+}
+
+function isStructuredIpcError(value: unknown): value is { code: string, message: string, detail?: unknown } {
+  if (typeof value !== 'object' || value === null)
+    return false
+  const record = value as { code?: unknown, message?: unknown }
+  return typeof record.code === 'string' && typeof record.message === 'string'
+}
+
 /**
  * 解包 tauri-specta 生成命令的 `Result<T, E>`：
- * `status: 'error'` 时抛出原始错误值（与裸 `invoke` 拒绝语义一致），
- * 调用方既有的 try/catch / `.catch` 处理无需改动。
+ * 结构化错误（`bridge/error.rs::IpcError`）抛 `IpcCommandError`，
+ * 其余命令仍返回 `string`，按原样抛出保持兼容。
  */
 export async function unwrapIpc<T, E>(result: Promise<Result<T, E>>): Promise<T> {
   const resolved = await result
-  if (resolved.status === 'error')
-    throw resolved.error
+  if (resolved.status === 'error') {
+    const error: unknown = resolved.error
+    if (isStructuredIpcError(error))
+      throw new IpcCommandError(error.code, error.message, error.detail)
+    throw error
+  }
   return resolved.data
 }
