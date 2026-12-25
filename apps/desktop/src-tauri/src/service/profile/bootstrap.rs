@@ -1,6 +1,5 @@
 use super::*;
 
-/// 初始化档案目录：与官方 `dsh-app-boot::initProfile` 的产物一致
 /// 官方 `initProfile` 形态的档案清单（web 模板 bundles + 桌面端默认官方 bundle）。
 pub(super) fn web_profile_manifest(id: &str) -> serde_json::Value {
     let bundles: Vec<&str> = WEB_PROFILE_BUNDLES
