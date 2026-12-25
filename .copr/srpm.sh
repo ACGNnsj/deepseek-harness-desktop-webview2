@@ -49,7 +49,8 @@ esac
 
 version=$(printf '%s' "$raw" | tr '-' '~')
 appname=$(field apps/desktop/src-tauri/tauri.conf.json 's/^  "productName": "\([^"]*\)",$/\1/p' productName)
-binname=$(field apps/desktop/src-tauri/Cargo.toml '2s/^name = "\([^"]*\)"$/\1/p' 'package name')
+binname=$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^name = "[^"]+"$/{sub(/^name = "/,"");sub(/"$/,"");print;exit}' "$top/apps/desktop/src-tauri/Cargo.toml")
+[ -n "$binname" ] || fail "SRPM_FIELD_MISSING: package name not found in apps/desktop/src-tauri/Cargo.toml"
 summary=$(field apps/desktop/src-tauri/Cargo.toml 's/^description = "\([^"]*\)"$/\1/p' description)
 description=$summary
 scheme=$(field apps/desktop/src-tauri/tauri.conf.json '/"schemes": \[/,/\]/{s/^[[:space:]]*"\([a-z][a-z0-9+.-]*\)"[,]\{0,1\}$/\1/p;}' 'deep-link scheme')
