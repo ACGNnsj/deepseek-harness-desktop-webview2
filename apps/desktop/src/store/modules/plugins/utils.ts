@@ -29,9 +29,11 @@ function payloadOf(error: unknown, code: string): unknown | undefined {
   if (typeof error === 'object' && error !== null) {
     const record = error as { code?: unknown, detail?: unknown }
     if (record.detail !== undefined && record.detail !== null) {
-      if (typeof record.detail === 'object' && !Array.isArray(record.detail)
-        && code in (record.detail as Record<string, unknown>)) {
-        return (record.detail as Record<string, unknown>)[code]
+      if (typeof record.detail === 'object' && !Array.isArray(record.detail)) {
+        const found = Object.entries(record.detail as Record<string, unknown>)
+          .find(([key]) => key === code)
+        if (found)
+          return found[1]
       }
       if (record.code === code)
         return record.detail

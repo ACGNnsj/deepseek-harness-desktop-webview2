@@ -50,21 +50,21 @@ fn parse_detail(rest: &str) -> Option<serde_json::Value> {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
         return Some(value);
     }
-    // `update_failure_payload` 会把最多 4 条 `CODE: <json>` 以换行拼接，
-    // 此时归并成 { CODE: <json>, ... }，前端可按 code 直接取结构化载荷。
+    None
+}
+
+/// `update_failure_payload` 会把最多 4 条 `CODE: <json>` 以换行拼接，
+/// 此时归并成 { CODE: <json>, ... }，前端可按 code 直接取结构化载荷。
+fn parse_lines(raw: &str) -> Option<serde_json::Value> {
     let mut map = serde_json::Map::new();
-    for line in trimmed.lines() {
+    for line in raw.lines() {
         if let Some((code, payload)) = split_first_code(line)
             && let Ok(value) = serde_json::from_str::<serde_json::Value>(payload.trim())
         {
             map.insert(code, value);
         }
     }
-    if map.is_empty() {
-        None
-    } else {
-        Some(serde_json::Value::Object(map))
-    }
+    (!map.is_empty()).then_some(serde_json::Value::Object(map))
 }
 
 impl IpcError {
@@ -78,7 +78,7 @@ impl IpcError {
                 detail: None,
             };
         };
-        match parse_detail(rest) {
+        match parse_detail(rest).or_else(|| parse_lines(&raw)) {
             Some(detail) => Self::with_detail(code, raw, detail),
             None => Self {
                 code,
@@ -129,6 +129,7 @@ mod tests {
         );
         assert_eq!(err.code, "PLUGIN_UPDATE_NO_CHANGE");
         let detail = err.detail.unwrap();
+        assert_eq!(detail["PLUGIN_UPDATE_NO_CHANGE"][0]["name"], "a");
         assert_eq!(detail["PLUGIN_UPDATE_FAILED"][0]["message"], "boom");
     }
 
