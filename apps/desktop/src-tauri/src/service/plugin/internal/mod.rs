@@ -71,10 +71,6 @@ enum InternalPluginPhaseDetail {
     Cancelled,
 }
 
-/// 串行化内置插件核对/安装：auto_start（Rust 侧 start→launch）与前端 boot 流程
-/// （新增的 boot 期 ensure 命令）可能并发触发，而安装会启动 `dsh plugin add`
-/// 子进程——两个 pnpm 抢同一档案目录会互相打断。若另一路正在执行，这里等它
-/// 完成后再核对（幂等：上次已装好则本轮全部 no-op）。
 fn emit_phase(
     ctx: &ProfileCtx,
     app_handle: &AppHandle,
@@ -107,4 +103,3 @@ mod tests;
 pub use coordinator::*;
 pub use install::*;
 pub use links::*;
-

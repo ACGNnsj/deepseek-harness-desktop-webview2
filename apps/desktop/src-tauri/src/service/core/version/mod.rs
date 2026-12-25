@@ -137,15 +137,6 @@ fn read_manifest_dsh_version(
     config::dsh_version_at(cache, &config::manifest_in(dir))
 }
 
-/// 核心列表：本地核心 + deepseek-harness-pkg 各发布版本（按版本去重）。
-///
-/// 版本行数据源为 GitHub releases（`fetch_dsh_pkg_releases`，最新在前，含
-/// Pre-release label）：预览版（label 或 tag 命名，见 `download::is_preview_tag`）
-/// 照常列出供手动下载安装，仅带「预览版」标记、不参与更新提示。pkg 仓库会对
-/// 同一版本打多个 tag（含测试打包），这里按版本去重——同一版本只保留**最后一个**
-/// tag，预览标记以保留的 tag 为准。releases 拉取失败（离线/限流）时回退 git
-/// tags（无 label，预览标记按 tag 命名兜底），再失败降级为磁盘扫描，只列出
-/// 本地、激活与已下载的历史版本。
 
 mod catalog;
 mod switch;

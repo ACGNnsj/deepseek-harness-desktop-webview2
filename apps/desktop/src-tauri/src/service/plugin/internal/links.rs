@@ -1,5 +1,8 @@
 use super::*;
 
+/// 在启动 Harness 前修复旧桌面目录遗留的 profile loader 状态。
+///
+/// 这一步必须发生在启动 dsh 子进程之前：dsh 会同时合并 bundle patch、profile
 /// patch、home patch；如果旧 checkout 曾把内置插件 patch 写入其中，单纯重装
 /// `node_modules` 无法消除重复 loader entry。只清理桌面端明确拥有的内置 id，
 /// 绝不触碰用户插件。
@@ -92,13 +95,6 @@ pub(super) fn repair_loader_state(
     Ok(false)
 }
 
-/// 核对输入指纹：档案路径 + loader 状态修复的全部输入 + 核心版本 + 内置插件的安装规格。
-///
-/// 只用于判断「这次调用与上次成功的那次是不是同一份输入」，因此取的都是廉价且必然
-/// 随状态变化而变化的量。除了档案清单，还必须带上 `repair_loader_state` 会读写的另三个
-/// 文件（档案根 `cordis.yml` 与两层 patch 层）：只盯 `package.json` 的话，patch 被改或
-/// 根被写脏时指纹不变，复用就会连修复一起跳过，把脏状态留在档案里。内置插件按元组排序
-/// 后整体喂入，避免清单条目顺序抖动造成假失效。
 
 /// 安装后仍未真实落盘的内置插件入口（`node_modules/<name>/package.json` 不可读）。
 pub(super) fn unlinked_internal_entries(need: &[(String, String, PathBuf)]) -> Vec<String> {
@@ -488,4 +484,3 @@ pub(super) fn is_legacy_profile_fallback_target(target: &Path) -> bool {
         .components()
         .any(|component| component.as_os_str() == ".dsh-module-fallback")
 }
-

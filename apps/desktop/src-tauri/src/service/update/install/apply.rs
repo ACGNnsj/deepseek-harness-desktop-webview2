@@ -1,6 +1,6 @@
-/// 校验已规范化的安装包路径确实位于 updates 目录内（防 `..`、符号链接、路径穿越）。
 use super::*;
 
+/// 校验已规范化的安装包路径确实位于 updates 目录内（防 `..`、符号链接、路径穿越）。
 ///
 /// 拆成纯函数便于单测：路径判定是安全边界，必须能在不进文件系统/不起 Tauri 的
 /// 情况下断言（见 tests）。
@@ -532,4 +532,3 @@ pub(super) async fn release_appimage_instance<R: tauri::Runtime>(
     .await
     .map_err(|error| format!("UPDATE_OPEN: failed to release single-instance lock: {error}"))
 }
-

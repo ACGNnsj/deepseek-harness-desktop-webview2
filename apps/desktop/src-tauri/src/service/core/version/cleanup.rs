@@ -442,4 +442,3 @@ pub async fn prune_stale_slots(app_handle: &AppHandle) -> Result<(), String> {
     log::info!("CORE_SLOT_PRUNE_DONE: removed={} failed={}", outcome.removed, outcome.failed);
     Ok(())
 }
-

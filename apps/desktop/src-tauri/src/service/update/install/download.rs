@@ -443,4 +443,3 @@ pub(super) async fn download_installer(
         .map_err(|e| format!("UPDATE_FILE: {e}"))?;
     write_installer_digest(path, &digest)
 }
-

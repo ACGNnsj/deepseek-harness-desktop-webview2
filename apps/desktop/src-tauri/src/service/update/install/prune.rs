@@ -236,4 +236,3 @@ pub(in crate::service::update) fn prune_old_installers(app_handle: &AppHandle) {
 pub(super) fn installer_path(app_handle: &AppHandle, asset_name: &str) -> Result<PathBuf, String> {
     Ok(updates_dir(app_handle)?.join(asset_name))
 }
-

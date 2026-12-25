@@ -502,4 +502,3 @@ pub(super) async fn finish_internal_install(
     }
     Ok((process, result))
 }
-

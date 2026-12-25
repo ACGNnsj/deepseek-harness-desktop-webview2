@@ -1,5 +1,9 @@
 use super::*;
 
+/// 串行化内置插件核对/安装：auto_start（Rust 侧 start→launch）与前端 boot 流程
+/// （新增的 boot 期 ensure 命令）可能并发触发，而安装会启动 `dsh plugin add`
+/// 子进程——两个 pnpm 抢同一档案目录会互相打断。若另一路正在执行，这里等它
+/// 完成后再核对（幂等：上次已装好则本轮全部 no-op）。
 pub(super) const ENSURE_ABSOLUTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 pub(super) const ENSURE_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 pub(super) const ENSURE_OWNER_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -142,10 +146,14 @@ pub(super) fn ensure_lock(
         .clone()
 }
 
-/// 在启动 Harness 前修复旧桌面目录遗留的 profile loader 状态。
-///
-/// 这一步必须发生在启动 dsh 子进程之前：dsh 会同时合并 bundle patch、profile
 
+/// 核对输入指纹：档案路径 + loader 状态修复的全部输入 + 核心版本 + 内置插件的安装规格。
+///
+/// 只用于判断「这次调用与上次成功的那次是不是同一份输入」，因此取的都是廉价且必然
+/// 随状态变化而变化的量。除了档案清单，还必须带上 `repair_loader_state` 会读写的另三个
+/// 文件（档案根 `cordis.yml` 与两层 patch 层）：只盯 `package.json` 的话，patch 被改或
+/// 根被写脏时指纹不变，复用就会连修复一起跳过，把脏状态留在档案里。内置插件按元组排序
+/// 后整体喂入，避免清单条目顺序抖动造成假失效。
 pub(super) fn ensure_fingerprint(
     ctx: &ProfileCtx,
     app_handle: &AppHandle,
@@ -472,4 +480,3 @@ pub(super) async fn wait_for_ensure_operation(
         }
     }
 }
-
