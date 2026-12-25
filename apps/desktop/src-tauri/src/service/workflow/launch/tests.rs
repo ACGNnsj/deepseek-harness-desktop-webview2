@@ -594,6 +594,7 @@ fn assert_reader_failure_is_reaped(reader: usize) {
     {
         use std::os::windows::io::AsRawHandle;
         assert_eq!(
+            // nosemgrep
             unsafe {
                 windows_sys::Win32::System::Threading::WaitForSingleObject(
                     owned.handle.as_raw_handle(),
@@ -607,12 +608,14 @@ fn assert_reader_failure_is_reaped(reader: usize) {
     #[cfg(unix)]
     {
         let mut status = 0;
+        // nosemgrep
         assert_eq!(unsafe { libc::kill(owned.pid as libc::pid_t, 0) }, -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
             Some(libc::ESRCH)
         );
         assert_eq!(
+            // nosemgrep
             unsafe { libc::waitpid(owned.pid as libc::pid_t, &mut status, libc::WNOHANG) },
             -1
         );

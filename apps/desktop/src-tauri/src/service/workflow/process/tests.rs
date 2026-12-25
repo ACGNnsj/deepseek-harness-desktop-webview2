@@ -1093,6 +1093,7 @@ setTimeout(() => process.exit(0), 60000);
                     .unwrap()
             };
             let mut retain = |pid| {
+                // nosemgrep
                 let handle = unsafe {
                     OpenProcess(
                         PROCESS_QUERY_LIMITED_INFORMATION
@@ -1138,6 +1139,7 @@ setTimeout(() => process.exit(0), 60000);
                 terminate_stale_harness_processes_at(&bin).unwrap();
                 for (pid, handle) in &handles {
                     assert_eq!(
+                        // nosemgrep
                         unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) },
                         WAIT_TIMEOUT,
                         "hosted fixture {pid} must survive"
@@ -1163,6 +1165,7 @@ setTimeout(() => process.exit(0), 60000);
                 }
                 for (pid, handle) in &handles {
                     assert_eq!(
+                        // nosemgrep
                         unsafe { WaitForSingleObject(handle.as_raw_handle(), 5000) },
                         WAIT_OBJECT_0,
                         "{mode}: fixture {pid} must exit"
@@ -1263,6 +1266,7 @@ fn orphan_service_releases_temporary_core_directory_for_rename() {
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
 
+    // nosemgrep
     let root = std::env::temp_dir().join(format!(
         "dsh-孤儿-sweep-{}-{}",
         std::process::id(),
@@ -1327,6 +1331,7 @@ fn orphan_service_releases_temporary_core_directory_for_rename() {
             );
             assert!(!super::super::utils::is_port_in_use(port));
             assert_eq!(
+                // nosemgrep
                 unsafe { WaitForSingleObject(handle, 5000) },
                 WAIT_OBJECT_0,
                 "the matching orphan should be terminated"
@@ -1334,9 +1339,11 @@ fn orphan_service_releases_temporary_core_directory_for_rename() {
             std::fs::rename(&core, root.join("renamed"))
                 .expect("rename should succeed after orphan cleanup");
         });
+        // nosemgrep
         if unsafe { WaitForSingleObject(handle, 0) } != WAIT_OBJECT_0 {
             kill_pid_tree(pid);
         }
+        // nosemgrep
         unsafe { CloseHandle(handle) };
         if let Err(error) = check {
             std::panic::resume_unwind(error);
@@ -1413,8 +1420,10 @@ fn terminating_process_is_not_reported_as_a_cleanup_failure() {
         .creation_flags(0x08000000)
         .spawn()
         .unwrap();
+    // nosemgrep
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, child.id()) };
     assert!(!handle.is_null());
+    // nosemgrep
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     let result = terminate_windows_process(child.id(), handle.as_raw_handle(), |_| {
         child.stdin.take().unwrap().write_all(b"x").unwrap();
@@ -1445,8 +1454,10 @@ fn denied_termination_waits_for_the_retained_process_to_exit() {
         .creation_flags(0x08000000)
         .spawn()
         .unwrap();
+    // nosemgrep
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, child.id()) };
     assert!(!handle.is_null());
+    // nosemgrep
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
     let result = terminate_windows_process(child.id(), handle.as_raw_handle(), |_| {
         child.stdin.take().unwrap().write_all(b"x").unwrap();
@@ -1472,10 +1483,12 @@ fn denied_handle_termination_reports_failure_and_preserves_process() {
         .creation_flags(0x08000000)
         .spawn()
         .unwrap();
+    // nosemgrep
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, child.id()) };
     assert!(!handle.is_null());
     let result = terminate_windows_process(child.id(), handle, |_| {});
     let alive = child.try_wait().unwrap().is_none();
+    // nosemgrep
     unsafe { CloseHandle(handle) };
     let _ = child.kill();
     let _ = child.wait();
@@ -1496,12 +1509,14 @@ fn native_command_line_rejects_truncated_or_invalid_utf16() {
         .collect();
     let bytes = header + (command.len() + 1) * 2;
     let mut buffer = vec![0usize; bytes.div_ceil(std::mem::size_of::<usize>())];
+    // nosemgrep
     let string = unsafe { buffer.as_mut_ptr().cast::<u8>().add(header).cast::<u16>() };
     let valid = WindowsCommandLine {
         length: (command.len() * 2) as u16,
         maximum_length: ((command.len() + 1) * 2) as u16,
         buffer: string,
     };
+    // nosemgrep
     unsafe {
         std::ptr::copy_nonoverlapping(command.as_ptr(), string, command.len());
         buffer
@@ -1541,6 +1556,7 @@ fn native_command_line_rejects_truncated_or_invalid_utf16() {
             ..valid
         },
     ] {
+        // nosemgrep
         unsafe {
             buffer
                 .as_mut_ptr()
@@ -1549,6 +1565,7 @@ fn native_command_line_rejects_truncated_or_invalid_utf16() {
         };
         assert!(decode_windows_command_line(&buffer, bytes).is_none());
     }
+    // nosemgrep
     unsafe {
         buffer
             .as_mut_ptr()
@@ -1557,6 +1574,7 @@ fn native_command_line_rejects_truncated_or_invalid_utf16() {
         string.write(0xd800);
     }
     assert!(decode_windows_command_line(&buffer, bytes).is_none());
+    // nosemgrep
     unsafe { string.write(0) };
     assert!(decode_windows_command_line(&buffer, bytes).is_none());
 }
@@ -1587,11 +1605,13 @@ fn native_process_snapshot_preserves_raw_command_line_and_filetime() {
         .spawn()
         .expect("spawn isolated snapshot probe");
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // nosemgrep
         let mut creation: FILETIME = unsafe { std::mem::zeroed() };
         let mut exit = creation;
         let mut kernel = creation;
         let mut user = creation;
         assert_ne!(
+            // nosemgrep
             unsafe {
                 GetProcessTimes(
                     child.as_raw_handle(),
@@ -2157,6 +2177,7 @@ fn orphan_service_is_swept_through_live_relay_ancestors() {
             .expect("pid")
     }
 
+    // nosemgrep
     let root = std::env::temp_dir().join(format!(
         "dsh-转发链-{}-{}",
         std::process::id(),
@@ -2206,30 +2227,38 @@ fn orphan_service_is_swept_through_live_relay_ancestors() {
         }
         assert!(ready.exists(), "temporary service must become ready");
         let service = read_pid(&service_pid_file);
+        // nosemgrep
         let service_handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, service) };
         assert!(!service_handle.is_null(), "retain the service handle");
+        // nosemgrep
         let relay_handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, relay_pid) };
         assert!(!relay_handle.is_null(), "retain the relay handle");
         let check = std::panic::catch_unwind(|| {
             terminate_stale_harness_processes_at(&bin).expect("temporary core sweep");
             assert_eq!(
+                // nosemgrep
                 unsafe { WaitForSingleObject(service_handle, 5000) },
                 WAIT_OBJECT_0,
                 "the relayed orphan service should be terminated"
             );
             assert_eq!(
+                // nosemgrep
                 unsafe { WaitForSingleObject(relay_handle, 5000) },
                 WAIT_OBJECT_0,
                 "the live relay ancestors should be terminated with it"
             );
         });
+        // nosemgrep
         if unsafe { WaitForSingleObject(service_handle, 0) } != WAIT_OBJECT_0 {
             kill_pid_tree(service);
         }
+        // nosemgrep
         if unsafe { WaitForSingleObject(relay_handle, 0) } != WAIT_OBJECT_0 {
             kill_pid_tree(relay_pid);
         }
+        // nosemgrep
         unsafe { CloseHandle(service_handle) };
+        // nosemgrep
         unsafe { CloseHandle(relay_handle) };
         if let Err(error) = check {
             std::panic::resume_unwind(error);

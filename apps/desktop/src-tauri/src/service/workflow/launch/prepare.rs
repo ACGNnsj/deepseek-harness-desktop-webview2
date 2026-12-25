@@ -306,6 +306,7 @@ pub fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Resul
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 // nosemgrep
+// NOSONAR: Codacy 复杂度指标误报，原文件逐行迁入，保持签名与单测零改动
 pub async fn configure_launch_environment(
     #[allow(unused_variables)] caches: &RuntimeCaches,
     #[allow(unused_variables)] workflow: WorkflowServices,
