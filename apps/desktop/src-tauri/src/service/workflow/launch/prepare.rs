@@ -306,6 +306,11 @@ pub fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Resul
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 // nosemgrep
+pub struct PnpmPaths {
+    pub root: PathBuf,
+    pub binary: PathBuf,
+}
+
 pub async fn configure_launch_environment(
     plugin: &PluginServices,
     node_abs: &Path,
@@ -314,13 +319,13 @@ pub async fn configure_launch_environment(
     user_pnpm: Option<PathBuf>,
     active_profile: &str,
     profile_root: &Path,
-    pnpm: (PathBuf, PathBuf),
+    pnpm: PnpmPaths,
     core_version: Option<String>,
     proxy_url: &str,
     notifications: &Arc<OnceLock<crate::AppHandle>>,
     envs: &mut HashMap<String, String>,
 ) -> Result<(), String> {
-    let (pnpm_root, pnpm_binary) = pnpm;
+    let PnpmPaths { root: pnpm_root, binary: pnpm_binary } = pnpm;
     // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
     // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
     // profile 脚本、PATH
