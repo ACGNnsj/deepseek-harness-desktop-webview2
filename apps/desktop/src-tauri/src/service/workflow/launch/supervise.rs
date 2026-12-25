@@ -13,11 +13,11 @@ pub fn cleanup_spawned_harness_group(pid: u32, child: &mut std::process::Child) 
     // （运行中或僵尸）与已回收（ESRCH），不经过会回收僵尸的 try_wait。
     // SAFETY: 独立启动的 Harness 以 setsid 建立独立进程组；向负 PID 发送 SIGKILL
     // 只回收该新建进程组，不触碰其它进程，且不会解引用指针。
-    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+    // nosemgrep
     let leader_unreaped = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0
         || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
     if leader_unreaped {
-        // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+        // nosemgrep
         unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
     }
     if let Err(kill) = child.kill()
@@ -95,7 +95,7 @@ pub fn spawn_log_relay(
     }
     // SAFETY: pre-exec 钩子只调用异步信号安全的 libc::setsid，随后 exec；
     // 错误通过 std::io::Error 返回，不执行非异步信号安全操作。
-    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+    // nosemgrep
     unsafe {
         relay.pre_exec(|| {
             if libc::setsid() == -1 {
@@ -340,13 +340,13 @@ pub fn wait_harness(
         match unsafe { WaitForSingleObject(handle, millis) } {
             WAIT_TIMEOUT => Ok(None),
             WAIT_OBJECT_0 => {
-                // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+                // nosemgrep
                 let mut code = 0;
                 Ok(Some(
                     (unsafe { GetExitCodeProcess(handle, &mut code) } != 0)
                         .then_some(i64::from(code)),
                 ))
-            // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+            // nosemgrep
             }
             _ => Err(format!(
                 "PROCESS_WAIT_FAILED: {}",
@@ -391,7 +391,7 @@ pub fn wait_harness(
 pub fn supervise_harness(
     ctx: &ProfileCtx,
     workflow: &WorkflowServices,
-    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+    // nosemgrep
     mut on_exit: impl FnMut(u32, Option<i64>, Option<&Path>),
     log_path: &PathBuf,
     started: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
@@ -534,7 +534,7 @@ pub async fn launch_prepared(
     guards: (LaunchGuard, tokio::sync::OwnedMutexGuard<()>),
     notifications: Arc<OnceLock<crate::AppHandle>>,
     caches: &RuntimeCaches,
-    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+    // nosemgrep
     workflow: &WorkflowServices,
     plugin: &PluginServices,
     #[cfg(windows)] job: Option<Arc<super::super::win_spawn::ProcessJob>>,
@@ -784,7 +784,7 @@ pub async fn launch_prepared(
                                 spawn_output_readers(
                                     &ctx,
                                     &workflow,
-                                    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+                                    // nosemgrep
                                     Some(stdout),
                                     Some(stderr),
                                     log_path.clone(),

@@ -302,7 +302,7 @@ pub fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Resul
 
 #[expect(
     clippy::too_many_arguments,
-    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+    // nosemgrep
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 pub async fn configure_launch_environment(

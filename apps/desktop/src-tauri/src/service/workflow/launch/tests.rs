@@ -369,7 +369,7 @@ impl SupervisedNode {
                                     |error| format!("PROCESS_START_FAILED: {error}"),
                                 )?;
                             let handle =
-                                // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
+                                // nosemgrep
                                 Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) });
                             let owned = OwnedProcess {
                                 pid,
