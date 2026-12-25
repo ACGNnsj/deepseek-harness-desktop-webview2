@@ -25,6 +25,13 @@ export function errorCode(error: unknown): string | undefined {
   return /^([A-Z][A-Z0-9_]+)(?::|$)/.exec(message)?.[1]
 }
 
+function isCodeMap(detail: unknown): boolean {
+  if (typeof detail !== 'object' || detail === null || Array.isArray(detail))
+    return false
+  const keys = Object.keys(detail)
+  return keys.length > 0 && keys.every(key => /^[A-Z][A-Z0-9_]+$/.test(key))
+}
+
 function payloadOf(error: unknown, code: string): unknown | undefined {
   if (typeof error === 'object' && error !== null) {
     const record = error as { code?: unknown, detail?: unknown }
@@ -35,7 +42,8 @@ function payloadOf(error: unknown, code: string): unknown | undefined {
         if (found)
           return found[1]
       }
-      if (record.code === code)
+      // 多码详情映射（{ CODE: payload, ... }）缺目标键时不能整张返回，继续按原文行回退。
+      if (record.code === code && !isCodeMap(record.detail))
         return record.detail
     }
   }
