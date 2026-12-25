@@ -72,7 +72,7 @@ pub fn escape_path_cmd(path: &Path) -> String {
 /// 系统（CP437）根本无法用该代码页表示，`if exist "%PNPM_BIN%"` 必然落空、shim
 /// 以退出码 1 结束。依次尝试：用户目录下的 `%APPDATA%`/`%LOCALAPPDATA%`/
 /// `%USERPROFILE%` 令牌、Windows 8.3 短名；都拿不到纯 ASCII 时才保留原字面量，
-/// 由 write.rs 的按代码页编码兜底。
+/// 由 write/mod.rs 的按代码页编码兜底。
 ///
 /// 入口处的 `\\?\` verbatim 前缀先剥掉：cmd.exe 无法按该形式启动程序（直接执行会
 /// 以退出码 3 报「系统找不到指定的路径」），而这里正是把可执行文件路径烘焙成
