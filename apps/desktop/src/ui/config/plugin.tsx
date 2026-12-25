@@ -1,16 +1,13 @@
-import type { Plugin, PluginProcess, PluginSearchProblem, PluginSearchResult } from '@/store/modules/plugins'
-import { ChevronRight, CircleExclamation, FolderOpen, Rocket } from '@gravity-ui/icons'
-import { Button, Chip, Description, Input, Spinner, Switch, Tooltip } from '@heroui/react'
+import type { Plugin, PluginSearchResult } from '@/store/modules/plugins'
+import { ChevronRight, Rocket } from '@gravity-ui/icons'
+import { Button, Description, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
-import { tv } from 'tailwind-variants'
-import { Ellipsis as TextEllipsis } from '@/components/ellipsis'
 import { Empty } from '@/components/empty'
-import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
@@ -19,70 +16,11 @@ import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
-
-/** 操作 chip 的样式变体：busy 时禁止点击并降低透明度，否则可点击。 */
-const actionChip = tv({
-  variants: {
-    busy: {
-      true: 'cursor-not-allowed opacity-50',
-      false: 'cursor-pointer',
-    },
-  },
-  defaultVariants: {
-    busy: false,
-  },
-})
-
-/** 队列里的进程类型 → 面板行内动作名（队列叫 upgrade/uninstall，按钮叫 update/remove） */
-const QUEUED_ACTIONS: Record<PluginProcess['type'], string> = {
-  install: 'install',
-  upgrade: 'update',
-  uninstall: 'remove',
-  disable: 'disable',
-  enable: 'enable',
-}
-
-/** 兼容性检查的问题码 → i18n key：管理器把宿主返回的 problem 原样透传给调用方 */
-const searchProblemKeys: Record<PluginSearchProblem, string> = {
-  'local-missing': 'plugins.search_local_missing',
-  'not-found': 'plugins.search_not_found',
-  'network': 'plugins.search_network',
-  'unsupported': 'plugins.search_unsupported',
-  'unknown': 'plugins.search_unknown',
-}
-
-function validExternalUrl(value: string): string | null {
-  const url = value.trim()
-  if (url === '')
-    return null
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
-  }
-  catch {
-    return null
-  }
-}
-
-function npmPackageUrl(id: string): string | null {
-  const name = id.trim()
-  if (!/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(name))
-    return null
-  return `https://www.npmjs.com/package/${name}`
-}
-
-/**
- * 安装框文本 → spec 列表：默认按逗号/空白拆分（可一次装多个），但目录选择器回填的那
- * 一条要整体保留——路径里的空格属于路径本身，拆开只会得到两条都不存在的 spec。
- */
-function splitRefs(value: string, picked: string | null): string[] {
-  const trimmed = value.trim()
-  if (trimmed === '')
-    return []
-  if (picked !== null && trimmed === picked)
-    return [trimmed]
-  return trimmed.split(/[\s,]+/).filter(Boolean)
-}
+import { isQueuedAction, queuedType } from './components/plugin-approval-banner'
+import { PluginInstallBar } from './components/plugin-install-bar'
+import { splitRefs } from './components/plugin-install-bar.logic'
+import { PluginListItem } from './components/plugin-list-item'
+import { npmPackageUrl, validExternalUrl } from './components/plugin-list-item.logic'
 
 /**
  * 「插件」面板：已安装插件的安装/升级/卸载/禁用/启用全部经 `useDshPluginsManager` 收口
@@ -229,11 +167,6 @@ export function ConfigPlugin() {
     }
   }
 
-  /** 该插件在管理器队列里的进程类型（不在队列里为 null）。 */
-  function queuedType(id: string): PluginProcess['type'] | null {
-    return manager.processes.find(process => process.name === id)?.type ?? null
-  }
-
   /**
    * 管理器动作只等待组结算：授权等待期间的横幅与结果 Toast 都由管理器弹出，
    * 面板仅负责行内 busy 与「同一行不重复派发」。不同行的动作互不禁用，
@@ -245,13 +178,12 @@ export function ConfigPlugin() {
   function busyWith(id: string, action: string): boolean {
     if (busy.includes(`${id}:${action}`))
       return true
-    const queued = queuedType(id)
-    return queued !== null && QUEUED_ACTIONS[queued] === action
+    return isQueuedAction(manager.processes, id, action)
   }
 
   /** 队列里已有该插件的进程时整行禁点：再点只会把它作为新组塞进同一个队列。 */
   function rowBusy(id: string): boolean {
-    return queuedType(id) !== null || busy.some(item => item.startsWith(`${id}:`))
+    return queuedType(manager.processes, id) !== null || busy.some(item => item.startsWith(`${id}:`))
   }
 
   function markBusy(id: string, action: string): void {
@@ -486,181 +418,22 @@ export function ConfigPlugin() {
     }
   }
 
-  /** 插件行：可管理插件列表与「内置插件」折叠分组共用同一行结构 */
   function renderPluginRow(plugin: Plugin) {
     return (
-      <Item
+      <PluginListItem
         key={plugin.id}
-        left={(
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-1">
-              <If cond={plugin.error != null}>
-                <Tooltip delay={0}>
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="ghost"
-                    className="size-6 shrink-0 text-danger"
-                    aria-label={t('plugins.abnormal_tooltip')}
-                  >
-                    <CircleExclamation />
-                  </Button>
-                  <Tooltip.Content className="max-w-[320px]">
-                    <div className="space-y-1">
-                      <p className="text-xs font-medium">
-                        {t('plugins.abnormal_desc', { name: plugin.name })}
-                      </p>
-                      <p className="whitespace-pre-wrap break-all font-mono text-[11px] opacity-80">
-                        {plugin.error?.message}
-                      </p>
-                    </div>
-                  </Tooltip.Content>
-                </Tooltip>
-              </If>
-              <button
-                type="button"
-                data-testid={`plugin-title-${plugin.id}`}
-                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-sm font-medium leading-5 text-ink hover:underline"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  void openPluginHome(plugin)
-                }}
-              >
-                {plugin.name}
-              </button>
-              <If cond={plugin.version !== ''}>
-                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted">
-                  {plugin.version}
-                </code>
-              </If>
-              <If cond={!plugin.internal && plugin.recommended}>
-                <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium leading-none">
-                  {t('plugins.preset')}
-                </Chip>
-              </If>
-              {/* 禁用态：patch 覆盖或 bundle 包被官方包级开关移出 bundles（issue #399） */}
-              <If cond={plugin.disabled}>
-                <Chip size="sm" variant="soft" color="default" className="leading-none">
-                  {t('plugins.disabled_badge')}
-                </Chip>
-              </If>
-              <If cond={plugin.internal}>
-                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted">
-                  {t('plugins.builtin')}
-                </code>
-              </If>
-            </div>
-            <If cond={plugin.description !== ''}>
-              <TextEllipsis lineClamp={2} className="text-xs text-muted">
-                {plugin.description}
-              </TextEllipsis>
-            </If>
-          </div>
-        )}
-        right={(
-          <>
-            {/* 升级入口仅在确有更新（updateAvailable）或插件异常（error，修复入口）时显示 */}
-            <If cond={plugin.updateAvailable || plugin.error != null}>
-              <Chip
-                className={actionChip({ busy: rowBusy(plugin.id) })}
-                variant="primary"
-                color="accent"
-                size="sm"
-                onClick={() => onUpgrade(plugin.id, plugin.latest)}
-              >
-                <span className="flex items-center gap-1">
-                  <If cond={busyWith(plugin.id, 'update')} then={<Spinner size="sm" color="current" />} />
-                  {t('plugins.upgrade')}
-                  <If cond={plugin.latest != null && plugin.error == null}>
-                    <span className="font-mono text-[10px] opacity-80 max-w-[80px] truncate">
-                      {plugin.latest && plugin.latest.length >= 40 ? `${plugin.latest.slice(0, 8)}…` : plugin.latest}
-                    </span>
-                  </If>
-                </span>
-              </Chip>
-            </If>
-            <If cond={plugin.disabled}>
-              <Chip
-                className={actionChip({ busy: rowBusy(plugin.id) })}
-                variant="primary"
-                color="accent"
-                size="sm"
-                onClick={() => onEnable(plugin.id)}
-              >
-                <span className="flex items-center gap-1">
-                  <If cond={busyWith(plugin.id, 'enable')} then={<Spinner size="sm" color="current" />} />
-                  {t('plugins.enable')}
-                </span>
-              </Chip>
-            </If>
-            <If cond={!plugin.disabled}>
-              <Chip
-                className={actionChip({ busy: rowBusy(plugin.id) })}
-                size="sm"
-                onClick={() => onDisable(plugin.id)}
-              >
-                <span className="flex items-center gap-1">
-                  <If cond={busyWith(plugin.id, 'disable')} then={<Spinner size="sm" color="current" />} />
-                  {t('plugins.disable')}
-                </span>
-              </Chip>
-            </If>
-            <If cond={!plugin.internal}>
-              <If cond={advanced}>
-                {/* 单插件快照：快照始终可用（已存在时覆盖确认）；还原/删除快照仅在
-                    存在快照时显示。还原会停服务，还原后 toast 提示重启（issue #303） */}
-                <Chip
-                  className={actionChip({ busy: rowBusy(plugin.id) })}
-                  variant="primary"
-                  color="accent"
-                  size="sm"
-                  onClick={() => onSnapshot(plugin.id, plugin.name, plugin.hasSnapshot)}
-                >
-                  <span className="flex items-center gap-1">
-                    <If cond={busyWith(plugin.id, 'snapshot')} then={<Spinner size="sm" color="current" />} />
-                    {t('plugins.snapshot')}
-                  </span>
-                </Chip>
-                <If cond={plugin.hasSnapshot}>
-                  <Chip
-                    className={actionChip({ busy: rowBusy(plugin.id) })}
-                    variant="primary"
-                    color="accent"
-                    size="sm"
-                    onClick={() => onRestore(plugin.id, plugin.name)}
-                  >
-                    <span className="flex items-center gap-1">
-                      <If cond={busyWith(plugin.id, 'restore')} then={<Spinner size="sm" color="current" />} />
-                      {t('plugins.restore')}
-                    </span>
-                  </Chip>
-                  <Chip
-                    className={actionChip({ busy: rowBusy(plugin.id) })}
-                    size="sm"
-                    onClick={() => onDeleteSnapshot(plugin.id, plugin.name)}
-                  >
-                    <span className="flex items-center gap-1">
-                      <If cond={busyWith(plugin.id, 'delete-snapshot')} then={<Spinner size="sm" color="current" />} />
-                      {t('plugins.delete_snapshot')}
-                    </span>
-                  </Chip>
-                </If>
-              </If>
-              <Chip
-                className={actionChip({ busy: rowBusy(plugin.id) })}
-                variant="primary"
-                color="danger"
-                size="sm"
-                onClick={() => onRemove(plugin.id, plugin.name)}
-              >
-                <span className="flex items-center gap-1">
-                  <If cond={busyWith(plugin.id, 'remove')} then={<Spinner size="sm" color="current" />} />
-                  {t('plugins.uninstall')}
-                </span>
-              </Chip>
-            </If>
-          </>
-        )}
+        plugin={plugin}
+        advanced={advanced}
+        rowBusy={rowBusy}
+        busyWith={busyWith}
+        onOpenHome={p => void openPluginHome(p)}
+        onUpgrade={(id, latest) => void onUpgrade(id, latest)}
+        onEnable={id => void onEnable(id)}
+        onDisable={id => void onDisable(id)}
+        onSnapshot={(id, name, hasSnapshot) => void onSnapshot(id, name, hasSnapshot)}
+        onRestore={(id, name) => void onRestore(id, name)}
+        onDeleteSnapshot={(id, name) => void onDeleteSnapshot(id, name)}
+        onRemove={(id, name) => void onRemove(id, name)}
       />
     )
   }
@@ -730,97 +503,14 @@ export function ConfigPlugin() {
 
       <Panel.Loadable loading={manager.loading} error={manager.error}>
         <div className="flex flex-col gap-4">
-          {/* 安装入口：接受 npm spec（可逗号/空白分隔多个），搜索结果只作展示，安装统一入队 */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <Input
-                variant="secondary"
-                className="h-8 flex-1 font-mono text-xs"
-                placeholder={t('plugins.install_placeholder')}
-                aria-label={t('plugins.install_placeholder')}
-                value={installRef}
-                onChange={e => setInstallRef(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter')
-                    void onInstall()
-                }}
-              />
-              <Button
-                size="sm"
-                variant="tertiary"
-                className="h-8 shrink-0"
-                isDisabled={installRef.trim() === ''}
-                onPress={() => void onInstall()}
-              >
-                <span className="flex items-center gap-1">
-                  <If cond={installing} then={<Spinner size="sm" color="current" />} />
-                  {t('plugins.install')}
-                </span>
-              </Button>
-              <Tooltip delay={0}>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="tertiary"
-                  className="size-8 shrink-0"
-                  isDisabled={installing}
-                  aria-label={t('plugins.local_dir')}
-                  onPress={() => void onPickLocalDir()}
-                >
-                  <FolderOpen />
-                </Button>
-                <Tooltip.Content className="max-w-[320px]">
-                  <p>{t('plugins.local_dir')}</p>
-                </Tooltip.Content>
-              </Tooltip>
-            </div>
-            <If cond={searchResults != null}>
-              <div className="flex flex-col gap-1 px-1">
-                {(searchResults ?? []).map((result) => {
-                  const requirementText = Object.entries(result.requirements ?? {})
-                    .map(([name, range]) => `${name} ${String(range)}`)
-                    .join(', ')
-                  return (
-                    <div key={result.spec} className="flex flex-col gap-0.5 text-[11px] text-muted">
-                      <div className="flex items-center gap-2">
-                        <span className="min-w-0 truncate font-mono">{result.spec}</span>
-                        <If cond={result.version != null}>
-                          <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px]">
-                            {result.version}
-                          </code>
-                        </If>
-                        <If cond={result.compatible === false}>
-                          <Chip size="sm" variant="soft" color="danger" className="shrink-0">
-                            {t('plugins.search_incompatible_badge')}
-                          </Chip>
-                        </If>
-                        <If cond={result.problem != null}>
-                          <span className="shrink-0 text-danger">
-                            {t(searchProblemKeys[result.problem ?? 'unknown'])}
-                          </span>
-                        </If>
-                      </div>
-                      <If cond={result.compatible === false && result.runtimeVersion != null}>
-                        <span className="text-danger" data-testid="dsh-plugin-incompatible-detail">
-                          <If cond={requirementText !== ''}>
-                            {t('plugins.search_incompatible_detail', {
-                              version: result.runtimeVersion,
-                              requirements: requirementText,
-                            })}
-                          </If>
-                          <If cond={requirementText === ''}>
-                            {t('plugins.search_incompatible_runtime', {
-                              version: result.runtimeVersion,
-                            })}
-                          </If>
-                        </span>
-                      </If>
-                    </div>
-                  )
-                })}
-              </div>
-            </If>
-          </div>
+          <PluginInstallBar
+            installRef={installRef}
+            setInstallRef={setInstallRef}
+            installing={installing}
+            searchResults={searchResults}
+            onInstall={() => void onInstall()}
+            onPickLocalDir={() => void onPickLocalDir()}
+          />
 
           <If cond={advanced}>
             <div className="flex flex-col gap-1 px-1">
