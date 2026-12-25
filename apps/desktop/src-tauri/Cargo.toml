@@ -1,3 +1,20 @@
+[workspace]
+members = [
+  ".",
+  "crates/dsh-fs-guard",
+  "crates/dsh-asar",
+  "crates/dsh-backup-archive",
+  "crates/dsh-plugin-recovery",
+]
+default-members = [
+  ".",
+  "crates/dsh-fs-guard",
+  "crates/dsh-asar",
+  "crates/dsh-backup-archive",
+  "crates/dsh-plugin-recovery",
+]
+resolver = "3"
+
 [package]
 name = "deepseek-harness-desktop"
 version = "0.36.1"
@@ -23,6 +40,10 @@ serde_json = "1"
 json-patch = "3"
 
 [dependencies]
+dsh-fs-guard = { path = "crates/dsh-fs-guard" }
+dsh-asar = { path = "crates/dsh-asar" }
+dsh-backup-archive = { path = "crates/dsh-backup-archive" }
+dsh-plugin-recovery = { path = "crates/dsh-plugin-recovery" }
 tauri = { version = "2", default-features = false, features = [
   "wry",
   "tray-icon",

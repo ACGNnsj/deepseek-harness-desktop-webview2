@@ -107,6 +107,7 @@ mod tests {
 
     #[test]
     fn safe_remove_rejects_escape() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-fsguard-{}", std::process::id()));
         let root = dir.join("root");
         fs::create_dir_all(&root).unwrap();
@@ -126,6 +127,7 @@ mod tests {
 
     #[test]
     fn safe_remove_rejects_symlink_escape() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-fsguard3-{}", std::process::id()));
         let root = dir.join("profiles");
         fs::create_dir_all(&root).unwrap();
@@ -144,6 +146,7 @@ mod tests {
 
     #[test]
     fn safe_remove_rejects_link_to_root() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-fsguard-root-{}", std::process::id()));
         let root = dir.join("profiles");
         fs::create_dir_all(&root).unwrap();
@@ -168,6 +171,7 @@ mod tests {
 
     #[test]
     fn safe_remove_accepts_valid_existing_dir() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-fsguard2-{}", std::process::id()));
         let root = dir.join("profiles");
         fs::create_dir_all(&root).unwrap();

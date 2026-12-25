@@ -1,0 +1,11 @@
+[package]
+name = "dsh-asar"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust ASAR archive catalog reader for dsh"
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

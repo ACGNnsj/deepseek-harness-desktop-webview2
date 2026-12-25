@@ -187,64 +187,8 @@ pub(crate) fn trust_policy_rejection(output: &str) -> bool {
     MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
-/// dsh 版本兼容性拒绝里的一条记录（[[`incompatible_versions`]] 的解析结果）。
-///
-/// 授权（`dsh plugin allow-version`）只认**精确**的包名 + 版本 + 运行时版本三元组，
-/// 因此三者都必须原样带出，前端据此逐项向用户确认风险后再授权。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct IncompatibleVersion {
-    /// `package.json` 的包名（scoped 包含 `@scope/` 前缀）
-    pub name: String,
-    pub version: String,
-    /// 被拒时所处的 dsh 运行时精确版本：授权必须与它完全一致，否则 dsh 拒绝写入
-    pub runtime_version: String,
-}
-
-/// 从安装失败输出里提取版本兼容性拒绝条目。
-///
-/// dsh 在 pnpm 之前核对每个待装插件声明的 DSH peer 依赖，未授权精确版本时整批拒绝
-/// （不下载、不构建），输出里逐条印出
-/// `Plugin <包名>@<版本> is incompatible with dsh <运行时版本>: peerDependencies …`。
-/// 这是唯一同时给出三者（可授权键）的地方：`pick_error_message` 的行标记过滤会把它
-/// 并进一大段纯文本，用户只能自己从中抄出版本去敲 CLI。解析失败一律返回空——空结果
-/// 只是退回原来的「安装失败」展示，绝不误报成可授权项。
-pub(in crate::service::plugin) fn incompatible_versions(output: &str) -> Vec<IncompatibleVersion> {
-    let mut found: Vec<IncompatibleVersion> = Vec::new();
-    for line in output.split('\n') {
-        let stripped = strip_ansi(line);
-        // 第一条警告与 `dsh: installation rejected: ` 同处一行（dsh 用同一个模板拼出
-        // 整段拒绝说明），因此只能在行内定位而不能要求行首匹配；后续条目各自成行。
-        let Some(start) = stripped.find("Plugin ") else {
-            continue;
-        };
-        let Some((key, rest)) = stripped[start + "Plugin ".len()..].split_once(" is incompatible with dsh ")
-        else {
-            continue;
-        };
-        // 版本号自身不含 `@`，按最后一个 `@` 切开包名与版本（scoped 包名以 `@` 开头）
-        let Some((name, version)) = key.rsplit_once('@') else {
-            continue;
-        };
-        let runtime_version = rest.split(':').next().unwrap_or_default().trim();
-        // 运行时版本必须以数字开头：这样即使后续文案改用别的分隔符，也不会把
-        // 冒号后的说明文字当成版本号带进授权命令
-        if name.is_empty()
-            || version.is_empty()
-            || !runtime_version.starts_with(|c: char| c.is_ascii_digit())
-        {
-            continue;
-        }
-        let entry = IncompatibleVersion {
-            name: name.to_string(),
-            version: version.to_string(),
-            runtime_version: runtime_version.to_string(),
-        };
-        if !found.contains(&entry) {
-            found.push(entry);
-        }
-    }
-    found
-}
+pub use dsh_plugin_recovery::IncompatibleVersion;
+pub(in crate::service::plugin) use dsh_plugin_recovery::incompatible_versions;
 
 /// 从 pnpm 失败输出里识别网络错误，返回稳定提示，避免把网络问题误报为 dsh
 /// 子进程错误。代理、DNS、连接超时和 TLS 失败都属于此类。

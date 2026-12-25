@@ -13,108 +13,25 @@
 //!
 //! 卸载成功后由前端 `restart()` 重启并重新检测；若仍有问题，启动失败再次触发
 //! 定位，形成「继续检测」循环。
-
-use crate::service::workflow::instances::ProfileCtx;
-use regex::Regex;
-use serde::{Deserialize, Serialize};
 use crate::AppHandle;
+use crate::service::workflow::instances::ProfileCtx;
 
 use super::errors;
-
-use extract::{
-    classify_reason, extract_duplicate_loader_entry, extract_plugin_refs, extract_slot_conflict,
-};
-use ownership::resolve_recovery_plugins;
-pub(crate) use uninstall::patch_entry_targets;
-use uninstall::{remove_plugin_dir, remove_plugin_from_manifest, strip_cordis_patch_for};
-
-// plugin 兄弟模块的再导出：子模块经 `super::` 统一从这里取。
 pub(crate) use super::installed::profile_dir;
 
-mod extract;
-mod ownership;
-mod uninstall;
-
-/// 前端监听的事件名：需要弹出插件异常修复界面时推送。
-pub(crate) const RECOVERY_REQUIRED_EVENT: &str = "plugin-recovery-required";
-
-/// 真正不可被「修复卸载」删除的核心 bundle / 官方包。
-///
-/// `dshmarket`（插件市场）虽然列在预设清单里，但它本身是第三方插件（npm 包
-/// `dshmarket`，来源 `dsh-market/dsh-market`），不是核心/官方包，必须允许用户
-/// 卸载。若把它列入保护名单，用户从插件面板点「卸载」时，`dsh plugin remove`
-/// 因 dshmarket 属于 in-box bundle（`pnpm remove` 不动它）会返回成功但插件仍在，
-/// 桌面端又因 protection 跳过离线卸载兜底，最终「提示成功但插件仍在」。
-///
-/// `@deepseek-ai/dsh-base` / `@deepseek-ai/dsh-web-app` 等核心包都被
-/// `@deepseek-ai/` 前缀覆盖，无需逐个点名。
-pub(crate) fn is_core_package(name: &str) -> bool {
-    name.starts_with("@deepseek-ai/")
-}
-
-/// 是否为合法的 npm 包名（可带 scope）。用于过滤日志里提取到的候选引用。
-pub(crate) fn is_package_name(s: &str) -> bool {
-    let s = s.trim();
-    if s.is_empty() || s.contains(':') || s.chars().any(|c| c.is_whitespace()) {
-        return false;
-    }
-
-    let (scope, name) = if let Some((scope, name)) = s.split_once('/') {
-        // scoped 包名必须恰好只有一层 scope/name，不能把多个路径片段带入 join。
-        if !s.starts_with('@') || name.is_empty() || name.contains('/') {
-            return false;
-        }
-        (Some(scope), name)
-    } else {
-        if s.starts_with('@') {
-            return false;
-        }
-        (None, s)
-    };
-
-    fn valid_component(component: &str, is_scope: bool) -> bool {
-        let component = if is_scope {
-            component.strip_prefix('@').unwrap_or(component)
-        } else {
-            component
-        };
-        !component.is_empty()
-            && component != "."
-            && component != ".."
-            && !component.starts_with('.')
-            && !component.ends_with('.')
-            && !component.starts_with("..")
-            && !component.ends_with("..")
-            && component
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
-    }
-
-    if scope.is_some_and(|scope| !valid_component(scope, true)) {
-        return false;
-    }
-    valid_component(name, false)
-}
-
-/// 是否是可行动的第三方插件引用（排除核心包与 @deepseek-ai 官方包）。
-pub(crate) fn is_actionable_plugin_ref(s: &str) -> bool {
-    is_package_name(s) && !is_core_package(s.trim())
-}
-
-/// 启动失败时前端读到的日志行（已清洗 ANSI），序列化给前端（camelCase）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginRecoveryInfo {
-    /// 定位到的插件 id（npm 包名），可能为空（未定位到具体插件）
-    pub plugins: Vec<String>,
-    /// 失败原因判别键：duplicate_route / duplicate_loader_entry / cannot_resolve_bundle /
-    /// no_dsh_bundle / slot_conflict / version_incompatible / load_failed / runtime / unknown
-    pub reason: String,
-    /// 动态详情（如冲突的路由 / 槽位 / 服务组件 id），用于 I18n 插值
-    pub detail: String,
-    /// 原始错误信息（技术详情查看）
-    pub raw_error: String,
-}
+pub use dsh_plugin_recovery::{
+    PluginRecoveryInfo, RECOVERY_REQUIRED_EVENT, is_actionable_plugin_ref, is_core_package,
+    is_package_name,
+};
+pub(crate) use dsh_plugin_recovery::{
+    detect_at, patch_entry_targets, refs_text,
+    extract::{
+        classify_reason, extract_duplicate_loader_entry, extract_plugin_refs, extract_slot_conflict,
+        version_refusals,
+    },
+    ownership::{resolve_recovery_plugins, version_targets},
+    uninstall::{remove_plugin_dir, remove_plugin_from_manifest, strip_cordis_patch_for},
+};
 
 /// 定位启动失败的问题插件：给定日志行，返回恢复信息（未定位到则 plugins 为空）。
 pub fn detect(
@@ -125,101 +42,9 @@ pub fn detect(
     detect_at(&profile_dir(app_handle, ctx.profile()), &log_lines.join("\n"))
 }
 
-fn detect_at(profile: &std::path::Path, text: &str) -> PluginRecoveryInfo {
-    let versions = extract::version_refusals(text);
-    if !versions.is_empty() {
-        let errors = versions
-            .iter()
-            .map(|v| {
-                format!(
-                    "Plugin {}@{} is incompatible with dsh {}",
-                    v.name, v.version, v.runtime_version
-                )
-            })
-            .collect::<Vec<_>>();
-        return PluginRecoveryInfo {
-            plugins: ownership::version_targets(profile, &versions),
-            reason: "version_incompatible".into(),
-            detail: String::new(),
-            raw_error: errors.join("\n").chars().take(2000).collect(),
-        };
-    }
-    let refs = extract_plugin_refs(text);
-    let duplicate_entry = extract_duplicate_loader_entry(text);
-    let slot_conflict = extract_slot_conflict(text);
-    let (reason, detail) = classify_reason(text);
-    let plugins = resolve_recovery_plugins(
-        profile,
-        &refs,
-        duplicate_entry.as_deref(),
-        slot_conflict.as_deref(),
-    );
-    let raw_error = refs_text(text);
-    PluginRecoveryInfo {
-        plugins,
-        reason,
-        detail,
-        raw_error,
-    }
-}
-
-fn refs_text(text: &str) -> String {
-    static MARKER_ANY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-        Regex::new(r"(?i)error|duplicate|fatal|panic|throw|failed|exception|✖").expect("literal")
-    });
-    let mut err_lines: Vec<&str> = text
-        .lines()
-        .filter(|l| MARKER_ANY.is_match(l))
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    if err_lines.is_empty() {
-        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        let start = tail.len().saturating_sub(8);
-        err_lines = tail[start..].to_vec();
-    }
-    let joined = err_lines.join("\n");
-    joined.chars().take(2000).collect()
-}
-
 /// 修复模式卸载：精准删除指定插件（离线、不破坏其它插件）。
 pub fn uninstall(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Result<(), String> {
-    if !is_actionable_plugin_ref(id) {
-        return Err(format!(
-            "PLUGIN_RECOVERY_REFUSED: refusing to remove core/official package {id}"
-        ));
-    }
-    let profile = profile_dir(app_handle, ctx.profile());
-    let manifest_path = profile.join("package.json");
-    if !manifest_path.exists() {
-        return Err("PLUGIN_RECOVERY_NO_MANIFEST: profile package.json missing".to_string());
-    }
-    let content = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("PLUGIN_RECOVERY_READ: {e}"))?;
-    let mut manifest: serde_json::Value =
-        serde_json::from_str(&content).map_err(|e| format!("PLUGIN_RECOVERY_PARSE: {e}"))?;
-
-    // 补丁层先清：条目还在而包已被删时，loader 仍会 import 它并让整棵插件树加载
-    // 失败，而档案与 node_modules 都已改过，下一次退役扫描也不会再发现这个包。
-    // 反过来（补丁清了、清单没写成）只是丢了该插件的补丁配置，插件照常加载。
-    strip_cordis_patch_for(&profile, id)?;
-
-    let modified = remove_plugin_from_manifest(&mut manifest, id);
-    if modified {
-        let rendered = serde_json::to_string_pretty(&manifest)
-            .map_err(|e| format!("PLUGIN_RECOVERY_RENDER: {e}"))?;
-        std::fs::write(&manifest_path, format!("{rendered}\n"))
-            .map_err(|e| format!("PLUGIN_RECOVERY_WRITE: {e}"))?;
-        log::info!("Recovery uninstall removed plugin {id} from profile manifest");
-    }
-
-    remove_plugin_dir(&profile, id);
-    // 清掉 lockfile，让 pnpm 重装时重建干净依赖图（best-effort）。
-    if let Err(e) = std::fs::remove_file(profile.join("pnpm-lock.yaml"))
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("failed to remove pnpm-lock.yaml during recovery: {e}");
-    }
+    dsh_plugin_recovery::uninstall_at(&profile_dir(app_handle, ctx.profile()), id)?;
     if let Err(e) = errors::clear(app_handle, id) {
         log::warn!("failed to clear plugin error for {id} during recovery: {e}");
     }

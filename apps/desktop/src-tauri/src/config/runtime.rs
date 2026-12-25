@@ -125,13 +125,7 @@ pub fn core_archive_in(core_root: &Path) -> Option<PathBuf> {
 /// 路径上的第一个 asar 归档祖先（普通磁盘路径返回 `None`）。
 ///
 /// asar 只读、只有 Electron 的 `fs` 能穿越，`std::fs` 对归档内部一律 ENOENT。
-pub fn asar_ancestor(path: &Path) -> Option<&Path> {
-    path.ancestors().find(|candidate| {
-        candidate
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("asar"))
-    })
-}
+pub use dsh_asar::asar_ancestor;
 
 // issue #1377：std::fs 无法穿越 asar，按归档索引检查入口。
 pub fn core_entry_exists(cache: &super::asar::CatalogCache, path: &Path) -> bool {

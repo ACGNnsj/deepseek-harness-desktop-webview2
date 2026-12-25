@@ -26,7 +26,7 @@ use serde_yaml::{Mapping, Value};
 use super::atomic_write::write_patch_layer_atomically;
 use super::installed::ProfilePackageJson;
 use super::patch_guard::{backup_path, now_stamp, patch_layer_paths};
-use super::patch_yaml::{parse_patch_layer, render_patch_layer};
+use super::{parse_patch_layer, render_patch_layer};
 
 /// 启动失败错误串的前缀；前端据此识别并渲染「移除悬空条目」入口。
 pub(crate) const PATCH_ENTRY_UNRESOLVED: &str = "PATCH_LAYER_ENTRY_UNRESOLVED";

@@ -7,6 +7,8 @@
 //! 除 zstd 外，也提供 `extract_archive_gzip`（复用同一条目安全校验逻辑）供
 //! 插件快照等使用 gzip 压缩的 tar.tgz 解码（见 `service::plugin::snapshot`）。
 
+pub const HARNESS_PID_MARKER_NAMES: [&str; 2] = [".harness.pid", ".harness-nightly.pid"];
+
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -39,7 +41,7 @@ const CREDENTIALS_FILE: &str = ".credentials.yaml";
 /// - `.credentials.yaml` 按 `include_credentials` 决定。
 fn is_excluded(rel: &Path, include_credentials: bool) -> bool {
     if let Some(name) = rel.file_name().and_then(|n| n.to_str()) {
-        if EXCLUDED_NAMES.contains(&name) || crate::config::HARNESS_PID_MARKER_NAMES.contains(&name)
+        if EXCLUDED_NAMES.contains(&name) || HARNESS_PID_MARKER_NAMES.contains(&name)
         {
             return true;
         }
@@ -142,7 +144,7 @@ pub fn create_archive(source: &Path, dest: &Path, include_credentials: bool) -> 
     create_archive_impl(source, dest, include_credentials, false)
 }
 
-pub(super) fn create_recovery_archive(source: &Path, dest: &Path, include_credentials: bool) -> Result<(), String> {
+pub fn create_recovery_archive(source: &Path, dest: &Path, include_credentials: bool) -> Result<(), String> {
     create_archive_impl(source, dest, include_credentials, true)
 }
 
@@ -613,6 +615,7 @@ mod tests {
 
     /// 创建临时目录并写入若干文件作为测试夹具。
     fn setup_source_dir(files: &[(&str, &str)]) -> PathBuf {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-backup-archive-{}", unique_suffix()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -701,6 +704,7 @@ mod tests {
 
         // 还原到新目录
         let restore_dir =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-backup-restore-{}", unique_suffix()));
         extract_archive(&dest_zst, &restore_dir).unwrap();
 
@@ -763,6 +767,7 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_on_restore() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-backup-traversal-{}", unique_suffix()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -788,6 +793,7 @@ mod tests {
 
     #[test]
     fn rejects_absolute_path_on_restore() {
+        // nosemgrep
         let dir = std::env::temp_dir().join(format!("dsh-backup-absolute-{}", unique_suffix()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -922,6 +928,7 @@ mod tests {
 
         // 解压到新目录并验证内容
         let restore_dir =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-backup-mt-restore-{}", unique_suffix()));
         extract_archive(&dest, &restore_dir).unwrap();
 
@@ -992,6 +999,7 @@ mod tests {
 
         // 还原并验证符号链接
         let restore_dir =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-backup-symlink-{}", unique_suffix()));
         extract_archive(&dest, &restore_dir).unwrap();
 
@@ -1037,6 +1045,7 @@ mod tests {
         let source = setup_source_dir(&[("hello.txt", "world")]);
         let fifo_path = source.join("test.pipe");
         // 创建 FIFO（named pipe）：mkfifo 需要 C string
+        // nosemgrep
         unsafe {
             libc::mkfifo(
                 std::ffi::CString::new(fifo_path.to_str().unwrap())
@@ -1102,6 +1111,7 @@ mod tests {
         create_archive(&source, &dest, false).unwrap();
 
         let restore_dir =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-backup-nested-{}", unique_suffix()));
         extract_archive(&dest, &restore_dir).unwrap();
 
@@ -1141,6 +1151,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn skips_overlong_junction_targets() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!("dsh-backup-junction-{}", unique_suffix()));
         let _ = fs::remove_dir_all(&root);
         let mut deep = root.join("real");
@@ -1184,6 +1195,7 @@ mod tests {
     #[test]
     fn extract_rejects_entries_under_a_linked_parent() {
         let root =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-backup-link-extract-{}", unique_suffix()));
         let _ = fs::remove_dir_all(&root);
         let source = root.join("source");

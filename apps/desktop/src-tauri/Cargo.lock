@@ -928,6 +928,10 @@ dependencies = [
  "async-trait",
  "auto-launch 0.5.0",
  "base64 0.22.1",
+ "dsh-asar",
+ "dsh-backup-archive",
+ "dsh-fs-guard",
+ "dsh-plugin-recovery",
  "dunce",
  "fix-path-env",
  "flate2",
@@ -1188,6 +1192,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "dsh-asar"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "dsh-backup-archive"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "libc",
+ "tar",
+ "tempfile",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "dsh-fs-guard"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "tempfile",
+]
+
+[[package]]
+name = "dsh-plugin-recovery"
+version = "0.1.0"
+dependencies = [
+ "dsh-fs-guard",
+ "log",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "specta",
+ "tempfile",
 ]
 
 [[package]]

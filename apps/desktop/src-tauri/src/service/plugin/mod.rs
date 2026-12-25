@@ -43,7 +43,6 @@ mod installed;
 pub(crate) mod internal;
 mod patch_entries;
 mod patch_guard;
-mod patch_yaml;
 mod preset;
 pub(crate) mod process;
 pub mod recovery;
@@ -78,7 +77,7 @@ pub(crate) use patch_guard::{
     PatchQuarantineReport, patch_layer_paths, quarantine_active_patch_layers,
     quarantine_failure_message,
 };
-pub(crate) use patch_yaml::{parse_patch_layer, render_patch_layer};
+pub(crate) use dsh_plugin_recovery::patch::{parse_patch_layer, render_patch_layer};
 pub use preset::repo_url_of;
 pub(crate) use preset::{
     current_preset_hash, load_presets, preinstall_pending, remove_legacy_bundled_plugins,

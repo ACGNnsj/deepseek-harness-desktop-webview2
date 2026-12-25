@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::app_services::RuntimeCaches;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::fs::File;
@@ -16,7 +14,7 @@ struct Entry {
     unpacked: bool,
 }
 
-pub(crate) struct Catalog {
+pub struct Catalog {
     tree: Value,
     data_start: u64,
 }
@@ -24,7 +22,7 @@ pub(crate) struct Catalog {
 const CATALOG_CACHE_LIMIT: usize = 4;
 
 type CachedCatalog = (u64, u64, std::sync::Arc<Catalog>);
-pub(crate) type CatalogCache = Mutex<Option<HashMap<PathBuf, CachedCatalog>>>;
+pub type CatalogCache = Mutex<Option<HashMap<PathBuf, CachedCatalog>>>;
 
 fn stamp(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -133,7 +131,7 @@ fn entry_at(tree: &Value, relative: &str) -> Option<Entry> {
 }
 
 fn split_asar_path(path: &Path) -> Option<(PathBuf, String)> {
-    let archive = super::runtime::asar_ancestor(path)?;
+    let archive = asar_ancestor(path)?;
     let inner = path.strip_prefix(archive).ok()?;
     let inner = inner
         .components()
@@ -141,6 +139,15 @@ fn split_asar_path(path: &Path) -> Option<(PathBuf, String)> {
         .collect::<Vec<_>>()
         .join("/");
     Some((archive.to_path_buf(), inner))
+}
+
+/// 找到路径所属的最近 `.asar` 祖先归档。
+pub fn asar_ancestor(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|candidate| {
+        candidate
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("asar"))
+    })
 }
 
 pub fn contains(cache: &CatalogCache, path: &Path) -> bool {
@@ -175,6 +182,10 @@ pub fn read_json(cache: &CatalogCache, path: &Path) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_cache() -> CatalogCache {
+        Mutex::new(None)
+    }
 
     fn insert_entry(tree: &mut Map<String, Value>, relative: &str, entry: Value) {
         let segments: Vec<&str> = relative.split('/').filter(|s| !s.is_empty()).collect();
@@ -293,17 +304,17 @@ mod tests {
         let archive = dir.path().join("deepseek-harness-pkg-linux-arm64.asar");
         write_linux_arm_archive(&archive);
         let manifest = read_json(
-            &RuntimeCaches::default().catalogs,
+            &test_cache(),
             &archive.join("node_modules/@deepseek-ai/dsh/package.json"),
         )
             .expect("regular manifest beside Linux package symlinks");
         assert_eq!(manifest["version"], "0.2.2-rc.1");
         let entry = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-        assert!(contains(&RuntimeCaches::default().catalogs, &entry));
-        assert_eq!(read_file(&RuntimeCaches::default().catalogs, &entry).unwrap(), b"entry");
+        assert!(contains(&test_cache(), &entry));
+        assert_eq!(read_file(&test_cache(), &entry).unwrap(), b"entry");
         let link = archive.join("node_modules/.bin/dsh");
-        assert!(!contains(&RuntimeCaches::default().catalogs, &link));
-        assert!(read_file(&RuntimeCaches::default().catalogs, &link).is_none());
+        assert!(!contains(&test_cache(), &link));
+        assert!(read_file(&test_cache(), &link).is_none());
     }
 
     #[test]
@@ -312,17 +323,17 @@ mod tests {
         let archive = dir.path().join("deepseek-harness-pkg-linux-arm64.asar");
         write_linux_arm_archive(&archive);
         let entry = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-        assert!(contains(&RuntimeCaches::default().catalogs, &entry));
+        assert!(contains(&test_cache(), &entry));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(&archive)
             .unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
-        assert!(!contains(&RuntimeCaches::default().catalogs, &entry));
-        assert!(read_file(&RuntimeCaches::default().catalogs, &entry).is_none());
+        assert!(!contains(&test_cache(), &entry));
+        assert!(read_file(&test_cache(), &entry).is_none());
         assert!(
             read_json(
-                &RuntimeCaches::default().catalogs,
+                &test_cache(),
                 &archive.join("node_modules/@deepseek-ai/dsh/package.json"),
             )
             .is_none()
@@ -341,14 +352,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let archive = dir.path().join("core.asar");
         write_archive(&archive, &[("package.json", b"{}"), ("bin.js", b"entry")]);
-        assert!(contains(&RuntimeCaches::default().catalogs, &archive.join("bin.js")));
+        assert!(contains(&test_cache(), &archive.join("bin.js")));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(&archive)
             .unwrap();
         file.set_len(file.metadata().unwrap().len() - 1).unwrap();
-        assert!(!contains(&RuntimeCaches::default().catalogs, &archive.join("bin.js")));
-        assert!(!contains(&RuntimeCaches::default().catalogs, &archive.join("package.json")));
+        assert!(!contains(&test_cache(), &archive.join("bin.js")));
+        assert!(!contains(&test_cache(), &archive.join("package.json")));
     }
 
     #[test]
@@ -368,15 +379,15 @@ mod tests {
 
         let inside = archive.join("node_modules/@deepseek-ai/dsh/package.json");
         assert_eq!(
-            read_json(&RuntimeCaches::default().catalogs, &inside).unwrap()["version"],
+            read_json(&test_cache(), &inside).unwrap()["version"],
             "0.2.2-rc.1"
         );
-        assert!(contains(&RuntimeCaches::default().catalogs, &inside));
-        assert!(!contains(&RuntimeCaches::default().catalogs, 
+        assert!(contains(&test_cache(), &inside));
+        assert!(!contains(&test_cache(), 
             &archive.join("node_modules/missing/package.json")
         ));
         assert!(
-            read_file(&RuntimeCaches::default().catalogs, &dir.path().join("package.json"))
+            read_file(&test_cache(), &dir.path().join("package.json"))
                 .is_none()
         );
     }

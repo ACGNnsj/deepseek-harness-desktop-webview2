@@ -1,0 +1,11 @@
+[package]
+name = "dsh-fs-guard"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust path identity and filesystem boundary guards for dsh"
+
+[dependencies]
+dunce = "1.0.5"
+
+[dev-dependencies]
+tempfile = "3"

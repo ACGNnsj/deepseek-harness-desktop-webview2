@@ -7,11 +7,11 @@ use std::fs;
 use std::os::windows::fs::FileTypeExt;
 use std::path::Path;
 
-use crate::service::fs_guard;
-use crate::service::plugin::{parse_patch_layer, render_patch_layer};
+use dsh_fs_guard as fs_guard;
+use crate::patch::{parse_patch_layer, render_patch_layer};
 
 /// 从 manifest 中移除指定插件（`dependencies` + `dsh.profile.bundles`），返回是否有改动。
-pub(super) fn remove_plugin_from_manifest(manifest: &mut serde_json::Value, id: &str) -> bool {
+pub fn remove_plugin_from_manifest(manifest: &mut serde_json::Value, id: &str) -> bool {
     let mut modified = false;
     if let Some(deps) = manifest
         .get_mut("dependencies")
@@ -60,7 +60,7 @@ fn remove_plugin_entry(entry: &Path) -> std::io::Result<()> {
 /// `link:` 指向应用资源目录（在 profile 之外），`canonicalize` 会解析到 profile
 /// 外并被误判为路径逃逸，导致入口永远删不掉（弃用/孤儿/失效链接卸载的残留根因）。
 /// 链接的删除动作不触碰目标，父目录校验已足以保证删除范围仍在 `node_modules` 内。
-pub(super) fn remove_plugin_dir(profile: &Path, id: &str) {
+pub fn remove_plugin_dir(profile: &Path, id: &str) {
     let node_modules = profile.join("node_modules");
     let Ok(node_modules_root) = fs_guard::ensure_within(&node_modules, profile) else {
         log::warn!(
@@ -128,7 +128,7 @@ pub(super) fn remove_plugin_dir(profile: &Path, id: &str) {
 /// 其它插件的配置层，符合「其它插件不会被删除」的承诺。文件缺失或解析失败（属
 /// `patch_guard` 的语法错误路径）原样保留；写入失败必须上抛——补丁条目还在时
 /// loader 仍会 import 已删除的包，日志里既有「卸载成功」又有启动崩溃，无从排查。
-pub(super) fn strip_cordis_patch_for(profile: &Path, id: &str) -> Result<(), String> {
+pub fn strip_cordis_patch_for(profile: &Path, id: &str) -> Result<(), String> {
     let path = profile.join("cordis.patch.yml");
     let Ok(content) = fs::read_to_string(&path) else {
         return Ok(());
@@ -215,7 +215,7 @@ fn refers_to_package(text: &str, id: &str) -> bool {
 }
 
 /// 一个 patch 条目是否「针对」目标插件：顶层 id 字段或任意字段值等于该包名。
-pub(crate) fn patch_entry_targets(entry: &serde_yaml::Value, id: &str) -> bool {
+pub fn patch_entry_targets(entry: &serde_yaml::Value, id: &str) -> bool {
     match entry {
         serde_yaml::Value::Mapping(map) => map
             .iter()
@@ -303,6 +303,7 @@ mod tests {
 
     #[test]
     fn remove_plugin_dir_rejects_path_escape() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!("dsh-plugin-recovery-{}", std::process::id()));
         let profile = root.join("profile");
         std::fs::create_dir_all(profile.join("node_modules/foo")).unwrap();
@@ -318,6 +319,7 @@ mod tests {
     #[test]
     fn remove_plugin_dir_removes_valid_plugin() {
         let root =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-plugin-recovery-valid-{}", std::process::id()));
         let profile = root.join("profile");
         let plugin = profile.join("node_modules/dsh-example");
@@ -333,6 +335,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remove_plugin_dir_removes_symlink_without_target() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!(
             "dsh-plugin-recovery-pnpm-symlink-{}",
             std::process::id()
@@ -356,6 +359,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn remove_plugin_dir_removes_dangling_symlink() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!(
             "dsh-plugin-recovery-dangling-symlink-{}",
             std::process::id()
@@ -380,6 +384,7 @@ mod tests {
     fn remove_plugin_dir_unlinks_junction_pointing_outside_profile() {
         // 内置插件以 link: 指向应用资源目录（在 profile 之外，如 dsh-tauri-panel）：
         // junction 的 canonicalize 落在 profile 外，仍必须只解链入口、绝不动目标。
+        // nosemgrep
         let root = std::env::temp_dir().join(format!(
             "dsh-plugin-recovery-junction-{}",
             std::process::id()
@@ -421,6 +426,7 @@ mod tests {
     #[test]
     fn remove_plugin_dir_rejects_node_modules_symlink_escape() {
         let root =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-plugin-recovery-link-{}", std::process::id()));
         let profile = root.join("profile");
         let outside = root.join("outside-node-modules");

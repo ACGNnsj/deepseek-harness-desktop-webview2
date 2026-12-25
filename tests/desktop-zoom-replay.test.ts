@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 const read = (path: string): string => readFileSync(resolve(process.cwd(), path), 'utf8')
 
 const zoom = read('apps/desktop/src-tauri/src/desktop/zoom.rs')
-const builder = read('apps/desktop/src-tauri/src/desktop/builder.rs')
+const builder = read('apps/desktop/src-tauri/src/desktop/builder/mod.rs')
 
 describe('desktop zoom replay', () => {
   it('exposes a replay hook that reapplies the stored factor', () => {
