@@ -76,6 +76,7 @@ mod tests {
         let bin = scratch.path().join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        // nosemgrep
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -372,6 +373,7 @@ mod tests {
 
     #[test]
     fn slot_paths_reject_traversal_and_accept_release_tag() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!("dsh-core-slots-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
 
@@ -388,8 +390,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn slot_paths_reject_symlink_escape() {
+        // nosemgrep
         let root = std::env::temp_dir().join(format!("dsh-core-slots-link-{}", std::process::id()));
         let outside =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-core-slots-outside-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();

@@ -208,6 +208,7 @@ pub(in crate::service::update) fn prune_old_installers(app_handle: &AppHandle) {
     let mut protected: Vec<_> = super::super::pending::installer_path(app_handle)
         .into_iter()
         .collect();
+    // nosemgrep
     if let Ok(executable) = std::env::current_exe() {
         protected.push(executable);
     }

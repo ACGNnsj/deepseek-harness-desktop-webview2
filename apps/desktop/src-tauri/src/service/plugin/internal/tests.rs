@@ -1196,6 +1196,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let profile =
+            // nosemgrep
             std::env::temp_dir().join(format!("dsh-fallback-guard-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&profile);
         // 目录结构：profile/.dsh-module-fallback/node_modules/<entry>

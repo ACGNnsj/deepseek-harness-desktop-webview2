@@ -68,6 +68,89 @@ pub(super) fn list_local(app_handle: &AppHandle) -> Vec<HarnessCore> {
     }
 }
 
+/// 随包内核行：仅随包资源构建存在，固定置顶为 `app-bundled`。
+fn bundled_core_row<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    core_asar: bool,
+    bundled_active: bool,
+) -> Option<HarnessCore> {
+    let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
+    let dir = bundled_dir.as_ref()?;
+    let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs, dir)
+        .unwrap_or_default();
+    let dir_str = dir.to_string_lossy().into_owned();
+    Some(HarnessCore {
+        id: BUNDLED_CORE_ID.to_string(),
+        source: CoreSource::App,
+        version,
+        tag: String::default(),
+        path: dir_str.clone(),
+        dir: dir_str,
+        present: config::core_entry_exists(
+            &ensure_services(app_handle).caches.catalogs,
+            &config::dsh_binary_at(dir, app_handle),
+        ),
+        active: bundled_active && !(core_asar && is_directory_core(dir)),
+        removable: false,
+        preview: false,
+        orphaned: core_asar && is_directory_core(dir),
+        bundled: true,
+        error: None,
+    })
+}
+
+/// GitHub releases 按版本去重，同版本保留最后一个 tag（含预览标记）。
+fn collect_release_version_tags(
+    release_metas: &[download::DshPkgReleaseMeta],
+) -> Vec<(String, String, bool)> {
+    let mut version_tags: Vec<(String, String, bool)> = Vec::new(); // (version, tag, preview)，保持首次出现顺序
+    for meta in release_metas {
+        let Some(version) = download::parse_version_from_tag(&meta.tag) else {
+            continue;
+        };
+        let preview = meta.prerelease || download::is_preview_tag(&meta.tag);
+        if let Some(entry) = version_tags.iter_mut().find(|(v, _, _)| v == &version) {
+            entry.1 = meta.tag.clone();
+            entry.2 = preview;
+        } else {
+            version_tags.push((version, meta.tag.clone(), preview));
+        }
+    }
+    version_tags.sort_by(|(a, _, _), (b, _, _)| {
+        match (semver::Version::parse(a), semver::Version::parse(b)) {
+            (Ok(a), Ok(b)) => b.cmp(&a),
+            _ => b.cmp(a),
+        }
+    });
+    version_tags
+}
+
+/// 激活副本未能对上任何版本行时的兜底行（无 tag、不可卸载）。
+fn fallback_active_row(
+    active_dir: &Path,
+    active: bool,
+    orphaned: bool,
+    manifest_version: Option<&str>,
+    active_tag: Option<&str>,
+) -> HarnessCore {
+    let path = active_dir.to_string_lossy().into_owned();
+    HarnessCore {
+        id: "app".to_string(),
+        source: CoreSource::App,
+        version: manifest_version.unwrap_or_default().to_string(),
+        tag: String::default(),
+        dir: path.clone(),
+        path,
+        present: true,
+        active,
+        removable: false,
+        orphaned,
+        bundled: false,
+        preview: active_tag.is_some_and(download::is_preview_tag),
+        error: None,
+    }
+}
+
 /// 按给定版本行数据源构造核心列表（`release_metas` 为空即离线/本地视图）。
 pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
@@ -107,33 +190,9 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
     // 目录核心才按历史遗留处理（退役槽位与 asar 模式下残留的目录核心）。
     let core_asar = config::get_store_dat_setting(app_handle).core_asar;
 
-    // 随包资源构建（离线包）：随包内核独立成一行并置顶（`app-bundled`），用户仍可下载
-    // 其它版本（槽位在 AppData）并切换，也可以切回它。
-    let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
     let bundled_active = active_is_bundled(app_handle);
-    if let Some(dir) = &bundled_dir {
-        let version = read_manifest_dsh_version(&ensure_services(app_handle).caches.catalogs,
-            dir).unwrap_or_default();
-        let dir_str = dir.to_string_lossy().into_owned();
-        rows.insert(
-            0,
-            HarnessCore {
-                id: BUNDLED_CORE_ID.to_string(),
-                source: CoreSource::App,
-                version,
-                tag: String::default(),
-                path: dir_str.clone(),
-                dir: dir_str,
-                present: config::core_entry_exists(&ensure_services(app_handle).caches.catalogs,
-                    &config::dsh_binary_at(dir, app_handle)),
-                active: bundled_active && !(core_asar && is_directory_core(dir)),
-                removable: false,
-                preview: false,
-                orphaned: core_asar && is_directory_core(dir),
-                bundled: true,
-                error: None,
-            },
-        );
+    if let Some(row) = bundled_core_row(app_handle, core_asar, bundled_active) {
+        rows.insert(0, row);
     }
 
     // 激活的预打包信息：tag（可空，旧安装无记录）+ 原地的 ASAR 目录状态。
@@ -169,31 +228,7 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
     // 版本行：GitHub releases（最新在前，含 Pre-release label）→ 按版本去重，
     // 同版本只保留最后一个 tag。releases 拉取失败（离线/限流）时回退 git tags，
     // 预览标记按 tag 命名兜底（见 `download::is_preview_tag`）。
-    let mut version_tags: Vec<(String, String, bool)> = Vec::new(); // (version, tag, preview)，保持首次出现顺序
-    for meta in &release_metas {
-        let Some(version) = download::parse_version_from_tag(&meta.tag) else {
-            continue;
-        };
-        // 预览标记：GitHub Pre-release label 优先，tag 命名兜底（漏标 label 的
-        // 预览版也按命名识别）
-        let preview = meta.prerelease || download::is_preview_tag(&meta.tag);
-        if let Some(entry) = version_tags.iter_mut().find(|(v, _, _)| v == &version) {
-            // 同版本重复（测试打包）：保留最后一个 tag，预览标记以保留的 tag 为准
-            entry.1 = meta.tag.clone();
-            entry.2 = preview;
-        } else {
-            version_tags.push((version, meta.tag.clone(), preview));
-        }
-    }
-
-    // 按 SemVer 从新到旧排列；预发布版本也按主版本和预发布标识参与排序。
-    // 例如 0.1.2-alpha.1 应排在 0.1.1-rc.2 之前。
-    version_tags.sort_by(|(a, _, _), (b, _, _)| {
-        match (semver::Version::parse(a), semver::Version::parse(b)) {
-            (Ok(a), Ok(b)) => b.cmp(&a),
-            _ => b.cmp(a),
-        }
-    });
+    let version_tags = collect_release_version_tags(&release_metas);
 
     // 激活行就地标记：按版本匹配激活核心（不置顶，作为普通版本行标 active）
     let mut active_rendered = false;
@@ -252,22 +287,13 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
     // 随包内核已独立成行时不再兜底：`active_dir` 就是随包目录，再补一行会把下载版本
     // 的旧 tag 指向随包目录，出现重复且错误的「当前使用中」。
     if !active_rendered && (active_running || active_legacy) && !bundled_active {
-        rows.push(HarnessCore {
-            id: "app".to_string(),
-            source: CoreSource::App,
-            version: manifest_version.clone().unwrap_or_default(),
-            tag: String::default(),
-            path: active_dir.to_string_lossy().into_owned(),
-            dir: active_dir.to_string_lossy().into_owned(),
-            present: true,
-            active: active_running && !active_legacy,
-            removable: false,
-            orphaned: active_legacy,
-            bundled: false,
-            // 无远程元数据（离线/限流）：预览标记按 tag 命名兜底
-            preview: active_tag.as_deref().is_some_and(download::is_preview_tag),
-            error: None,
-        });
+        rows.push(fallback_active_row(
+            &active_dir,
+            active_running && !active_legacy,
+            active_legacy,
+            manifest_version.as_deref(),
+            active_tag.as_deref(),
+        ));
     }
 
     // 磁盘扫描：tags 拉取失败/限流，或存在已下载但不在 tags 列表的版本（被移除的
