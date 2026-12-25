@@ -17,7 +17,7 @@ use super::installed_name;
 use super::load_presets;
 use super::profile_dir;
 use super::InstallTarget;
-use super::{new_process_owner, run_plugin_process, PreinstallLogPayload, PREINSTALL_LOG_EVENT};
+use super::{new_process_owner, run_plugin_process, PreinstallLogPayload};
 
 pub(super) fn verify_installed_products(
     ctx: &ProfileCtx,
@@ -267,15 +267,12 @@ pub(super) async fn ensure_plugin_entry_built(
     ];
     let mut all_output = String::new();
     for (label, args) in attempts {
-        let _ = window.emit(
-            PREINSTALL_LOG_EVENT,
-            PreinstallLogPayload {
+        let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                 line: format!(
                     "[pnpm] {id} 缺少构建产物（{}），正在补构建（{label}）…",
                     entry.display()
                 ),
-            },
-        );
+            }));
         let mut full_args = pre_args.clone();
         full_args.extend(args.iter().map(|a| OsString::from(*a)));
         // 单次 spawn 失败（pnpm 瞬时不可用等）不致命：记日志后尝试下一策略，

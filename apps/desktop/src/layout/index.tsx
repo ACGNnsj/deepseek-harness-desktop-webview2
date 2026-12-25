@@ -1,4 +1,3 @@
-import type { DshPlugin } from '@/types'
 import { useEventListener, useIntervalFn, useMount, useWatch } from '@reause/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
@@ -6,12 +5,12 @@ import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { queryKeys } from '@/config/query-keys'
-import { useListen } from '@/hooks/use-listen'
+import { useTypedListen } from '@/hooks/use-listen'
 import { useRestartSettlement } from '@/hooks/use-restart-settlement'
 import { useThemeAdaptive } from '@/hooks/use-theme-adaptive'
 import { useWakelockRelease } from '@/hooks/use-wakelock-release'
 import { useFrameChrome } from '@/hooks/use-window-chrome'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { store } from '../store'
 import { Recovery } from '../ui/plugin/recovery'
@@ -23,15 +22,9 @@ const DESKTOP_UPDATE_POLL_INTERVAL = 10 * 60_000
 /** 核心更新复查间隔：只在启动时查一次，长期运行的窗口会一直错过上游新发布 */
 const CORE_UPDATE_POLL_INTERVAL = 30 * 60_000
 
-interface DownloadFinishedPayload {
-  url: string
-  path: string | null
-  success: boolean
-}
-
 export function App() {
   const queryClient = useQueryClient()
-  useListen<DshPlugin[]>('dsh-plugins-updated', ({ payload }) => {
+  useTypedListen(events.dshPluginsUpdated, ({ payload }) => {
     queryClient.setQueryData(queryKeys.plugins, payload)
   })
 
@@ -85,7 +78,7 @@ export function App() {
   useIntervalFn(checkDesktopUpdate, DESKTOP_UPDATE_POLL_INTERVAL)
 
   const toastKeyRef = useRef<string | null>(null)
-  useListen<DownloadFinishedPayload>('harness-download-finished', ({ payload }) => {
+  useTypedListen(events.harnessDownloadFinished, ({ payload }) => {
     if (status !== 'ready')
       return
     if (toastKeyRef.current)

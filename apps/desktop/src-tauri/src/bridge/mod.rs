@@ -5,6 +5,7 @@
 //! 以 `crate::bridge::<cmd>` 形式注册。
 
 pub(crate) mod bindings;
+pub mod events;
 
 pub mod backup;
 pub mod clipboard;

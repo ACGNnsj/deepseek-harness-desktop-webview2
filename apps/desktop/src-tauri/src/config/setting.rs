@@ -477,8 +477,7 @@ fn write_store_dat_setting<R: Runtime>(
 }
 
 fn emit_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
-    app_handle
-        .emit("setting_updated", value)
+    crate::bridge::events::emit(&(*app_handle).clone(), crate::bridge::events::SettingUpdated(value.clone()))
         .expect("Failed to emit event");
 }
 

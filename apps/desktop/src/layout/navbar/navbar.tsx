@@ -19,9 +19,9 @@ import { queryKeys } from '@/config/query-keys'
 import { DSH_VIEW_COMMANDS, shortcutHint, useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useHelpActions } from '@/hooks/use-help-menu'
-import { useListen } from '@/hooks/use-listen'
+import { useTypedListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
@@ -152,7 +152,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
     }
   }
 
-  useListen<string>('macos-menu-action', (event) => {
+  useTypedListen(events.macosMenuAction, (event) => {
     if (!IS_MACOS)
       return
     const viewCommand = DSH_VIEW_COMMANDS.find(item => item.action === event.payload)

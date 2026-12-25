@@ -13,8 +13,8 @@ import { useMount, useWatch } from '@reause/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useStore } from 'valtio-define'
 import { queryKeys } from '@/config/query-keys'
-import { useListen } from '@/hooks/use-listen'
-import { commands, unwrapIpc } from '@/ipc'
+import { useTypedListen } from '@/hooks/use-listen'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { plugins } from '@/store/modules/plugins'
 
 export interface UseDshPluginsManagerOptions {
@@ -80,7 +80,7 @@ export function useDshPluginsManager(options: UseDshPluginsManagerOptions = {}):
   useMount(() => {
     void plugins.refresh()
   })
-  useListen<{ line: string }>('preinstall-log', (event) => {
+  useTypedListen(events.preinstallLog, (event) => {
     plugins.setProgressDetail(event.payload.line)
   })
 

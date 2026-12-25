@@ -62,7 +62,7 @@ useQuery({ queryFn: async () => fetchData() });
 | 深色模式判定 | `usePreferredDark` / `useMediaQuery` | `matchMedia` 手写监听 |
 | 开关状态 | `useToggle` | `useState(false)` 手写逻辑 |
 | 跨组件事件 | `createEventHook` + `useListener` | 全局 EventBus |
-| 设置变更失效查询 | `useInvalidateOnSettingUpdated(key)` | 手写监听 `setting_updated` |
+| 设置变更失效查询 | `useInvalidateOnSettingUpdated(key)` | 手写监听 `setting-updated` |
 | iframe 消息通信 | `useIframePost` / `useIframeMessage` | 手写 `postMessage` |
 
 ### 2.3 条件渲染规范 (Conditional Rendering)

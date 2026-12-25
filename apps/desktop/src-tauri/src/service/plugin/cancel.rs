@@ -20,7 +20,7 @@ use super::process::{ActivePluginProcess, ProcessOwner};
 const PREINSTALL_CANCEL_EVENT: &str = "preinstall-cancelled";
 
 /// 取消事件载荷（预留扩展字段）
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreinstallCancelPayload {}
 
@@ -199,7 +199,7 @@ pub async fn cancel(app_handle: &AppHandle) {
     terminate_active_install(&ensure_services(app_handle).plugin).await;
 
     if let Some(window) = app_handle.get_window("main") {
-        let _ = window.emit(PREINSTALL_CANCEL_EVENT, PreinstallCancelPayload {});
+        let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallCancelled(PreinstallCancelPayload {}));
     }
 }
 

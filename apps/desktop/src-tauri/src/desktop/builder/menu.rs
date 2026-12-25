@@ -61,7 +61,7 @@ pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
         .macos_fullscreen_menu_item
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(fullscreen);
-    app.emit("macos-menu-rebuilt", ())?;
+    crate::bridge::events::emit(&(*app).clone(), crate::bridge::events::MacosMenuRebuilt(()))?;
     Ok(())
 }
 

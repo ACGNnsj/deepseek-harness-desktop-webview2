@@ -52,7 +52,7 @@ pub(crate) use super::preset::{
     PreinstallPluginInfo, bundled_dep_spec, bundled_plugin_dir, load_presets,
 };
 pub(crate) use super::process::{
-    PREINSTALL_LOG_EVENT, PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
+    PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
     acquire_process_lock, new_process_owner, register_install_cancel, run_plugin_process,
 };
 pub(crate) use super::recovery::is_actionable_plugin_ref;
@@ -454,23 +454,17 @@ async fn install_with_guard(
         }
         if let Some(network_hint) = network_hint {
             log::warn!("network failure detected during plugin install: {network_hint}");
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!("[network] {network_hint}"),
-                },
-            );
+                }));
             // network_hint 已带 NETWORK_ERROR: 前缀，直接返回避免双重前缀
             return Err(network_hint.to_string());
         }
         if let Some(hint) = hint {
             log::warn!("git transport failure detected during plugin install: {hint}");
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!("[pnpm] {hint}"),
-                },
-            );
+                }));
             return Err(format!(
                 "PREINSTALL_FAILED: dsh plugin exited with code {exit_code} ({hint})"
             ));
@@ -480,12 +474,9 @@ async fn install_with_guard(
         // 指引，避免用户只看到「插件安装失败」。
         if let Some(store_hint) = store_hint {
             log::warn!("pnpm store incompatibility detected during plugin install: {store_hint}");
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: format!("[pnpm] {store_hint}"),
-                },
-            );
+                }));
             return Err(format!(
                 "PREINSTALL_FAILED: dsh plugin exited with code {exit_code} ({store_hint})"
             ));
@@ -539,12 +530,9 @@ async fn install_with_guard(
     }
 
     // 告知用户安装阶段结束；随后的服务重启由前端 continueAfterPreinstall 负责
-    let _ = window.emit(
-        PREINSTALL_LOG_EVENT,
-        PreinstallLogPayload {
+    let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
             line: format!("[harness] 已安装 {} 个插件", targets.len()),
-        },
-    );
+        }));
 
     log::info!(
         "Preinstall plugins installed successfully: {:?}",

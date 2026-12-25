@@ -8,9 +8,9 @@ import { useStore } from 'valtio-define'
 import { Info } from '@/components/info'
 import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
-import { useListen } from '@/hooks/use-listen'
+import { useTypedListen } from '@/hooks/use-listen'
 import { useRemoteShellMachine } from '@/hooks/use-remote-shell'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { HARNESS_HEAP_MAX_MB, HARNESS_HEAP_MIN_MB } from '@/store/modules/setting'
 import { ApplicationPreferences } from '@/ui/config/components/application-preferences'
@@ -70,7 +70,7 @@ function LocalApplication() {
   })
 
   // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这两份数据过期，重拉一次
-  useListen('setting_updated', () => {
+  useTypedListen(events.settingUpdated, () => {
     void refreshInfo()
     void refreshHeapLimit()
   })

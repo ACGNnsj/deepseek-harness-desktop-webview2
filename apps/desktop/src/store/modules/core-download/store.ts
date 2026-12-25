@@ -1,12 +1,11 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
-import type { InstallProgress } from '../harness'
 import type { CoreDownloadTask } from './types'
-import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { queryClient } from '@/config/client'
 import { queryKeys } from '@/config/query-keys'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { installPercent } from '@/utils/install-percent'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
@@ -85,7 +84,7 @@ export const coreDownload = defineStore({
       let unlisten: UnlistenFn | null = null
       let invalidated = false
       try {
-        unlisten = await listen<InstallProgress>('install-progress', (event) => {
+        unlisten = await events.installProgress.listen((event) => {
           const current = this.task
           if (!current || current.status !== 'running')
             return

@@ -135,7 +135,7 @@ pub(crate) async fn migrate(
     }
     let handle = app_handle.clone();
     let emit = move |payload: ProgressPayload| {
-        let _ = handle.emit(PROGRESS_EVENT, payload);
+        let _ = crate::bridge::events::emit(&handle.clone(), crate::bridge::events::DepsRootProgress(payload));
     };
     let app = app_handle.clone();
     mutation

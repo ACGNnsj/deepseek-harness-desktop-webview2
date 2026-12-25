@@ -1,3 +1,4 @@
+use tauri_specta::Event as _;
 use super::*;
 
 pub fn on_new_window(app_handle: crate::AppHandle, url: Url) {
@@ -57,7 +58,7 @@ pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) ->
                 path: path_str,
                 success,
             };
-            let _ = webview.emit("harness-download-finished", payload);
+            let _ = crate::bridge::events::emit(&webview.clone(), crate::bridge::events::HarnessDownloadFinished(payload));
             log::info!(
                 "[download] finished {} success={} path={:?}",
                 url,

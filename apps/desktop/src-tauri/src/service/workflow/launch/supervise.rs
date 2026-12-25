@@ -803,10 +803,9 @@ pub async fn launch_prepared(
                             |payload| {
                                 if let Some(app) = notifications.get() {
                                     status::emit_status(&ctx, app);
-                                    ctx.emit(
+                                    ctx.emit_event(
                                         app,
-                                        HARNESS_PROCESS_EXITED_EVENT,
-                                        payload,
+                                        crate::bridge::events::HarnessProcessExited(payload),
                                     );
                                 }
                             },

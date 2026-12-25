@@ -1,7 +1,7 @@
 import type { PluginRecoveryInfo } from './types'
-import { listen } from '@tauri-apps/api/event'
 import { defineStore } from 'valtio-define'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { harness } from '../harness'
 import { MAX_RECOVERY_ATTEMPTS } from './types'
 import { createRecovery } from './utils'
@@ -33,7 +33,7 @@ export const recovery = defineStore({
      */
     async listen() {
       try {
-        await listen<PluginRecoveryInfo>('plugin-recovery-required', (event) => {
+        await events.pluginRecoveryRequired.listen((event) => {
           this.setRuntimeRecovery(event.payload)
         })
       }

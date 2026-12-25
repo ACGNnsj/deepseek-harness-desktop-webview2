@@ -1,4 +1,4 @@
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 pub struct DownloadFinishedPayload {
     /// 原始下载地址（dsh 的 /api/session.export?sessionId=...）
     pub(crate) url: String,

@@ -25,7 +25,7 @@ use super::cancel::terminate_owned_install;
 use super::install::{install_internal, trust_policy_rejection};
 use super::installed::{ProfilePackageJson, installed_name, profile_dir};
 use super::preset::{PreinstallPluginInfo, bundled_dep_spec, bundled_plugin_dir, load_presets};
-use super::process::{PREINSTALL_LOG_EVENT, PreinstallLogPayload, ProcessOwner, new_process_owner};
+use super::process::{PreinstallLogPayload, ProcessOwner, new_process_owner};
 use crate::config;
 
 use manifest::internal_plugin_entry_is_ready;
@@ -47,8 +47,8 @@ mod materialize;
 /// 既不删已有链接也不做无效重试，交回启动编排的逃逸重拉处理。
 /// 内置插件阶段事件载荷：除开始/结束外定期发送 heartbeat，令前端只在安装确实
 /// 无进展时触发 inactivity deadline，同时仍受绝对上限约束。
-#[derive(serde::Serialize, Clone)]
-struct InternalPluginsPhase {
+#[derive(serde::Serialize, Clone, specta::Type)]
+pub struct InternalPluginsPhasePayload {
     phase: &'static str,
     detail: InternalPluginPhaseDetail,
     completed: usize,
@@ -59,9 +59,9 @@ struct InternalPluginsPhase {
     entry: Option<String>,
 }
 
-#[derive(serde::Serialize, Clone, Copy)]
+#[derive(serde::Serialize, Clone, Copy, specta::Type)]
 #[serde(rename_all = "lowercase")]
-enum InternalPluginPhaseDetail {
+pub enum InternalPluginPhaseDetail {
     Waiting,
     Checking,
     Installing,
@@ -80,16 +80,15 @@ fn emit_phase(
     total: usize,
     entry: Option<&str>,
 ) {
-    ctx.emit(
+    ctx.emit_event(
         app_handle,
-        "internal-plugins-phase",
-        InternalPluginsPhase {
+        crate::bridge::events::InternalPluginsPhase(InternalPluginsPhasePayload {
             phase,
             detail,
             completed,
             total,
             entry: entry.map(str::to_string),
-        },
+        }),
     );
 }
 

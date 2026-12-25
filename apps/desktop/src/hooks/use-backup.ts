@@ -34,7 +34,7 @@ export interface UseBackupsResult {
 /**
  * 备份列表与操作（react-query）。
  *
- * 备份设置存在桌面端 store，`update_app_config` 会触发 `setting_updated` 事件，
+ * 备份设置存在桌面端 store，`update_app_config` 会触发 `setting-updated` 事件，
  * 这里监听该事件一并失效重拉，保证列表与后端一致。
  */
 export function useBackups(profileId: string): UseBackupsResult {

@@ -343,7 +343,7 @@ fn emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
         "dsh plugins changed, emitting {} plugin(s) to frontend",
         plugins.len()
     );
-    ctx.emit(app_handle, PLUGINS_UPDATED_EVENT, &plugins);
+    ctx.emit_event(app_handle, crate::bridge::events::DshPluginsUpdated(plugins.clone()));
 }
 
 #[cfg(test)]

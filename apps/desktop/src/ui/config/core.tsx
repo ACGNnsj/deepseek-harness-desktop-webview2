@@ -1,4 +1,3 @@
-import type { InstallProgress } from '@/store/modules/harness'
 import type { CleanupPreview, DependenciesRootProgress, HarnessCore } from '@/types'
 import { ArrowRotateRight } from '@gravity-ui/icons'
 import { Button, Description, ListBox, Select, Spinner, Switch } from '@heroui/react'
@@ -13,9 +12,9 @@ import { Panel } from '@/components/panel'
 import { PathValue } from '@/components/path-value'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
-import { useListen } from '@/hooks/use-listen'
+import { useTypedListen } from '@/hooks/use-listen'
 import { loadRemoteMachines } from '@/hooks/use-remote'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { formatBytes } from '@/utils/format-bytes'
@@ -44,7 +43,7 @@ export function ConfigCore() {
   const { t } = useTranslation()
 
   // —— 核心列表数据层 ——
-  // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting_updated`，这里监听该事件
+  // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting-updated`，这里监听该事件
   // 一并失效重拉，保证「核心被外部 CLI 更新后重开面板即最新」。
   const queryClient = useQueryClient()
   const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
@@ -186,12 +185,12 @@ export function ConfigCore() {
     },
   })
 
-  useListen<DependenciesRootProgress>('deps-root://progress', (event) => {
-    const payload = event.payload
+  useTypedListen(events.depsRootProgress, (event) => {
+    const payload = event.payload as unknown as DependenciesRootProgress
     setDepsProgress(payload)
     setDepsLogs(prev => appendDepsLog(prev, payload, t))
   })
-  useListen<InstallProgress>('install-progress', (event) => {
+  useTypedListen(events.installProgress, (event) => {
     const active = formatSwitchToastRef.current
     if (!active)
       return

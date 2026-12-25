@@ -259,11 +259,7 @@ pub fn report_plugin_error(
         detail: String::new(),
         raw_error: error,
     };
-    ctx.emit(
-        &app_handle,
-        plugin::recovery::RECOVERY_REQUIRED_EVENT,
-        &info,
-    );
+    ctx.emit_event(&app_handle, crate::bridge::events::PluginRecoveryRequired(info));
     Ok(())
 }
 

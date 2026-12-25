@@ -1,10 +1,7 @@
 use super::*;
 
-/// 当前持有的 Harness 根进程意外退出时通知前端的专用事件。
-pub const HARNESS_PROCESS_EXITED_EVENT: &str = "harness-process-exited";
-
 /// Harness 根进程退出事件载荷。退出码在 Unix 被信号终止或系统查询失败时为空。
-#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+#[derive(Clone, Debug, serde::Serialize, PartialEq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessProcessExitedPayload {
     pub pid: u32,
@@ -292,7 +289,7 @@ pub fn on_owned_process_exit<R: tauri::Runtime>(
 ) -> Option<OwnedProcess> {
     on_owned_process_exit_at(ctx, pid, exit_code, |payload| {
         status::emit_status(ctx, app_handle);
-        ctx.emit(app_handle, HARNESS_PROCESS_EXITED_EVENT, payload);
+        ctx.emit_event(app_handle, crate::bridge::events::HarnessProcessExited(payload));
     })
 }
 

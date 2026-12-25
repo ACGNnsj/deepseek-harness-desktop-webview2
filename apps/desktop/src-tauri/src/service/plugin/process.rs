@@ -48,13 +48,10 @@ fn plugin_env_removals(envs: &HashMap<String, String>) -> Vec<&'static str> {
         .collect()
 }
 
-/// 前端监听的控制台事件名（进程输出行）
-pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
-
 const EMITTER_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 进程输出行事件载荷
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreinstallLogPayload {
     pub line: String,
@@ -773,12 +770,9 @@ fn spawn_line_emitter<R: Read + Send + 'static>(
 ) {
     std::thread::spawn(move || {
         read_lines(reader, &captured, |line| {
-            let _ = window.emit(
-                PREINSTALL_LOG_EVENT,
-                PreinstallLogPayload {
+            let _ = crate::bridge::events::emit(&window.clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                     line: line.to_string(),
-                },
-            );
+                }));
         });
         let _ = done.try_send(());
     });

@@ -7,7 +7,8 @@ import type {
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import i18next from 'i18next'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { isHostedServiceDocument } from '@/utils/window-presentation'
 import { recovery } from '../recovery'
 
@@ -30,7 +31,7 @@ import {
 export const recoveryActions = {
   async listenProcessExit() {
     try {
-      await listen<HarnessProcessExitedPayload>('harness-process-exited', (event) => {
+      await events.harnessProcessExited.listen((event) => {
         void this.handleProcessExit(event.payload)
       })
     }
@@ -155,8 +156,8 @@ export const recoveryActions = {
    */
   async listenInternalPhase() {
     try {
-      await listen<InternalPluginsPhasePayload>('internal-plugins-phase', (event) => {
-        const payload = event.payload
+      await events.internalPluginsPhase.listen((event) => {
+        const payload = event.payload as unknown as InternalPluginsPhasePayload
         runtime.pluginActivitySequence++
         runtime.pluginActivityReason = internalPluginReason(payload, runtime.pluginActivityReason, key => i18next.t(key))
         if (payload.phase !== 'done') {

@@ -28,7 +28,6 @@ use super::profile_dir;
 use super::PidGuard;
 use super::PreinstallLogPayload;
 use super::ProcessOwner;
-use super::PREINSTALL_LOG_EVENT;
 pub(crate) const MIN_TRUSTED_PNPM_MAJOR: u32 = 10;
 #[cfg(windows)]
 const WINDOWS_SPACE_PROBE_ARG: &str = "--config.dsh-probe=with space";
@@ -182,12 +181,9 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
         return Ok(());
     }
 
-    let _ = window.emit(
-        PREINSTALL_LOG_EVENT,
-        PreinstallLogPayload {
+    let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
             line: "[pnpm] bundled pnpm not found, downloading before plugin install".to_string(),
-        },
-    );
+        }));
 
     let tracker = download::ProgressTracker::new(window, 2);
     let url = download::Pnpm.get_download_url()?;
@@ -205,12 +201,9 @@ async fn ensure_bundled_pnpm(app_handle: &AppHandle, window: &Window) -> Result<
     // 捆绑 pnpm 落盘后，该依赖的安装根即托管根（映射表随之更新）。
     config::dependencies::record(app_handle, config::dependencies::DEP_PNPM, Some(dest));
 
-    let _ = window.emit(
-        PREINSTALL_LOG_EVENT,
-        PreinstallLogPayload {
+    let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
             line: "[pnpm] bundled pnpm ready".to_string(),
-        },
-    );
+        }));
     Ok(())
 }
 /// 捆绑版 pnpm 的主版本（读 `dependencies/pnpm/package.json` 的 version 字段）；

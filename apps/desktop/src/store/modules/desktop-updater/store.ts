@@ -1,12 +1,11 @@
 import type {
   DesktopAboutInfo,
-  DesktopDownloadProgress,
   DesktopUpdateInfo,
 } from './types'
-import { listen } from '@tauri-apps/api/event'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
-import { commands, unwrapIpc } from '@/ipc'
+import { commands, events, unwrapIpc } from '@/ipc'
+
 import { toast } from '@/utils/toast'
 import { setting } from '../setting'
 
@@ -178,7 +177,7 @@ export const desktopUpdater = defineStore({
 })
 
 // 模块级监听下载进度（应用生命周期内常驻）
-listen<DesktopDownloadProgress>('desktop-update-progress', (e) => {
+events.desktopUpdateProgress.listen((e) => {
   desktopUpdater.downloadProgress = e.payload.percentage
   // 后端附加提示（如主源失败已切换镜像源重试）→ toast 告知用户
   if (e.payload.message) {

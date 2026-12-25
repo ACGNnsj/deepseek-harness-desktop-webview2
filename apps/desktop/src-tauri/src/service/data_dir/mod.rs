@@ -121,7 +121,7 @@ pub struct MigrationOutcome {
 pub(crate) type ProgressSink<'a> = &'a (dyn Fn(ProgressPayload) + Send + Sync);
 
 /// 进度事件载荷（camelCase 与前端字段一致）。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressPayload {
     /// `migrate` / `rollback`
@@ -234,7 +234,7 @@ pub(crate) async fn migrate(
     migrate::plan(&app_handle, &source, &target)?;
     let handle = app_handle.clone();
     let emit = move |payload: ProgressPayload| {
-        let _ = handle.emit(PROGRESS_EVENT, payload);
+        let _ = crate::bridge::events::emit(&handle.clone(), crate::bridge::events::DataDirProgress(payload));
     };
     let app = app_handle.clone();
     mutation.spawn_blocking(move || migrate::run(&app, &source, &target, &emit))
@@ -254,7 +254,7 @@ pub(crate) async fn rollback(
     let current = crate::config::get_dsh_data_path(&app_handle);
     let handle = app_handle.clone();
     let emit = move |payload: ProgressPayload| {
-        let _ = handle.emit(PROGRESS_EVENT, payload);
+        let _ = crate::bridge::events::emit(&handle.clone(), crate::bridge::events::DataDirProgress(payload));
     };
     let app = app_handle.clone();
     mutation.spawn_blocking(move || {

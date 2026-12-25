@@ -51,7 +51,7 @@ export function ConfigProfile() {
     queryKey: queryKeys.profiles,
     queryFn: () => unwrapIpc(commands.getProfiles()),
   })
-  // 切换档案会写桌面端 store（触发 `setting_updated`），监听该事件一并失效重拉，
+  // 切换档案会写桌面端 store（触发 `setting-updated`），监听该事件一并失效重拉，
   // 保证面板列表与后端设置始终一致。
   useInvalidateOnSettingUpdated(queryKeys.profiles)
 

@@ -97,12 +97,9 @@ pub(super) fn reset_modules_metadata_if_store_differs(
         "the pnpm in use resolves a different store than the profile record ({recorded_store}); resetting profile modules metadata"
     );
     if reset_incompatible_modules_metadata(ctx, app_handle) {
-        let _ = window.emit(
-            PREINSTALL_LOG_EVENT,
-            PreinstallLogPayload {
+        let _ = crate::bridge::events::emit(&(*window).clone(), crate::bridge::events::PreinstallLog(PreinstallLogPayload {
                 line: "[pnpm] the pnpm in use resolves a different store than this profile's modules metadata; rebuilding the profile modules metadata".to_string(),
-            },
-        );
+            }));
     }
 }
 
