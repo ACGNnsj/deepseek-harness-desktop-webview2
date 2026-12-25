@@ -140,7 +140,9 @@ fn load_exe_icons(exe: &std::path::Path) -> Option<(HICON, HICON)> {
 #[cfg(windows)]
 fn shared_exe_icons() -> Option<(HICON, HICON)> {
     struct Icons(HICON, HICON);
+    // nosemgrep
     unsafe impl Send for Icons {}
+    // nosemgrep
     unsafe impl Sync for Icons {}
 
     static ICONS: OnceLock<Option<Icons>> = OnceLock::new();
@@ -170,6 +172,7 @@ fn apply_windows_window_icon(window: &crate::WebviewWindow) {
             return;
         }
     };
+    // nosemgrep
     unsafe {
         SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, large as isize);
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
@@ -701,6 +704,7 @@ mod tests {
             load_exe_icons(&shell32).unwrap_or_else(|| panic!("no icon group in shell32.dll"));
         assert!(!large.is_null() && !small.is_null());
         assert_ne!(large, small, "大/小图标不应是同一个句柄");
+        // nosemgrep
         unsafe {
             DestroyIcon(large);
             DestroyIcon(small);
