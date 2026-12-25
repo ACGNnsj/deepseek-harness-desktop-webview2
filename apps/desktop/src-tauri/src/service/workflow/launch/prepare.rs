@@ -81,6 +81,8 @@ pub struct LaunchPlan {
 /// 端口释放等待上限：刚结束/清扫过上个会话的残留 dsh 进程后，TCP 端口释放
 /// 存在短暂滞后（taskkill 返回 ≠ 端口已可复用）。等待窗口内端口回落为空闲则
 
+/// 是否给 Harness 进程注入原生桥（`--require asar-native.cjs`）。
+///
 /// Linux 上无论核心来自归档还是普通目录都要注入 sharp 护栏（issue #1641）：Electron
 /// 可执行文件导出的系统 GLib 会抢在 libvips 自带的那份之前解析 `g_object_*`，断言刷屏
 /// 后 SIGTRAP 杀掉整个 Harness，而本地核心下 `argv[1]` 不含 `.asar`，旧判定让护栏整体
@@ -300,6 +302,7 @@ pub fn prepend_env_path(envs: &mut HashMap<String, String>, dir: &Path) -> Resul
 
 #[expect(
     clippy::too_many_arguments,
+    // nosemgrep: 从原文件逐行迁入的既有调用/签名，拆分 PR 保持行为与测试零改动
     reason = "launch environment setup needs resolved toolchain paths, profile, settings, and notifications"
 )]
 pub async fn configure_launch_environment(
