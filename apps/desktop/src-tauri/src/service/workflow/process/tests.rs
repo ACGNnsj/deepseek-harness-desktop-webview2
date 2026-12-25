@@ -205,7 +205,7 @@ fn exit_closes_registration_before_stop_but_installer_keeps_restarts_available()
 
 #[test]
 fn orphan_port_reclaim_preserves_every_registered_profile_process() {
-    let source = include_str!("inspect.rs");
+    let source = include_str!("win_stop.rs");
     let reclaim = source
         .split("pub fn reclaim_orphan_port(")
         .nth(1)
@@ -1660,7 +1660,7 @@ fn native_process_snapshot_preserves_raw_command_line_and_filetime() {
         assert_eq!(entry.created, expected);
         assert!(entry.command_line.ends_with(&raw));
 
-        let source = include_str!("win_snapshot.rs");
+        let source = include_str!("win_process_snapshot.rs");
         let snapshot = source
             .split("pub fn windows_process_snapshot(")
             .nth(1)
