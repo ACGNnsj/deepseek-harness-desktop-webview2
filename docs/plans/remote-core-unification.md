@@ -69,7 +69,7 @@ Tauri 桌面壳 (Rust)          apps/desktop/src-tauri/src/bridge/remote.rs
 | 原语 | 本机（Rust） | 远端（TS + SSH） | 可否复用 |
 | --- | --- | --- | --- |
 | 装 / 重装某版本 | `service/download/*` + `config/dependencies.rs` | `host/service/bootstrap.utils.ts` 生成 POSIX 脚本经 SSH 执行 | 否，两份代码 |
-| 版本清单 | `service/download/github.rs: fetch_dsh_pkg_releases` | `host/utils/version.ts: listGithubReleases` | 逻辑同构，代码不同 |
+| 版本清单 | `service/download/github/mod.rs: fetch_dsh_pkg_releases` | `host/utils/version.ts: listGithubReleases` | 逻辑同构，代码不同 |
 | 版本兼容门槛 | `service/core/source.rs: app_core_meets_baseline`（0.2.2-rc.1） | `host/service/bootstrap.utils.ts: assertSupportedDshVersion` | 否，两份判定 |
 | 「激活某版本」 | 改依赖根指向 `dependencies/<tag>` 槽位 | 重启远端实例（pidfile kill → 重拉起） | 语义近似，机制不同 |
 | 完整性校验 | release digest → `verify_sha256` | release digest / npm integrity / node SHASUMS | 同思路 |
