@@ -23,7 +23,7 @@
 //! - [`core`]：对外接口（状态 / 启用 / 清理）
 
 mod core;
-pub mod ownership;
+pub use dsh_cli_shim::ownership;
 mod path;
 mod shim;
 

@@ -1,5 +1,3 @@
-use super::*;
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::super::test_util::{sample_dsh_home, sample_shim_paths, shim_paths_for};
@@ -242,8 +240,8 @@ pub(super) mod tests {
         write_shim_file(&target, content).unwrap();
 
         let bytes = std::fs::read(&target).unwrap();
-        let codepage = crate::utils::console_code_page();
-        match crate::utils::encode_multibyte(content, codepage) {
+        let codepage = crate::windows::console_code_page();
+        match crate::windows::encode_multibyte(content, codepage) {
             Some(encoded) => {
                 assert_ne!(
                     bytes,
@@ -252,7 +250,7 @@ pub(super) mod tests {
                 );
                 assert_eq!(bytes, encoded);
                 assert_eq!(
-                    crate::utils::decode_multibyte(&bytes, codepage).as_deref(),
+                    crate::windows::decode_multibyte(&bytes, codepage).as_deref(),
                     Some(content),
                     "cmd shim must round-trip through the console code page"
                 );
@@ -323,9 +321,9 @@ pub(super) mod tests {
 
         write_shim_file(&target, &format!("{header}rem C:\\Users\\小蔡\\fixed\r\n")).unwrap();
 
-        let codepage = crate::utils::console_code_page();
+        let codepage = crate::windows::console_code_page();
         let fixed = format!("{header}rem C:\\Users\\小蔡\\fixed\r\n");
-        let expected = crate::utils::encode_multibyte(&fixed, codepage)
+        let expected = crate::windows::encode_multibyte(&fixed, codepage)
             .unwrap_or_else(|| fixed.as_bytes().to_vec());
         assert_eq!(std::fs::read(&target).unwrap(), expected);
         let _ = std::fs::remove_dir_all(&dir);
@@ -459,7 +457,7 @@ pub(super) mod tests {
 
         assert!(modified.is_file(), "modified shim must not be deleted");
         assert!(!bin_dir.join(other_name).exists(), "untouched shim must be removed");
-        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        let ownership = crate::ownership::read_ownership(&bin_dir);
         assert!(
             ownership
                 .diffs
@@ -514,7 +512,7 @@ pub(super) mod tests {
             assert!(bin_dir.join(NODE_SHIM_SH_NAME).is_file());
             assert!(bin_dir.join(PNPM_SHIM_SH_NAME).is_file());
         }
-        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        let ownership = crate::ownership::read_ownership(&bin_dir);
         assert!(ownership.last_applied_at.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -538,7 +536,7 @@ pub(super) mod tests {
             std::fs::read_to_string(&user_cmd).unwrap(),
             "#!/bin/sh\necho user command\n"
         );
-        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        let ownership = crate::ownership::read_ownership(&bin_dir);
         assert!(
             ownership
                 .diffs
@@ -567,7 +565,7 @@ pub(super) mod tests {
         write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
 
         assert_eq!(std::fs::read_to_string(&target).unwrap(), edited);
-        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        let ownership = crate::ownership::read_ownership(&bin_dir);
         assert!(
             ownership
                 .diffs
@@ -627,7 +625,7 @@ pub(super) mod tests {
                 .file_type()
                 .is_symlink()
         );
-        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        let ownership = crate::ownership::read_ownership(&bin_dir);
         assert!(
             ownership
                 .diffs

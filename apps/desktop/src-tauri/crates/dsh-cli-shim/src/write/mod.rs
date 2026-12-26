@@ -1,14 +1,10 @@
 //! shim 落盘：生成标记识别、悬空符号链接处理、用户文件保留、按外部解析方的
 //! 代码页编码（cmd 用系统代码页、ps1 用带 BOM 的 UTF-8）与写入编排。
 
-use crate::app_services::{ensure_services};
-use crate::AppHandle;
-use crate::config;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::Runtime;
 #[cfg(windows)]
 use super::SHIM_PS1_NAME;
 #[cfg(not(windows))]
@@ -86,7 +82,7 @@ fn encode_shim(target: &Path, content: &str) -> Vec<u8> {
     match target.extension().and_then(|ext| ext.to_str()) {
         Some("cmd") | Some("bat") => {
             if let Some(bytes) =
-                crate::utils::encode_multibyte(content, crate::utils::console_code_page())
+                crate::windows::encode_multibyte(content, crate::windows::console_code_page())
             {
                 return bytes;
             }
@@ -212,9 +208,9 @@ fn replace_shim_file(temp: &Path, target: &Path) -> std::io::Result<()> {
 fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     let target = bin_dir.join(name);
     if is_dangling_symlink(&target) {
-        let ownership = super::super::ownership::read_ownership(bin_dir);
+        let ownership = crate::ownership::read_ownership(bin_dir);
         if !ownership.shims.contains_key(name) {
-            super::super::ownership::record_diff(
+            crate::ownership::record_diff(
                 bin_dir,
                 format!(
                     "{} is a dangling symlink without a DSH ownership record; left untouched",
@@ -229,7 +225,7 @@ fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
                 target.display()
             )
         })?;
-        super::super::ownership::clear_shim_record(bin_dir, name)?;
+        crate::ownership::clear_shim_record(bin_dir, name)?;
         return Ok(true);
     }
     if !target.is_file() || is_foreign_file(&target) {
@@ -238,12 +234,12 @@ fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     if !is_generated_shim(&target) {
         return Ok(false);
     }
-    let ownership = super::super::ownership::read_ownership(bin_dir);
+    let ownership = crate::ownership::read_ownership(bin_dir);
     if let Some(record) = ownership.shims.get(name)
         && let Ok(bytes) = fs::read(&target)
-        && super::super::ownership::sha256_hex(&bytes) != record.sha256
+        && crate::ownership::sha256_hex(&bytes) != record.sha256
     {
-        super::super::ownership::record_diff(
+        crate::ownership::record_diff(
             bin_dir,
             format!(
                 "{} was modified after DSH created it; left untouched",
@@ -254,7 +250,7 @@ fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     }
     fs::remove_file(&target)
         .map_err(|e| format!("SHIM_REMOVE_FAILED: remove {} failed: {e}", target.display()))?;
-    super::super::ownership::clear_shim_record(bin_dir, name)?;
+    crate::ownership::clear_shim_record(bin_dir, name)?;
     Ok(true)
 }
 /// 写入 shim 并提交 ownership 记录：写入前核对已登记哈希以保留真实用户修改；
@@ -268,9 +264,9 @@ fn write_registered_shim(
     recorded_target: Option<&Path>,
 ) -> Result<bool, String> {
     if is_dangling_symlink(target) {
-        let ownership = super::super::ownership::read_ownership(bin_dir);
+        let ownership = crate::ownership::read_ownership(bin_dir);
         if !ownership.shims.contains_key(name) {
-            super::super::ownership::record_diff(
+            crate::ownership::record_diff(
                 bin_dir,
                 format!(
                     "{} is a dangling symlink without a DSH ownership record; left untouched",
@@ -281,7 +277,7 @@ fn write_registered_shim(
         }
     }
     if target.exists() && is_foreign_file(target) {
-        super::super::ownership::record_diff(
+        crate::ownership::record_diff(
             bin_dir,
             format!(
                 "{} is owned by another program; DSH did not overwrite it",
@@ -291,12 +287,12 @@ fn write_registered_shim(
         return Ok(false);
     }
     if target.exists() {
-        let ownership = super::super::ownership::read_ownership(bin_dir);
+        let ownership = crate::ownership::read_ownership(bin_dir);
         if let Some(record) = ownership.shims.get(name)
             && let Ok(bytes) = fs::read(target)
-            && super::super::ownership::sha256_hex(&bytes) != record.sha256
+            && crate::ownership::sha256_hex(&bytes) != record.sha256
         {
-            super::super::ownership::record_diff(
+            crate::ownership::record_diff(
                 bin_dir,
                 format!(
                     "{} was modified after DSH created it; DSH did not overwrite it",
@@ -317,7 +313,7 @@ fn write_registered_shim(
     match write_shim_file(target, content) {
         Ok(true) => {}
         Ok(false) => {
-            super::super::ownership::record_diff(
+            crate::ownership::record_diff(
                 bin_dir,
                 format!(
                     "{} is owned by another program; DSH did not overwrite it",
@@ -333,7 +329,7 @@ fn write_registered_shim(
     }
     let bytes = encode_shim(target, content);
     if let Err(error) =
-        super::super::ownership::record_shim(bin_dir, name, tool, recorded_target, &bytes)
+        crate::ownership::record_shim(bin_dir, name, tool, recorded_target, &bytes)
     {
         restore_previous_shim(target, &previous);
         return Err(error);
@@ -370,106 +366,6 @@ pub fn user_dsh_preserved(bin_dir: &Path) -> bool {
     };
     path.is_file() && is_foreign_file(&path)
 }
-/// shim 生成时烘焙的依赖路径：按依赖映射表解析，可能指向 AppData 之外的任意
-/// 位置（如安装目录的 `resources/*` 捆绑副本）。
-pub fn shim_paths<R: Runtime>(
-    app_handle: &AppHandle<R>,
-    bin_dir: &Path,
-) -> Result<ShimPaths, String> {
-    // 运行时只有一个：随包 Electron（Node 模式）。若取不到就整体失败——
-    // 烘焙一个不存在的路径只会让 shim 在用户终端里静默失效。
-    let node_bin = config::node_executable(app_handle)?;
-    // issue #1530 / #1731：系统信任库开关只下发给认识它的运行时（不认识会让 node
-    // 以 bad option 拒绝启动），并且只落在各 shim 自己 node 的 argv 上，不经
-    // NODE_OPTIONS 泄漏给 pnpm 派生的 lifecycle 子进程。
-    let system_ca = config::proxy::node_path_supports_system_ca(
-        &ensure_services(app_handle).caches,
-        &node_bin,
-    );
-    // 本机有版本兼容的原生 Node 时优先用它（issue #1739）：Electron 是 GUI 镜像、
-    // 没有控制台，工具树不该落在它上面。
-    #[cfg(windows)]
-    let user_node = super::super::path::find_user_node(bin_dir);
-    #[cfg(not(windows))]
-    let user_node: Option<PathBuf> = {
-        let _ = bin_dir;
-        None
-    };
-    let toolchain = crate::service::toolchain::resolve(app_handle, None);
-    let tool_node = toolchain
-        .node
-        .path
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|path| path.is_file());
-    let npm_cli = toolchain
-        .npm
-        .path
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|path| path.is_file());
-    let pnpm_cli = toolchain
-        .pnpm
-        .path
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|path| path.is_file());
-    let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
-    let tool_node_electron = toolchain.node.source == crate::service::toolchain::ToolSource::Bundled;
-    Ok(ShimPaths {
-        node_bin,
-        tool_node,
-        tool_node_electron,
-        npm_cli,
-        pnpm_cli,
-        pnpm_native,
-        npm_candidates: toolchain
-            .npm
-            .candidates_checked
-            .iter()
-            .map(|candidate| candidate.path.clone())
-            .collect(),
-        pnpm_candidates: toolchain
-            .pnpm
-            .candidates_checked
-            .iter()
-            .map(|candidate| candidate.path.clone())
-            .collect(),
-        node_takeover: toolchain.node.takeover_enabled,
-        npm_takeover: toolchain.npm.takeover_enabled,
-        pnpm_takeover: toolchain.pnpm.takeover_enabled,
-        dsh_bin: config::get_dsh_binary_path(app_handle),
-        pnpm_bin: config::get_pnpm_binary_path(app_handle),
-        bundled_git_dir: bundled_git_dir(app_handle),
-        system_ca,
-        user_node,
-        hide_console: false,
-    })
-}
-/// 捆绑 MinGit 的 `cmd` 目录（系统 Git 缺 HTTPS helper 时由 shim 注入 PATH）。
-#[cfg(windows)]
-fn bundled_git_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
-    config::get_mingit_binary_path(app_handle)
-        .parent()
-        .map(Path::to_path_buf)
-}
-#[cfg(not(windows))]
-fn bundled_git_dir<R: Runtime>(_app_handle: &AppHandle<R>) -> Option<PathBuf> {
-    None
-}
-/// 将 shim 文件写入 bin 目录；目标已存在但非本应用生成的同名文件时跳过（保留）。
-/// 目标为悬空符号链接时先移除链接再写入（链接目标已失效，保留只会让写入
-/// 报 ENOENT）。
-///
-/// 覆盖式仅针对本应用生成的 shim（自愈时内容与当前安装一致）；用户手动放置的
-/// 同名 `dsh`/`pnpm` 一律保留不动，避免覆盖用户自己的安装与配置。
-pub fn write_shims<R: Runtime>(
-    app_handle: &AppHandle<R>,
-    bin_dir: &Path,
-) -> Result<Vec<String>, String> {
-    let paths = shim_paths(app_handle, bin_dir)?;
-    write_shims_at(bin_dir, &paths, &config::get_dsh_data_path(app_handle))
-}
 /// [`write_shims`] 的可注入版本：路径由调用方给定。
 ///
 /// 生产入口从 `ElectronClient` 解析运行时，而单元测试没有该状态；测试需要验证
@@ -481,12 +377,12 @@ pub fn write_shims_at(
 ) -> Result<Vec<String>, String> {
     fs::create_dir_all(bin_dir)
         .map_err(|e| format!("SHIM_MKDIR_FAILED: create bin dir failed: {e}"))?;
-    super::super::ownership::clear_diffs(bin_dir);
-    let mut written = Vec::new();
-
-    if config::asar_ancestor(&paths.dsh_bin).is_some() {
-        crate::service::core::prepare_native_bridge(bin_dir)?;
+    if dsh_asar::asar_ancestor(&paths.dsh_bin).is_some() {
+        crate::native::prepare_native_bridge(bin_dir)?;
     }
+
+    crate::ownership::clear_diffs(bin_dir);
+    let mut written = Vec::new();
 
     // Electron 是 GUI 镜像、进程没有控制台（issue #1739）：给它的进程补一条隐藏
     // 控制台，pnpm 的 shell 调用与 .cmd 垫片逐级继承，不再各建可见窗口。
@@ -654,39 +550,6 @@ pub fn write_shims_at(
     }
     Ok(written)
 }
-/// 内部插件安装专用 pnpm shim 的路径：固定落在应用 bin 目录下的独立子目录，
-/// 因此不依赖用户是否开启 pnpm takeover，也不会把 pnpm 抢到用户终端里。
-pub fn internal_pnpm_shim_dir<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
-    super::super::get_bin_dir(app_handle).join(super::INTERNAL_PNPM_SHIM_DIR_NAME)
-}
-/// 内部插件安装专用 pnpm shim 的路径表：始终直指随包 Electron 与 bundled pnpm，
-/// 不经过工具链探测结果，避免用户 pnpm 目录/环境把实际安装带回代理。
-fn internal_pnpm_shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, String> {
-    let node_bin = config::node_executable(app_handle)?;
-    let system_ca = config::proxy::node_path_supports_system_ca(
-        &ensure_services(app_handle).caches,
-        &node_bin,
-    );
-    Ok(ShimPaths {
-        node_bin,
-        tool_node: None,
-        tool_node_electron: false,
-        npm_cli: None,
-        pnpm_cli: None,
-        pnpm_native: false,
-        npm_candidates: Vec::new(),
-        pnpm_candidates: Vec::new(),
-        node_takeover: false,
-        npm_takeover: false,
-        pnpm_takeover: false,
-        dsh_bin: config::get_dsh_binary_path(app_handle),
-        pnpm_bin: config::get_pnpm_binary_path(app_handle),
-        bundled_git_dir: bundled_git_dir(app_handle),
-        system_ca,
-        user_node: None,
-        hide_console: false,
-    })
-}
 /// 写入内部插件安装专用 pnpm shim；返回实际生成的文件名。
 pub fn write_internal_pnpm_shim_at(
     shim_dir: &Path,
@@ -737,21 +600,7 @@ pub fn write_internal_pnpm_shim_at(
     }
     Ok(written)
 }
-/// 确保内部插件安装专用 pnpm shim 存在并与当前 bundled pnpm / Electron 路径一致。
-pub fn ensure_internal_pnpm_shims<R: Runtime>(
-    app_handle: &AppHandle<R>,
-) -> Result<(PathBuf, Vec<String>), String> {
-    let shim_dir = internal_pnpm_shim_dir(app_handle);
-    let paths = internal_pnpm_shim_paths(app_handle)?;
-    let written = write_internal_pnpm_shim_at(&shim_dir, &paths)?;
-    Ok((shim_dir, written))
-}
-/// 公共 bin 目录中由 DSH 生成且可执行的 pnpm shim 所在目录；外来文件不可信。
-pub fn trusted_public_pnpm_shim_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
-    let bin_dir = super::super::get_bin_dir(app_handle);
-    trusted_pnpm_shim_dir(&bin_dir).then_some(bin_dir)
-}
-fn trusted_pnpm_shim_dir(bin_dir: &Path) -> bool {
+pub fn trusted_pnpm_shim_dir(bin_dir: &Path) -> bool {
     #[cfg(windows)]
     {
         [PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME].iter().all(|name| {

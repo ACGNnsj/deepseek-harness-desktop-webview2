@@ -1,0 +1,25 @@
+[package]
+name = "dsh-cli-shim"
+version = "0.1.0"
+edition = "2024"
+description = "Pure-Rust CLI shim generation, writing, and ownership tracking for dsh"
+
+[dependencies]
+base64 = "0.22"
+dsh-asar = { path = "../dsh-asar" }
+log = "0.4"
+serde = { version = "1", features = [ "derive" ] }
+serde_json = "1"
+sha2 = "0.10"
+time = { version = "0.3", features = [ "formatting" ] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Globalization",
+  "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+dunce = "1.0.5"
+tempfile = "3"
+tokio = { version = "1", features = [ "rt-multi-thread", "macros", "process", "time", "io-util" ] }
