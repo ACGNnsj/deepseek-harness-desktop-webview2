@@ -189,9 +189,18 @@ jobs:
           ref: ${{ needs.prepare.outputs.source_ref }}
           persist-credentials: false
 
+      - name: Checkout workflow macOS build action
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .workflow-actions
+          sparse-checkout: .github/actions/build-macos
+          persist-credentials: false
+
       - name: Build macOS artifact
         if: steps.check.outputs.should_run == 'true'
-        uses: ./.github/actions/build-macos
+        uses: ./.workflow-actions/.github/actions/build-macos
         with:
           id: ${{ matrix.id }}
           target: ${{ matrix.target }}
