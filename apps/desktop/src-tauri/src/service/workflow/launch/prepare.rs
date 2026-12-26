@@ -380,9 +380,11 @@ pub async fn configure_launch_environment(
     let pnpm_version_cache = services_state
         .as_ref()
         .map(|state| state.caches.pnpm_version_cache.as_ref());
+    let cache_file = notifications.get().map(config::pnpm_version_cache_path);
     match crate::service::plugin::harness_prefer_bundled_pnpm_from(
         plugin,
         pnpm_version_cache,
+        cache_file.as_deref(),
         profile_root,
         &pnpm_root,
         &pnpm_binary,
