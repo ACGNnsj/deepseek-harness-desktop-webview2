@@ -1227,4 +1227,36 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&profile);
     }
+
+    #[test]
+    fn self_contained_bundle_without_dependencies() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("package.json"), br#"{"name":"preset"}"#).unwrap();
+        assert!(super::install::is_self_contained_bundle(root.path()));
+    }
+
+    #[test]
+    fn self_contained_bundle_with_all_deps_bundled() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("package.json"),
+            br#"{"name":"preset","dependencies":{"@scope/a":"1.0.0"},"optionalDependencies":{"b":"2.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules/@scope/a")).unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules/b")).unwrap();
+        assert!(super::install::is_self_contained_bundle(root.path()));
+    }
+
+    #[test]
+    fn bundle_with_external_dependency_is_not_self_contained() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("package.json"),
+            br#"{"name":"preset","dependencies":{"a":"1.0.0","external":"^3.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.path().join("node_modules/a")).unwrap();
+        assert!(!super::install::is_self_contained_bundle(root.path()));
+    }
 }
