@@ -5,6 +5,7 @@ members = [
   "crates/dsh-asar",
   "crates/dsh-backup-archive",
   "crates/dsh-plugin-recovery",
+  "crates/dsh-cli-shim",
 ]
 default-members = [
   ".",
@@ -12,6 +13,7 @@ default-members = [
   "crates/dsh-asar",
   "crates/dsh-backup-archive",
   "crates/dsh-plugin-recovery",
+  "crates/dsh-cli-shim",
 ]
 resolver = "3"
 
@@ -44,6 +46,7 @@ dsh-fs-guard = { path = "crates/dsh-fs-guard" }
 dsh-asar = { path = "crates/dsh-asar" }
 dsh-backup-archive = { path = "crates/dsh-backup-archive" }
 dsh-plugin-recovery = { path = "crates/dsh-plugin-recovery" }
+dsh-cli-shim = { path = "crates/dsh-cli-shim" }
 tauri = { version = "2", default-features = false, features = [
   "wry",
   "tray-icon",

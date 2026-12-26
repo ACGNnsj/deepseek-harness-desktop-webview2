@@ -1,7 +1,6 @@
 use crate::config;
 use crate::service::fs_guard;
 use crate::AppHandle;
-use base64::Engine;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
@@ -14,14 +13,7 @@ pub const DESKTOP_PROFILE: &str = DEFAULT_PROFILE;
 /// dsh 自身的默认档案（上游模板，桌面端不特殊对待）
 pub const WEB_PROFILE: &str = "web";
 pub(crate) fn carrier_node_args(desktop_host: bool) -> [std::ffi::OsString; 2] {
-    let source = base64::engine::general_purpose::STANDARD.encode(include_str!("carrier.mjs"));
-    [
-        "--input-type=module".into(),
-        format!(
-            "--eval=import('data:text/javascript;base64,{source}').then(m=>m.main({desktop_host}))"
-        )
-        .into(),
-    ]
+    dsh_cli_shim::carrier_node_args(desktop_host).map(Into::into)
 }
 /// 新建档案的初始 bundles：web 模板（`@deepseek-ai/dsh-base` +
 /// `@deepseek-ai/dsh-web-app`，与 dsh-app-boot `PROFILE_TEMPLATES.web` 一致）。
