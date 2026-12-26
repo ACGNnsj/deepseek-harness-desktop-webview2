@@ -498,6 +498,7 @@ pub(super) fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> b
     let mut pending = Vec::new();
     let mut clear_epoch = service_log_clear_epoch(&services, &log_path);
     let mut next_liveness = Instant::now() + Duration::from_millis(500);
+    let mut idle_sleep = TAIL_POLL_MIN;
     loop {
         if !handler.control_captured() {
             recover_relay_control_line(&log_path, &mut handler);
@@ -513,8 +514,12 @@ pub(super) fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> b
             &mut clear_epoch,
             &open_at,
         ) {
-            TailPoll::Progressed => continue,
+            TailPoll::Progressed => {
+                idle_sleep = TAIL_POLL_MIN;
+                continue;
+            }
             TailPoll::RetryFile => {
+                idle_sleep = TAIL_POLL_MIN;
                 if !wait_for_tail_retry(&alive, &mut next_liveness) {
                     break;
                 }
@@ -537,7 +542,14 @@ pub(super) fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> b
                 break;
             }
         }
-        thread::sleep(Duration::from_millis(20));
+        // 启动阶段尚未捕获控制行/URL 前保持最低轮询间隔，不增加首包响应延迟；
+        // 进入常驻空闲后按指数退避（20ms -> 40ms -> 80ms -> 160ms -> 200ms），
+        // 显著降低后台线程唤醒次数与系统调用频率。
+        if !handler.control_captured() {
+            idle_sleep = TAIL_POLL_MIN;
+        }
+        thread::sleep(idle_sleep);
+        idle_sleep = next_idle_sleep(idle_sleep);
     }
     flush_tail_handler(&mut pending, &mut handler);
     handler.retry_pending_launch_url(true);
@@ -681,4 +693,32 @@ pub(super) fn drain_backup_from_offset(
 #[cfg(not(unix))]
 pub(super) fn same_log_file(_file: &std::fs::File, _path: &Path) -> bool {
     true
+}
+
+const TAIL_POLL_MIN: Duration = Duration::from_millis(20);
+const TAIL_POLL_MAX: Duration = Duration::from_millis(200);
+
+fn next_idle_sleep(current: Duration) -> Duration {
+    current.saturating_mul(2).min(TAIL_POLL_MAX)
+}
+
+#[cfg(test)]
+mod tail_backoff_tests {
+    use super::*;
+
+    #[test]
+    fn idle_sleep_backs_off_exponentially_and_caps_at_max() {
+        let mut sleep = TAIL_POLL_MIN;
+        assert_eq!(sleep, Duration::from_millis(20));
+        sleep = next_idle_sleep(sleep);
+        assert_eq!(sleep, Duration::from_millis(40));
+        sleep = next_idle_sleep(sleep);
+        assert_eq!(sleep, Duration::from_millis(80));
+        sleep = next_idle_sleep(sleep);
+        assert_eq!(sleep, Duration::from_millis(160));
+        sleep = next_idle_sleep(sleep);
+        assert_eq!(sleep, Duration::from_millis(200));
+        sleep = next_idle_sleep(sleep);
+        assert_eq!(sleep, Duration::from_millis(200));
+    }
 }

@@ -92,16 +92,20 @@ async fn download_with_retry<'a, R: Runtime>(
     // 多条完全相同行（历史 issue：一个文件的下载任务却出现多条日志）。
     tracker.update(0.0, String::new(), format!("Download {}", url));
 
-    // 创建具备 User-Agent 的客户端
-    let client = crate::config::proxy::http_client_builder(tracker.window.app_handle())?
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (deepseek-harness-desktop)")
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| {
-            log::error!("Failed to create HTTP client: {}", e);
-            e.to_string()
-        })?;
+    // 复用具备 User-Agent 与分段超时的共享客户端
+    let client = crate::config::proxy::http_client(
+        tracker.window.app_handle(),
+        crate::config::proxy::HttpClientConfig {
+            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (deepseek-harness-desktop)",
+            timeout: None,
+            connect_timeout: Some(std::time::Duration::from_secs(20)),
+            read_timeout: Some(Duration::from_secs(30)),
+        },
+    )
+    .map_err(|e| {
+        log::error!("Failed to create HTTP client: {}", e);
+        e
+    })?;
 
     // GitHub CDN（objects/release-assets.githubusercontent.com）的大文件传输
     // 偶发中途断流（连接被重置、chunked body 提前结束，表现为"error decoding

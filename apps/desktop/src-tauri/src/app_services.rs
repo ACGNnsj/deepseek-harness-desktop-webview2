@@ -35,6 +35,7 @@ pub struct DesktopServices {
     #[cfg(target_os = "macos")]
     pub macos_fullscreen_menu_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     pub last_emitted_theme: Mutex<Option<DshTheme>>,
+    pub last_theme_meta: Mutex<Option<crate::config::ThemeMetaStamp>>,
 }
 
 /// 磁盘元数据解析缓存：全部以「路径 + mtime」为键，切换 data_dir / deps_root
@@ -50,6 +51,7 @@ pub struct RuntimeCaches {
     pub manifest_cache: Arc<Mutex<Option<(PathBuf, u64, crate::config::manifest::Manifest)>>>,
     pub node_version_cache: Arc<Mutex<Option<(NodeVersionIdentity, String)>>>,
     pub pnpm_version_cache: Arc<Mutex<Option<(PnpmVersionIdentity, Option<u32>)>>>,
+    pub http_clients: Arc<Mutex<HashMap<crate::config::proxy::HttpClientCacheKey, reqwest::Client>>>,
     pub setting_lock: Arc<Mutex<()>>,
 }
 
@@ -75,6 +77,10 @@ impl RuntimeCaches {
             .pnpm_version_cache
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = None;
+        self.http_clients
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
     }
 }
 

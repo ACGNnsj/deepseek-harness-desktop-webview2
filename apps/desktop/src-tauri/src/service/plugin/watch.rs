@@ -266,41 +266,86 @@ pub fn list(ctx: &ProfileCtx, app_handle: &AppHandle) -> Vec<DshPlugin> {
 ///
 /// 同时把监控指纹同步到当前状态，避免紧接着的下一次轮询重复推送同一列表。
 pub fn force_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
-    let fp = fingerprint(ctx, app_handle);
+    let dir = profile_dir(app_handle, ctx.profile());
+    let (fp, meta) = fingerprint_with_meta(&dir);
     let profile = ctx.profile().to_owned();
     let services = ensure_services(app_handle);
     let mut states = services.plugin.watch_states.lock().unwrap();
     let state = states.entry(profile).or_default();
     state.pending_fp = None;
     state.last_fp = fp;
+    state.meta_snapshot = meta;
     drop(states);
     emit(ctx, app_handle);
 }
 
-fn fingerprint(ctx: &ProfileCtx, app_handle: &AppHandle) -> Option<[u8; 32]> {
+type FileMetaStamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn file_meta_stamp(path: &Path) -> FileMetaStamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct MetaSnapshot {
+    dir: PathBuf,
+    manifest: FileMetaStamp,
+    patch: FileMetaStamp,
+    deps: Vec<(PathBuf, FileMetaStamp)>,
+}
+
+impl MetaSnapshot {
+    fn matches_disk(&self, dir: &Path) -> bool {
+        self.dir == dir
+            && file_meta_stamp(&dir.join("package.json")) == self.manifest
+            && file_meta_stamp(&dir.join("cordis.patch.yml")) == self.patch
+            && self
+                .deps
+                .iter()
+                .all(|(path, stamp)| file_meta_stamp(path) == *stamp)
+    }
+}
+
+fn fingerprint_with_meta(dir: &Path) -> (Option<[u8; 32]>, Option<MetaSnapshot>) {
     use sha2::{Digest, Sha256};
 
-    let dir = profile_dir(app_handle, ctx.profile());
-    let manifest = std::fs::read_to_string(dir.join("package.json")).ok()?;
-    let parsed = serde_json::from_str::<ProfilePackageJson>(&manifest).ok()?;
+    let manifest_path = dir.join("package.json");
+    let manifest_stamp = file_meta_stamp(&manifest_path);
+    let Ok(manifest) = std::fs::read_to_string(&manifest_path) else {
+        return (None, None);
+    };
+    let Ok(parsed) = serde_json::from_str::<ProfilePackageJson>(&manifest) else {
+        return (None, None);
+    };
     let mut dep_ids: Vec<&String> = parsed.dependencies.keys().collect();
     dep_ids.sort();
 
     let mut hasher = Sha256::new();
     hasher.update(manifest.as_bytes());
+    let mut dep_stamps = Vec::with_capacity(dep_ids.len());
     for id in dep_ids {
         hasher.update(b"\n---\n");
         hasher.update(id.as_bytes());
         hasher.update(b"\0");
-        if let Ok(content) = std::fs::read(plugin_dir(&dir, id).join("package.json")) {
+        let pkg_path = plugin_dir(dir, id).join("package.json");
+        dep_stamps.push((pkg_path.clone(), file_meta_stamp(&pkg_path)));
+        if let Ok(content) = std::fs::read(&pkg_path) {
             hasher.update(&content);
         }
     }
     hasher.update(b"\n---patch---\n");
-    if let Ok(content) = std::fs::read(dir.join("cordis.patch.yml")) {
+    let patch_path = dir.join("cordis.patch.yml");
+    let patch_stamp = file_meta_stamp(&patch_path);
+    if let Ok(content) = std::fs::read(&patch_path) {
         hasher.update(&content);
     }
-    Some(hasher.finalize().into())
+    let snapshot = MetaSnapshot {
+        dir: dir.to_path_buf(),
+        manifest: manifest_stamp,
+        patch: patch_stamp,
+        deps: dep_stamps,
+    };
+    (Some(hasher.finalize().into()), Some(snapshot))
 }
 
 #[derive(Default)]
@@ -308,16 +353,35 @@ pub(crate) struct WatchState {
     last_fp: Option<[u8; 32]>,
     last_emit: Option<Instant>,
     pending_fp: Option<[u8; 32]>,
+    meta_snapshot: Option<MetaSnapshot>,
 }
 
-/// 秒级轮询入口（由 scheduler 永久循环调用）：指纹变化且超过防抖窗口时，
-/// 重新解析插件列表并推送 `dsh-plugins-updated` 事件。
+/// 秒级轮询入口（由 scheduler 永久循环调用）：先做轻量 `(len, mtime)` 元数据快检，
+/// 仅在文件元数据变化时才读盘算 SHA-256；指纹变化且超过防抖窗口时推送
+/// `dsh-plugins-updated` 事件。
 pub fn check_and_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
-    let fp = fingerprint(ctx, app_handle);
+    let dir = profile_dir(app_handle, ctx.profile());
     let profile = ctx.profile().to_owned();
     let services = ensure_services(app_handle);
+
+    let cached_meta = {
+        let states = services.plugin.watch_states.lock().unwrap();
+        states.get(&profile).and_then(|state| {
+            (state.last_fp.is_some() && state.pending_fp.is_none())
+                .then(|| state.meta_snapshot.clone())
+                .flatten()
+        })
+    };
+    if let Some(snapshot) = cached_meta
+        && snapshot.matches_disk(&dir)
+    {
+        return;
+    }
+
+    let (fp, meta) = fingerprint_with_meta(&dir);
     let mut states = services.plugin.watch_states.lock().unwrap();
     let state = states.entry(profile).or_default();
+    state.meta_snapshot = meta;
 
     if state.last_fp == fp {
         return;
@@ -807,5 +871,28 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn meta_snapshot_fast_check_detects_manifest_and_dep_changes() {
+        let dir = build_profile(
+            "meta-fast-check",
+            &[("dsh-plugin-demo", r#"{"name":"demo","version":"1.0.0"}"#)],
+        );
+        let (fp1, snap1) = fingerprint_with_meta(&dir);
+        assert!(fp1.is_some());
+        let snap1 = snap1.expect("meta snapshot should exist");
+        assert!(snap1.matches_disk(&dir));
+
+        // 修改依赖清单（长度改变）后快检必须失效
+        let dep_pkg = dir.join("node_modules/dsh-plugin-demo/package.json");
+        std::fs::write(&dep_pkg, r#"{"name":"demo","version":"1.0.1-beta.1"}"#).unwrap();
+        assert!(!snap1.matches_disk(&dir));
+
+        let (fp2, snap2) = fingerprint_with_meta(&dir);
+        assert_ne!(fp1, fp2);
+        assert!(snap2.expect("updated snapshot").matches_disk(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -59,11 +59,16 @@ pub struct UpdateInfo {
 }
 
 fn client(app: &AppHandle) -> Result<reqwest::Client, String> {
-    config::proxy::http_client_builder(app)?
-        .user_agent("deepseek-harness-desktop")
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|error| format!("NPM_CLIENT_FAILED: {error}"))
+    config::proxy::http_client(
+        app,
+        config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(Duration::from_secs(15)),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .map_err(|error| format!("NPM_CLIENT_FAILED: {error}"))
 }
 
 async fn package_document(app: &AppHandle) -> Result<serde_json::Value, String> {

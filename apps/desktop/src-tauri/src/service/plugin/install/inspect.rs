@@ -31,10 +31,16 @@ pub async fn inspect_specs(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .or_else(|| crate::service::core::active_version(app_handle));
-    let client = crate::config::proxy::http_client_builder(app_handle)?
-        .timeout(INSPECT_TIMEOUT)
-        .build()
-        .map_err(|e| format!("INSPECT_CLIENT: {e}"))?;
+    let client = crate::config::proxy::http_client(
+        app_handle,
+        crate::config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(INSPECT_TIMEOUT),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .map_err(|e| format!("INSPECT_CLIENT: {e}"))?;
 
     // 与安装同源：本地 spec 的相对路径按 `dsh plugin add` 子进程的 cwd 解析。
     let base = crate::service::core::active_core_dir(app_handle);
@@ -50,11 +56,16 @@ pub async fn inspect_specs(
 /// 与 [`inspect_one`] 读的单版本清单不同：判定「哪个历史版本与该核心兼容」必须
 /// 遍历全部版本，只有不带版本号的 packument 才有。任何失败返回 `None`（Fail-Open）。
 pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serde_json::Value> {
-    let client = crate::config::proxy::http_client_builder(app_handle)
-        .ok()?
-        .timeout(INSPECT_TIMEOUT)
-        .build()
-        .ok()?;
+    let client = crate::config::proxy::http_client(
+        app_handle,
+        crate::config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(INSPECT_TIMEOUT),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .ok()?;
     request_packument(&client, name).await
 }
 

@@ -576,11 +576,17 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
     let specs = read_specs(ctx, app_handle);
     let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
-    let client = crate::config::proxy::client_builder(&proxy_url)?
-        .user_agent("deepseek-harness-desktop")
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("UPDATES_CLIENT: {e}"))?;
+    let client = crate::config::proxy::http_client_for_proxy(
+        app_handle,
+        &proxy_url,
+        crate::config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(Duration::from_secs(10)),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .map_err(|e| format!("UPDATES_CLIENT: {e}"))?;
 
     struct Task {
         idx: usize,

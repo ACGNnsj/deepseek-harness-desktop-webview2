@@ -32,11 +32,16 @@ pub struct LatestDshPkg {
 fn github_client<R: tauri::Runtime>(
     app_handle: &crate::AppHandle<R>,
 ) -> Result<reqwest::Client, String> {
-    config::proxy::http_client_builder(app_handle)?
-        .user_agent("deepseek-harness-desktop")
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))
+    config::proxy::http_client(
+        app_handle,
+        config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(std::time::Duration::from_secs(15)),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .map_err(|e| format!("Failed to create HTTP client: {}", e))
 }
 /// 访问 api.github.com 的 GET 请求（所有 API 调用统一走这里）。
 ///
