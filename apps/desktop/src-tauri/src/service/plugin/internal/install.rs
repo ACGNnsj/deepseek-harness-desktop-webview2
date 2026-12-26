@@ -1,3 +1,4 @@
+use tauri::Manager;
 use super::*;
 
 pub(super) struct InternalPluginCheck {
@@ -38,12 +39,24 @@ pub(super) fn seed_installed_connectors(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn managed_internal_roots(app_handle: &AppHandle) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(resource_dir) = app_handle.path().resource_dir() {
+        roots.push(resource_dir);
+    }
+    roots.push(config::get_base_dir(app_handle).join("internal-plugins"));
+    #[cfg(debug_assertions)]
+    roots.push(super::super::preset::dev_plugins_root());
+    roots
+}
+
 /// on_entry 在每个条目真正开始核对前被调用（启动页据此指名当前条目，见 issue #1503）；
 /// 只报名字，不参与任何判定。
 pub(super) fn prepare_internal_plugins(
     profile: &Path,
     dsh_home: &Path,
     internal: &[&PreinstallPluginInfo],
+    managed_roots: &[PathBuf],
     prepare: bool,
     on_entry: impl Fn(&str),
     resolve_bundle: impl Fn(&str) -> Option<PathBuf>,
@@ -78,7 +91,7 @@ pub(super) fn prepare_internal_plugins(
         .collect();
     let mut orphans = manifest
         .as_ref()
-        .map(|manifest| collect_dangling_local_link_deps(manifest, &keep, profile))
+        .map(|manifest| collect_dangling_local_link_deps(manifest, &keep, profile, managed_roots))
         .unwrap_or_default();
     let mut need = Vec::new();
     let mut sources_ready = true;
@@ -194,6 +207,7 @@ pub(super) async fn prepare_internal_plugins_for_install(
     services: &PluginServices,
     resolve_paths: impl FnOnce() -> (PathBuf, PathBuf),
     internal: Vec<PreinstallPluginInfo>,
+    managed_roots: Vec<PathBuf>,
     cancel: &tokio::sync::watch::Receiver<bool>,
     on_entry: impl Fn(&str) + Send + 'static,
     resolve_bundle: impl Fn(&str) -> Option<PathBuf> + Send + 'static,
@@ -225,6 +239,7 @@ pub(super) async fn prepare_internal_plugins_for_install(
             &prepare_profile,
             &dsh_home,
             &refs,
+            &managed_roots,
             true,
             on_entry,
             resolve_bundle,
@@ -318,6 +333,7 @@ pub(super) async fn ensure_inner(
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
     }
     let internal_len = internal.len();
+    let managed_roots = managed_internal_roots(app_handle);
     let (operation, profile, check) = prepare_internal_plugins_for_install(
         &ensure_services(app_handle).plugin,
         || {
@@ -327,6 +343,7 @@ pub(super) async fn ensure_inner(
             )
         },
         internal.iter().map(|preset| (*preset).clone()).collect(),
+        managed_roots,
         &cancel,
         {
             let progress_ctx = ctx.clone();
