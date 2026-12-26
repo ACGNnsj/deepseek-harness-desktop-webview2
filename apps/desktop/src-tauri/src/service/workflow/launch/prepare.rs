@@ -376,8 +376,13 @@ pub async fn configure_launch_environment(
     // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不
     // 触发下载；捆绑版未安装或与 store 不匹配时不注入（交由用户 pnpm）。探测被正常
     // 安装占住或探针自身失败只告警，只有进程清理未确认才终止启动。
+    let services_state = notifications.get().map(|handle| ensure_services(handle));
+    let pnpm_version_cache = services_state
+        .as_ref()
+        .map(|state| state.caches.pnpm_version_cache.as_ref());
     match crate::service::plugin::harness_prefer_bundled_pnpm_from(
         plugin,
+        pnpm_version_cache,
         profile_root,
         &pnpm_root,
         &pnpm_binary,

@@ -15,6 +15,7 @@ use tauri::Manager;
 
 use crate::config::dependencies::DependencyMapping;
 use crate::config::NodeVersionIdentity;
+use crate::config::PnpmVersionIdentity;
 use crate::config::DshTheme;
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ pub struct RuntimeCaches {
     pub dependency_cache: Arc<Mutex<Option<(PathBuf, u64, DependencyMapping)>>>,
     pub manifest_cache: Arc<Mutex<Option<(PathBuf, u64, crate::config::manifest::Manifest)>>>,
     pub node_version_cache: Arc<Mutex<Option<(NodeVersionIdentity, String)>>>,
+    pub pnpm_version_cache: Arc<Mutex<Option<(PnpmVersionIdentity, Option<u32>)>>>,
     pub setting_lock: Arc<Mutex<()>>,
 }
 
@@ -67,6 +69,10 @@ impl RuntimeCaches {
             .unwrap_or_else(|error| error.into_inner()) = None;
         *self
             .node_version_cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
+        *self
+            .pnpm_version_cache
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = None;
     }

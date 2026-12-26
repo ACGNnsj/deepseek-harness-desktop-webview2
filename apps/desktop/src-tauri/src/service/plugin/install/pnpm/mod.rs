@@ -232,8 +232,11 @@ pub(crate) async fn harness_prefer_bundled_pnpm(
     ctx: &crate::service::workflow::instances::ProfileCtx,
     app_handle: &AppHandle,
 ) -> Result<bool, String> {
+    let services = &ensure_services(app_handle).plugin;
+    let cache = &ensure_services(app_handle).caches.pnpm_version_cache;
     harness_prefer_bundled_pnpm_from(
-        &ensure_services(app_handle).plugin,
+        services,
+        Some(cache),
         &profile_dir(app_handle, ctx.profile()),
         &config::get_pnpm_install_path(app_handle),
         &config::get_pnpm_binary_path(app_handle),
@@ -245,6 +248,7 @@ pub(crate) async fn harness_prefer_bundled_pnpm(
 }
 pub(crate) async fn harness_prefer_bundled_pnpm_from(
     services: &PluginServices,
+    pnpm_version_cache: Option<&std::sync::Mutex<Option<(config::PnpmVersionIdentity, Option<u32>)>>>,
     profile_dir: &Path,
     pnpm_root: &Path,
     pnpm_binary: &Path,
@@ -259,13 +263,39 @@ pub(crate) async fn harness_prefer_bundled_pnpm_from(
     if store_major.is_some_and(|store| bundled_pnpm_major_at(pnpm_root) != Some(store)) {
         return Ok(false);
     }
-    let user_major = match user_pnpm {
-        Some(pnpm) => {
-            pnpm_major_version_at_bounded(services, pnpm, Some(node), Some(bin_dir),
-                new_process_owner())
-                .await?
+    // 与 NodeVersionIdentity 同款磁盘身份键（路径 + len + mtime）：用户 pnpm
+    // 未变化时直接复用上次的 `--version` 主版本，冷启动省一次子进程探测。
+    let key = user_pnpm.and_then(|pnpm| {
+        let path = dunce::canonicalize(pnpm).ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        meta.is_file()
+            .then_some((path, meta.len(), meta.modified().ok()?))
+    });
+    let cached = pnpm_version_cache.and_then(|cache| {
+        let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+        match (guard.as_ref(), &key) {
+            (Some((cached_key, major)), Some(current)) if cached_key == current => Some(*major),
+            _ => None,
         }
-        None => None,
+    });
+    let user_major = match cached {
+        Some(major) => major,
+        None => {
+            let major = match user_pnpm {
+                Some(pnpm) => {
+                    pnpm_major_version_at_bounded(services, pnpm, Some(node), Some(bin_dir),
+                        new_process_owner())
+                        .await?
+                }
+                None => None,
+            };
+            // 只缓存确定成功的探测；超时/降级为 None 的结果必须在下次启动时重探。
+            if let (Some(cache), Some(key), Some(major)) = (pnpm_version_cache, key, major) {
+                *cache.lock().unwrap_or_else(|error| error.into_inner()) =
+                    Some((key, Some(major)));
+            }
+            major
+        }
     };
     Ok(match store_major {
         Some(store) => user_major != Some(store),
