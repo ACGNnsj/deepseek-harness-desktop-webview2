@@ -241,7 +241,7 @@ export function ConfigDataDir() {
             )}
           >
             <div className="flex flex-col gap-0.5 border-t border-line/50 px-1 py-3">
-              <span className="text-xs leading-4 text-muted">{t('data_dir.entries_empty')}</span>
+              <span className="text-[13px] font-medium leading-5 text-ink">{t('data_dir.entries_empty')}</span>
               <Description className="text-xs leading-4 text-muted">{t('data_dir.entries_empty_desc')}</Description>
             </div>
           </If>
