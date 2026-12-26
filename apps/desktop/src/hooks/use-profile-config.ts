@@ -193,7 +193,7 @@ export function useProfileConfig() {
   /** 用该档案另开一个窗口：新窗口自己拉起该档案的服务，当前窗口不受影响 */
   async function openProfileWindow(profile: { id: string, name: string }) {
     try {
-      await commands.createAppWindow(null, null, null, profile.id)
+      await unwrapIpc(commands.createAppWindow(null, null, null, profile.id))
     }
     catch (err) {
       console.error('[ConfigProfile] open window failed:', err)

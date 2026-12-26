@@ -261,7 +261,9 @@ export function useDataDir() {
     visibleEntries,
     hasMoreEntries,
     showAllEntries,
-    toggleShowAllEntries: () => setShowAllEntries(prev => !prev),
+    toggleShowAllEntries: () => {
+      setShowAllEntries(prev => !prev)
+    },
     parent,
     leaf: effectiveLeaf,
     setLeaf: (value: string) => {
