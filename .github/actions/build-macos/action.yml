@@ -1,0 +1,204 @@
+name: Build macOS Artifact
+description: Build, sign/notarize (when secrets exist), verify, and upload a macOS release or offline-bundle artifact.
+
+inputs:
+  id:
+    description: Matrix platform id (e.g. macos-aarch64, macos-aarch64-alt, macos-x86_64)
+    required: true
+  target:
+    description: Rust target triple (aarch64-apple-darwin or x86_64-apple-darwin)
+    required: true
+  arch:
+    description: Target arch (arm64 or x64)
+    required: true
+  version:
+    description: 注入的版本号；为空时沿用仓库内版本，仅夜间构建使用
+    required: false
+    default: ''
+  bundle-dsh-tag:
+    description: 非空时进入离线包模式：包内注入该 tag 的 dsh 内核，产物名为 release-bundle-<id>
+    required: false
+    default: ''
+  tauri-signing-private-key:
+    required: false
+    default: ''
+  tauri-signing-private-key-password:
+    required: false
+    default: ''
+  apple-certificate:
+    required: false
+    default: ''
+  apple-certificate-password:
+    required: false
+    default: ''
+  apple-id:
+    required: false
+    default: ''
+  apple-password:
+    required: false
+    default: ''
+  apple-team-id:
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Xcode
+      uses: ./.github/actions/setup-xcode
+
+    - name: Setup Node.js and pnpm
+      uses: ./.github/actions/setup-node-pnpm
+
+    - name: Install Rust stable
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: stable
+        targets: ${{ inputs.target }}
+
+    - name: Cache Rust build
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: apps/desktop/src-tauri -> target
+        key: release-macos-${{ inputs.target }}
+
+    - name: Install frontend dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - name: Prepare bundled resources
+      if: inputs.bundle-dsh-tag != ''
+      uses: ./.github/actions/prepare-bundle-resources
+      with:
+        platform: macos
+        arch: ${{ inputs.arch }}
+        dsh-tag: ${{ inputs.bundle-dsh-tag }}
+
+    - name: Stamp injected version
+      if: inputs.version != '' && inputs.bundle-dsh-tag == ''
+      shell: bash
+      env:
+        STAMP_VERSION: ${{ inputs.version }}
+      run: node scripts/stamp-version.mjs "$STAMP_VERSION"
+
+    - name: Validate signing secrets
+      id: signing
+      shell: bash
+      env:
+        APPLE_CERTIFICATE: ${{ inputs.apple-certificate }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ inputs.apple-certificate-password }}
+        APPLE_ID: ${{ inputs.apple-id }}
+        APPLE_PASSWORD: ${{ inputs.apple-password }}
+        APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+      run: |
+        missing=()
+        for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+          [ -z "${!name}" ] && missing+=("$name")
+        done
+        if [ "${#missing[@]}" -ne 0 ]; then
+          echo "::warning::Missing macOS signing secrets: ${missing[*]}; building unsigned (no signing/notarization). Configure APPLE_* secrets to enable signed releases."
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Route hdiutil through the flake buffer
+      uses: ./.github/actions/setup-hdiutil-retry
+
+    - name: Build package
+      if: inputs.bundle-dsh-tag == ''
+      shell: bash
+      env:
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.tauri-signing-private-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.tauri-signing-private-key-password }}
+        APPLE_CERTIFICATE: ${{ inputs.apple-certificate }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ inputs.apple-certificate-password }}
+        APPLE_ID: ${{ inputs.apple-id }}
+        APPLE_PASSWORD: ${{ inputs.apple-password }}
+        APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+      # 公证走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain -1009
+      # "offline" 会让整次打包失败；重试即可规避，非网络类失败立刻放弃。
+      run: |
+        if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+          export APPLE_SIGNING_IDENTITY="-"
+          unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+        fi
+        for attempt in 1 2 3; do
+          log="tauri-build-$attempt.log"
+          if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ inputs.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
+            exit 1
+          fi
+          echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
+          sleep 30
+        done
+        exit 1
+
+    # 必须同时产出 app：只给 `--bundles dmg` 时 tauri 会把 .app 当中间产物，打完 dmg
+    # 就删掉它（日志里的 `Cleaning .../bundle/macos/<name>.app`），后面的签名/公证
+    # 校验步骤便找不到目标。普通安装包不带 --bundles、走 targets: all，两者都产出。
+    - name: Build offline package
+      if: inputs.bundle-dsh-tag != ''
+      shell: bash
+      env:
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.tauri-signing-private-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.tauri-signing-private-key-password }}
+        APPLE_CERTIFICATE: ${{ inputs.apple-certificate }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ inputs.apple-certificate-password }}
+        APPLE_ID: ${{ inputs.apple-id }}
+        APPLE_PASSWORD: ${{ inputs.apple-password }}
+        APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+      # 公证（notarize）走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain
+      # -1009 "offline" 直接让整次打包失败。代码签名与产物就绪都不是原因，重试即可
+      # 规避；只有非网络类失败才立刻放弃，避免把真实错误耗成多次重试。
+      run: |
+        if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+          export APPLE_SIGNING_IDENTITY="-"
+          unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+        fi
+        for attempt in 1 2 3; do
+          log="tauri-build-$attempt.log"
+          if pnpm tauri build --target ${{ inputs.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
+            exit 1
+          fi
+          echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
+          sleep 30
+        done
+        exit 1
+
+    - name: Verify signature and notarization
+      if: steps.signing.outputs.signed == 'true'
+      uses: ./.github/actions/verify-macos-bundle
+      with:
+        target: ${{ inputs.target }}
+
+    - name: Normalize release asset names
+      if: inputs.bundle-dsh-tag == ''
+      shell: bash
+      run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ inputs.target }}/release/bundle/dmg
+
+    - name: Upload build output
+      if: inputs.bundle-dsh-tag == ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: release-${{ inputs.id }}
+        path: apps/desktop/src-tauri/target/${{ inputs.target }}/release/bundle/dmg/*.dmg
+        if-no-files-found: error
+        retention-days: 7
+
+    # 已知限制：.app 若被拖进 /Applications 且不属于当前用户（或来自下载的只读卷），
+    # 随包 dsh 内核同样不可写，桌面端启动时的插件入口链接会失败。用户目录自持的
+    # .app 不受影响。
+    - name: Upload offline bundle output
+      if: inputs.bundle-dsh-tag != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: release-bundle-${{ inputs.id }}
+        path: apps/desktop/src-tauri/target/${{ inputs.target }}/release/bundle/dmg/*.dmg
+        if-no-files-found: error
+        retention-days: 7

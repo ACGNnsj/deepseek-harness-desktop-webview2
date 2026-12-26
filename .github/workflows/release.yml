@@ -129,26 +129,80 @@ jobs:
           gh release edit "$RELEASE_TAG" --notes-file release_notes.md
 
   # 三个平台只构建 Actions artifacts，互不写 GitHub Release，因此可以完全并行。
+  # 直接在本 workflow 内联矩阵并调用复合 action（不再经由 reusable workflow）：
+  # GitHub Actions 存在平台特性——当 reusable workflow 内部任一矩阵项被 runner 队列
+  # 取消（如 macOS ARM64 排队 15 分钟超时）时，调用方即使写了 `if: always()`，下游
+  # finalize 仍会被直接 skipped。改为同工作流矩阵 job 后，`if: always()` 可正常触发。
   build-macos:
-    name: Build macOS Artifacts
+    name: Build macOS Artifacts (${{ matrix.id }})
     needs: prepare
     if: >-
       needs.prepare.result == 'success' &&
       (github.event_name != 'workflow_dispatch' ||
        inputs.platform_filter == 'all' ||
        startsWith(inputs.platform_filter, 'macos-'))
-    uses: ./.github/workflows/build-macos.yml
-    with:
-      platform_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
-      source_ref: ${{ needs.prepare.outputs.source_ref }}
-    secrets:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: macos-aarch64
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-15
+          - id: macos-aarch64-alt
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-26
+            optional: true
+          - id: macos-x86_64
+            target: x86_64-apple-darwin
+            arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    timeout-minutes: 120
+    steps:
+      - name: Filter target architecture
+        id: check
+        shell: bash
+        env:
+          PLATFORM_FILTER: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
+          PLATFORM_ID: ${{ matrix.id }}
+        run: |
+          should_run=true
+          if [ "$PLATFORM_FILTER" != "all" ] && [ "$PLATFORM_FILTER" != "$PLATFORM_ID" ]; then
+            case "$PLATFORM_ID" in
+              "$PLATFORM_FILTER"-*) ;;
+              *) should_run=false ;;
+            esac
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+
+      - name: Build macOS artifact
+        if: steps.check.outputs.should_run == 'true'
+        uses: ./.github/actions/build-macos
+        with:
+          id: ${{ matrix.id }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          tauri-signing-private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          tauri-signing-private-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          apple-certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          apple-certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          apple-password: ${{ secrets.APPLE_PASSWORD }}
+          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
 
   build-windows:
     name: Build Windows Artifacts

@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 与 release 的可复用构建（build-macos.yml）保持一致：架构与 runner 必须同构，
+  # 与 release 的 macOS 构建（.github/actions/build-macos）保持一致：架构与 runner 必须同构，
   # 否则 `pnpm install` 会漏装另一架构的原生可选依赖（issue #1326）。
   macos:
     name: Build (macos-${{ matrix.id }})

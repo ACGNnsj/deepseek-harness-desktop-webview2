@@ -205,8 +205,9 @@ jobs:
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
           node scripts/bundle-metadata.mjs
 
+  # 同工作流内联矩阵（见 release.yml 注释），避免 reusable workflow 队列取消导致 finalize 被跳过。
   build-macos:
-    name: Build macOS Offline Bundle
+    name: Build macOS Offline Bundle (${{ matrix.id }})
     needs: prepare
     if: >-
       needs.prepare.result == 'success' &&
@@ -214,19 +215,69 @@ jobs:
       (github.event_name != 'workflow_dispatch' ||
        inputs.platform_filter == 'all' ||
        startsWith(inputs.platform_filter, 'macos-'))
-    uses: ./.github/workflows/build-macos.yml
-    with:
-      platform_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
-      source_ref: ${{ needs.prepare.outputs.source_ref }}
-      bundle_dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
-    secrets:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: macos-aarch64
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-15
+          - id: macos-aarch64-alt
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-26
+            optional: true
+          - id: macos-x86_64
+            target: x86_64-apple-darwin
+            arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    timeout-minutes: 180
+    steps:
+      - name: Filter target architecture
+        id: check
+        shell: bash
+        env:
+          PLATFORM_FILTER: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
+          PLATFORM_ID: ${{ matrix.id }}
+        run: |
+          should_run=true
+          if [ "$PLATFORM_FILTER" != "all" ] && [ "$PLATFORM_FILTER" != "$PLATFORM_ID" ]; then
+            case "$PLATFORM_ID" in
+              "$PLATFORM_FILTER"-*) ;;
+              *) should_run=false ;;
+            esac
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+
+      - name: Build macOS offline bundle
+        if: steps.check.outputs.should_run == 'true'
+        uses: ./.github/actions/build-macos
+        with:
+          id: ${{ matrix.id }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          bundle-dsh-tag: ${{ needs.prepare.outputs.dsh_tag }}
+          tauri-signing-private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          tauri-signing-private-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          apple-certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          apple-certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          apple-password: ${{ secrets.APPLE_PASSWORD }}
+          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
 
   build-windows:
     name: Build Windows Offline Bundle
@@ -270,17 +321,25 @@ jobs:
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
       ((github.event_name != 'workflow_dispatch' &&
-        needs.build-macos.result == 'success' &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         needs.build-windows.result == 'success' &&
         needs.build-linux.result == 'success') ||
        (github.event_name == 'workflow_dispatch' &&
-        (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Warn about missing platforms
+        if: >-
+          needs.build-macos.result != 'success' ||
+          needs.build-windows.result != 'success' ||
+          needs.build-linux.result != 'success'
+        run: |
+          echo "::warning::Some platform builds did not succeed (macos=${{ needs.build-macos.result }}, windows=${{ needs.build-windows.result }}, linux=${{ needs.build-linux.result }}); publishing only the offline bundles that were built."
+
       - name: Download build outputs
         uses: actions/download-artifact@v7
         with:
