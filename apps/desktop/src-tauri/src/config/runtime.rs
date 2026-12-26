@@ -233,6 +233,8 @@ fn probe_node_version(node: &Path) -> Option<(String, Option<PathBuf>)> {
 }
 
 pub(crate) type NodeVersionIdentity = (PathBuf, u64, std::time::SystemTime);
+/// 用于缓存 `pnpm --version` 探测结果的磁盘身份键（路径 + 长度 + mtime）。
+pub(crate) type PnpmVersionIdentity = (PathBuf, u64, std::time::SystemTime);
 
 fn cached_node_version(
     node: &Path,
@@ -722,6 +724,7 @@ pub struct RuntimeInfo {
     pub log_path: String,
     pub platform: String,
     pub arch: String,
+    pub active_profile: String,
 }
 
 pub fn runtime_info<R: Runtime>(
@@ -740,6 +743,8 @@ pub fn runtime_info<R: Runtime>(
         log_path: get_service_log_path(app, log_profile).to_string_lossy().into_owned(),
         platform: env::consts::OS.to_string(),
         arch: env::consts::ARCH.to_string(),
+        // `active_profile` 必须反映全局生效档案，不随调用窗口绑定的 profile 漂移。
+        active_profile: super::active_profile(app),
     }
 }
 

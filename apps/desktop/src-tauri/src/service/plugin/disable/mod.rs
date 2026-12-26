@@ -249,17 +249,22 @@ impl PatchDisableState {
             self.disabled_ids.contains(name) || self.disabled_names.contains(name)
         })
     }
+    /// 按既有 `has_patch_disable` 语义判断单个目标是否被 patch 禁用；传入已加载的
+    /// `PatchDisableState` 可让批量核对只在循环外读盘/解析一次 YAML。
+    pub(crate) fn is_disabled_for(&self, profile: &Path, id: &str) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let pkg_name = fs::read_to_string(profile.join("node_modules").join(id).join("package.json"))
+            .ok()
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .and_then(|json| json.get("name").and_then(|n| n.as_str()).map(String::from));
+        self.is_disabled(profile, id, pkg_name.as_deref())
+    }
 }
 pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
     let state = PatchDisableState::load(profile);
-    if state.is_empty() {
-        return false;
-    }
-    let pkg_name = fs::read_to_string(profile.join("node_modules").join(id).join("package.json"))
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        .and_then(|json| json.get("name").and_then(|n| n.as_str()).map(String::from));
-    state.is_disabled(profile, id, pkg_name.as_deref())
+    state.is_disabled_for(profile, id)
 }
 /// 在 patch 里为目标插件写入 `disabled: true`。
 ///

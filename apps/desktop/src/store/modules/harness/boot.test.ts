@@ -65,7 +65,7 @@ beforeEach(async () => {
   launch = async () => {}
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
-      case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3080' }
+      case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3080', active_profile: 'tauri' }
       case 'runtime_ready': return true
       case 'get_profiles': return [{ id: 'tauri', active: true }]
       case 'ensure_internal_plugins': return ensure()

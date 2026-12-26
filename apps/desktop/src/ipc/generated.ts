@@ -2224,7 +2224,7 @@ export type RemoteShellStateChanged = RemoteShellState | null
 /**
  * 侧边栏展示的运行时/版本/诊断信息
  */
-export type RuntimeInfo = { app_version: string; dsh_version: string | null; node_version: string; service_url: string; data_dir: string; log_path: string; platform: string; arch: string }
+export type RuntimeInfo = { app_version: string; dsh_version: string | null; node_version: string; service_url: string; data_dir: string; log_path: string; platform: string; arch: string; active_profile: string }
 export type Setting = { proxy_url?: string; appearance?: Appearance; installed: boolean; port: number; harness_max_heap_mb?: number | null; auto_start: boolean; 
 /**
  * 是否自动更新桌面应用：开启时启动后轮询检查、发现新版本即静默下载，并在

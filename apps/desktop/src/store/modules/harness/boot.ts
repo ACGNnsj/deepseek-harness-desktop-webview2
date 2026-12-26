@@ -309,24 +309,24 @@ export const bootActions = {
       catch (err) {
         console.error('[Harness] failed to listen install-progress:', err)
       }
-      const runtimeInfo = await unwrapIpc(commands.getRuntimeInfo())
-      this.serviceUrl = runtimeInfo.service_url
-      this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
-      mark('runtime-info')
-
       // 已安装过则跳过安装界面，避免每次启动都闪现"正在安装依赖..."
       // 设置由 setting store 持有（与 Rust 共享同一份 .store.dat）。必须先等水合
       // 完成再读，否则会把默认值当成真实安装状态：多跑一次安装，还漏掉更新检查。
-      await setting.refresh()
+      // 每次启动都做纯本地运行时检查：旧版本升级后 installed 仍为 true，但新版
+      // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
+      // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
+      const [runtimeInfo, , ready] = await Promise.all([
+        unwrapIpc(commands.getRuntimeInfo()),
+        setting.refresh(),
+        unwrapIpc(commands.runtimeReady()),
+      ])
+      this.serviceUrl = runtimeInfo.service_url
+      this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
+      mark('runtime-info')
       mark('settings')
       // 取快照：后面的 `install_dependencies` 会把 installed 置位并广播，
       // 而本次 boot 的判断应当基于「启动开始时是否已安装」
       const config = { ...setting.$state }
-
-      // 每次启动都做纯本地运行时检查：旧版本升级后 installed 仍为 true，但新版
-      // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
-      // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
-      const ready = await unwrapIpc(commands.runtimeReady())
       mark(`runtime-ready:${ready}`)
       if (!ready || !config.installed) {
         if (!ready) {
@@ -343,7 +343,8 @@ export const bootActions = {
       this.startupReason = i18next.t('status.loading_internal')
       runtime.pluginActivitySequence++
       runtime.pluginActivityReason = i18next.t('status.internal_waiting')
-      const installProfile = (await unwrapIpc(commands.getProfiles())).find(item => item.active)?.id
+      // 直接用 runtime_info 携带的生效档案 id，避免启动期全量扫描所有档案目录。
+      const installProfile = runtimeInfo.active_profile
       mark('profiles')
       try {
         const result = await waitForActivityTask({
