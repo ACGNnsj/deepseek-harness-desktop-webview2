@@ -209,10 +209,12 @@ pub(crate) async fn ensure(
         }
         let refs: Vec<_> = internal.iter().collect();
         let profile = profile_dir(app_handle, ctx.profile());
+        let managed_roots = managed_internal_roots(app_handle);
         let check = prepare_internal_plugins(
             &profile,
             &config::get_dsh_data_path(app_handle),
             &refs,
+            &managed_roots,
             false,
             |entry: &str| {
                 emit_phase(

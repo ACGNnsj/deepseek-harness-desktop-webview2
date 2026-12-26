@@ -35,6 +35,7 @@ mod tests {
             runtime.block_on(prepare_internal_plugins_for_install(&preparation_services,
                 || (profile, preparation_root),
                 vec![preset],
+                Vec::new(),
                 &cancel,
                 |_: &str| {},
                 move |_| {
@@ -110,6 +111,7 @@ mod tests {
         let mut preparation = Box::pin(prepare_internal_plugins_for_install(&app_services.plugin,
             || (profile.clone(), scratch.path().to_path_buf()),
             presets.iter().map(|p| (*p).clone()).collect(),
+            Vec::new(),
             &cancel,
             |_: &str| {},
             |_| None,
@@ -312,6 +314,7 @@ mod tests {
                 &profile,
                 root.path(),
                 &[&presets[0], &presets[1]],
+                &[],
                 true,
                 &|_: &str| {},
                 |id| {
@@ -379,6 +382,7 @@ mod tests {
             &profile,
             root.path(),
             &[&presets[0], &presets[1]],
+            &[],
             false,
             &|name: &str| seen.borrow_mut().push(name.to_string()),
             |id| Some(root.path().join(id)),
@@ -407,6 +411,7 @@ mod tests {
             &profile,
             root.path(),
             &[&presets[0], &presets[1]],
+            &[],
             false,
             &|_: &str| {},
             |_| None,
@@ -422,6 +427,7 @@ mod tests {
             &profile,
             root.path(),
             &[&presets[0], &presets[1]],
+            &[],
             true,
             &|_: &str| {},
             |_| None,
@@ -436,6 +442,48 @@ mod tests {
         );
         assert_eq!(after["dependencies"], manifest["dependencies"]);
         assert!(internal_plugin_entry_is_ready(&installed));
+    }
+
+    #[test]
+    fn prepare_internal_plugins_preserves_manual_local_tarball_and_dir_plugins() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profiles/desktop");
+        let downloads = root.path().join("downloads");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        let tgz = downloads.join("dsh-ops-0.5.11.tgz");
+        std::fs::write(&tgz, b"tarball").unwrap();
+        let ops_entry = profile.join("node_modules/dsh-ops");
+        std::fs::create_dir_all(&ops_entry).unwrap();
+        std::fs::write(ops_entry.join("package.json"), br#"{"name":"dsh-ops"}"#).unwrap();
+
+        let manifest = serde_json::json!({
+            "dependencies": {
+                "dsh-ops": format!("file:{}", tgz.to_string_lossy()),
+                "penro-loop": format!("file:{}", downloads.join("penro-loop-1.1.0.tgz").to_string_lossy()),
+                "user-local": "link:/home/user/workspace/my-plugin",
+                "dsh-tauri-extension": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-extension"
+            },
+            "dsh": {
+                "profile": {
+                    "bundles": ["dsh-ops", "penro-loop", "user-local", "dsh-tauri-extension"]
+                }
+            }
+        });
+        std::fs::write(profile.join("package.json"), manifest.to_string()).unwrap();
+
+        let check = prepare_internal_plugins(
+            &profile,
+            root.path(),
+            &[],
+            &[],
+            false,
+            &|_: &str| {},
+            |_| None,
+        )
+        .unwrap();
+
+        assert_eq!(check.orphans, vec!["dsh-tauri-extension".to_string()]);
     }
 
     #[tokio::test]
