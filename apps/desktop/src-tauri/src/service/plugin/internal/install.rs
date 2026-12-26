@@ -216,18 +216,20 @@ pub(super) async fn prepare_internal_plugins_for_install(
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
     }
     let (profile, dsh_home) = resolve_paths();
-    // 同步文件系统核对/清单修复放进阻塞线程池，避免长时间占用 Tokio worker。
+    // 同步文件系统核对/清单修复放进阻塞线程池，避免长时间占用 Tokio worker；
+    // `operation` 锁一并移入闭包并随结果返回，取消等待方时不会提前释放锁。
     let prepare_profile = profile.clone();
-    let check = tauri::async_runtime::spawn_blocking(move || {
+    let (operation, check) = tauri::async_runtime::spawn_blocking(move || {
         let refs: Vec<&PreinstallPluginInfo> = internal.iter().collect();
-        prepare_internal_plugins(
+        let check = prepare_internal_plugins(
             &prepare_profile,
             &dsh_home,
             &refs,
             true,
             on_entry,
             resolve_bundle,
-        )
+        )?;
+        Ok::<_, String>((operation, check))
     })
     .await
     .map_err(|error| format!("INTERNAL_PLUGIN_PREPARE_TASK_FAILED: {error}"))??;
