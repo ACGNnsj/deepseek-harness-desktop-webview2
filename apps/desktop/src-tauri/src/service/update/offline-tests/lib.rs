@@ -13,7 +13,24 @@ impl AppHandle {
 }
 mod config {
     pub mod proxy {
+        use std::time::Duration;
+
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct HttpClientConfig {
+            pub user_agent: &'static str,
+            pub timeout: Option<Duration>,
+            pub connect_timeout: Option<Duration>,
+            pub read_timeout: Option<Duration>,
+        }
+
         pub fn http_client_builder(_: &crate::AppHandle) -> Result<reqwest::ClientBuilder, String> {
+            Err("offline harness must not access app proxy settings".into())
+        }
+
+        pub fn http_client(
+            _: &crate::AppHandle,
+            _: HttpClientConfig,
+        ) -> Result<reqwest::Client, String> {
             Err("offline harness must not access app proxy settings".into())
         }
     }

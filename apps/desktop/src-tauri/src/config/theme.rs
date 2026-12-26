@@ -1,7 +1,7 @@
 use crate::app_services::{ensure_services};
 use crate::{AppHandle};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri::{ Emitter};
@@ -151,11 +151,59 @@ pub fn apply_window_theme(app_handle: &AppHandle, theme: DshTheme) {
     }
 }
 
+/// 主题配置文件的元数据快照（`(home, profile_dir, [cordis.patch.yml, settings.yaml, settings.yaml.imported])`）。
+pub type ThemeMetaStamp = (
+    PathBuf,
+    PathBuf,
+    [Option<(u64, Option<std::time::SystemTime>)>; 3],
+);
+
+fn theme_file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn collect_theme_meta(home: &Path, profile_dir: &Path) -> ThemeMetaStamp {
+    (
+        home.to_path_buf(),
+        profile_dir.to_path_buf(),
+        [
+            theme_file_stamp(&profile_dir.join("cordis.patch.yml")),
+            theme_file_stamp(&home.join(LEGACY_SETTINGS_FILE)),
+            theme_file_stamp(&home.join(IMPORTED_SETTINGS_FILE)),
+        ],
+    )
+}
+
 /// 主题偏好变化时向前端推送 `dsh-theme-updated` 事件（仅在变化时触发一次）。
 /// 变化时同步 macOS 原生窗口外观，与前端 `data-theme` 保持同源。
 pub fn check_and_emit_theme(app_handle: &AppHandle) {
-    let theme = get_dsh_theme(app_handle);
+    let home = get_dsh_data_path(app_handle);
+    let profile = super::profile_dir_of(app_handle, &super::active_profile(app_handle));
+    let meta = collect_theme_meta(&home, &profile);
     let services = ensure_services(app_handle);
+    {
+        let last_theme = services
+            .desktop
+            .last_emitted_theme
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let last_meta = services
+            .desktop
+            .last_theme_meta
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if last_theme.is_some() && last_meta.as_ref() == Some(&meta) {
+            return;
+        }
+    }
+
+    let theme = read_dsh_theme(&home, &profile);
+    *services
+        .desktop
+        .last_theme_meta
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(meta);
     let mut last = services
         .desktop
         .last_emitted_theme

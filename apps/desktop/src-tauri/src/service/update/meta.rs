@@ -34,11 +34,16 @@ pub(super) struct LatestRelease {
 
 /// 构造带统一 UA 的 HTTP 客户端（并发小、超时短）。
 fn http_client(app_handle: &crate::AppHandle) -> Result<reqwest::Client, String> {
-    crate::config::proxy::http_client_builder(app_handle)?
-        .user_agent("deepseek-harness-desktop")
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|e| format!("UPDATE_CLIENT: {e}"))
+    crate::config::proxy::http_client(
+        app_handle,
+        crate::config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(Duration::from_secs(5)),
+            connect_timeout: None,
+            read_timeout: None,
+        },
+    )
+    .map_err(|e| format!("UPDATE_CLIENT: {e}"))
 }
 
 /// 定位 `marker` 之后到 `end_marker` 之间的内容（用于轻量解析 atom/HTML）。

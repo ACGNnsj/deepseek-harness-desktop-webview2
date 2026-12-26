@@ -32,8 +32,88 @@ pub fn normalize_proxy_url(value: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
+/// 共享 HTTP 客户端的配置维度（作为连接池缓存键的一部分）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HttpClientConfig {
+    pub user_agent: &'static str,
+    pub timeout: Option<Duration>,
+    pub connect_timeout: Option<Duration>,
+    pub read_timeout: Option<Duration>,
+}
+
+/// 共享 HTTP 客户端缓存键：按代理地址、绕过列表与客户端超时/UA 参数区分。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HttpClientCacheKey {
+    proxy_url: String,
+    bypass: String,
+    config: HttpClientConfig,
+}
+
+const HTTP_CLIENT_CACHE_LIMIT: usize = 16;
+
 pub fn http_client_builder<R: Runtime>(app: &AppHandle<R>) -> Result<ClientBuilder, String> {
     client_builder(&super::get_store_dat_setting(app).proxy_url)
+}
+
+/// 返回按 `(proxy_url, no_proxy, config)` 缓存的共享 `reqwest::Client`，
+/// 复用底层连接池、HTTP/2 多路复用、TLS 会话与系统根证书加载结果。
+pub fn http_client<R: Runtime>(
+    app: &AppHandle<R>,
+    config: HttpClientConfig,
+) -> Result<reqwest::Client, String> {
+    let proxy_url = super::get_store_dat_setting(app).proxy_url;
+    http_client_for_proxy(app, &proxy_url, config)
+}
+
+pub(crate) fn http_client_for_proxy<R: Runtime>(
+    app: &AppHandle<R>,
+    proxy_url: &str,
+    config: HttpClientConfig,
+) -> Result<reqwest::Client, String> {
+    let normalized = normalize_proxy_url(proxy_url)?;
+    let bypass = rust_no_proxy();
+    let key = HttpClientCacheKey {
+        proxy_url: normalized.clone(),
+        bypass: bypass.clone(),
+        config: config.clone(),
+    };
+    let services = crate::app_services::ensure_services(app);
+    if let Some(client) = services
+        .caches
+        .http_clients
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Ok(client);
+    }
+
+    let mut builder = client_builder_with_bypass(&normalized, &bypass)?;
+    if !config.user_agent.is_empty() {
+        builder = builder.user_agent(config.user_agent);
+    }
+    if let Some(timeout) = config.timeout {
+        builder = builder.timeout(timeout);
+    }
+    if let Some(connect_timeout) = config.connect_timeout {
+        builder = builder.connect_timeout(connect_timeout);
+    }
+    if let Some(read_timeout) = config.read_timeout {
+        builder = builder.read_timeout(read_timeout);
+    }
+    let client = builder.build().map_err(|error| error.to_string())?;
+
+    let mut cache = services
+        .caches
+        .http_clients
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if cache.len() >= HTTP_CLIENT_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, client.clone());
+    Ok(client)
 }
 
 pub(crate) fn client_builder(value: &str) -> Result<ClientBuilder, String> {
@@ -1212,5 +1292,35 @@ mod tests {
             ),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn http_client_cache_key_distinguishes_proxy_and_timeout() {
+        let base = HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(Duration::from_secs(15)),
+            connect_timeout: None,
+            read_timeout: None,
+        };
+        let k1 = HttpClientCacheKey {
+            proxy_url: String::new(),
+            bypass: "localhost".into(),
+            config: base.clone(),
+        };
+        let k2 = HttpClientCacheKey {
+            proxy_url: "http://127.0.0.1:7890/".into(),
+            bypass: "localhost".into(),
+            config: base.clone(),
+        };
+        let k3 = HttpClientCacheKey {
+            proxy_url: String::new(),
+            bypass: "localhost".into(),
+            config: HttpClientConfig {
+                timeout: Some(Duration::from_secs(5)),
+                ..base
+            },
+        };
+        assert_ne!(k1, k2);
+        assert_ne!(k1, k3);
     }
 }

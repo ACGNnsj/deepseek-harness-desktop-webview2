@@ -103,12 +103,16 @@ pub(super) async fn download_from_source(
 /// 安装包下载客户端：长超时（安装包可达数百 MB，慢镜像需要更久），
 /// 与检查更新用的 5s `http_client()` 区分。
 pub(super) fn download_client(app_handle: &AppHandle) -> Result<reqwest::Client, String> {
-    config::proxy::http_client_builder(app_handle)?
-        .user_agent("deepseek-harness-desktop")
-        .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("UPDATE_CLIENT: {e}"))
+    config::proxy::http_client(
+        app_handle,
+        config::proxy::HttpClientConfig {
+            user_agent: "deepseek-harness-desktop",
+            timeout: Some(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS)),
+            connect_timeout: Some(Duration::from_secs(15)),
+            read_timeout: None,
+        },
+    )
+    .map_err(|e| format!("UPDATE_CLIENT: {e}"))
 }
 
 /// 组装安装包下载源列表：用户代理站 → 官方 GitHub 直连 → （存在可信摘要时）内置镜像。
