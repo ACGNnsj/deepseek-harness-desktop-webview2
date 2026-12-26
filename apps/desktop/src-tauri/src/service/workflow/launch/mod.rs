@@ -262,61 +262,6 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
         .map_err(|error| format!("HARNESS_SWEEP_FAILED: {error}"))??;
     }
 
-    // 端口自愈：自动避让递增（配置端口被占 → 逐级顶高）遗留的非默认端口，
-    // 在回落目标（用户手动端口 manual_port，否则默认端口）空闲时回落，避免
-    // 端口只增不减、一路从 3080 漂到 3084+（issue #91）。先于
-    // wait_for_port_release 探测：既然放弃旧端口，就无需等它释放。
-    let heal_target = setting.manual_port.unwrap_or(config::default_port());
-    let requested_port = heal_target;
-    let entry = dsh_binary_path.clone();
-    let heal_ctx = ctx.clone();
-    let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
-        wait_for_port_release(heal_target, PORT_RELEASE_WAIT);
-        prepare_port(&heal_ctx, &entry, heal_target)
-    })
-    .await
-    .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
-    let healed_port = resolve_heal_port(setting.port, heal_target, heal_target_free);
-    if healed_port != setting.port {
-        log::info!(
-            "Harness port healed from {} back to {} (no longer occupied)",
-            setting.port,
-            healed_port
-        );
-        setting.port = healed_port;
-        ctx.set_port(setting.port);
-    }
-
-    // 端口冲突时从当前值开始逐个递增，并持久化最终选择供所有调用方复用。
-    // 注意：上个会话的残留 dsh 进程刚被我们结束/清扫（sweep_orphan、stop、
-    // stop_on_exit），TCP 端口释放存在短暂滞后——此刻立刻探测会把“刚释放的
-    // 端口”误判为仍占用，从而把配置端口永久顶高（dev 热更新下 3081→3082→…
-    // 一路漂移，表现为“端口持续累加 + 首次启动超时、刷新后恢复”）。先留出
-    // 窗口等配置端口回落为空闲，再决定是否真的逐级递增。
-    // 有界轮询是阻塞等待，交给阻塞线程池，避免占用启动所在的 Tokio 执行线程。
-    let port = setting.port;
-    let entry = dsh_binary_path.clone();
-    let port_ctx = ctx.clone();
-    let available_port = tauri::async_runtime::spawn_blocking(move || {
-        if port != heal_target {
-            wait_for_port_release(port, PORT_RELEASE_WAIT);
-        }
-        find_available_port(&port_ctx, port, &entry)
-    })
-    .await
-    .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
-    if available_port != setting.port {
-        log::info!(
-            "Harness port changed from {} to {} because the configured port is occupied",
-            setting.port,
-            available_port
-        );
-        setting.port = available_port;
-        ctx.set_port(setting.port);
-    }
-    ctx.set_port(setting.port);
-    mark_phase("stale_sweep_and_port", &mut phase_started);
-
     // 构造环境变量：隔离的 $DSH_HOME + 隐私默认（关闭遥测）
     //
     // 建目录 + 可写性预检（issue #466）：`~/.dsh` 属主不是当前用户时（典型：此前
@@ -358,54 +303,126 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
     }
     mark_phase("profile_prepare", &mut phase_started);
 
-    // Linux 起步前探测 inotify 监视上限：harness 服务（dsh web）用 chokidar 递归
-    // 监视 profile 目录，上限过低会在启动一瞬间抛 ENOSPC 直接退出（issue #116）。
-    // 进程无法自我调高该参数，这里只做告警（启动日志 + 读取 run logs 中的环境信息），
-    // 前端据服务日志的 ENOSPC 特征给出「调高 fs.inotify.max_user_watches」的针对性提示。
-    #[cfg(unix)]
-    warn_if_inotify_watch_limit_low();
+    // 启动阶段并行化：端口自愈/占用检查只碰 TCP 与 `ctx.set_port`，与档案侧的
+    // 插件自检链、核心运行时准备无文件写入交集，可与后者用 `try_join!` 并发。
+    // 插件自检链与 `prepare_active_runtime` 都会改写 `package.json` 和
+    // `node_modules/@deepseek-ai/*`（后者按快照清理未声明核心包），并发会产生
+    // 陈旧快照误删与 Windows 文件句柄冲突，因此这两步仍保持「插件链 → 核心准备」
+    // 的严格顺序。
+    let port_branch = async {
+        // 端口自愈：自动避让递增（配置端口被占 → 逐级顶高）遗留的非默认端口，
+        // 在回落目标（用户手动端口 manual_port，否则默认端口）空闲时回落，避免
+        // 端口只增不减、一路从 3080 漂到 3084+（issue #91）。先于
+        // wait_for_port_release 探测：既然放弃旧端口，就无需等它释放。
+        let heal_target = setting.manual_port.unwrap_or(config::default_port());
+        let requested_port = heal_target;
+        let entry = dsh_binary_path.clone();
+        let heal_ctx = ctx.clone();
+        let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
+            wait_for_port_release(heal_target, PORT_RELEASE_WAIT);
+            prepare_port(&heal_ctx, &entry, heal_target)
+        })
+        .await
+        .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
+        let healed_port = resolve_heal_port(setting.port, heal_target, heal_target_free);
+        if healed_port != setting.port {
+            log::info!(
+                "Harness port healed from {} back to {} (no longer occupied)",
+                setting.port,
+                healed_port
+            );
+            setting.port = healed_port;
+            ctx.set_port(setting.port);
+        }
 
-    // Windows：剥离历史遗留的 `dsh-win-terminal-inspector` 注入行（幂等，官方核心
-    // 自 0.1.0-rc.8 起内置 inspector）。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = win_inspector::apply(ctx, &app_handle) {
-        log::warn!("win32 legacy patch cleanup failed: {e}");
-    }
-    // 启动时确保 profile 的 .npmrc 写入 confirmModulesPurge=false（幂等、保留
-    // 已有配置）。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::plugin::ensure_profile_npmrc(ctx, &app_handle) {
-        log::warn!("ensure profile .npmrc failed: {e}");
-    }
-    // 弃用插件退役：清单 plugins.depercated 登记的插件若还在档案里，启动前移除。
-    // 它们与新核心不兼容，留着会被 loader 展开成启动白屏（Failed to load plugins），
-    // 而界面已不列这些 id，用户没有别的卸载入口。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::plugin::retire_deprecated_plugins(ctx, &app_handle) {
-        log::warn!("retire deprecated plugins failed: {e}");
-    }
-    mark_phase("retire_deprecated_plugins", &mut phase_started);
-    if let Err(e) = crate::service::plugin::ensure_internal_plugins(ctx, &app_handle).await {
-        if crate::service::plugin::is_internal_plugin_startup_failure(&e) {
-            log::error!("ensure internal plugins blocked startup: {e}");
+        // 端口冲突时从当前值开始逐个递增，并持久化最终选择供所有调用方复用。
+        // 注意：上个会话的残留 dsh 进程刚被我们结束/清扫（sweep_orphan、stop、
+        // stop_on_exit），TCP 端口释放存在短暂滞后——此刻立刻探测会把“刚释放的
+        // 端口”误判为仍占用，从而把配置端口永久顶高（dev 热更新下 3081→3082→…
+        // 一路漂移，表现为“端口持续累加 + 首次启动超时、刷新后恢复”）。先留出
+        // 窗口等配置端口回落为空闲，再决定是否真的逐级递增。
+        // 有界轮询是阻塞等待，交给阻塞线程池，避免占用启动所在的 Tokio 执行线程。
+        let port = setting.port;
+        let entry = dsh_binary_path.clone();
+        let port_ctx = ctx.clone();
+        let available_port = tauri::async_runtime::spawn_blocking(move || {
+            if port != heal_target {
+                wait_for_port_release(port, PORT_RELEASE_WAIT);
+            }
+            find_available_port(&port_ctx, port, &entry)
+        })
+        .await
+        .map_err(|error| format!("HARNESS_CLEANUP_FAILED: {error}"))??;
+        if available_port != setting.port {
+            log::info!(
+                "Harness port changed from {} to {} because the configured port is occupied",
+                setting.port,
+                available_port
+            );
+            setting.port = available_port;
+            ctx.set_port(setting.port);
+        }
+        ctx.set_port(setting.port);
+        mark_phase("stale_sweep_and_port", &mut phase_started);
+        Ok::<_, String>((setting, requested_port))
+    };
+
+    let plugins_and_core_branch = async {
+        let mut branch_started = std::time::Instant::now();
+        // Linux 起步前探测 inotify 监视上限：harness 服务（dsh web）用 chokidar 递归
+        // 监视 profile 目录，上限过低会在启动一瞬间抛 ENOSPC 直接退出（issue #116）。
+        // 进程无法自我调高该参数，这里只做告警（启动日志 + 读取 run logs 中的环境信息），
+        // 前端据服务日志的 ENOSPC 特征给出「调高 fs.inotify.max_user_watches」的针对性提示。
+        #[cfg(unix)]
+        warn_if_inotify_watch_limit_low();
+
+        // Windows：剥离历史遗留的 `dsh-win-terminal-inspector` 注入行（幂等，官方核心
+        // 自 0.1.0-rc.8 起内置 inspector）。最佳努力：失败只告警，不阻断启动。
+        if let Err(e) = win_inspector::apply(ctx, &app_handle) {
+            log::warn!("win32 legacy patch cleanup failed: {e}");
+        }
+        // 启动时确保 profile 的 .npmrc 写入 confirmModulesPurge=false（幂等、保留
+        // 已有配置）。最佳努力：失败只告警，不阻断启动。
+        if let Err(e) = crate::service::plugin::ensure_profile_npmrc(ctx, &app_handle) {
+            log::warn!("ensure profile .npmrc failed: {e}");
+        }
+        // 弃用插件退役：清单 plugins.depercated 登记的插件若还在档案里，启动前移除。
+        // 它们与新核心不兼容，留着会被 loader 展开成启动白屏（Failed to load plugins），
+        // 而界面已不列这些 id，用户没有别的卸载入口。最佳努力：失败只告警，不阻断启动。
+        if let Err(e) = crate::service::plugin::retire_deprecated_plugins(ctx, &app_handle) {
+            log::warn!("retire deprecated plugins failed: {e}");
+        }
+        mark_phase("retire_deprecated_plugins", &mut branch_started);
+        if let Err(e) = crate::service::plugin::ensure_internal_plugins(ctx, &app_handle).await {
+            if crate::service::plugin::is_internal_plugin_startup_failure(&e) {
+                log::error!("ensure internal plugins blocked startup: {e}");
+                return Err(e);
+            }
+            log::warn!("ensure internal plugins failed: {e}");
+        }
+        mark_phase("ensure_internal_plugins", &mut branch_started);
+        // 预装插件完整性自检：清单引用的预装插件若在 node_modules 缺失产物，服务
+        // 启动时 loader 会对每个缺失插件抛 ERR_MODULE_NOT_FOUND 而整体失败（issue
+        // #90，日志特征 `Cannot find package`）。用 `pnpm install` 以现有 manifest +
+        // lockfile 为准重建依赖图修复；普通修复失败只告警并给缺失插件记录错误标记
+        // （启动失败场景由前端 recovery 对话框兜底，见 service::plugin::recovery），
+        // 只有进程清理/协调器失败会作为 Err 传上来并终止启动。
+        if let Err(e) = crate::service::plugin::ensure_preset_plugins(ctx, &app_handle).await {
+            log::error!("ensure preset plugins blocked by unconfirmed process cleanup: {e}");
             return Err(e);
         }
-        log::warn!("ensure internal plugins failed: {e}");
-    }
-    mark_phase("ensure_internal_plugins", &mut phase_started);
-    // 预装插件完整性自检：清单引用的预装插件若在 node_modules 缺失产物，服务
-    // 启动时 loader 会对每个缺失插件抛 ERR_MODULE_NOT_FOUND 而整体失败（issue
-    // #90，日志特征 `Cannot find package`）。用 `pnpm install` 以现有 manifest +
-    // lockfile 为准重建依赖图修复；普通修复失败只告警并给缺失插件记录错误标记
-    // （启动失败场景由前端 recovery 对话框兜底，见 service::plugin::recovery），
-    // 只有进程清理/协调器失败会作为 Err 传上来并终止启动。
-    if let Err(e) = crate::service::plugin::ensure_preset_plugins(ctx, &app_handle).await {
-        log::error!("ensure preset plugins blocked by unconfirmed process cleanup: {e}");
-        return Err(e);
-    }
-    mark_phase("ensure_preset_plugins", &mut phase_started);
-    if let Err(e) = crate::service::core::prepare_active_runtime(ctx, &app_handle).await {
-        log::error!("prepare active core runtime failed: {e}");
-        return Err(e);
-    }
-    mark_phase("prepare_active_runtime", &mut phase_started);
+        mark_phase("ensure_preset_plugins", &mut branch_started);
+        if let Err(e) = crate::service::core::prepare_active_runtime(ctx, &app_handle).await {
+            log::error!("prepare active core runtime failed: {e}");
+            return Err(e);
+        }
+        mark_phase("prepare_active_runtime", &mut branch_started);
+        Ok::<_, String>(())
+    };
+
+    let ((updated_setting, requested_port), ()) =
+        tokio::try_join!(port_branch, plugins_and_core_branch)?;
+    setting = updated_setting;
     let plan = LaunchPlan {
         setting,
         profile_root: crate::service::profile::profile_dir_of(&app_handle, ctx.profile()),

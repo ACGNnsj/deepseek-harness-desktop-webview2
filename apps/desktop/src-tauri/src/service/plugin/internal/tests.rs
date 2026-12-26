@@ -32,12 +32,12 @@ mod tests {
         let preparation_services = app_services.plugin.clone();
         let preparation = tokio::task::spawn_blocking(move || {
             let preset = builtin("builtin");
-            runtime.block_on(prepare_internal_plugins_for_install(&preparation_services, 
+            runtime.block_on(prepare_internal_plugins_for_install(&preparation_services,
                 || (profile, preparation_root),
-                &[&preset],
+                vec![preset],
                 &cancel,
-                &|_: &str| {},
-                |_| {
+                |_: &str| {},
+                move |_| {
                     entered_tx.send(()).unwrap();
                     wait.recv_timeout(Duration::from_secs(10)).unwrap();
                     Some(source.clone())
@@ -107,11 +107,11 @@ mod tests {
         let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
         let preset = builtin("builtin");
         let presets = [&preset];
-        let mut preparation = Box::pin(prepare_internal_plugins_for_install(&app_services.plugin, 
+        let mut preparation = Box::pin(prepare_internal_plugins_for_install(&app_services.plugin,
             || (profile.clone(), scratch.path().to_path_buf()),
-            &presets,
+            presets.iter().map(|p| (*p).clone()).collect(),
             &cancel,
-            &|_: &str| {},
+            |_: &str| {},
             |_| None,
         ));
         assert!(

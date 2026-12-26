@@ -38,7 +38,7 @@ pub(super) mod tests {
             }
             let prefer = tokio::time::timeout(
                 std::time::Duration::from_millis(100),
-                harness_prefer_bundled_pnpm_from(&app_services.plugin, 
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
                     &profile,
                     &pnpm_root,
                     &binary,
@@ -63,7 +63,7 @@ pub(super) mod tests {
                 Some("/store")
             );
             assert_eq!(
-                harness_prefer_bundled_pnpm_from(&app_services.plugin, 
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
                     &profile, &pnpm_root, &binary, None, &node, &bin_dir,
                 )
                 .await
@@ -74,8 +74,50 @@ pub(super) mod tests {
         }
         std::fs::write(&manifest, r#"{"version":"10.9.0"}"#).unwrap();
         assert_eq!(bundled_pnpm_major_at(&pnpm_root), Some(10));
-        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin, 
+        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
             &profile, &pnpm_root, &binary, None, &node, &bin_dir,
+        )
+        .await
+        .unwrap());
+    }
+
+    /// `pnpm_version_cache` 以 (path, len, mtime) 为键复用 `--version` 主版本；
+    /// 文件变化后缓存失效并重新探测（本测试用不可执行文件，探测降级为 None）。
+    #[tokio::test]
+    async fn pnpm_version_cache_hits_by_identity_and_invalidates_on_change() {
+        let app_services = AppServices::default();
+        let _test_guard = TEST_PROCESS_LOCK.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let pnpm_root = root.path().join("pnpm");
+        let binary = pnpm_root.join("bin").join("pnpm.cjs");
+        let user = root.path().join("must-not-be-probed");
+        let node = root.path().join("node");
+        let bin_dir = root.path().join("desktop-bin");
+        std::fs::create_dir_all(profile.join("node_modules")).unwrap();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(pnpm_root.join("package.json"), r#"{"version":"11.2.0"}"#).unwrap();
+        std::fs::write(&binary, "").unwrap();
+        std::fs::write(&user, "cached major 10").unwrap();
+        let cache = std::sync::Mutex::new(None);
+        let key = (
+            dunce::canonicalize(&user).unwrap(),
+            std::fs::metadata(&user).unwrap().len(),
+            std::fs::metadata(&user).unwrap().modified().unwrap(),
+        );
+        *cache.lock().unwrap() = Some((key, Some(10)));
+
+        // store 未知时用户 pnpm ≥ 10 → 不强制捆绑版（false）；命中缓存不会 spawn user。
+        assert!(!harness_prefer_bundled_pnpm_from(&app_services.plugin,
+            Some(&cache), &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
+        )
+        .await
+        .unwrap());
+
+        // 身份变化后缓存失效：重新探测不可执行文件降级为 None → 使用捆绑版（true）。
+        std::fs::write(&user, "changed file identity after update").unwrap();
+        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin,
+            Some(&cache), &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
         )
         .await
         .unwrap());

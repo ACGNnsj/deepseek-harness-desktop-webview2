@@ -83,10 +83,11 @@ pub(super) fn prepare_internal_plugins(
     let mut need = Vec::new();
     let mut sources_ready = true;
     let mut skipped = HashSet::new();
+    let patch_disable = super::super::disable::PatchDisableState::load(profile);
     for preset in internal {
         let name = installed_name(preset);
-        if super::super::disable::has_patch_disable(profile, &preset.id)
-            || super::super::disable::has_patch_disable(profile, name)
+        if patch_disable.is_disabled_for(profile, &preset.id)
+            || patch_disable.is_disabled_for(profile, name)
         {
             continue;
         }
@@ -192,10 +193,10 @@ pub(super) fn require_running_plugins_ready(
 pub(super) async fn prepare_internal_plugins_for_install(
     services: &PluginServices,
     resolve_paths: impl FnOnce() -> (PathBuf, PathBuf),
-    internal: &[&PreinstallPluginInfo],
+    internal: Vec<PreinstallPluginInfo>,
     cancel: &tokio::sync::watch::Receiver<bool>,
-    on_entry: &(dyn Fn(&str) + Sync),
-    resolve_bundle: impl Fn(&str) -> Option<PathBuf>,
+    on_entry: impl Fn(&str) + Send + 'static,
+    resolve_bundle: impl Fn(&str) -> Option<PathBuf> + Send + 'static,
 ) -> Result<
     (
         tokio::sync::OwnedMutexGuard<()>,
@@ -215,14 +216,21 @@ pub(super) async fn prepare_internal_plugins_for_install(
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
     }
     let (profile, dsh_home) = resolve_paths();
-    let check = prepare_internal_plugins(
-        &profile,
-        &dsh_home,
-        internal,
-        true,
-        on_entry,
-        resolve_bundle,
-    )?;
+    // 同步文件系统核对/清单修复放进阻塞线程池，避免长时间占用 Tokio worker。
+    let prepare_profile = profile.clone();
+    let check = tauri::async_runtime::spawn_blocking(move || {
+        let refs: Vec<&PreinstallPluginInfo> = internal.iter().collect();
+        prepare_internal_plugins(
+            &prepare_profile,
+            &dsh_home,
+            &refs,
+            true,
+            on_entry,
+            resolve_bundle,
+        )
+    })
+    .await
+    .map_err(|error| format!("INTERNAL_PLUGIN_PREPARE_TASK_FAILED: {error}"))??;
     Ok((operation, profile, check))
 }
 
@@ -236,6 +244,7 @@ pub(super) async fn ensure_inner(
     if *cancel.borrow() {
         return Err("INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled".into());
     }
+    let internal_len = internal.len();
     let (operation, profile, check) = prepare_internal_plugins_for_install(
         &ensure_services(app_handle).plugin,
         || {
@@ -244,19 +253,27 @@ pub(super) async fn ensure_inner(
                 config::get_dsh_data_path(app_handle),
             )
         },
-        internal,
+        internal.iter().map(|preset| (*preset).clone()).collect(),
         &cancel,
-        &|entry: &str| {
-            emit_phase(
-                ctx, app_handle,
-                "progress",
-                InternalPluginPhaseDetail::Checking,
-                0,
-                internal.len(),
-                Some(entry),
-            );
+        {
+            let progress_ctx = ctx.clone();
+            let progress_app = app_handle.clone();
+            move |entry: &str| {
+                emit_phase(
+                    &progress_ctx,
+                    &progress_app,
+                    "progress",
+                    InternalPluginPhaseDetail::Checking,
+                    0,
+                    internal_len,
+                    Some(entry),
+                );
+            }
         },
-        |id| bundled_plugin_dir(app_handle, id),
+        {
+            let bundle_app = app_handle.clone();
+            move |id| bundled_plugin_dir(&bundle_app, id)
+        },
     )
     .await?;
     let manifest_path = profile.join("package.json");
