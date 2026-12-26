@@ -61,11 +61,48 @@ pub fn terminate_owned_process(ctx: &ProfileCtx) -> Result<bool, ()> {
     Ok(true)
 }
 
+#[cfg(unix)]
+const STOP_GRACE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(300);
+#[cfg(unix)]
+const STOP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(15);
+
+#[cfg(unix)]
+fn unix_target_exited(target: libc::pid_t) -> bool {
+    if target == 0 || target == -1 {
+        return false;
+    }
+    let rc = unsafe { libc::kill(target, 0) };
+    rc == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// 等待目标进程/进程组响应 `SIGTERM` 退出：按 15ms 短间隔早退轮询，
+/// 最多等待 `timeout`；已退出返回 `true`（调用方无需再发 `SIGKILL`）。
+#[cfg(unix)]
+fn wait_for_unix_exit(target: libc::pid_t, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if unix_target_exited(target) {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(STOP_POLL_INTERVAL.min(deadline - now));
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn kill_process_group(pid: u32) {
     let group = format!("-{pid}");
-    signal_process(&group, "-TERM");
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    if !signal_process(&group, "-TERM") {
+        return;
+    }
+    if let Ok(target) = group.parse::<libc::pid_t>()
+        && wait_for_unix_exit(target, STOP_GRACE_TIMEOUT)
+    {
+        return;
+    }
     signal_process(&group, "-KILL");
 }
 
@@ -97,19 +134,43 @@ pub fn kill_pid_tree(pid: u32) {
         // 杀 PID——PID 的归属已由调用方确认（路径匹配或 .harness.pid 双重确认），
         // 绝不会误杀未知进程。
         let group = format!("-{pid}");
-        if !signal_process(&group, "-TERM") {
-            signal_process(&pid.to_string(), "-TERM");
+        let pid_str = pid.to_string();
+        let wait_target = if signal_process(&group, "-TERM") {
+            group.parse::<libc::pid_t>().ok()
+        } else if signal_process(&pid_str, "-TERM") {
+            pid_str.parse::<libc::pid_t>().ok()
+        } else {
+            return;
+        };
+        if let Some(target) = wait_target
+            && wait_for_unix_exit(target, STOP_GRACE_TIMEOUT)
+        {
+            return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
         if !signal_process(&group, "-KILL") {
-            signal_process(&pid.to_string(), "-KILL");
+            signal_process(&pid_str, "-KILL");
         }
     }
 }
 
-/// 向目标（PID 或负 PID 进程组）发信号；`kill` 起不来或目标不存在时返回 false。
+/// 向目标（PID 或负 PID 进程组）发信号；优先走 `libc::kill` 避免重复 fork/exec
+/// 外部 `kill` 子进程，目标不存在或权限不足时返回 false。
 #[cfg(unix)]
 pub fn signal_process(target: &str, signal: &str) -> bool {
+    if let Ok(pid) = target.parse::<libc::pid_t>()
+        && pid != 0
+        && pid != -1
+    {
+        let sig = match signal {
+            "-TERM" | "TERM" => Some(libc::SIGTERM),
+            "-KILL" | "KILL" => Some(libc::SIGKILL),
+            "-0" | "0" => Some(0),
+            _ => None,
+        };
+        if let Some(sig) = sig {
+            return unsafe { libc::kill(pid, sig) == 0 };
+        }
+    }
     Command::new(super::super::utils::resolve_system_tool("kill"))
         .args([signal, "--", target])
         .output()

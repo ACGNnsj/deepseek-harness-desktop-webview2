@@ -239,13 +239,98 @@ pub(crate) type PnpmVersionIdentity = (PathBuf, u64, std::time::SystemTime);
 /// 磁盘版 `pnpm --version` 主版本缓存（$DSH_HOME 下，按文件身份自动失效）。
 pub(crate) const PNPM_VERSION_CACHE_FILE: &str = "pnpm-version-cache.json";
 
+/// 磁盘版 `node --version` 缓存（$DSH_HOME 下，按 `(canonical path, len, mtime)` 自动失效）。
+pub(crate) const NODE_VERSION_CACHE_FILE: &str = "node-version-cache.json";
+
+const NODE_VERSION_CACHE_MAX_BYTES: usize = 4096;
+
 pub(crate) fn pnpm_version_cache_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     get_dsh_data_path(app).join(PNPM_VERSION_CACHE_FILE)
 }
 
+pub(crate) fn node_version_cache_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    get_dsh_data_path(app).join(NODE_VERSION_CACHE_FILE)
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct DiskNodeVersionEntry {
+    path: PathBuf,
+    len: u64,
+    mtime_nanos: u64,
+    version: String,
+}
+
+fn node_identity_mtime_nanos(mtime: std::time::SystemTime) -> Option<u64> {
+    mtime
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok())
+}
+
+fn load_disk_node_version(cache_file: Option<&Path>, key: &NodeVersionIdentity) -> Option<String> {
+    let file = cache_file?;
+    let raw = fs::read(file).ok()?;
+    if raw.len() > NODE_VERSION_CACHE_MAX_BYTES {
+        return None;
+    }
+    let entry: DiskNodeVersionEntry = serde_json::from_slice(&raw).ok()?;
+    if entry.path == key.0
+        && entry.len == key.1
+        && node_identity_mtime_nanos(key.2) == Some(entry.mtime_nanos)
+        && !entry.version.is_empty()
+    {
+        Some(entry.version)
+    } else {
+        None
+    }
+}
+
+fn save_disk_node_version(cache_file: Option<&Path>, key: &NodeVersionIdentity, version: &str) {
+    let Some(file) = cache_file else {
+        return;
+    };
+    let Some(parent) = file.parent() else {
+        return;
+    };
+    let Some(mtime_nanos) = node_identity_mtime_nanos(key.2) else {
+        return;
+    };
+    let entry = DiskNodeVersionEntry {
+        path: key.0.clone(),
+        len: key.1,
+        mtime_nanos,
+        version: version.to_string(),
+    };
+    let Ok(bytes) = serde_json::to_vec(&entry) else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let temp = parent.join(format!("{NODE_VERSION_CACHE_FILE}.tmp-{}", std::process::id()));
+    if fs::write(&temp, bytes).is_err() {
+        return;
+    }
+    let _ = fs::remove_file(file);
+    if let Err(error) = fs::rename(&temp, file) {
+        log::debug!("failed to persist node version cache: {error}");
+        let _ = fs::remove_file(&temp);
+    }
+}
+
+#[cfg(test)]
 fn cached_node_version(
     node: &Path,
     cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,
+    probe: impl FnOnce() -> Option<(String, Option<PathBuf>)>,
+) -> Option<String> {
+    cached_node_version_with_disk(node, cache, None, probe)
+}
+
+fn cached_node_version_with_disk(
+    node: &Path,
+    cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,
+    disk_cache: Option<&Path>,
     probe: impl FnOnce() -> Option<(String, Option<PathBuf>)>,
 ) -> Option<String> {
     let identity = || {
@@ -265,6 +350,10 @@ fn cached_node_version(
     {
         return Some(version.clone());
     }
+    if let Some(version) = load_disk_node_version(disk_cache, &key) {
+        *guard = Some((key, version.clone()));
+        return Some(version);
+    }
     let (version, actual) = probe()?;
     // 静态转发器可不改自身文件就切换 Node，只有实际执行文件一致才可复用版本。
     if actual
@@ -273,6 +362,7 @@ fn cached_node_version(
         == Some(&key.0)
         && identity().as_ref() == Some(&key)
     {
+        save_disk_node_version(disk_cache, &key, &version);
         *guard = Some((key, version.clone()));
     }
     Some(version)
@@ -285,7 +375,15 @@ pub fn get_node_version_of_path(
     cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,
     node: &Path,
 ) -> Option<String> {
-    cached_node_version(node, cache, || probe_node_version(node))
+    cached_node_version_with_disk(node, cache, None, || probe_node_version(node))
+}
+
+fn get_node_version_of_path_with_disk(
+    cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,
+    disk_cache: &Path,
+    node: &Path,
+) -> Option<String> {
+    cached_node_version_with_disk(node, cache, Some(disk_cache), || probe_node_version(node))
 }
 
 /// 可执行文件的运行时身份：Node 版本号与是否 Electron 内核。
@@ -672,10 +770,15 @@ pub(crate) fn service_log_path_from(base: &Path, profile: Option<&str>) -> PathB
 /// 运行时只有一个：随包 Electron（Node 模式）。直接探测它自己报告的版本，界面
 /// 展示与实际拉起 dsh 的可执行文件必然一致；探测失败时回落空串（前端显示 `-`）。
 pub fn get_active_node_version<R: Runtime>(app_handle: &AppHandle<R>) -> String {
+    let disk_cache = node_version_cache_path(app_handle);
     node_executable(app_handle)
         .ok()
         .and_then(|node| {
-            get_node_version_of_path(&ensure_services(app_handle).caches.node_version_cache, &node)
+            get_node_version_of_path_with_disk(
+                &ensure_services(app_handle).caches.node_version_cache,
+                &disk_cache,
+                &node,
+            )
         })
         .unwrap_or_default()
 }
@@ -1227,5 +1330,60 @@ mod tests {
         );
         assert!(dsh_pkg_asset_filename("linux", "riscv64", true).is_err());
         assert!(dsh_pkg_asset_filename("linux", "riscv64", false).is_err());
+    }
+
+    #[test]
+    fn node_version_disk_cache_persists_across_fresh_memory_caches_and_invalidates_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("node");
+        fs::write(&node, b"fake-node-v1").unwrap();
+        let disk_cache = dir.path().join(NODE_VERSION_CACHE_FILE);
+        let canonical = dunce::canonicalize(&node).unwrap();
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let first_mem = RuntimeCaches::default().node_version_cache;
+        let v1 = cached_node_version_with_disk(&node, &first_mem, Some(&disk_cache), || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(("24.10.0".to_string(), Some(canonical.clone())))
+        });
+        assert_eq!(v1.as_deref(), Some("24.10.0"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(disk_cache.is_file());
+
+        // 模拟冷启动（全新内存缓存）：命中磁盘缓存，不再调用 probe
+        let cold_mem = RuntimeCaches::default().node_version_cache;
+        let v2 = cached_node_version_with_disk(&node, &cold_mem, Some(&disk_cache), || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(("99.0.0".to_string(), Some(canonical.clone())))
+        });
+        assert_eq!(v2.as_deref(), Some("24.10.0"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // 文件长度变化后磁盘缓存失效，重新探测并覆盖落盘
+        fs::write(&node, b"fake-node-v2-longer").unwrap();
+        let after_upgrade_mem = RuntimeCaches::default().node_version_cache;
+        let v3 = cached_node_version_with_disk(&node, &after_upgrade_mem, Some(&disk_cache), || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(("24.11.0".to_string(), Some(canonical.clone())))
+        });
+        assert_eq!(v3.as_deref(), Some("24.11.0"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn node_version_disk_cache_skips_persist_for_shim_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("node-shim");
+        let real = dir.path().join("real-node");
+        fs::write(&shim, b"shim").unwrap();
+        fs::write(&real, b"real").unwrap();
+        let disk_cache = dir.path().join(NODE_VERSION_CACHE_FILE);
+
+        let mem = RuntimeCaches::default().node_version_cache;
+        let v = cached_node_version_with_disk(&shim, &mem, Some(&disk_cache), || {
+            Some(("24.10.0".to_string(), Some(real.clone())))
+        });
+        assert_eq!(v.as_deref(), Some("24.10.0"));
+        assert!(!disk_cache.exists());
     }
 }
