@@ -304,7 +304,7 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
     mark_phase("profile_prepare", &mut phase_started);
 
     // 启动阶段并行化：端口自愈/占用检查只碰 TCP 与 `ctx.set_port`，与档案侧的
-    // 插件自检链、核心运行时准备无文件写入交集，可与后者用 `try_join!` 并发。
+    // 插件自检链、核心运行时准备无文件写入交集，可与后者用 `join!` 并发。
     // 插件自检链与 `prepare_active_runtime` 都会改写 `package.json` 和
     // `node_modules/@deepseek-ai/*`（后者按快照清理未声明核心包），并发会产生
     // 陈旧快照误删与 Windows 文件句柄冲突，因此这两步仍保持「插件链 → 核心准备」
@@ -420,8 +420,12 @@ pub async fn launch(ctx: &ProfileCtx, app_handle: crate::AppHandle) -> Result<()
         Ok::<_, String>(())
     };
 
-    let ((updated_setting, requested_port), ()) =
-        tokio::try_join!(port_branch, plugins_and_core_branch)?;
+    // 任一分支失败也等待另一分支跑完再返回，避免 spawn_blocking 端口探测或
+    // 已拉起的 pnpm 子进程在 launch 返回后继续改写端口/档案状态。
+    let (port_result, plugins_and_core_result) =
+        tokio::join!(port_branch, plugins_and_core_branch);
+    let (updated_setting, requested_port) = port_result?;
+    plugins_and_core_result?;
     setting = updated_setting;
     let plan = LaunchPlan {
         setting,

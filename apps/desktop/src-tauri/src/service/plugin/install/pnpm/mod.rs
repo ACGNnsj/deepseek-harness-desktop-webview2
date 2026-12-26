@@ -289,8 +289,10 @@ pub(crate) async fn harness_prefer_bundled_pnpm_from(
                 }
                 None => None,
             };
-            if let (Some(cache), Some(key)) = (pnpm_version_cache, key) {
-                *cache.lock().unwrap_or_else(|error| error.into_inner()) = Some((key, major));
+            // 只缓存确定成功的探测；超时/降级为 None 的结果必须在下次启动时重探。
+            if let (Some(cache), Some(key), Some(major)) = (pnpm_version_cache, key, major) {
+                *cache.lock().unwrap_or_else(|error| error.into_inner()) =
+                    Some((key, Some(major)));
             }
             major
         }

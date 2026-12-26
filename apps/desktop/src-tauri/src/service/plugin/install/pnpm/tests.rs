@@ -121,6 +121,19 @@ pub(super) mod tests {
         )
         .await
         .unwrap());
+        // 探测失败（None）不得写入缓存，下一次启动仍会重探。
+        let changed_key = (
+            dunce::canonicalize(&user).unwrap(),
+            std::fs::metadata(&user).unwrap().len(),
+            std::fs::metadata(&user).unwrap().modified().unwrap(),
+        );
+        assert!(
+            cache
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|(cached_key, _)| cached_key != &changed_key)
+        );
     }
 
     /// issue #449 回归：探测超时、但进程已被强杀并回收干净时，必须降级为
