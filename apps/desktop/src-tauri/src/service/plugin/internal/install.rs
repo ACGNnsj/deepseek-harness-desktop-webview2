@@ -226,24 +226,75 @@ pub(super) async fn prepare_internal_plugins_for_install(
     Ok((operation, profile, check))
 }
 
-/// 随包目录是否自包含：清单无 `dependencies`/`optionalDependencies`，或每项依赖
-/// 都已随 `bundled_dir/node_modules/<dep>` 分发。满足时可由桌面端直接建链接，
-/// 完全跳过启动期的 Node/pnpm 探测与 `pnpm add`。
-pub(super) fn is_self_contained_bundle(bundled_dir: &Path) -> bool {
-    let Ok(raw) = std::fs::read_to_string(bundled_dir.join("package.json")) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    let mut deps: Vec<&str> = Vec::new();
+fn declared_deps(manifest: &Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(manifest).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let mut deps = Vec::new();
     for key in ["dependencies", "optionalDependencies"] {
         if let Some(object) = value.get(key).and_then(serde_json::Value::as_object) {
-            deps.extend(object.keys().map(String::as_str));
+            deps.extend(object.keys().cloned());
         }
     }
+    Some(deps)
+}
+
+/// 随包目录是否自包含：清单无 `dependencies`/`optionalDependencies`，或每项直接与
+/// 传递依赖都已随 `bundled_dir/node_modules/<dep>` 分发。满足时可由桌面端直接建链接，
+/// 完全跳过启动期的 Node/pnpm 探测与 `pnpm add`。
+pub(super) fn is_self_contained_bundle(bundled_dir: &Path) -> bool {
     let node_modules = bundled_dir.join("node_modules");
-    deps.iter().all(|dep| node_modules.join(dep).exists())
+    let Some(mut pending) = declared_deps(&bundled_dir.join("package.json")) else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    while let Some(dep) = pending.pop() {
+        if !seen.insert(dep.clone()) {
+            continue;
+        }
+        let pkg_dir = node_modules.join(&dep);
+        if !pkg_dir.exists() {
+            return false;
+        }
+        // 已随包分发的依赖本身也可能声明未随包的传递依赖；清单缺失/不可解析时
+        // 保守判为非自包含，交回 pnpm 解析。
+        let Some(next) = declared_deps(&pkg_dir.join("package.json")) else {
+            return false;
+        };
+        pending.extend(next);
+    }
+    true
+}
+
+/// 升级后首次启动快路径判定：本轮 `need` 全部自包含时离线物化链接并返回 Ok(true)；
+/// 任一插件含外部（含传递）依赖或直连失败时返回 Ok(false)，由调用方回退 pnpm。
+pub(super) fn try_self_contained_fastpath(
+    profile: &Path,
+    need: &[(String, String, PathBuf)],
+    bundled_dir: impl Fn(&str) -> Option<PathBuf>,
+    materialize: impl FnOnce(&Path, &[(String, String, PathBuf)]) -> Result<(), String>,
+) -> Result<bool, String> {
+    if !need.iter().all(|(id, _, _)| {
+        bundled_dir(id).is_some_and(|dir| is_self_contained_bundle(&dir))
+    }) {
+        return Ok(false);
+    }
+    let started = std::time::Instant::now();
+    match materialize(profile, need) {
+        Ok(()) => {
+            log::info!(
+                "INTERNAL_PLUGIN_SELF_CONTAINED_FASTPATH: materialized {} links offline in {} ms (no pnpm)",
+                need.len(),
+                started.elapsed().as_millis()
+            );
+            Ok(true)
+        }
+        Err(error) => {
+            log::warn!(
+                "INTERNAL_PLUGIN_SELF_CONTAINED_FASTPATH_FALLBACK: offline materialization failed ({error}); falling back to pnpm"
+            );
+            Ok(false)
+        }
+    }
 }
 
 pub(super) async fn ensure_inner(
@@ -387,27 +438,13 @@ pub(super) async fn ensure_inner(
     // 重建目录链接，不拉起 Node/pnpm（原 `pnpm add` 路径常需 5–20s）。清单中本轮
     // 条目已先移除，materialize_links 可按当前随包路径重新写入，不会被陈旧
     // file:/link: 声明跳过；任一插件含外部依赖或直连失败则无缝回退到下方 pnpm 路径。
-    let self_contained = need.iter().all(|(id, _, _)| {
-        bundled_plugin_dir(app_handle, id)
-            .is_some_and(|dir| is_self_contained_bundle(&dir))
-    });
-    if self_contained {
-        let started = std::time::Instant::now();
-        match super::links::materialize_internal_links(app_handle, &profile, &need) {
-            Ok(()) => {
-                log::info!(
-                    "INTERNAL_PLUGIN_SELF_CONTAINED_FASTPATH: materialized {} links offline in {} ms (no pnpm)",
-                    need.len(),
-                    started.elapsed().as_millis()
-                );
-                return seed_installed_connectors(&manifest_path);
-            }
-            Err(error) => {
-                log::warn!(
-                    "INTERNAL_PLUGIN_SELF_CONTAINED_FASTPATH_FALLBACK: offline materialization failed ({error}); falling back to pnpm"
-                );
-            }
-        }
+    if try_self_contained_fastpath(
+        &profile,
+        &need,
+        |id| bundled_plugin_dir(app_handle, id),
+        |profile, need| super::links::materialize_internal_links(app_handle, profile, need),
+    )? {
+        return seed_installed_connectors(&manifest_path);
     }
 
     // 必须等全部检查完成后再删除旧入口：多个 internal id 可能映射到同一 npm 包，

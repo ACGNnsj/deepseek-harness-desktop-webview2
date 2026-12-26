@@ -1244,7 +1244,17 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(root.path().join("node_modules/@scope/a")).unwrap();
+        std::fs::write(
+            root.path().join("node_modules/@scope/a/package.json"),
+            br#"{"name":"@scope/a"}"#,
+        )
+        .unwrap();
         std::fs::create_dir_all(root.path().join("node_modules/b")).unwrap();
+        std::fs::write(
+            root.path().join("node_modules/b/package.json"),
+            br#"{"name":"b"}"#,
+        )
+        .unwrap();
         assert!(super::install::is_self_contained_bundle(root.path()));
     }
 
@@ -1258,5 +1268,98 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(root.path().join("node_modules/a")).unwrap();
         assert!(!super::install::is_self_contained_bundle(root.path()));
+    }
+
+    #[test]
+    fn bundle_with_missing_transitive_dependency_is_not_self_contained() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("package.json"),
+            br#"{"name":"preset","dependencies":{"a":"1.0.0"}}"#,
+        )
+        .unwrap();
+        let nested = root.path().join("node_modules/a");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(
+            nested.join("package.json"),
+            br#"{"name":"a","dependencies":{"missing-transitive":"2.0.0"}}"#,
+        )
+        .unwrap();
+        assert!(!super::install::is_self_contained_bundle(root.path()));
+    }
+
+    fn self_contained_dir(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), br#"{"name":"preset"}"#).unwrap();
+        dir
+    }
+
+    #[test]
+    fn fastpath_materializes_only_when_every_needed_bundle_is_self_contained() {
+        let root = tempfile::tempdir().unwrap();
+        let good = self_contained_dir(root.path(), "good");
+        let bad = root.path().join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(
+            bad.join("package.json"),
+            br#"{"name":"bad","dependencies":{"external":"1.0.0"}}"#,
+        )
+        .unwrap();
+        let need = vec![
+            ("good".to_string(), "good".to_string(), root.path().join("entry/good")),
+            ("bad".to_string(), "bad".to_string(), root.path().join("entry/bad")),
+        ];
+        let resolver = |id: &str| match id {
+            "good" => Some(good.clone()),
+            "bad" => Some(bad.clone()),
+            _ => None,
+        };
+        let mut calls = 0;
+        let ok = super::install::try_self_contained_fastpath(
+            root.path(),
+            &need[..1],
+            resolver,
+            |_, _| {
+                calls += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(ok);
+        assert_eq!(calls, 1);
+
+        // 混合 need（一个自包含 + 一个含外部依赖）不得走快路径。
+        let ok = super::install::try_self_contained_fastpath(
+            root.path(),
+            &need,
+            resolver,
+            |_, _| {
+                calls += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn fastpath_falls_back_to_pnpm_when_materialization_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let good = self_contained_dir(root.path(), "good");
+        let need = vec![(
+            "good".to_string(),
+            "good".to_string(),
+            root.path().join("entry/good"),
+        )];
+        let ok = super::install::try_self_contained_fastpath(
+            root.path(),
+            &need,
+            |_| Some(good.clone()),
+            |_, _| Err("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: denied".to_string()),
+        )
+        .unwrap();
+        assert!(!ok);
     }
 }
