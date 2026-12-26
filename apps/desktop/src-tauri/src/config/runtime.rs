@@ -236,6 +236,13 @@ pub(crate) type NodeVersionIdentity = (PathBuf, u64, std::time::SystemTime);
 /// 用于缓存 `pnpm --version` 探测结果的磁盘身份键（路径 + 长度 + mtime）。
 pub(crate) type PnpmVersionIdentity = (PathBuf, u64, std::time::SystemTime);
 
+/// 磁盘版 `pnpm --version` 主版本缓存（$DSH_HOME 下，按文件身份自动失效）。
+pub(crate) const PNPM_VERSION_CACHE_FILE: &str = "pnpm-version-cache.json";
+
+pub(crate) fn pnpm_version_cache_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    get_dsh_data_path(app).join(PNPM_VERSION_CACHE_FILE)
+}
+
 fn cached_node_version(
     node: &Path,
     cache: &std::sync::Mutex<Option<(NodeVersionIdentity, String)>>,

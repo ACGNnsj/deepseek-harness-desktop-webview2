@@ -38,7 +38,7 @@ pub(super) mod tests {
             }
             let prefer = tokio::time::timeout(
                 std::time::Duration::from_millis(100),
-                harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, None, None,
                     &profile,
                     &pnpm_root,
                     &binary,
@@ -63,7 +63,7 @@ pub(super) mod tests {
                 Some("/store")
             );
             assert_eq!(
-                harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
+                harness_prefer_bundled_pnpm_from(&app_services.plugin, None, None,
                     &profile, &pnpm_root, &binary, None, &node, &bin_dir,
                 )
                 .await
@@ -74,7 +74,7 @@ pub(super) mod tests {
         }
         std::fs::write(&manifest, r#"{"version":"10.9.0"}"#).unwrap();
         assert_eq!(bundled_pnpm_major_at(&pnpm_root), Some(10));
-        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin, None,
+        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin, None, None,
             &profile, &pnpm_root, &binary, None, &node, &bin_dir,
         )
         .await
@@ -109,7 +109,7 @@ pub(super) mod tests {
 
         // store 未知时用户 pnpm ≥ 10 → 不强制捆绑版（false）；命中缓存不会 spawn user。
         assert!(!harness_prefer_bundled_pnpm_from(&app_services.plugin,
-            Some(&cache), &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
+            Some(&cache), None, &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
         )
         .await
         .unwrap());
@@ -117,7 +117,7 @@ pub(super) mod tests {
         // 身份变化后缓存失效：重新探测不可执行文件降级为 None → 使用捆绑版（true）。
         std::fs::write(&user, "changed file identity after update").unwrap();
         assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin,
-            Some(&cache), &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
+            Some(&cache), None, &profile, &pnpm_root, &binary, Some(&user), &node, &bin_dir,
         )
         .await
         .unwrap());
@@ -133,6 +133,105 @@ pub(super) mod tests {
                 .unwrap()
                 .as_ref()
                 .is_none_or(|(cached_key, _)| cached_key != &changed_key)
+        );
+    }
+
+    /// 全新进程（内存缓存为空）也能命中 `$DSH_HOME/pnpm-version-cache.json`；
+    /// 用户 pnpm 文件身份变化后磁盘缓存失效，旧条目不得被 None 覆盖。
+    #[tokio::test]
+    async fn pnpm_version_disk_cache_hits_fresh_process_and_invalidates_on_change() {
+        let app_services = AppServices::default();
+        let _test_guard = TEST_PROCESS_LOCK.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let pnpm_root = root.path().join("pnpm");
+        let binary = pnpm_root.join("bin").join("pnpm.cjs");
+        let user = root.path().join("must-not-be-probed");
+        let cache_file = root.path().join("pnpm-version-cache.json");
+        let node = root.path().join("node");
+        let bin_dir = root.path().join("desktop-bin");
+        std::fs::create_dir_all(profile.join("node_modules")).unwrap();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(pnpm_root.join("package.json"), r#"{"version":"11.2.0"}"#).unwrap();
+        std::fs::write(&binary, "").unwrap();
+        std::fs::write(&user, "disk cached major 10").unwrap();
+        let old_key = (
+            dunce::canonicalize(&user).unwrap(),
+            std::fs::metadata(&user).unwrap().len(),
+            std::fs::metadata(&user).unwrap().modified().unwrap(),
+        );
+        version_cache::write_disk_cache_for(&cache_file, &old_key, 10).unwrap();
+
+        // 内存缓存为空（模拟冷启动），磁盘命中 10 → 用户版 ≥ 10，不强制捆绑（false）。
+        assert!(!harness_prefer_bundled_pnpm_from(&app_services.plugin,
+            None, Some(&cache_file), &profile, &pnpm_root, &binary,
+            Some(&user), &node, &bin_dir,
+        )
+        .await
+        .unwrap());
+
+        // 文件身份变化 → 磁盘缓存失效；不可执行文件探测降级 None → 使用捆绑版（false→true）。
+        std::fs::write(&user, "changed identity invalidates disk entry").unwrap();
+        assert!(harness_prefer_bundled_pnpm_from(&app_services.plugin,
+            None, Some(&cache_file), &profile, &pnpm_root, &binary,
+            Some(&user), &node, &bin_dir,
+        )
+        .await
+        .unwrap());
+        // 失败探测不得覆盖旧磁盘条目（旧条目仍可按旧身份读出）。
+        assert_eq!(
+            version_cache::load_disk_pnpm_major(Some(&cache_file), &old_key),
+            Some(10)
+        );
+    }
+
+    /// 成功探测会落盘，下一次全新冷启动无需再 spawn `pnpm --version`。
+    #[tokio::test]
+    async fn pnpm_version_disk_cache_persists_successful_probe() {
+        let app_services = AppServices::default();
+        let _test_guard = TEST_PROCESS_LOCK.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let pnpm_root = root.path().join("pnpm");
+        let binary = pnpm_root.join("bin").join("pnpm.cjs");
+        let cache_file = root.path().join("pnpm-version-cache.json");
+        let node = root.path().join("node");
+        let bin_dir = root.path().join("desktop-bin");
+        std::fs::create_dir_all(profile.join("node_modules")).unwrap();
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(pnpm_root.join("package.json"), r#"{"version":"11.2.0"}"#).unwrap();
+        std::fs::write(&binary, "").unwrap();
+
+        #[cfg(windows)]
+        let user = {
+            let path = root.path().join("fake-pnpm.cmd");
+            std::fs::write(&path, "@echo off\r\necho 10.0.0\r\n").unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let user = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = root.path().join("fake-pnpm");
+            std::fs::write(&path, "#!/bin/sh\necho 10.0.0\n").unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&path, permissions).unwrap();
+            path
+        };
+        assert!(!harness_prefer_bundled_pnpm_from(&app_services.plugin,
+            None, Some(&cache_file), &profile, &pnpm_root, &binary,
+            Some(&user), &node, &bin_dir,
+        )
+        .await
+        .unwrap());
+        let key = (
+            dunce::canonicalize(&user).unwrap(),
+            std::fs::metadata(&user).unwrap().len(),
+            std::fs::metadata(&user).unwrap().modified().unwrap(),
+        );
+        assert_eq!(
+            version_cache::load_disk_pnpm_major(Some(&cache_file), &key),
+            Some(10)
         );
     }
 
