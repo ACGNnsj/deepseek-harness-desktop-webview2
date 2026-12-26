@@ -160,22 +160,64 @@ jobs:
             --title "$title" --prerelease --notes-file draft_notes.md
           gh release edit "$NIGHTLY_TAG" --title "$title" --notes-file draft_notes.md
 
+  # 同工作流内联矩阵（见 release.yml 注释），避免 reusable workflow 队列取消导致 finalize 被跳过。
   build-macos:
-    name: Build macOS Artifacts
+    name: Build macOS Artifacts (${{ matrix.id }})
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
-    uses: ./.github/workflows/build-macos.yml
-    with:
-      source_ref: ${{ needs.prepare.outputs.source_ref }}
-      version: ${{ needs.prepare.outputs.version }}
-    secrets:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: macos-aarch64
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-15
+          - id: macos-aarch64-alt
+            target: aarch64-apple-darwin
+            arch: arm64
+            runner: macos-26
+            optional: true
+          - id: macos-x86_64
+            target: x86_64-apple-darwin
+            arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
+          persist-credentials: false
+
+      - name: Checkout workflow macOS build action
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .workflow-actions
+          sparse-checkout: .github/actions/build-macos
+          persist-credentials: false
+
+      - name: Build macOS artifact
+        uses: ./.workflow-actions/.github/actions/build-macos
+        with:
+          id: ${{ matrix.id }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          version: ${{ needs.prepare.outputs.version }}
+          tauri-signing-private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          tauri-signing-private-key-password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          apple-certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          apple-certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          apple-password: ${{ secrets.APPLE_PASSWORD }}
+          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
 
   build-windows:
     name: Build Windows Artifacts
