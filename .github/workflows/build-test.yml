@@ -47,6 +47,8 @@ jobs:
             target: x86_64-apple-darwin
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
     timeout-minutes: 60
     steps:
       - name: Checkout repository
