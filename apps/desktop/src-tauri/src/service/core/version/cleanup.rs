@@ -37,14 +37,18 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
         return Err(format!("CORE_INVALID_ID: {id}"));
     }
 
-    // 快速路径：目录未被任何进程持有，一次删掉，全程不碰运行中的服务。
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => {
+    // 快速路径：目录未被任何进程持有，放到阻塞线程池一次删掉，不占 Tokio worker。
+    let remove_dir = dir.clone();
+    match tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&remove_dir)).await {
+        Ok(Ok(())) => {
             log::info!("Removed dsh core slot {tag} at {}", dir.display());
             return Ok(());
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             log::warn!("dsh core slot {tag} is locked ({e}); stopping the service before retry");
+        }
+        Err(e) => {
+            log::warn!("dsh core slot {tag} removal task failed ({e}); stopping the service before retry");
         }
     }
 

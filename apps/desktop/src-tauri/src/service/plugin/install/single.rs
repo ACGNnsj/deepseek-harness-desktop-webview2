@@ -92,7 +92,11 @@ pub(crate) async fn upgrade_recovery(
     let _operation = super::acquire_operation_lock(&ensure_services(app).plugin).await?;
     let runtime = core::active_version(app).ok_or("PLUGIN_RECOVERY_NO_RUNTIME")?;
     let profile = profile_dir(app, ctx.profile());
-    let manifest = std::fs::read(profile.join("package.json"))
+    let manifest_path = profile.join("package.json");
+    let read_path = manifest_path.clone();
+    let manifest = tokio::task::spawn_blocking(move || std::fs::read(&read_path))
+        .await
+        .map_err(|e| format!("PLUGIN_RECOVERY_READ: {e}"))?
         .map_err(|e| format!("PLUGIN_RECOVERY_READ: {e}"))?;
     let profile_manifest: ProfilePackageJson = serde_json::from_slice(&manifest)
         .map_err(|e| format!("PLUGIN_RECOVERY_PARSE: {e}"))?;
@@ -118,7 +122,11 @@ pub(crate) async fn upgrade_recovery(
     if targets.is_empty()
         || core::active_version(app).as_ref() != Some(&runtime)
         || profile_dir(app, ctx.profile()) != profile
-        || std::fs::read(profile.join("package.json")).ok() != Some(manifest)
+        || tokio::task::spawn_blocking(move || std::fs::read(&manifest_path))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            != Some(manifest)
     {
         return Err("PLUGIN_RECOVERY_STALE".into());
     }
