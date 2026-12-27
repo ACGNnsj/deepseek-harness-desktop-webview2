@@ -175,17 +175,11 @@ jobs:
             target: aarch64-apple-darwin
             arch: arm64
             runner: macos-15
-          - id: macos-aarch64-alt
-            target: aarch64-apple-darwin
-            arch: arm64
-            runner: macos-26
-            optional: true
           - id: macos-x86_64
             target: x86_64-apple-darwin
             arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.optional == true }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
     timeout-minutes: 120
@@ -246,13 +240,11 @@ jobs:
   finalize:
     name: Publish Nightly Release
     needs: [prepare, build-macos, build-windows, build-linux]
-    # macos 聚合结果容忍失败/取消：ARM64 双池竞速时落败变体可能被队列取消
-    # 拉低聚合结果，但任一变体构建成功产物就在；产物确实缺失由下方
-    # Verify 步骤报错拦截，不会静默发残缺 nightly。
+    # macos 聚合结果不做枚举白名单限制，避免队列取消返回意外状态导致误跳过；
+    # 产物是否完整由下方 Verify 步骤报错拦截，不会静默发残缺 nightly。
     if: >-
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
-      (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
       needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success'
     runs-on: ubuntu-latest
@@ -272,16 +264,6 @@ jobs:
           # （工作区还不是 git 仓库时会先「Deleting the contents of …」），产物会被删掉。
           path: ${{ runner.temp }}/release-assets
           merge-multiple: false
-      # ARM64 双池竞速可能产出同名 dmg 两份：优先主池，删除备选池那份。
-      - name: Dedupe ARM64 dmg (prefer primary pool)
-        run: |
-          primary=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
-          alt=$(find "$RUNNER_TEMP/release-assets/release-macos-aarch64-alt" -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
-          if [ -n "$primary" ] && [ -n "$alt" ]; then
-            echo "Both ARM64 pools built; keeping primary $primary, dropping $alt"
-            rm -f "$alt"
-          fi
-
       - name: Verify downloaded assets
         run: |
           find "$RUNNER_TEMP/release-assets" -type f -print
@@ -290,7 +272,7 @@ jobs:
             exit 1
           }
           find "$RUNNER_TEMP/release-assets" -type f -name '*aarch64*.dmg' -print -quit | grep -q . || {
-            echo '::error::No macOS ARM64 dmg among nightly assets; both runner pools produced nothing'
+            echo '::error::No macOS ARM64 dmg among nightly assets'
             exit 1
           }
           find "$RUNNER_TEMP/release-assets" -type f -name '*x64*.dmg' -print -quit | grep -q . || {
