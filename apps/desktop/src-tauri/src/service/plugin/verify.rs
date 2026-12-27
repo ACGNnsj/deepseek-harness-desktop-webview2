@@ -87,7 +87,9 @@ pub(crate) async fn ensure_preset_plugins(
     // 视为尚未安装任何插件，无需修复。
     let check_profile = profile.clone();
     let check_presets = presets.clone();
-    let missing = tokio::task::spawn_blocking(move || {
+    let node_modules = profile.join("node_modules");
+    let check_node_modules = node_modules.clone();
+    let Some((dependencies, bundles, missing)) = tokio::task::spawn_blocking(move || {
         let raw = std::fs::read_to_string(check_profile.join("package.json")).ok()?;
         let manifest = serde_json::from_str::<ProfilePackageJson>(&raw).ok()?;
         let bundles = manifest
@@ -95,18 +97,19 @@ pub(crate) async fn ensure_preset_plugins(
             .and_then(|d| d.profile)
             .map(|p| p.bundles)
             .unwrap_or_default();
-        let node_modules = check_profile.join("node_modules");
-        Some(missing_plugin_ids(
+        let missing = missing_plugin_ids(
             &check_presets,
             &manifest.dependencies,
             &bundles,
-            &node_modules,
-        ))
+            &check_node_modules,
+        );
+        Some((manifest.dependencies, bundles, missing))
     })
     .await
     .ok()
-    .flatten()
-    .unwrap_or_default();
+    .flatten() else {
+        return Ok(());
+    };
     if missing.is_empty() {
         return Ok(());
     }
@@ -132,7 +135,11 @@ pub(crate) async fn ensure_preset_plugins(
     }
 
     // 复检：dependencies/bundles 未变（pnpm install 不写清单），只需重新探测产物。
-    let still_missing = missing_plugin_ids(&presets, &dependencies, &bundles, &node_modules);
+    let still_missing = tokio::task::spawn_blocking(move || {
+        missing_plugin_ids(&presets, &dependencies, &bundles, &node_modules)
+    })
+    .await
+    .unwrap_or_else(|_| missing.clone());
     if still_missing.is_empty() {
         log::info!("preset plugin integrity repaired via pnpm install: {missing:?}");
         return Ok(());
