@@ -7,8 +7,7 @@ import { DISTRO_MANAGED_QUERY } from '@/hooks/use-distro-managed'
 import { commands, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { errorCode } from '@/store/modules/plugins/utils'
-import { DesktopAboutDialog } from '@/ui/dialog/about'
-import { LazyTaskManagerDialog } from '@/ui/dialog/lazy'
+import { LazyDesktopAboutDialog, LazyTaskManagerDialog } from '@/ui/dialog/lazy'
 import { writeClipboardText } from '@/utils/clipboard'
 import { toast } from '@/utils/toast'
 
@@ -31,7 +30,7 @@ export interface HelpMenuActions {
 export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
   const queryClient = useQueryClient()
   const openTaskManager = useOverlay(LazyTaskManagerDialog)
-  const openAboutDialog = useOverlay(DesktopAboutDialog)
+  const openAboutDialog = useOverlay(LazyDesktopAboutDialog)
 
   async function openHelpLink(key: HelpLinkKey) {
     try {
