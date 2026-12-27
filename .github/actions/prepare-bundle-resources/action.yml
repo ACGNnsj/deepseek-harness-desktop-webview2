@@ -89,6 +89,14 @@ runs:
             *.zip)
               if command -v unzip >/dev/null 2>&1; then
                 (cd "$dest" && unzip -q "$archive")
+              elif command -v 7z >/dev/null 2>&1; then
+                local native_archive="$archive"
+                command -v cygpath >/dev/null 2>&1 && native_archive="$(cygpath -w "$archive")"
+                (cd "$dest" && 7z x -y "$native_archive" >/dev/null)
+              elif [ -x /c/Windows/System32/tar.exe ]; then
+                local native_archive="$archive"
+                command -v cygpath >/dev/null 2>&1 && native_archive="$(cygpath -w "$archive")"
+                (cd "$dest" && /c/Windows/System32/tar.exe -xf "$native_archive")
               else
                 (cd "$dest" && tar -xf "$archive")
               fi

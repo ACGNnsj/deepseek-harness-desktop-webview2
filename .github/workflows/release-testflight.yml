@@ -37,7 +37,8 @@ jobs:
       github.repository == 'dsh-tauri/deepseek-harness-desktop' &&
       (inputs.source_ref != '' || github.ref == 'refs/heads/main')
     name: Sign and upload iOS TestFlight
-    runs-on: macos-26
+    # ARM64 macOS runner pool (macos-26) frequently cancels in queue; use macos-26-intel instead.
+    runs-on: macos-26-intel
     timeout-minutes: 120
     defaults:
       run:

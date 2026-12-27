@@ -19,7 +19,8 @@ permissions:
 jobs:
   build:
     name: Build unsigned iOS IPA
-    runs-on: macos-latest
+    # ARM64 macOS runner pool (macos-latest/macos-15/macos-26) frequently cancels after 15m in queue; build iOS device IPA on macos-26-intel instead.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     outputs:
       version: ${{ steps.meta.outputs.version }}
