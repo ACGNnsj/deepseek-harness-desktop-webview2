@@ -367,11 +367,16 @@ pub(super) async fn download_installer(
     }
     match std::fs::symlink_metadata(path) {
         Ok(_) => {
-            let expected = release
-                .digest
-                .clone()
-                .map_or_else(|| read_installer_digest(path), Ok);
-            match expected.and_then(|digest| verify_installer_sha256(path, &digest)) {
+            let cached_path = path.to_path_buf();
+            let expected_digest = release.digest.clone();
+            let verified = tokio::task::spawn_blocking(move || {
+                let expected = expected_digest
+                    .map_or_else(|| read_installer_digest(&cached_path), Ok)?;
+                verify_installer_sha256(&cached_path, &expected)
+            })
+            .await
+            .map_err(|e| format!("UPDATE_VERIFY_TASK: {e}"))?;
+            match verified {
                 Ok(digest) => return write_installer_digest(path, &digest),
                 Err(error) => log::warn!(
                     "Discarding unusable installer cache for {}: {error}",
@@ -435,10 +440,14 @@ pub(super) async fn download_installer(
 
     // 完整性校验：摘要存在（镜像路径必有）则强制校验，校验失败即拒绝，
     // 不保留为可安装文件，也不能被 open_installer 打开。流式校验避免整块读入内存。
-    let digest = match release.digest.as_deref() {
-        Some(expected) => verify_installer_sha256(&tmp, expected),
-        None => installer_sha256(&tmp),
-    }
+    let tmp_path = tmp.to_path_buf();
+    let expected_digest = release.digest.clone();
+    let digest = tokio::task::spawn_blocking(move || match expected_digest.as_deref() {
+        Some(expected) => verify_installer_sha256(&tmp_path, expected),
+        None => installer_sha256(&tmp_path),
+    })
+    .await
+    .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?
     .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
 
     #[cfg(unix)]

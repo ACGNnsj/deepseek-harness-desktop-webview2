@@ -678,12 +678,19 @@ pub async fn restore(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Resu
     }
     let filename = snapshot_filename(id)?;
     let archive_path = snapshot_dir(app_handle).join(filename);
-    if !archive_path.is_file() {
-        return Err(format!("SNAPSHOT_NOT_FOUND: {id} 无快照"));
-    }
-    // 归档完整性校验（防损坏归档被误还原）
-    let manifest = read_manifest(&archive_path)?;
-    verify_archive_integrity(&archive_path, &manifest)?;
+    // 归档存在性与完整性校验（含 gzip 解压与全文件 SHA-256）放入 blocking 池，避免阻塞 Tokio 工作线程。
+    let verify_archive = archive_path.clone();
+    let verify_id = id.to_string();
+    let manifest = tokio::task::spawn_blocking(move || -> Result<SnapshotManifest, String> {
+        if !verify_archive.is_file() {
+            return Err(format!("SNAPSHOT_NOT_FOUND: {verify_id} 无快照"));
+        }
+        let manifest = read_manifest(&verify_archive)?;
+        verify_archive_integrity(&verify_archive, &manifest)?;
+        Ok(manifest)
+    })
+    .await
+    .map_err(|e| format!("SNAPSHOT_VERIFY_TASK: {e}"))??;
 
     // 操作锁 + 停止服务（与安装/卸载一致，还原期间避免资源竞争）
     if crate::service::workflow::has_owned_process(ctx)
@@ -695,67 +702,74 @@ pub async fn restore(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Resu
     let profile = profile_dir(app_handle, ctx.profile());
     let node_modules = profile.join("node_modules");
     let dest = resolve_restore_target(&node_modules, id)?;
-    let staging_parent = dest
-        .parent()
-        .ok_or_else(|| "SNAPSHOT_NO_PARENT: 还原目标缺少父目录".to_string())?;
-    fs::create_dir_all(staging_parent)
-        .map_err(|e| format!("SNAPSHOT_MKDIR_STAGING_PARENT: {e}"))?;
-
     let token = format!("{}-{}", id.replace(['/', '\\'], "_"), std::process::id());
-    let staging = staging_parent.join(format!(".staging-{token}"));
-    let backup = staging_parent.join(format!(".backup-{token}"));
-    let _ = fs::remove_dir_all(&staging);
-    let _ = fs::remove_dir_all(&backup);
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let staging_parent = dest
+            .parent()
+            .ok_or_else(|| "SNAPSHOT_NO_PARENT: 还原目标缺少父目录".to_string())?;
+        fs::create_dir_all(staging_parent)
+            .map_err(|e| format!("SNAPSHOT_MKDIR_STAGING_PARENT: {e}"))?;
 
-    // 阶段 2：暂存解压（复用 archive::extract_archive_gzip：快照归档为 gzip 压缩；
-    // 共享 archive::extract_tar_entries，拒绝逃逸/符号链接）
-    if let Err(e) = crate::service::backup::archive::extract_archive_gzip(&archive_path, &staging) {
+        let staging = staging_parent.join(format!(".staging-{token}"));
+        let backup = staging_parent.join(format!(".backup-{token}"));
         let _ = fs::remove_dir_all(&staging);
-        return Err(e);
-    }
-    let staged_pkg = staging.join(PACKAGE_PREFIX);
-    let validate = (|| {
-        if !staged_pkg.join("package.json").is_file() {
-            return Err("SNAPSHOT_STAGING_INVALID: 暂存包缺少 package.json".to_string());
+        let _ = fs::remove_dir_all(&backup);
+
+        // 阶段 2：暂存解压（复用 archive::extract_archive_gzip：快照归档为 gzip 压缩；
+        // 共享 archive::extract_tar_entries，拒绝逃逸/符号链接）
+        if let Err(e) =
+            crate::service::backup::archive::extract_archive_gzip(&archive_path, &staging)
+        {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
         }
-        let text = fs::read_to_string(staged_pkg.join("package.json"))
-            .map_err(|e| format!("SNAPSHOT_STAGING_READ: {e}"))?;
-        serde_json::from_str::<serde_json::Value>(&text)
-            .map_err(|e| format!("SNAPSHOT_STAGING_PARSE: package.json 无法解析: {e}"))?;
+        let staged_pkg = staging.join(PACKAGE_PREFIX);
+        let validate = (|| {
+            if !staged_pkg.join("package.json").is_file() {
+                return Err("SNAPSHOT_STAGING_INVALID: 暂存包缺少 package.json".to_string());
+            }
+            let text = fs::read_to_string(staged_pkg.join("package.json"))
+                .map_err(|e| format!("SNAPSHOT_STAGING_READ: {e}"))?;
+            serde_json::from_str::<serde_json::Value>(&text)
+                .map_err(|e| format!("SNAPSHOT_STAGING_PARSE: package.json 无法解析: {e}"))?;
+            Ok(())
+        })();
+        if let Err(e) = validate {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+
+        // 阶段 3：切换（dest → backup，staging/package → dest），失败反转已做步骤
+        let dest_existed = fs::symlink_metadata(&dest).is_ok();
+        if dest_existed && let Err(e) = fs::rename(&dest, &backup) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("SNAPSHOT_SWITCH_BACKUP: {e}"));
+        }
+        if let Err(e) = fs::rename(&staged_pkg, &dest) {
+            // 反转：清掉可能的半成品落点，备份还原回原位
+            let _ = fs::remove_dir_all(&dest);
+            if dest_existed {
+                let _ = fs::rename(&backup, &dest);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("SNAPSHOT_SWITCH_STAGE: {e}"));
+        }
+        // 还原后核验：package.json 必须真实落盘（防假成功）
+        if !dest.join("package.json").is_file() {
+            let _ = fs::remove_dir_all(&dest);
+            if dest_existed {
+                let _ = fs::rename(&backup, &dest);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err("SNAPSHOT_VERIFY_FAILED: 还原后 package.json 缺失".to_string());
+        }
+        // 成功：清理备份与暂存
+        let _ = fs::remove_dir_all(&backup);
+        let _ = fs::remove_dir_all(&staging);
         Ok(())
-    })();
-    if let Err(e) = validate {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(e);
-    }
-
-    // 阶段 3：切换（dest → backup，staging/package → dest），失败反转已做步骤
-    let dest_existed = fs::symlink_metadata(&dest).is_ok();
-    if dest_existed && let Err(e) = fs::rename(&dest, &backup) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("SNAPSHOT_SWITCH_BACKUP: {e}"));
-    }
-    if let Err(e) = fs::rename(&staged_pkg, &dest) {
-        // 反转：清掉可能的半成品落点，备份还原回原位
-        let _ = fs::remove_dir_all(&dest);
-        if dest_existed {
-            let _ = fs::rename(&backup, &dest);
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("SNAPSHOT_SWITCH_STAGE: {e}"));
-    }
-    // 还原后核验：package.json 必须真实落盘（防假成功）
-    if !dest.join("package.json").is_file() {
-        let _ = fs::remove_dir_all(&dest);
-        if dest_existed {
-            let _ = fs::rename(&backup, &dest);
-        }
-        let _ = fs::remove_dir_all(&staging);
-        return Err("SNAPSHOT_VERIFY_FAILED: 还原后 package.json 缺失".to_string());
-    }
-    // 成功：清理备份与暂存
-    let _ = fs::remove_dir_all(&backup);
-    let _ = fs::remove_dir_all(&staging);
+    })
+    .await
+    .map_err(|e| format!("SNAPSHOT_RESTORE_TASK: {e}"))??;
 
     // 直铺还原的一致性：插件被移除时写回清单引用（使其可加载）；
     // 删除 pnpm-lock.yaml 让 pnpm 重建干净依赖图（best-effort）。

@@ -132,15 +132,18 @@ pub(super) fn browser_guest_dirs(root: &std::path::Path) -> Vec<std::path::PathB
     };
     let mut dirs: Vec<_> = entries
         .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("dsh-browser-"))
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with("dsh-browser-")
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        })
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && !path.is_symlink())
         .collect();
     dirs.sort();
     dirs
 }
 
 /// 无 lease 的 guest 数据目录（进程退出后残留或已关闭面板的闲置缓存）。
+#[cfg(test)]
 pub(super) fn orphan_browser_guest_dirs(
     root: &std::path::Path,
     live: &std::collections::HashSet<std::path::PathBuf>,
@@ -163,17 +166,16 @@ pub(crate) fn scan_browser_guest_cleanup(app: &AppHandle) -> Result<BrowserGuest
         .map_err(|error| error.to_string())?
         .join("browser");
     let live = live_browser_guest_dirs(app);
-    let in_use_dirs = browser_guest_dirs(&root)
-        .iter()
-        .filter(|dir| live.contains(*dir))
-        .count();
-    let candidates = orphan_browser_guest_dirs(&root, &live)
-        .into_iter()
-        .map(|dir| {
+    let mut in_use_dirs = 0usize;
+    let mut candidates = Vec::new();
+    for dir in browser_guest_dirs(&root) {
+        if live.contains(&dir) {
+            in_use_dirs += 1;
+        } else {
             let bytes = crate::service::download::dir_size_bytes(&dir);
-            (dir, bytes)
-        })
-        .collect();
+            candidates.push((dir, bytes));
+        }
+    }
     Ok(BrowserGuestCleanupScan {
         candidates,
         in_use_dirs,
