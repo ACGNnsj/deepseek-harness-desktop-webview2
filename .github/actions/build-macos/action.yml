@@ -3,7 +3,7 @@ description: Build, sign/notarize (when secrets exist), verify, and upload a mac
 
 inputs:
   id:
-    description: Matrix platform id (e.g. macos-aarch64, macos-aarch64-alt, macos-x86_64)
+    description: Matrix platform id (e.g. macos-aarch64, macos-x86_64)
     required: true
   target:
     description: Rust target triple (aarch64-apple-darwin or x86_64-apple-darwin)

@@ -225,17 +225,11 @@ jobs:
             target: aarch64-apple-darwin
             arch: arm64
             runner: macos-15
-          - id: macos-aarch64-alt
-            target: aarch64-apple-darwin
-            arch: arm64
-            runner: macos-26
-            optional: true
           - id: macos-x86_64
             target: x86_64-apple-darwin
             arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.optional == true }}
     env:
       NODE_OPTIONS: --max-old-space-size=8192
     timeout-minutes: 180
@@ -330,11 +324,9 @@ jobs:
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
       ((github.event_name != 'workflow_dispatch' &&
-        (needs.build-macos.result == 'success' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         needs.build-windows.result == 'success' &&
         needs.build-linux.result == 'success') ||
        (github.event_name == 'workflow_dispatch' &&
-        (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped' || needs.build-macos.result == 'failure' || needs.build-macos.result == 'cancelled') &&
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest
@@ -354,14 +346,6 @@ jobs:
         with:
           pattern: release-bundle-*
           path: release-assets
-
-      # ARM64 竞速去重：主池（macos-15）与 alt 池（macos-26）产物同名，
-      # 两池都跑完时只留主池一份，避免改名步骤里后拷贝覆盖、来源不确定。
-      - name: Dedupe ARM64 dmg (prefer primary pool)
-        run: |
-          primary=$(find release-assets/release-bundle-macos-aarch64 -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
-          alt=$(find release-assets/release-bundle-macos-aarch64-alt -type f -name '*aarch64*.dmg' -print -quit 2>/dev/null || true)
-          if [ -n "$primary" ] && [ -n "$alt" ]; then rm -f "$alt"; fi
 
       # 统一命名为 Deepseek.Harness.Desktop_Bundle_<version>.<ext>：与普通安装包
       # （Tauri 默认名）区分，且同一 release 内不会重名。macOS 两个架构的产物
