@@ -31,8 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 与 release 的 macOS 构建（.github/actions/build-macos）保持一致：架构与 runner 必须同构，
-  # 否则 `pnpm install` 会漏装另一架构的原生可选依赖（issue #1326）。
+  # 与 release 的 macOS 构建（.github/actions/build-macos）保持一致：
+  # ARM64 runner 池（macos-15/macos-26）经常排队超时被取消，改用 macos-26-intel 交叉编译 aarch64-apple-darwin。
   macos:
     name: Build (macos-${{ matrix.id }})
     if: ${{ inputs.platform == 'all' || inputs.platform == 'macos' }}
@@ -42,7 +42,7 @@ jobs:
         include:
           - id: aarch64
             target: aarch64-apple-darwin
-            runner: macos-15
+            runner: macos-26-intel
           - id: x86_64
             target: x86_64-apple-darwin
             runner: macos-26-intel
