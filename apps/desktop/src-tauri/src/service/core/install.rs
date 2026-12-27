@@ -104,17 +104,24 @@ pub(crate) async fn install_into_with_registry(
     } else {
         return Err("PNPM_MISSING: pnpm is required to install the core".to_string());
     };
-    std::fs::create_dir_all(dir).map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
-    let manifest = dir.join(config::DSH_MANIFEST_RELATIVE);
-    if !manifest.is_file() {
-        std::fs::write(&manifest, "{\"name\":\"dsh-core\",\"private\":true}\n")
+    let setup_dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        std::fs::create_dir_all(&setup_dir)
             .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
-    }
-    let workspace = dir.join("pnpm-workspace.yaml");
-    if !workspace.is_file() {
-        std::fs::write(&workspace, ALLOW_BUILDS)
-            .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
-    }
+        let manifest = setup_dir.join(config::DSH_MANIFEST_RELATIVE);
+        if !manifest.is_file() {
+            std::fs::write(&manifest, "{\"name\":\"dsh-core\",\"private\":true}\n")
+                .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
+        }
+        let workspace = setup_dir.join("pnpm-workspace.yaml");
+        if !workspace.is_file() {
+            std::fs::write(&workspace, ALLOW_BUILDS)
+                .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))??;
 
     let spec = format!("{}@{}", config::DSH_NPM_NAME, version);
     tracker.start_phase("install", &format!("Installing Harness core {version}"));

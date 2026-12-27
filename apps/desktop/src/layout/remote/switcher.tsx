@@ -1,15 +1,16 @@
 import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, Power, Server } from '@gravity-ui/icons'
 import { Button, Description, Dropdown, Label } from '@heroui/react'
 import { useWatch } from '@reause/core'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
 import { dotClassOf, useRemote } from '@/hooks/use-remote'
 import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
-import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
+
+const LazyConnectDialog = lazy(() => import('./connect-dialog').then(module => ({ default: module.ConnectDialog })))
 
 export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
@@ -61,7 +62,11 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
 
   return (
     <>
-      <ConnectDialog remote={remote} />
+      <If cond={remote.connectFailed !== null || (remote.pendingId !== null && !remote.connectDismissed)}>
+        <Suspense fallback={null}>
+          <LazyConnectDialog remote={remote} />
+        </Suspense>
+      </If>
       <Dropdown>
         <Button
           className="h-7 text-[12.5px] px-1.5 ml-1 gap-1.5"

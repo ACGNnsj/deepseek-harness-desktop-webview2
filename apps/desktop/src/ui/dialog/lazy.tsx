@@ -23,3 +23,4 @@ export const LazyConfigDialog = lazyDialog(() => import('@/ui/dialog/config').th
 export const LazyTaskManagerDialog = lazyDialog(() => import('@/ui/dialog/task-manager').then(module => module.TaskManagerDialog))
 export const LazyProfileMigrateDialog = lazyDialog(() => import('@/ui/dialog/profile-migrate').then(module => module.ProfileMigrateDialog))
 export const LazyDesktopUpdateDialog = lazyDialog(() => import('@/ui/dialog/update').then(module => module.DesktopUpdateDialog))
+export const LazyDesktopAboutDialog = lazyDialog(() => import('@/ui/dialog/about').then(module => module.DesktopAboutDialog))
