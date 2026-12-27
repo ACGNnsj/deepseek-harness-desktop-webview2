@@ -52,19 +52,26 @@ pub type QueryProcess = unsafe extern "system" fn(
 ) -> i32;
 
 #[cfg(windows)]
-pub fn path_within(path: &str, dir: &str) -> bool {
-    let norm = |value: &str| {
-        value
-            .trim_start_matches(r"\\?\")
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    let (path, dir) = (norm(path), norm(dir));
-    path == dir
+fn normalize_win_path(value: &str) -> String {
+    value
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+#[cfg(windows)]
+fn path_within_normalized(path: &str, normalized_dir: &str) -> bool {
+    let path = normalize_win_path(path);
+    path == normalized_dir
         || path
-            .strip_prefix(&dir)
+            .strip_prefix(normalized_dir)
             .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+#[cfg(windows)]
+pub fn path_within(path: &str, dir: &str) -> bool {
+    path_within_normalized(path, &normalize_win_path(dir))
 }
 
 #[cfg(all(windows, target_pointer_width = "64"))]
@@ -134,7 +141,8 @@ pub fn windows_holds_core(pid: u32, core: &str, query: QueryProcess) -> bool {
         TH32CS_SNAPMODULE32,
     };
 
-    if windows_process_cwd(pid, query).is_some_and(|cwd| path_within(&cwd, core)) {
+    let core_norm = normalize_win_path(core);
+    if windows_process_cwd(pid, query).is_some_and(|cwd| path_within_normalized(&cwd, &core_norm)) {
         return true;
     }
     let snapshot =
@@ -157,7 +165,7 @@ pub fn windows_holds_core(pid: u32, core: &str, query: QueryProcess) -> bool {
             .position(|&unit| unit == 0)
             .unwrap_or(module.szExePath.len());
         if String::from_utf16(&module.szExePath[..length])
-            .is_ok_and(|path| path_within(&path, core))
+            .is_ok_and(|path| path_within_normalized(&path, &core_norm))
         {
             return true;
         }

@@ -56,8 +56,10 @@ export function createLifecycleController(): LifecycleController {
       if (isDisposed)
         return noop
 
+      let unhook: (() => void) | undefined
       const timer = setTimeout(() => {
         activeTimeouts.delete(timer)
+        unhook?.()
         fn()
       }, ms)
 
@@ -65,10 +67,10 @@ export function createLifecycleController(): LifecycleController {
 
       const cancel = () => activeTimeouts.delete(timer) && clearTimeout(timer)
 
-      const unhook = controller.add(cancel)
+      unhook = controller.add(cancel)
       return () => {
         cancel()
-        unhook()
+        unhook?.()
       }
     },
 
