@@ -8,8 +8,9 @@ import { cn } from 'tailwind-variants'
 import { dotClassOf, useRemote } from '@/hooks/use-remote'
 import { commands, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
-const LazyConnectDialog = lazy(() => import('./connect-dialog').then(module => ({ default: module.ConnectDialog })))
 import { remoteMachineSubtitleOf } from './machine.utils'
+
+const LazyConnectDialog = lazy(() => import('./connect-dialog').then(module => ({ default: module.ConnectDialog })))
 
 export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
