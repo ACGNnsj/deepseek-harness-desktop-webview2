@@ -4,7 +4,7 @@ import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
 import { emitTo } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type } from '@tauri-apps/plugin-os'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { useAppearance } from '@/hooks/use-appearance'
@@ -25,8 +25,9 @@ import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '
 import { HarnessContent } from './harness/content'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
-import { PreinstallSetup } from './startup/preinstall'
 import { Setup } from './startup/setup'
+
+const LazyPreinstallSetup = lazy(() => import('./startup/preinstall').then(module => ({ default: module.PreinstallSetup })))
 
 const REMOTE_SECTION = 'dsh-tauri-remote'
 const REMOTE_TAB_MACHINES = 'machines'
@@ -236,7 +237,7 @@ export function Shell() {
           else={(
             <If
               cond={status === 'preinstall'}
-              then={<PreinstallSetup />}
+              then={<Suspense fallback={null}><LazyPreinstallSetup /></Suspense>}
               else={(
                 <If
                   cond={status === 'ready'}

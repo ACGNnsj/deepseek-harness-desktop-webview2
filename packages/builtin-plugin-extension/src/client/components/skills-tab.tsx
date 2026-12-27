@@ -230,12 +230,23 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
     const active = confirm
     setBusy(true)
     try {
+      const runBatch = async <T,>(items: readonly T[], worker: (item: T) => Promise<void>, concurrency = 4): Promise<void> => {
+        let cursor = 0
+        const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+          while (cursor < items.length) {
+            const next = items[cursor++]
+            if (next !== undefined)
+              await worker(next)
+          }
+        })
+        await Promise.all(runners)
+      }
       if (active.kind === 'skills') {
         const removableSet = new Set((skills ?? []).filter(skill => skill.removable).map(skill => skill.name))
         const targets = active.names.filter(name => removableSet.has(name))
         const deleted: string[] = []
         let firstError: unknown = null
-        for (const name of targets) {
+        await runBatch(targets, async (name) => {
           try {
             const body = await deleteSkill({ name })
             if ('error' in body && body.error)
@@ -247,7 +258,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           catch (error) {
             firstError ??= error
           }
-        }
+        })
         if (deleted.length > 0) {
           const deletedSet = new Set(deleted)
           setSelectedSkillKeys(keys => keys.filter(key => !deletedSet.has(key.slice(key.indexOf('/') + 1))))
@@ -266,7 +277,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
       else {
         const deletedIds: string[] = []
         let firstError: unknown = null
-        for (const item of active.items) {
+        await runBatch(active.items, async (item) => {
           try {
             const body = await deleteRoots({ id: item.id })
             if ('error' in body && body.error)
@@ -278,7 +289,7 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
           catch (error) {
             firstError ??= error
           }
-        }
+        })
         if (deletedIds.length > 0) {
           const deletedIdSet = new Set(deletedIds)
           setRoots(current => current === null ? current : current.filter(root => !deletedIdSet.has(root.id)))

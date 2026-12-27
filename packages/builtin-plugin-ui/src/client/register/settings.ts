@@ -96,11 +96,12 @@ function registerSettingsOpenRelay(slots?: SlotRegistry): () => void {
 }
 
 function SettingsOpenRelay({ useStore, actions }: PropsStore<SettingsShell>): null {
-  const state = useStore(state => state)
-  useWatchImmediate([state.open, state.activeId], () => {
-    if (state.open !== true)
+  const open = useStore(state => state.open)
+  const activeId = useStore(state => state.activeId)
+  useWatchImmediate([open, activeId], () => {
+    if (open !== true)
       return
-    store.settings.openAt(typeof state.activeId === 'string' ? state.activeId : undefined)
+    store.settings.openAt(typeof activeId === 'string' ? activeId : undefined)
     actions.close()
   })
   return null
