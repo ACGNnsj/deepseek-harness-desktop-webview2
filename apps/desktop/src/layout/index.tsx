@@ -1,6 +1,6 @@
 import { useEventListener, useIntervalFn, useMount, useWatch } from '@reause/core'
 import { useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
+import { lazy, Suspense, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
@@ -13,9 +13,10 @@ import { useFrameChrome } from '@/hooks/use-window-chrome'
 import { commands, events, unwrapIpc } from '@/ipc'
 import { toast } from '@/utils/toast'
 import { store } from '../store'
-import { Recovery } from '../ui/plugin/recovery'
 import { Shell } from './shell'
 import '../i18n'
+
+const LazyRecovery = lazy(() => import('../ui/plugin/recovery').then(module => ({ default: module.Recovery })))
 
 const DESKTOP_UPDATE_POLL_INTERVAL = 10 * 60_000
 
@@ -30,6 +31,7 @@ export function App() {
 
   const { t } = useTranslation()
   const { status, serviceHealthy } = useStore(store.harness)
+  const { recovery } = useStore(store.recovery)
   const { hydrated: settingReady, auto_update: autoUpdate } = useStore(store.setting)
   const { updateInfo, updating } = useStore(store.harnessUpdater)
 
@@ -131,8 +133,10 @@ export function App() {
     <div className="flex h-screen w-screen pointer-events-none" data-testid="dsh-shell-root">
       <Shell />
       {}
-      <If cond={status === 'ready'}>
-        <Recovery />
+      <If cond={status === 'ready' && recovery.required}>
+        <Suspense fallback={null}>
+          <LazyRecovery />
+        </Suspense>
       </If>
     </div>
   )

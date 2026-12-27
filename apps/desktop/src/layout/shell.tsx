@@ -19,7 +19,6 @@ import { commands, events, unwrapIpc } from '@/ipc'
 
 import { store } from '@/store'
 import { LazyConfigDialog } from '@/ui/dialog/lazy'
-import { Recovery } from '@/ui/plugin/recovery'
 import { nextRemoteNavigationSeq } from '@/utils/remote-navigation'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 import { HarnessContent } from './harness/content'
@@ -28,6 +27,7 @@ import { Navbar } from './navbar/navbar'
 import { Setup } from './startup/setup'
 
 const LazyPreinstallSetup = lazy(() => import('./startup/preinstall').then(module => ({ default: module.PreinstallSetup })))
+const LazyRecovery = lazy(() => import('@/ui/plugin/recovery').then(module => ({ default: module.Recovery })))
 
 const REMOTE_SECTION = 'dsh-tauri-remote'
 const REMOTE_TAB_MACHINES = 'machines'
@@ -233,7 +233,7 @@ export function Shell() {
         {/* 内容分支：恢复页 / 预装 / Harness */}
         <If
           cond={status === 'error' && recovery.required}
-          then={<Recovery fullScreen />}
+          then={<Suspense fallback={null}><LazyRecovery fullScreen /></Suspense>}
           else={(
             <If
               cond={status === 'preinstall'}

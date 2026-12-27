@@ -773,13 +773,23 @@ pub async fn restore(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> Resu
 
     // 直铺还原的一致性：插件被移除时写回清单引用（使其可加载）；
     // 删除 pnpm-lock.yaml 让 pnpm 重建干净依赖图（best-effort）。
-    if !is_installed(ctx, app_handle, id) {
-        write_back_manifest_refs(ctx, app_handle, id, &manifest.spec);
-    }
-    if let Err(e) = fs::remove_file(profile.join("pnpm-lock.yaml"))
-        && e.kind() != std::io::ErrorKind::NotFound
+    let post_ctx = ctx.clone();
+    let post_app = app_handle.clone();
+    let post_id = id.to_string();
+    let post_spec = manifest.spec;
+    if let Err(e) = tokio::task::spawn_blocking(move || {
+        if !is_installed(&post_ctx, &post_app, &post_id) {
+            write_back_manifest_refs(&post_ctx, &post_app, &post_id, &post_spec);
+        }
+        if let Err(e) = fs::remove_file(profile.join("pnpm-lock.yaml"))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::warn!("failed to remove pnpm-lock.yaml after plugin restore: {e}");
+        }
+    })
+    .await
     {
-        log::warn!("failed to remove pnpm-lock.yaml after plugin restore: {e}");
+        log::warn!("failed to finalize plugin restore manifest/lockfile: {e}");
     }
     Ok(())
 }

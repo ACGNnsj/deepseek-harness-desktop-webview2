@@ -182,20 +182,20 @@ describe('shell remote share availability', () => {
     expect(screen.queryByRole('button', { name: 'remote.share' })).toBeNull()
   })
 
-  it('hides remote sharing when local health is lost and restores it after recovery', () => {
+  it('hides remote sharing when local health is lost and restores it after recovery', async () => {
     const view = render(<Shell />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'remote.share' })).not.toBeNull()
     store.harness.serviceHealthy = false
     view.rerender(<Shell />)
     expect(screen.queryByRole('button', { name: 'remote.share' })).toBeNull()
     store.harness.serviceHealthy = true
     view.rerender(<Shell />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'remote.share' })).not.toBeNull()
   })
 
-  it('keeps remote sharing independent of SSH and LAN/tunnel settings while the service bridge is live', () => {
+  it('keeps remote sharing independent of SSH and LAN/tunnel settings while the service bridge is live', async () => {
     render(<Navbar onRemoteChange={vi.fn()} onToggleSidebar={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'remote.share' })).not.toBeNull()
   })
 })
 
