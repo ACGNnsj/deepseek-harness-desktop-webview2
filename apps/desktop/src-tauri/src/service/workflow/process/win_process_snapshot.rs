@@ -5,7 +5,7 @@ pub fn windows_process_snapshot(
     target_pid: Option<u32>,
     core_dir: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -83,7 +83,26 @@ pub fn windows_process_snapshot(
         // nosemgrep
         present = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
     }
-    for (_, process) in processes.values_mut() {
+    // 单 PID 探查只需打开目标进程及其最多 8 层祖先，跳过其余数百个无关进程。
+    let query_pids: Option<HashSet<u32>> = target_pid.map(|target| {
+        let mut needed = HashSet::with_capacity(9);
+        let mut current = target;
+        for _ in 0..9 {
+            let Some((parent, _)) = processes.get(&current) else {
+                break;
+            };
+            if !needed.insert(current) {
+                break;
+            }
+            current = *parent;
+        }
+        needed
+    });
+    let mut cmd_buffer: Vec<usize> = Vec::new();
+    for (&pid, (_, process)) in &mut processes {
+        if query_pids.as_ref().is_some_and(|set| !set.contains(&pid)) {
+            continue;
+        }
         // nosemgrep
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process.pid) };
         if handle.is_null() {
@@ -131,14 +150,17 @@ pub fn windows_process_snapshot(
         {
             continue;
         }
-        let mut buffer = vec![0usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
+        let words = (needed as usize).div_ceil(std::mem::size_of::<usize>());
+        if cmd_buffer.len() < words {
+            cmd_buffer.resize(words, 0);
+        }
         let mut returned = 0;
         // nosemgrep
         if unsafe {
             query(
                 handle.as_raw_handle(),
                 60,
-                buffer.as_mut_ptr().cast(),
+                cmd_buffer.as_mut_ptr().cast(),
                 needed,
                 &mut returned,
             )
@@ -147,7 +169,7 @@ pub fn windows_process_snapshot(
         {
             continue;
         }
-        process.command_line = decode_windows_command_line(&buffer, returned as usize);
+        process.command_line = decode_windows_command_line(&cmd_buffer[..words], returned as usize);
     }
     let mut output = Vec::new();
     for (&pid, (parent, process)) in &processes {

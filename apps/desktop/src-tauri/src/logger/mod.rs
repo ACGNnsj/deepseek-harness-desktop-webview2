@@ -9,7 +9,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::filter::filter_fn;
@@ -25,7 +25,8 @@ const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_BACKUPS: usize = 3;
 
 static FILE_GUARD: OnceLock<WorkerGuard> = OnceLock::new();
-static FRONTDESK_WRITER: OnceLock<Arc<Mutex<SizeRotatingWriter>>> = OnceLock::new();
+static FRONTDESK_GUARD: OnceLock<WorkerGuard> = OnceLock::new();
+static FRONTDESK_WRITER: OnceLock<NonBlocking> = OnceLock::new();
 
 pub(crate) fn identifier_dir() -> Option<PathBuf> {
     match crate::config::e2e_app_data_dir() {
@@ -156,7 +157,8 @@ impl SizeRotatingWriter {
         }
     }
 
-    /// 供 `log_frontend` 以 `&self` 追加写入（带轮转），避免 `&mut` 约束
+    /// 供单测直接校验 `&self` 追加写入与轮转逻辑
+    #[cfg(test)]
     fn append_bytes(&self, buf: &[u8]) -> io::Result<()> {
         let _ = self.ensure_file();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -248,13 +250,12 @@ pub fn init() {
         tracing_appender::non_blocking(rotating)
     });
     // 前端独立文件：desktop.frontdesk.log（与 dsh 的 `target: "dsh"` 标识对称，`target: "frontend"`）
+    // 复用 non_blocking 后台写入线程，避免同步 Tauri IPC 在主 UI 线程执行磁盘写、flush 与文件轮转。
     if let Some(path) = frontdesk_log_file_path() {
-        let w = Arc::new(Mutex::new(SizeRotatingWriter::new(
-            path,
-            MAX_LOG_BYTES,
-            MAX_BACKUPS,
-        )));
-        let _ = FRONTDESK_WRITER.set(w);
+        let rotating = SizeRotatingWriter::new(path, MAX_LOG_BYTES, MAX_BACKUPS);
+        let (nb, guard) = tracing_appender::non_blocking(rotating);
+        let _ = FRONTDESK_GUARD.set(guard);
+        let _ = FRONTDESK_WRITER.set(nb);
     }
     let timer = OffsetTime::new(
         time::UtcOffset::UTC,
@@ -329,30 +330,28 @@ fn frontend_time_format() -> &'static [time::format_description::FormatItem<'sta
 pub fn log_frontend(level: FrontendLevel, target: &str, message: &str) {
     emit_frontend_stdout(level, target, message);
     let line = frontend_line(level, target, message);
-    if let Some(w) = FRONTDESK_WRITER.get()
-        && let Ok(g) = w.lock()
-    {
-        let _ = g.append_bytes(line.as_bytes());
+    if let Some(w) = FRONTDESK_WRITER.get() {
+        let mut writer = w.clone();
+        let _ = writer.write_all(line.as_bytes());
     }
 }
 
-/// 前端一次 flush 的批量落盘：一次加锁、一次 write、一次轮转判定。
+/// 前端一次 flush 的批量落盘：整批拼接后一次推入后台非阻塞写入通道。
 ///
-/// 前端 `console.*` 已按 120ms 窗口合并，逐条走 `log_frontend` 会把同一批
-/// 日志写成 N 次加锁、N 次写入与 N 次轮转判定，批量入口把它们压成一次。
+/// 前端 `console.*` 已按 120ms 窗口合并，逐条走 `log_frontend` 会产生 N 次
+/// 通道投递与后台写入，批量入口把它们压成一次。
 pub fn log_frontend_batch(entries: &[(FrontendLevel, String, String)]) {
     if entries.is_empty() {
         return;
     }
-    let mut buf = String::new();
+    let mut buf = String::with_capacity(entries.len().saturating_mul(96));
     for (level, target, message) in entries {
         emit_frontend_stdout(*level, target, message);
         buf.push_str(&frontend_line(*level, target, message));
     }
-    if let Some(w) = FRONTDESK_WRITER.get()
-        && let Ok(g) = w.lock()
-    {
-        let _ = g.append_bytes(buf.as_bytes());
+    if let Some(w) = FRONTDESK_WRITER.get() {
+        let mut writer = w.clone();
+        let _ = writer.write_all(buf.as_bytes());
     }
 }
 
