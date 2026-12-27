@@ -25,8 +25,7 @@ import { commands, events, unwrapIpc } from '@/ipc'
 import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
-import { LazyConfigDialog } from '@/ui/dialog/lazy'
-import { DesktopUpdateDialog } from '@/ui/dialog/update'
+import { LazyConfigDialog, LazyDesktopUpdateDialog } from '@/ui/dialog/lazy'
 import { handleWindowAction } from '@/utils/window-actions'
 import { IS_MACOS } from '@/utils/window-frame'
 import { HelpMenu } from './help-menu'
@@ -87,7 +86,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
   const [runMenuOpen, setRunMenuOpen] = useState(false)
 
   const openConfigDialog = useOverlay(LazyConfigDialog)
-  const openUpdateDialog = useOverlay(DesktopUpdateDialog)
+  const openUpdateDialog = useOverlay(LazyDesktopUpdateDialog)
 
   const tauriEnabled = plugins.some(plugin => plugin.id === TAURI_PLUGIN_ID)
   const windowLabel = getCurrentWindow().label

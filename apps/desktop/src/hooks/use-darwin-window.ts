@@ -87,10 +87,23 @@ export function useDarwinWindow(): void {
     if (!isDarwinDesktop())
       return
     let applied: string | null = null
+    let timer: number | undefined
+    let stop: number | undefined
+    const clearFallback = (): void => {
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+      if (stop !== undefined) {
+        window.clearTimeout(stop)
+        stop = undefined
+      }
+    }
     const sync = (): void => {
       const theme = document.documentElement.dataset.theme
       if (theme !== 'light' && theme !== 'dark')
         return
+      clearFallback()
       if (theme === applied)
         return
       applied = theme
@@ -99,14 +112,15 @@ export function useDarwinWindow(): void {
       })
     }
     sync()
-    // DSH 文档可能在壳层挂载之后才写入 data-theme，前几秒补一次轮询兜底。
-    const timer = window.setInterval(sync, 300)
-    const stop = window.setTimeout(() => window.clearInterval(timer), 6000)
+    // DSH 文档可能在壳层挂载之后才写入 data-theme，仅在尚未命中有效主题时短时轮询兜底。
+    if (applied === null) {
+      timer = window.setInterval(sync, 300)
+      stop = window.setTimeout(clearFallback, 6000)
+    }
     const observer = new MutationObserver(sync)
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     return () => {
-      window.clearInterval(timer)
-      window.clearTimeout(stop)
+      clearFallback()
       observer.disconnect()
     }
   }, [])
