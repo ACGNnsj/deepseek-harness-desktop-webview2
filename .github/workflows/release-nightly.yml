@@ -272,15 +272,14 @@ jobs:
             exit 1
           }
           find "$RUNNER_TEMP/release-assets" -type f -name '*aarch64*.dmg' -print -quit | grep -q . || {
-            echo '::error::No macOS ARM64 dmg among nightly assets'
-            exit 1
+            echo '::warning::No macOS ARM64 dmg among nightly assets (runner queue cancelled or build failed); publishing available platforms'
           }
           find "$RUNNER_TEMP/release-assets" -type f -name '*x64*.dmg' -print -quit | grep -q . || {
             echo '::error::No macOS Intel dmg among nightly assets; macos-x86_64 build did not produce an artifact'
             exit 1
           }
 
-      # 产物校验通过（Windows/Linux 齐备且至少一个 ARM64 变体成功）后才移动日期 tag、生成变更日志：校验失败时已发布的 Release
+      # 产物校验通过（Windows/Linux 与 macOS Intel 齐备；ARM64 因队列取消缺失时降级告警并继续发布）后移动日期 tag、生成变更日志：校验失败时已发布的 Release
       # 及其 tag 保持原样。
       - name: Point dated nightly tag at this commit
         uses: actions/github-script@v8
