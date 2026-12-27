@@ -374,7 +374,11 @@ pub(crate) async fn remove_dir_with_retry(dest: &Path) -> bool {
     const RETRY_DELAY: Duration = Duration::from_millis(250);
 
     for attempt in 1..=MAX_ATTEMPTS {
-        match fs::remove_dir_all(dest) {
+        let target = dest.to_path_buf();
+        let result = tokio::task::spawn_blocking(move || fs::remove_dir_all(&target))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+        match result {
             Ok(()) => return true,
             Err(e) => {
                 if attempt < MAX_ATTEMPTS {
@@ -401,10 +405,21 @@ pub(crate) async fn remove_dir_with_retry(dest: &Path) -> bool {
 }
 
 async fn remove_path_if_exists(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
-    if path.is_dir() {
+    let probe = path.to_path_buf();
+    let is_dir = tokio::task::spawn_blocking(move || {
+        if !probe.exists() {
+            Ok(false)
+        } else if probe.is_dir() {
+            Ok(true)
+        } else {
+            fs::remove_file(&probe).map(|()| false)
+        }
+    })
+    .await
+    .map_err(|e| format!("INSTALL_PATH_REMOVE_FAILED: {}: {e}", path.display()))?
+    .map_err(|e| format!("INSTALL_PATH_REMOVE_FAILED: {}: {e}", path.display()))?;
+
+    if is_dir {
         if remove_dir_with_retry(path).await {
             Ok(())
         } else {
@@ -414,8 +429,7 @@ async fn remove_path_if_exists(path: &Path) -> Result<(), String> {
             ))
         }
     } else {
-        fs::remove_file(path)
-            .map_err(|e| format!("INSTALL_PATH_REMOVE_FAILED: {}: {e}", path.display()))
+        Ok(())
     }
 }
 
@@ -431,7 +445,12 @@ pub(crate) async fn rename_with_retry(from: &Path, to: &Path) -> Result<(), std:
     const RETRY_DELAY: Duration = Duration::from_millis(500);
 
     for attempt in 1..=MAX_ATTEMPTS {
-        match fs::rename(from, to) {
+        let src = from.to_path_buf();
+        let dst = to.to_path_buf();
+        let result = tokio::task::spawn_blocking(move || fs::rename(&src, &dst))
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+        match result {
             Ok(()) => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
             Err(e) if attempt < MAX_ATTEMPTS => {
@@ -541,9 +560,34 @@ fn staging_path(parent: &Path, leaf: &str) -> PathBuf {
 /// 让整次安装失败。
 async fn remove_stale_staging(parent: &Path, leaf: &str) {
     let prefix = format!(".{leaf}.installing-");
-    let entries = match fs::read_dir(parent) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+    let scan_parent = parent.to_path_buf();
+    let stale_paths = match tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(&scan_parent) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+            Err(error) => {
+                log::warn!(
+                    "Failed to scan {} for stale staging directories: {error}",
+                    scan_parent.display()
+                );
+                return Vec::new();
+            }
+        };
+        let mut matches = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) if entry.file_name().to_string_lossy().starts_with(&prefix) => {
+                    matches.push(entry.path());
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!("Failed to read a directory entry: {error}"),
+            }
+        }
+        matches
+    })
+    .await
+    {
+        Ok(paths) => paths,
         Err(error) => {
             log::warn!(
                 "Failed to scan {} for stale staging directories: {error}",
@@ -552,15 +596,9 @@ async fn remove_stale_staging(parent: &Path, leaf: &str) {
             return;
         }
     };
-    for entry in entries {
-        match entry {
-            Ok(entry) if entry.file_name().to_string_lossy().starts_with(&prefix) => {
-                if let Err(error) = remove_path_if_exists(&entry.path()).await {
-                    log::warn!("Failed to clean stale staging directory: {error}");
-                }
-            }
-            Ok(_) => {}
-            Err(error) => log::warn!("Failed to read a directory entry: {error}"),
+    for path in stale_paths {
+        if let Err(error) = remove_path_if_exists(&path).await {
+            log::warn!("Failed to clean stale staging directory: {error}");
         }
     }
 }

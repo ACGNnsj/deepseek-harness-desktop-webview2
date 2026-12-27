@@ -10,7 +10,7 @@ import { useOverlay } from '@overlastic/react'
 import { useQuery } from '@tanstack/react-query'
 import { getIdentifier } from '@tauri-apps/api/app'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Fragment, useState } from 'react'
+import { Fragment, lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Else, If, Then } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
@@ -22,7 +22,6 @@ import { useHelpActions } from '@/hooks/use-help-menu'
 import { useTypedListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
 import { commands, events, unwrapIpc } from '@/ipc'
-import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
 import { LazyConfigDialog, LazyDesktopUpdateDialog } from '@/ui/dialog/lazy'
@@ -31,6 +30,8 @@ import { IS_MACOS } from '@/utils/window-frame'
 import { HelpMenu } from './help-menu'
 import { ShortcutLabel } from './shortcut-label'
 import { WindowControls } from './window-controls'
+
+const LazyRemoteShare = lazy(() => import('@/layout/remote/share').then(module => ({ default: module.RemoteShare })))
 
 const TAURI_PLUGIN_ID = 'dsh-tauri'
 
@@ -471,7 +472,9 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
 
       {/* 右侧控件：入站分享（远程）排在本地/远端切换器之前；切换器在 SSH 未启用时自身不渲染。 */}
       <If cond={onToggleSidebar != null}>
-        <RemoteShare onManage={onOpenRemoteAccess} />
+        <Suspense fallback={null}>
+          <LazyRemoteShare onManage={onOpenRemoteAccess} />
+        </Suspense>
       </If>
 
       <RemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
