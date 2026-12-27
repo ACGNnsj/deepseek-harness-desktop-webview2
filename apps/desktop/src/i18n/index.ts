@@ -1,27 +1,50 @@
+import type { BackendModule, ReadCallback } from 'i18next'
+import type { BundledLanguage } from './index.detector'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { commands } from '@/ipc'
 import { store } from '../store'
 import { LANGUAGE_STORAGE_KEY, languageDetector, normalizeLanguage } from './index.detector'
-import arSA from './locales/ar-SA.json'
 import enUS from './locales/en-US.json'
-import koKR from './locales/ko-KR.json'
-import ruRU from './locales/ru-RU.json'
-import zhCN from './locales/zh-CN.json'
+
+const LOCALE_LOADERS: Partial<Record<BundledLanguage, () => Promise<{ default: Record<string, string> }>>> = {
+  'zh-CN': () => import('./locales/zh-CN.json'),
+  'ko-KR': () => import('./locales/ko-KR.json'),
+  'ru-RU': () => import('./locales/ru-RU.json'),
+  'ar-SA': () => import('./locales/ar-SA.json'),
+}
+
+export const localeBackend: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(language: string, _namespace: string, callback: ReadCallback) {
+    const normalized = normalizeLanguage(language)
+    if (normalized === 'en-US') {
+      callback(null, enUS)
+      return
+    }
+    const loader = normalized ? LOCALE_LOADERS[normalized] : undefined
+    if (!loader) {
+      callback(null, {})
+      return
+    }
+    loader()
+      .then(module => callback(null, module.default))
+      .catch(error => callback(error as Error, false))
+  },
+}
 
 export const i18n = i18next
 
 void i18next
+  .use(localeBackend)
   .use(languageDetector)
   .use(initReactI18next)
   .init({
     fallbackLng: 'en-US',
+    partialBundledLanguages: true,
     resources: {
       'en-US': { translation: enUS },
-      'zh-CN': { translation: zhCN },
-      'ko-KR': { translation: koKR },
-      'ru-RU': { translation: ruRU },
-      'ar-SA': { translation: arSA },
     },
     interpolation: { escapeValue: false },
     react: { useSuspense: false },

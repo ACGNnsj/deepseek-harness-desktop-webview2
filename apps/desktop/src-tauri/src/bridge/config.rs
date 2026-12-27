@@ -265,15 +265,21 @@ pub async fn update_app_config(
 /// 改动它，因此不能用应用 store 中的布尔值代替实际状态。
 #[tauri::command]
 #[specta::specta]
-pub fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, String> {
-    crate::desktop::autostart::is_enabled(&app_handle)
+pub async fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::desktop::autostart::is_enabled(&app_handle))
+        .await
+        .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
 }
 
 /// 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
 #[tauri::command]
 #[specta::specta]
-pub fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool, String> {
-    crate::desktop::autostart::set_enabled(&app_handle, enabled)
+pub async fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::desktop::autostart::set_enabled(&app_handle, enabled)
+    })
+    .await
+    .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
 }
 
 /// 命令行集成状态（shim 文件与 PATH 注册情况）
@@ -527,12 +533,16 @@ pub fn get_force_xwayland(app: AppHandle) -> bool {
 /// 切换强制 X11 开关（仅 Linux 支持）
 #[tauri::command]
 #[specta::specta]
-pub fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
+pub async fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
     if !cfg!(target_os = "linux") {
         return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports Electron X11 mode".into());
     }
-    Ok(config::update_store_dat_setting(&app, |setting| {
-        setting.force_xwayland = enabled;
+    tauri::async_runtime::spawn_blocking(move || {
+        config::update_store_dat_setting(&app, |setting| {
+            setting.force_xwayland = enabled;
+        })
+        .force_xwayland
     })
-    .force_xwayland)
+    .await
+    .map_err(|e| format!("FORCE_XWAYLAND_TASK: {e}"))
 }

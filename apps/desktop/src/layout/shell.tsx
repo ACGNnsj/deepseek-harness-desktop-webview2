@@ -24,10 +24,10 @@ import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '
 import { HarnessContent } from './harness/content'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
-import { Setup } from './startup/setup'
 
 const LazyPreinstallSetup = lazy(() => import('./startup/preinstall').then(module => ({ default: module.PreinstallSetup })))
 const LazyRecovery = lazy(() => import('@/ui/plugin/recovery').then(module => ({ default: module.Recovery })))
+const LazySetup = lazy(() => import('./startup/setup').then(module => ({ default: module.Setup })))
 
 const REMOTE_SECTION = 'dsh-tauri-remote'
 const REMOTE_TAB_MACHINES = 'machines'
@@ -242,7 +242,7 @@ export function Shell() {
                 <If
                   cond={status === 'ready'}
                   then={<HarnessContent srcOverride={remoteMode ? activeTunnelUrl : null} borderTint={borderTint} />}
-                  else={<Setup />}
+                  else={<Suspense fallback={null}><LazySetup /></Suspense>}
                 />
               )}
             />

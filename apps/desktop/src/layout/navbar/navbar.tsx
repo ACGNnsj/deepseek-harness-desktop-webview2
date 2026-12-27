@@ -22,7 +22,6 @@ import { useHelpActions } from '@/hooks/use-help-menu'
 import { useTypedListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
 import { commands, events, unwrapIpc } from '@/ipc'
-import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
 import { LazyConfigDialog, LazyDesktopUpdateDialog } from '@/ui/dialog/lazy'
 import { handleWindowAction } from '@/utils/window-actions'
@@ -32,6 +31,7 @@ import { ShortcutLabel } from './shortcut-label'
 import { WindowControls } from './window-controls'
 
 const LazyRemoteShare = lazy(() => import('@/layout/remote/share').then(module => ({ default: module.RemoteShare })))
+const LazyRemoteSwitcher = lazy(() => import('@/layout/remote/switcher').then(module => ({ default: module.RemoteSwitcher })))
 
 const TAURI_PLUGIN_ID = 'dsh-tauri'
 
@@ -477,7 +477,9 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
         </Suspense>
       </If>
 
-      <RemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
+      <Suspense fallback={null}>
+        <LazyRemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
+      </Suspense>
 
       <If cond={!IS_MACOS}>
         <WindowControls />

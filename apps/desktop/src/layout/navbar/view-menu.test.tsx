@@ -200,7 +200,7 @@ describe('shell remote share availability', () => {
 })
 
 describe('native View menu state', () => {
-  it('leaves a ready hosted document clickable before the DSH frame mounts', () => {
+  it('leaves a ready hosted document clickable before the DSH frame mounts', async () => {
     vi.stubGlobal('__DSH_HOSTED__', true)
     vi.stubGlobal('__DSH_BOOT__', { entries: [] })
     const css = document.createElement('style')
@@ -210,7 +210,7 @@ describe('native View menu state', () => {
       const view = render(<Shell />)
       const main = view.container.querySelector('main')!
       expect(getComputedStyle(main).pointerEvents).toBe('none')
-      fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Remote alpha' }))
       expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
       expect(getComputedStyle(main).pointerEvents).toBe('none')
       fireEvent.click(screen.getByRole('button', { name: 'Local' }))
@@ -235,7 +235,7 @@ describe('native View menu state', () => {
       render(<Shell />)
     })
     expect(screen.getByTestId('dsh-hosted-document')).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remote alpha' }))
     expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
     expect(screen.getByTestId('dsh-hosted-document')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Remote beta' }))
@@ -362,7 +362,7 @@ describe('native View menu state', () => {
 
   it('keeps the remote catalog and command bridge during a local service restart', async () => {
     const view = render(<Shell />)
-    fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remote alpha' }))
     reportShortcuts()
     const frame = webview()
     store.harness.serviceHealthy = false
@@ -390,7 +390,7 @@ describe('native View menu state', () => {
 
   it.each(['Remote beta', 'Local'])('clears the previous remote catalog when switching to %s', async (destination) => {
     render(<Shell />)
-    fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remote alpha' }))
     reportShortcuts()
     fireEvent.click(screen.getByRole('button', { name: destination }))
     await waitFor(() => expect(menuEntries[0]).toEqual({ id: 'desktop-toggle-sidebar', enabled: false, shortcut: null }))
@@ -400,7 +400,7 @@ describe('native View menu state', () => {
 
   it('clears the remote catalog when the shell removes the webview', async () => {
     const view = render(<Shell />)
-    fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remote alpha' }))
     reportShortcuts()
     store.harness.status = 'error'
     view.rerender(<Shell />)
