@@ -18,8 +18,14 @@ pub struct DesktopUpdateInfo {
 
 /// 检查是否有新版本可用（含安装包是否已下载）
 pub async fn check(app_handle: &AppHandle) -> Result<Option<DesktopUpdateInfo>, String> {
-    ensure_self_updatable()?;
-    prune_old_installers(app_handle);
+    let prep_app = app_handle.clone();
+    tokio::task::spawn_blocking(move || {
+        ensure_self_updatable()?;
+        prune_old_installers(&prep_app);
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("UPDATE_CHECK_TASK: {e}"))??;
     match fetch_latest_release(app_handle).await? {
         None => Ok(None),
         Some(r) => {
@@ -75,15 +81,27 @@ pub(super) async fn download_from_source(
         .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
 
     let total = res.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(tmp).map_err(|e| format!("UPDATE_FILE: {e}"))?;
-    use std::io::Write;
+    let tmp_path = tmp.to_path_buf();
+    let mut file = tokio::task::spawn_blocking(move || {
+        std::fs::File::create(&tmp_path).map_err(|e| format!("UPDATE_FILE: {e}"))
+    })
+    .await
+    .map_err(|e| format!("UPDATE_FILE: {e}"))??;
+
     let mut downloaded: u64 = 0;
     let mut stream = res.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("UPDATE_FILE: {e}"))?;
-        downloaded += chunk.len() as u64;
+        let chunk_len = chunk.len() as u64;
+        file = tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            file.write_all(&chunk)
+                .map_err(|e| format!("UPDATE_FILE: {e}"))?;
+            Ok::<std::fs::File, String>(file)
+        })
+        .await
+        .map_err(|e| format!("UPDATE_FILE: {e}"))??;
+        downloaded += chunk_len;
         let pct = if total > 0 {
             (downloaded as f64 / total as f64) * 100.0
         } else {
@@ -96,7 +114,12 @@ pub(super) async fn download_from_source(
             message: None,
         });
     }
-    drop(file);
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        file.flush().map_err(|e| format!("UPDATE_FILE: {e}"))
+    })
+    .await
+    .map_err(|e| format!("UPDATE_FILE: {e}"))??;
     Ok(())
 }
 

@@ -482,18 +482,33 @@ pub async fn revoke_toolchain(
 /// 另一端拿到不一致的形态。未知语言回落默认值，不写入非法值。
 #[tauri::command]
 #[specta::specta]
-pub fn set_language(app_handle: AppHandle, lang: String) {
+pub async fn set_language(app_handle: AppHandle, lang: String) {
     let normalized = config::i18n::normalize_language(&lang)
         .unwrap_or(config::i18n::DEFAULT_LANGUAGE)
         .to_string();
-    config::update_store_dat_setting(&app_handle, |setting| {
-        setting.language.clone_from(&normalized);
-        setting.language_explicit = true;
-    });
+    let persist_app = app_handle.clone();
+    let persist_lang = normalized.clone();
+    if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+        config::update_store_dat_setting(&persist_app, |setting| {
+            setting.language.clone_from(&persist_lang);
+            setting.language_explicit = true;
+        });
+    })
+    .await
+    {
+        log::warn!("[i18n] failed to persist language setting: {error}");
+    }
     config::i18n::set_language(config::i18n::lang_from_setting(&normalized));
     #[cfg(target_os = "macos")]
-    if let Err(error) = crate::desktop::builder::install_macos_menu(&app_handle) {
-        log::warn!("[menu] failed to refresh macOS menu language: {error}");
+    {
+        let menu_app = app_handle.clone();
+        if let Err(error) = app_handle.run_on_main_thread(move || {
+            if let Err(error) = crate::desktop::builder::install_macos_menu(&menu_app) {
+                log::warn!("[menu] failed to refresh macOS menu language: {error}");
+            }
+        }) {
+            log::warn!("[menu] failed to schedule macOS menu refresh: {error}");
+        }
     }
 }
 
@@ -519,8 +534,13 @@ pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTes
 /// 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
 #[tauri::command]
 #[specta::specta]
-pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
-    config::get_dsh_theme(&app_handle)
+pub async fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
+    tauri::async_runtime::spawn_blocking(move || config::get_dsh_theme(&app_handle))
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("get_dsh_theme task failed: {e}");
+            config::DshTheme::System
+        })
 }
 
 /// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）

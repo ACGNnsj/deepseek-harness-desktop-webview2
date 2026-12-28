@@ -378,13 +378,23 @@ pub async fn snapshot_plugins(
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_plugin_backup(
+pub async fn get_plugin_backup(
     app_handle: AppHandle,
     window: Window,
     id: String,
 ) -> plugin::snapshot::PluginBackupInfo {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::snapshot::get(&ctx, &app_handle, &id)
+    tauri::async_runtime::spawn_blocking(move || plugin::snapshot::get(&ctx, &app_handle, &id))
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("get_plugin_backup task failed: {e}");
+            plugin::snapshot::PluginBackupInfo {
+                exists: false,
+                created: None,
+                size: 0,
+                include_config: false,
+            }
+        })
 }
 
 #[tauri::command]
