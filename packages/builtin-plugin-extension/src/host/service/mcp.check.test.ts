@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import process from 'node:process'
 import { join } from 'pathe'
 import { afterAll, describe, expect, it } from 'vitest'
-import { mcp, needsShellLaunch } from './mcp'
+import { mcp, needsShellLaunch, shellCommandLine } from './mcp'
 
 const dir = mkdtempSync(join(tmpdir(), 'dsh-mcp-check-'))
 writeFileSync(join(dir, 'vectorcraft-cli.exe'), '')
@@ -56,5 +56,12 @@ describe('mcp.check 的 stdio 启动探测', () => {
     const result = await mcp.check(stdioRow(script, [], 'photocraft'), { pathEnv: '', timeoutMs: 4000 })
     expect(result.ok).toBe(false)
     expect(result.detail).toContain('missing --control-token')
+  })
+})
+
+describe('shellCommandLine', () => {
+  it('escapes quotes and env expansion tokens and rejects newlines', () => {
+    expect(shellCommandLine('C:/a/shim.cmd', ['--flag', 'a "b" & calc', '%TEMP%'])).toBe('C:/a/shim.cmd --flag "a \\"b\\" & calc" ""^%"TEMP"^%""')
+    expect(() => shellCommandLine('C:/a/shim.cmd', ['bad\ncmd'])).toThrow(/control character/)
   })
 })

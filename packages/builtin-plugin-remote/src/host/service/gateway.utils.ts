@@ -142,7 +142,7 @@ export function isCrossSiteRequest(kind: RemoteGatewayEntryKind, headers: Incomi
       }
     }
   }
-  else if (isSamePublicHost(headerText(headers.referer), publicHost)) {
+  else if (isSamePublicHost(headerText(headers.referer), publicHost) && headerText(headers['sec-fetch-site']) !== 'cross-site') {
     return false
   }
   const site = headerText(headers['sec-fetch-site'])

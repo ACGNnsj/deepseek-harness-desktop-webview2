@@ -189,9 +189,18 @@ export function spawnCloudflared(binary: string, args: string[], handlers: Tunne
   const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...env === undefined ? {} : { env: { ...process.env, ...env } } })
   const write = cloudflaredLogSink(join(stateDir(), CLOUDFLARED_LOG_NAME), env?.TUNNEL_TOKEN?.trim() ?? null)
   const exited = new Promise<void>((resolve) => {
-    child.once('exit', (code, signal) => {
+    let settled = false
+    const done = (code: number | null, signal: NodeJS.Signals | null): void => {
+      if (settled)
+        return
+      settled = true
       handlers.onExit(code, signal)
       resolve()
+    }
+    child.once('exit', (code, signal) => done(code, signal))
+    child.once('error', (error) => {
+      write(`[cloudflared spawn error] ${error.message}\n`)
+      done(null, null)
     })
   })
   consumeLines(child.stdout, (line) => {
@@ -207,7 +216,8 @@ export function spawnCloudflared(binary: string, args: string[], handlers: Tunne
     exited,
     kill: (signal) => {
       if (process.platform === 'win32' && child.pid !== undefined) {
-        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+        const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+        killer.on('error', () => {})
         return
       }
       child.kill(signal)

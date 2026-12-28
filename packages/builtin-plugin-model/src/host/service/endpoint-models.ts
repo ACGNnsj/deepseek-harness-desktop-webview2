@@ -6,11 +6,13 @@ import {
   apiKeyRefOf,
   endpointOf,
   getPath,
+  isHttpEndpoint,
   listingHeaders,
   modelsListingUrl,
   normalizeEndpointModels,
   parseHeaders,
   parseProfilePath,
+  sameEndpointOrigin,
 } from './endpoint-models.utils'
 
 export interface EndpointModelsInput {
@@ -68,12 +70,17 @@ export const endpointModels = defineService({
     const section = readSection(input.ns)
     const path = parseProfilePath(input.profilePath)
     const profile = path.length === 0 ? section : getPath(section, path)
+    const savedBaseURL = endpointOf(profile, undefined)
     const baseURL = endpointOf(profile, input.baseURL)
     if (baseURL === undefined) {
       return { ok: false, error: `settings namespace "${input.ns}" names no endpoint to read` }
     }
+    if (!isHttpEndpoint(baseURL)) {
+      return { ok: false, error: `invalid endpoint URL: ${baseURL}` }
+    }
     const url = modelsListingUrl(baseURL)
-    const apiKey = await resolveApiKey(apiKeyRefOf(profile), input.apiKey)
+    const allowSavedKey = input.baseURL === undefined || input.baseURL.trim().length === 0 || sameEndpointOrigin(baseURL, savedBaseURL)
+    const apiKey = await resolveApiKey(allowSavedKey ? apiKeyRefOf(profile) : undefined, input.apiKey)
     const headers = listingHeaders(apiKey, parseHeaders(input.headers))
     try {
       const response = await fetch(url, {

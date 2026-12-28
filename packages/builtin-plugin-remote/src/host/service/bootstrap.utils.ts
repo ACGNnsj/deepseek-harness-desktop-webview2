@@ -465,6 +465,7 @@ export function buildInstallScript(plan: RemoteInstallPlan, options: BootstrapIn
     `  log download "node ${plan.node.version}"`,
     `  fetch_verified "$TMP/SHASUMS256.txt" "sha256:${plan.node.shasumSha256}" "SHASUMS256.txt" ${quoteUrls(plan.node.shasumUrls)}`,
     `  _want="$(grep " ${plan.node.filename}\$" "$TMP/SHASUMS256.txt" | head -n 1 | tr -d '\\r' | sed 's/^ *//' | cut -d' ' -f1)"`,
+    `  if [ -z "\$_want" ]; then log failed "checksum missing: ${plan.node.filename}"; exit 11; fi`,
     `  fetch_verified "$TMP/node.tar.gz" "\$_want" "${plan.node.filename}" ${quoteUrls(plan.node.urls)}`,
     '  rm -rf "$ROOT/runtime.new"',
     '  mkdir -p "$ROOT/runtime.new"',

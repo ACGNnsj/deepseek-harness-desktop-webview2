@@ -134,6 +134,19 @@ export function endpointOf(profile: unknown, override: string | undefined): stri
   return nonEmptyText(isRecord(profile) ? profile.baseURL : undefined)
 }
 
+export function isHttpEndpoint(baseURL: string): boolean {
+  const parsed = URL.parse(baseURL)
+  return parsed !== null && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+}
+
+export function sameEndpointOrigin(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined)
+    return false
+  const parsedA = URL.parse(a)
+  const parsedB = URL.parse(b)
+  return parsedA !== null && parsedB !== null && parsedA.origin === parsedB.origin
+}
+
 export function modelsListingUrl(baseURL: string): string {
   return `${baseURL.replace(/\/+$/, '')}/models`
 }

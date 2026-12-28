@@ -287,8 +287,10 @@ export function createMcpAuthBackend(sdk: McpOAuthSdk, credentials: McpAuthCrede
       listener.listen(0, '127.0.0.1', resolve)
     })
     const address = listener.address()
-    if (address === null || typeof address === 'string')
+    if (address === null || typeof address === 'string') {
+      listener.close()
       throw new Error('MCP OAuth callback listener could not bind')
+    }
     interaction.redirectUrl = `http://127.0.0.1:${address.port}/callback`
     attempts.set(attemptId, attempt)
     timer = setTimeout(finish, AUTHORIZATION_TIMEOUT_MS, 'MCP authorization timed out')

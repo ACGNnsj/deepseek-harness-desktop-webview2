@@ -82,4 +82,13 @@ describe('desktop carrier request authorization', () => {
     const response = await fetch(`${origin}/api/missing`, { headers: { cookie: 'dsh-auth-test=session' } })
     expect(response.status).toBe(404)
   })
+
+  it('rejects a cross-site POST indicated by Sec-Fetch-Site', async () => {
+    const response = await fetch(`${origin}/api/mutation`, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'cross-site', 'cookie': 'dsh-auth-test=session' },
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'cross-origin-request' })
+  })
 })

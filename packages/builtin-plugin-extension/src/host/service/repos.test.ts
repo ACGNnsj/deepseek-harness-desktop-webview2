@@ -54,7 +54,7 @@ describe('repository metadata', () => {
   it('stores normalized GitHub repository description with imported source', async () => {
     const saved = await repos.import('Owner/Repo')
 
-    expect(fixture.raw).toHaveBeenCalledWith('https://codeload.github.com/Owner/Repo/tar.gz/HEAD', expect.objectContaining({ responseType: 'arrayBuffer' }))
+    expect(fixture.raw).toHaveBeenCalledWith('https://codeload.github.com/Owner/Repo/tar.gz/HEAD', expect.objectContaining({ responseType: 'stream' }))
     expect(fixture.fetch).toHaveBeenCalledWith(
       'https://api.github.com/repos/Owner/Repo',
       expect.objectContaining({ timeout: expect.any(Number), retry: 0 }),
@@ -88,5 +88,16 @@ describe('repository metadata', () => {
 
     await expect(repos.import('owner/repo')).rejects.toThrow('no SKILL.md found in that repository')
     expect(fixture.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('parseGitHubSource ref validation', () => {
+  it('rejects encoded traversal and query injection in refs', async () => {
+    const { parseGitHubSource } = await import('./repos.utils')
+    expect(parseGitHubSource('https://github.com/owner/repo/tree/..%2F..%2Fevil')).toBeNull()
+    expect(parseGitHubSource('https://github.com/owner/repo/tree/main%3Ffoo=1')).toBeNull()
+    expect(parseGitHubSource('https://github.com/owner/repo/tree/main%23frag')).toBeNull()
+    expect(parseGitHubSource('https://github.com/owner/repo/tree/%E0%A4%A')).toBeNull()
+    expect(parseGitHubSource('https://github.com/owner/repo/tree/feat%2Fok')?.tarballUrl).toBe('https://codeload.github.com/owner/repo/tar.gz/feat/ok')
   })
 })

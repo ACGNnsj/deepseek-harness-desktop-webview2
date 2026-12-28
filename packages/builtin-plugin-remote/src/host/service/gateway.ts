@@ -75,6 +75,8 @@ const mintedCookies = new Map<string, string>()
 
 const mintedInFlight = new Map<string, Promise<string | undefined>>()
 
+const MAX_AUTH_FAILURE_BUCKETS = 10_000
+
 const authFailures = new Map<string, RemoteAuthFailureRecord>()
 
 const subscribers = new Set<(event: RemoteGatewayEvent) => void>()
@@ -396,8 +398,25 @@ function isLoginSubmission(request: IncomingMessage): boolean {
   return headerText(request.headers['content-type'])?.toLowerCase().startsWith('application/x-www-form-urlencoded') === true
 }
 
+function pruneAuthFailures(now: number): void {
+  if (authFailures.size < MAX_AUTH_FAILURE_BUCKETS)
+    return
+  for (const [key, entry] of authFailures) {
+    if (rateLimitBlockedMs(entry, now) === 0 && entry.bannedUntil > 0)
+      authFailures.delete(key)
+  }
+  while (authFailures.size >= MAX_AUTH_FAILURE_BUCKETS) {
+    const oldest = authFailures.keys().next().value
+    if (oldest === undefined)
+      break
+    authFailures.delete(oldest)
+  }
+}
+
 function failAuth(bucket: string, now: number, request: IncomingMessage, response: ServerResponse, reason: string): void {
+  pruneAuthFailures(now)
   const record = rateLimitAfterFailure(authFailures.get(bucket), now)
+  authFailures.delete(bucket)
   authFailures.set(bucket, record)
   const remaining = rateLimitBlockedMs(record, now)
   writeAuthChallenge(
@@ -790,8 +809,10 @@ function openUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Dupl
   socket.on('close', endUpgrade)
   socket.on('end', endUpgrade)
   upstream.on('upgrade', (upstreamResponse, upstreamSocket, upstreamHead) => {
-    if (!settle())
+    if (!settle()) {
+      upstreamSocket.destroy()
       return
+    }
     entry.upstreamSockets.add(upstreamSocket)
     upstreamSocket.on('close', () => entry.upstreamSockets.delete(upstreamSocket))
     writeSocket(socket, upgradeHeadLines(entry, upstreamResponse.statusCode ?? 101, upstreamResponse.statusMessage ?? 'Switching Protocols', upstreamResponse.rawHeaders))
