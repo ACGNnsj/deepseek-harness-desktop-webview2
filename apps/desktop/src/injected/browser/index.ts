@@ -147,7 +147,7 @@ function installBrowserBridge(): void {
     })
   }
 
-  if (typeof document === 'undefined')
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function')
     return
 
   installDropBridge(tauri)
