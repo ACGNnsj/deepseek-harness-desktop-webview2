@@ -40,6 +40,8 @@ export interface DesktopBrowserBridge {
 
 export interface InjectedWindow {
   __TAURI_INTERNALS__?: TauriInternals
+  __DSH_NOTIFICATIONS_AVAILABLE__?: boolean
+  Notification?: unknown
   __DSH_SHELL__?: {
     window?: string
     guest?: string
