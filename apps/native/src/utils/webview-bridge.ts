@@ -106,6 +106,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   var results = new Map();
   var sessionRequested = false;
   var sessionForgotten = false;
+  var sessionForgetting = false;
   var sessionUrl = expectedOrigin + '/api/tauri/remote/access/session';
   function send(payload) {
     if (!active || window.__dshBridgeNonce !== nonce || !window.ReactNativeWebView) return false;
@@ -225,10 +226,20 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   window.__dshBridgeReceive = function (data) {
     if (!active || window.__dshBridgeNonce !== nonce || !data || data.nonce !== nonce) return;
     if (data.type === 'dsh://forget-session') {
-      if (sessionForgotten) return;
-      sessionForgotten = true;
-      if (typeof fetch === 'function') fetch(sessionUrl, { method: 'DELETE', credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
-        .then(function (response) { if (response.ok) send({ type: 'dsh://session-forgotten' }); }).catch(function () {});
+      if (sessionForgotten || sessionForgetting) return;
+      if (typeof fetch !== 'function') return;
+      sessionForgetting = true;
+      fetch(sessionUrl, { method: 'DELETE', credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
+        .then(function (response) {
+          sessionForgetting = false;
+          if (response.ok || response.status === 401 || response.status === 404) {
+            sessionForgotten = true;
+            if (response.ok) send({ type: 'dsh://session-forgotten' });
+          }
+        })
+        .catch(function () {
+          sessionForgetting = false;
+        });
       return;
     }
     if (data.type === 'dsh://visibility-state') {
@@ -243,7 +254,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
         instances.delete(data.tag);
         if (typeof instance.onclick === 'function') instance.onclick(new Event('click'));
       }
-      window.dispatchEvent(new MessageEvent('message', { data: data, origin: expectedOrigin }));
+      window.dispatchEvent(new MessageEvent('message', { data: data, origin: expectedOrigin, source: window }));
     }
     if (data.type === 'dsh://cancel-focus' && pendingFocus && pendingFocus.requestId === data.requestId) {
       pendingFocus = null;
@@ -354,12 +365,12 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
       window.__dshBridgeThemeObserver = themeObserver;
     }
     syncTheme();
-    if (readySent && !sessionRequested && !sessionForgotten && (window.__DSH_BOOT__ || window.__dshClientCtx) && typeof fetch === 'function') {
+    if (readySent && !sessionRequested && !sessionForgotten && !sessionForgetting && (window.__DSH_BOOT__ || window.__dshClientCtx) && typeof fetch === 'function') {
       sessionRequested = true;
       fetch(sessionUrl, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
         .then(function (response) { return response.ok ? response.json() : null; })
         .then(function (data) {
-          if (!sessionForgotten && location.origin === expectedOrigin && data && typeof data.token === 'string' && data.token.length <= 128)
+          if (!sessionForgotten && !sessionForgetting && location.origin === expectedOrigin && data && typeof data.token === 'string' && data.token.length <= 128)
             send({ type: 'dsh://device-session', token: data.token });
         }).catch(function () {});
     }

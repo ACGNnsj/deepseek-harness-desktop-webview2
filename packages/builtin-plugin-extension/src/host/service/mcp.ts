@@ -212,12 +212,11 @@ export function needsShellLaunch(command: string, platform: string = process.pla
 
 export function shellCommandLine(command: string, args: string[]): string {
   const quote = (value: string): string => {
-    if (/[\r\n\0]/u.test(value))
-      throw new Error('MCP command argument contains disallowed control character')
+    if (/[\r\n\0"]/u.test(value))
+      throw new Error('MCP command argument contains disallowed control or quote character')
     if (/^[\w.:\\/-]+$/u.test(value))
       return value
     const escaped = value
-      .replace(/(\\*)"/gu, '$1$1\\"')
       .replace(/(\\+)$/u, '$1$1')
       .replace(/([%!])/gu, '"^$1"')
     return `"${escaped}"`
