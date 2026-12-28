@@ -441,17 +441,55 @@ jobs:
       - name: Verify job results
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
           GUARDS_RESULT: ${{ needs.guards.result }}
           UNIT_RESULT: ${{ needs.unit.result }}
           RUST_E2E_RESULT: ${{ needs.rust-e2e.result }}
         run: |
+          set -euo pipefail
           failed=0
-          for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$GUARDS_RESULT" "$UNIT_RESULT" "$RUST_E2E_RESULT"; do
+          for result in "$PREFLIGHT_RESULT" "$NATIVE_RESULT" "$GUARDS_RESULT" "$UNIT_RESULT"; do
             case "$result" in
               success|skipped) ;;
               *) echo "::error::required job result: $result"; failed=1 ;;
             esac
           done
+
+          case "$RUST_E2E_RESULT" in
+            success|skipped) ;;
+            cancelled|failure)
+              # macOS 托管 runner 池偶发排队 15 分钟自动取消（未分配 runner 且 0 步骤执行）；
+              # 若其余所有非 macOS 腿均成功，且失败/取消的腿全部属于此类 macOS 排队取消，
+              # 降级为告警并放行，避免无意义卡死门禁；真正进入执行后的 macOS 失败仍严格阻断。
+              jobs_json=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" --jq '.jobs[]' | jq -s '[.[] | select(.name | startswith("Rust tests & Desktop CDP E2E ("))]')
+              total=$(jq 'length' <<< "$jobs_json")
+              non_macos_ok=$(jq '[.[] | select((.name | test("\\(macos-")) | not) | select(.status == "completed" and (.conclusion == "success" or .conclusion == "skipped"))] | length' <<< "$jobs_json")
+              blocking=$(jq -r '.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped")) | select(((.name | test("\\(macos-")) and .status == "completed" and .conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps | length) == 0)) | not) | "\(.name): status=\(.status) conclusion=\(.conclusion) runner_id=\(.runner_id // 0) steps=\(.steps | length)"' <<< "$jobs_json")
+              excused=$(jq -r '.[] | select((.name | test("\\(macos-")) and .status == "completed" and .conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps | length) == 0)) | .name' <<< "$jobs_json")
+
+              if [ "$total" -eq 0 ] || [ "$non_macos_ok" -eq 0 ] || [ -n "$blocking" ]; then
+                echo "::error::required rust-e2e job failed (result=${RUST_E2E_RESULT}, total=${total}, non_macos_ok=${non_macos_ok})"
+                if [ -n "$blocking" ]; then
+                  printf '%s\n' "$blocking" | while IFS= read -r line; do
+                    echo "::error::$line"
+                  done
+                fi
+                failed=1
+              else
+                printf '%s\n' "$excused" | while IFS= read -r name; do
+                  [ -n "$name" ] && echo "::warning::${name} was cancelled in the GitHub runner queue before starting (runner_id=0, steps=0); allowing CI Gate since all other legs passed"
+                done
+              fi
+              ;;
+            *)
+              echo "::error::required rust-e2e job result: $RUST_E2E_RESULT"
+              failed=1
+              ;;
+          esac
+
           exit "$failed"
