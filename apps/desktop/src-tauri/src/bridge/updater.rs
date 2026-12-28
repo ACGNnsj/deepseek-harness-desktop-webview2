@@ -36,8 +36,13 @@ pub async fn open_desktop_installer(app_handle: AppHandle, path: String) -> Resu
 /// 是否由系统包管理器管理更新（发行版仓库构建）：前端据此提示改用包管理器更新
 #[tauri::command]
 #[specta::specta]
-pub fn is_desktop_distro_managed() -> bool {
-    update::distro_managed()
+pub async fn is_desktop_distro_managed() -> bool {
+    tauri::async_runtime::spawn_blocking(update::distro_managed)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("is_desktop_distro_managed task failed: {e}");
+            false
+        })
 }
 
 /// 关于对话框信息（版本 / 发布时间 / 版权 / 仓库）

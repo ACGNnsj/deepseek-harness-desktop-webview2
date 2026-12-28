@@ -259,35 +259,57 @@ pub(crate) async fn harness_prefer_bundled_pnpm_from(
     node: &Path,
     bin_dir: &Path,
 ) -> Result<bool, String> {
-    if !pnpm_binary.exists() {
-        return Ok(false);
-    }
-    let store_major = profile_store_major_at(profile_dir);
-    if store_major.is_some_and(|store| bundled_pnpm_major_at(pnpm_root) != Some(store)) {
-        return Ok(false);
-    }
-    // 与 NodeVersionIdentity 同款磁盘身份键（路径 + len + mtime）：先查内存缓存，
-    // 再查 $DSH_HOME 下的轻量落盘缓存，全新冷启动也能省一次子进程探测。
-    let key = user_pnpm.and_then(|pnpm| {
-        let path = dunce::canonicalize(pnpm).ok()?;
-        let meta = std::fs::metadata(&path).ok()?;
-        meta.is_file()
-            .then_some((path, meta.len(), meta.modified().ok()?))
-    });
-    let cached = pnpm_version_cache
-        .and_then(|cache| {
-            let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
-            match (guard.as_ref(), &key) {
-                (Some((cached_key, Some(major))), Some(current)) if cached_key == current => {
-                    Some(*major)
-                }
-                _ => None,
-            }
-        })
-        .or_else(|| {
-            key.as_ref()
-                .and_then(|key| version_cache::load_disk_pnpm_major(cache_file, key))
+    let pnpm_binary_owned = pnpm_binary.to_path_buf();
+    let profile_dir_owned = profile_dir.to_path_buf();
+    let pnpm_root_owned = pnpm_root.to_path_buf();
+    let user_pnpm_owned = user_pnpm.map(Path::to_path_buf);
+    let Some((store_major, key)) = tokio::task::spawn_blocking(move || {
+        if !pnpm_binary_owned.exists() {
+            return None;
+        }
+        let store_major = profile_store_major_at(&profile_dir_owned);
+        if store_major.is_some_and(|store| bundled_pnpm_major_at(&pnpm_root_owned) != Some(store)) {
+            return None;
+        }
+        // 与 NodeVersionIdentity 同款磁盘身份键（路径 + len + mtime）：先查内存缓存，
+        // 再查 $DSH_HOME 下的轻量落盘缓存，全新冷启动也能省一次子进程探测。
+        let key = user_pnpm_owned.and_then(|pnpm| {
+            let path = dunce::canonicalize(pnpm).ok()?;
+            let meta = std::fs::metadata(&path).ok()?;
+            meta.is_file()
+                .then_some((path, meta.len(), meta.modified().ok()?))
         });
+        Some((store_major, key))
+    })
+    .await
+    .map_err(|e| format!("PNPM_PREFER_PROBE_TASK: {e}"))?
+    else {
+        return Ok(false);
+    };
+    let mem_cached = pnpm_version_cache.and_then(|cache| {
+        let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+        match (guard.as_ref(), &key) {
+            (Some((cached_key, Some(major))), Some(current)) if cached_key == current => {
+                Some(*major)
+            }
+            _ => None,
+        }
+    });
+    let cached = match mem_cached {
+        Some(major) => Some(major),
+        None => match (&key, cache_file) {
+            (Some(key), Some(cf)) => {
+                let cf_owned = cf.to_path_buf();
+                let key_owned = key.clone();
+                tokio::task::spawn_blocking(move || {
+                    version_cache::load_disk_pnpm_major(Some(cf_owned.as_path()), &key_owned)
+                })
+                .await
+                .unwrap_or(None)
+            }
+            _ => None,
+        },
+    };
     let user_major = match cached {
         Some(major) => {
             if let (Some(cache), Some(key)) = (pnpm_version_cache, key) {
@@ -310,8 +332,13 @@ pub(crate) async fn harness_prefer_bundled_pnpm_from(
                 *cache.lock().unwrap_or_else(|error| error.into_inner()) =
                     Some((key.clone(), Some(major)));
             }
-            if let (Some(key), Some(major)) = (&key, major) {
-                version_cache::save_disk_pnpm_major(cache_file, key, major);
+            if let (Some(key), Some(major), Some(cf)) = (&key, major, cache_file) {
+                let cf_owned = cf.to_path_buf();
+                let key_owned = key.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    version_cache::save_disk_pnpm_major(Some(cf_owned.as_path()), &key_owned, major);
+                })
+                .await;
             }
             major
         }
