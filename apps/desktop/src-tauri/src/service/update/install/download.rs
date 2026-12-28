@@ -308,7 +308,16 @@ pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, Strin
         },
     )
     .await?;
-    super::super::pending::set(app_handle, Some((path.as_path(), &release.version)));
+    let pending_app = app_handle.clone();
+    let pending_path = path.clone();
+    let pending_version = release.version.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || {
+        super::super::pending::set(&pending_app, Some((pending_path.as_path(), &pending_version)));
+    })
+    .await
+    {
+        log::warn!("UPDATE_PENDING: failed to record pending installer: {e}");
+    }
     Ok(DesktopUpdateInfo {
         version: release.version,
         current_version: current_version(),
@@ -329,17 +338,22 @@ pub(super) async fn download_installer(
     path: &std::path::Path,
     emit: impl Fn(DesktopDownloadProgress),
 ) -> Result<(), String> {
-    let _download = services.update_download_lock.lock().await;
+    let download_guard = services.update_download_lock.clone().lock_owned().await;
     let parent = path
         .parent()
         .ok_or("UPDATE_FILE: installer has no parent directory")?;
-    let download_lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(parent.join(".installer-download.lock"))
-        .map_err(|e| format!("UPDATE_LOCK: {e}"))?;
+    let lock_path = parent.join(".installer-download.lock");
+    let download_lock = tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| format!("UPDATE_LOCK: {e}"))
+    })
+    .await
+    .map_err(|e| format!("UPDATE_LOCK: {e}"))??;
     loop {
         match download_lock.try_lock() {
             Ok(()) => break,
@@ -355,7 +369,7 @@ pub(super) async fn download_installer(
     let path_owned = path.to_path_buf();
     let expected_digest = release.digest.clone();
     let asset_name = release.asset_name.clone();
-    let maybe_tmp = tokio::task::spawn_blocking(move || {
+    let (download_guard, download_lock, maybe_tmp) = tokio::task::spawn_blocking(move || {
         match std::fs::read_dir(&parent_owned) {
             Ok(entries) => {
                 for entry in entries {
@@ -402,7 +416,7 @@ pub(super) async fn download_installer(
                 match verified {
                     Ok(digest) => {
                         write_installer_digest(&path_owned, &digest)?;
-                        return Ok::<Option<tempfile::TempPath>, String>(None);
+                        return Ok::<_, String>((download_guard, download_lock, None));
                     }
                     Err(error) => log::warn!(
                         "Discarding unusable installer cache for {asset_name}: {error}"
@@ -419,7 +433,7 @@ pub(super) async fn download_installer(
             .tempfile_in(&parent_owned)
             .map_err(|e| format!("UPDATE_FILE: {e}"))?
             .into_temp_path();
-        Ok(Some(tmp))
+        Ok((download_guard, download_lock, Some(tmp)))
     })
     .await
     .map_err(|e| format!("UPDATE_VERIFY_TASK: {e}"))??;
@@ -470,21 +484,24 @@ pub(super) async fn download_installer(
         ));
     }
 
-    // 完整性校验：摘要存在（镜像路径必有）则强制校验，校验失败即拒绝，
-    // 不保留为可安装文件，也不能被 open_installer 打开。流式校验避免整块读入内存。
-    let tmp_path = tmp.to_path_buf();
+    // 完整性校验与原子落盘：摘要存在（镜像路径必有）则强制校验，校验失败即拒绝，
+    // 不保留为可安装文件，也不能被 open_installer 打开。两把下载锁随闭包持有至落盘完成。
+    let final_path = path.to_path_buf();
     let expected_digest = release.digest.clone();
-    let digest = tokio::task::spawn_blocking(move || match expected_digest.as_deref() {
-        Some(expected) => verify_installer_sha256(&tmp_path, expected),
-        None => installer_sha256(&tmp_path),
+    tokio::task::spawn_blocking(move || {
+        let _locks = (download_guard, download_lock);
+        let digest = match expected_digest.as_deref() {
+            Some(expected) => verify_installer_sha256(&tmp, expected),
+            None => installer_sha256(&tmp),
+        }
+        .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
+
+        #[cfg(unix)]
+        ensure_installer_executable(&tmp)?;
+        tmp.persist_noclobber(&final_path)
+            .map_err(|e| format!("UPDATE_FILE: {e}"))?;
+        write_installer_digest(&final_path, &digest)
     })
     .await
     .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?
-    .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
-
-    #[cfg(unix)]
-    ensure_installer_executable(&tmp)?;
-    tmp.persist_noclobber(path)
-        .map_err(|e| format!("UPDATE_FILE: {e}"))?;
-    write_installer_digest(path, &digest)
 }
