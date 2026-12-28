@@ -79,7 +79,7 @@ pub(super) async fn download_from_source(
 
     let total = res.content_length().unwrap_or(0);
     let tmp_path = tmp.to_path_buf();
-    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
     let writer = tokio::task::spawn_blocking(move || {
         use std::io::Write;
         let mut file = std::fs::File::create(&tmp_path).map_err(|e| format!("UPDATE_FILE: {e}"))?;
@@ -103,7 +103,7 @@ pub(super) async fn download_from_source(
             }
         };
         let chunk_len = chunk.len() as u64;
-        if tx.send(chunk).await.is_err() {
+        if tx.send(chunk.to_vec()).await.is_err() {
             break;
         }
         downloaded += chunk_len;
