@@ -468,11 +468,11 @@ jobs:
               # 降级为告警并放行，避免无意义卡死门禁；真正进入执行后的 macOS 失败仍严格阻断。
               jobs_json=$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" --jq '.jobs[]' | jq -s '[.[] | select(.name | startswith("Rust tests & Desktop CDP E2E ("))]')
               total=$(jq 'length' <<< "$jobs_json")
-              non_macos_ok=$(jq '[.[] | select((.name | test("\\(macos-")) | not) | select(.status == "completed" and (.conclusion == "success" or .conclusion == "skipped"))] | length' <<< "$jobs_json")
+              non_macos_ok=$(jq '[.[] | select((.name | test("\\(macos-")) | not) | select(.status == "completed" and .conclusion == "success")] | length' <<< "$jobs_json")
               blocking=$(jq -r '.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped")) | select(((.name | test("\\(macos-")) and .status == "completed" and .conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps | length) == 0)) | not) | "\(.name): status=\(.status) conclusion=\(.conclusion) runner_id=\(.runner_id // 0) steps=\(.steps | length)"' <<< "$jobs_json")
               excused=$(jq -r '.[] | select((.name | test("\\(macos-")) and .status == "completed" and .conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps | length) == 0)) | .name' <<< "$jobs_json")
 
-              if [ "$total" -eq 0 ] || [ "$non_macos_ok" -eq 0 ] || [ -n "$blocking" ]; then
+              if [ "$total" -eq 0 ] || [ "$non_macos_ok" -eq 0 ] || [ -z "$excused" ] || [ -n "$blocking" ]; then
                 echo "::error::required rust-e2e job failed (result=${RUST_E2E_RESULT}, total=${total}, non_macos_ok=${non_macos_ok})"
                 if [ -n "$blocking" ]; then
                   printf '%s\n' "$blocking" | while IFS= read -r line; do
@@ -482,7 +482,9 @@ jobs:
                 failed=1
               else
                 printf '%s\n' "$excused" | while IFS= read -r name; do
-                  [ -n "$name" ] && echo "::warning::${name} was cancelled in the GitHub runner queue before starting (runner_id=0, steps=0); allowing CI Gate since all other legs passed"
+                  if [ -n "$name" ]; then
+                    echo "::warning::${name} was cancelled in the GitHub runner queue before starting (runner_id=0, steps=0); allowing CI Gate since all other legs passed"
+                  fi
                 done
               fi
               ;;
