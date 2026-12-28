@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import i18next from 'i18next'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { useListen } from '@/hooks/use-listen'
 import { harness } from '@/store/modules/harness/store'
 import { recovery } from '@/store/modules/recovery'
@@ -57,6 +57,13 @@ vi.mock('./navbar/full-sidebar-navbar', () => ({ FullSidebarNavbar: () => null }
 vi.mock('./navbar/navbar', () => ({ Navbar: () => <nav aria-label="Desktop" /> }))
 vi.mock('@/components/panel', () => ({ Panel: { Progress: () => null } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+
+beforeAll(async () => {
+  await Promise.all([
+    import('@/ui/plugin/recovery'),
+    import('./startup/setup'),
+  ])
+})
 
 beforeEach(() => {
   recovery.reset()
@@ -121,7 +128,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
   const view = render(<Shell />)
   await act(async () => {})
   expect(invoke).toHaveBeenCalledExactlyOnceWith('host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' })
-  expect((await view.findByTestId('dsh-setup-error')).textContent).toContain(failure)
+  expect((await view.findByTestId('dsh-setup-error', undefined, { timeout: 5000 })).textContent).toContain(failure)
   expect(view.getByRole('button', { name: 'app.retry' }).hasAttribute('disabled')).toBe(false)
   expect(harness.serviceRunning).toBe(true)
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -184,12 +191,12 @@ it.each([true, false])('only offers removal for a version refusal resolved to a 
   expect(view.queryByTestId('dsh-hosted-loading')).toBeNull()
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   if (!resolved) {
-    expect((await view.findByTestId('dsh-setup-error')).textContent).toContain('dsh-test@1.2.3')
+    expect((await view.findByTestId('dsh-setup-error', undefined, { timeout: 5000 })).textContent).toContain('dsh-test@1.2.3')
     expect(view.queryByRole('button', { name: 'recovery.remove_one' })).toBeNull()
     return
   }
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(await view.findByText('dsh-test')).toBeTruthy()
+  expect(await view.findByText('dsh-test', undefined, { timeout: 5000 })).toBeTruthy()
   expect(view.getByText('recovery.reason.version_incompatible.title')).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.upgrade' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.restart' })).toBeTruthy()
