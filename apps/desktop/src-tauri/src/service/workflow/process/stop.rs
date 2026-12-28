@@ -205,21 +205,20 @@ pub async fn stop<R: tauri::Runtime>(
     // 调用，移出 Tokio 执行线程避免卡住其他并发任务（WARN-7/P2-#20）。
     launch_guard(ctx).store(false, Ordering::SeqCst);
     let terminate_ctx = ctx.clone();
-    let pid_path = harness_pid_path(&app_handle, Some(ctx.profile()));
     let terminated = tauri::async_runtime::spawn_blocking(move || {
-        let terminated = terminate_owned_process(&terminate_ctx)?;
-        let _ = fs::remove_file(&pid_path);
-        Ok(terminated)
+        terminate_owned_process(&terminate_ctx)
     })
     .await
     .map_err(|e| format!("STOP_FAILED: {e}"))?
     .map_err(|()| "STOP_FAILED: Harness process did not stop".to_string())?;
 
+    let pid_path = harness_pid_path(&app_handle, Some(ctx.profile()));
     let port = ctx.port(&app_handle);
     #[cfg(windows)]
     let entry = crate::service::core::active_dsh_binary(&app_handle);
     let reclaim_ctx = ctx.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let _ = fs::remove_file(&pid_path);
         if terminated && wait_for_port_release(port, PORT_RELEASE_WAIT) {
             return Ok(());
         }

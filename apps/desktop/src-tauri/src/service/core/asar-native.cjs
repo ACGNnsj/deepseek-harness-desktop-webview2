@@ -581,8 +581,12 @@ module.exports = function registerNativePackages(archive, cache) {
         throw error
     }
     finally {
-      if (stale)
-        fs.rmSync(stale, { recursive: true, force: true })
+      if (stale) {
+        try {
+          fs.rmSync(stale, { recursive: true, force: true })
+        }
+        catch {}
+      }
     }
   }
 
