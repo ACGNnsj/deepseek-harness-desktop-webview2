@@ -51,7 +51,7 @@ export const repos = defineService({
     if (existing !== null)
       throw new Error(`${source.label} is already registered`)
 
-    const archive = Buffer.from(await downloadTarball(source.tarballUrl))
+    const archive = await downloadTarball(source.tarballUrl)
     if (archive.byteLength > TARBALL_MAX_BYTES)
       throw new Error('repository tarball too large')
 
@@ -107,14 +107,44 @@ async function fetchGitHubDescription(source: GitHubSource): Promise<string | un
   }
 }
 
-async function downloadTarball(url: string): Promise<ArrayBuffer> {
+async function downloadTarball(url: string): Promise<Buffer> {
   const response = await $fetch.raw(url, {
-    responseType: 'arrayBuffer',
+    responseType: 'stream',
     timeout: GITHUB_FETCH_TIMEOUT_MS,
     retry: 0,
     onResponseError: ({ response }) => {
       throw new Error(`download failed (HTTP ${response.status}) for ${url}`)
     },
   })
-  return response._data as ArrayBuffer
+  const declared = Number(response.headers?.get('content-length'))
+  if (Number.isFinite(declared) && declared > TARBALL_MAX_BYTES)
+    throw new Error('repository tarball too large')
+  const data = response._data
+  if (data instanceof ArrayBuffer) {
+    if (data.byteLength > TARBALL_MAX_BYTES)
+      throw new Error('repository tarball too large')
+    return Buffer.from(data)
+  }
+  if (!data || typeof (data as ReadableStream<Uint8Array>).getReader !== 'function')
+    return Buffer.alloc(0)
+  const reader = (data as ReadableStream<Uint8Array>).getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done)
+        break
+      total += value.byteLength
+      if (total > TARBALL_MAX_BYTES) {
+        await reader.cancel()
+        throw new Error('repository tarball too large')
+      }
+      chunks.push(value)
+    }
+  }
+  finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total)
 }

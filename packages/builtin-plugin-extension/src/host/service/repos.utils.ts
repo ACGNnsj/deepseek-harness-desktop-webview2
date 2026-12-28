@@ -30,11 +30,21 @@ export function parseGitHubSource(input: string): GitHubSource | null {
     ;[, owner, repo] = match
     ref = undefined
   }
-  const decodedRef = ref !== undefined ? decodeURIComponent(ref) : undefined
+  let decodedRef: string | undefined
+  if (ref !== undefined) {
+    try {
+      decodedRef = decodeURIComponent(ref)
+    }
+    catch {
+      return null
+    }
+    if (/[\\?#\0\r\n]/u.test(decodedRef) || decodedRef.split('/').some(segment => segment === '' || segment === '.' || segment === '..'))
+      return null
+  }
   const label = `${owner}/${repo}`
   const encodedRef = decodedRef?.split('/').map(segment => encodeURIComponent(segment)).join('/')
   const githubUrl = `https://github.com/${owner}/${repo}${encodedRef === undefined ? '' : `/tree/${encodedRef}`}`
-  const tarballUrl = `https://codeload.github.com/${owner}/${repo}/tar.gz/${decodedRef ?? 'HEAD'}`
+  const tarballUrl = `https://codeload.github.com/${owner}/${repo}/tar.gz/${encodedRef ?? 'HEAD'}`
   return { owner, repo, ref: decodedRef, label, githubUrl, tarballUrl }
 }
 

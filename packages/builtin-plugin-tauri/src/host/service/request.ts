@@ -4,6 +4,7 @@ import type { TLSSocket } from 'node:tls'
 import { getServerContext } from 'dsh-h3/utils'
 
 const LOCALHOST_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
 interface LegacyConnectionGate {
@@ -12,6 +13,15 @@ interface LegacyConnectionGate {
 
 function rejectionPayload(rejection: number): { error: string } {
   return { error: rejection === 401 ? 'unauthorized' : rejection === 503 ? 'unavailable' : 'forbidden' }
+}
+
+function isLoopbackHost(host: string | undefined, encrypted: boolean): URL | null {
+  if (!host)
+    return null
+  const parsed = URL.parse(`${encrypted ? 'https' : 'http'}://${host}`)
+  if (!parsed || !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()))
+    return null
+  return parsed
 }
 
 export const guard: Middleware = async (event, next) => {
@@ -35,10 +45,18 @@ export const guard: Middleware = async (event, next) => {
       event.res.status = 403
       return { error: 'Change operation is limited to local machine (127.0.0.1) calls only' }
     }
+    if (req.headers['sec-fetch-site'] === 'cross-site') {
+      event.res.status = 403
+      return { error: 'cross-origin-request' }
+    }
+    const localOrigin = isLoopbackHost(req.headers.host, Boolean((req.socket as TLSSocket).encrypted))
+    if (!localOrigin) {
+      event.res.status = 403
+      return { error: 'cross-origin-request' }
+    }
     if (req.headers.origin !== undefined) {
       const origin = URL.parse(req.headers.origin)
-      const localOrigin = URL.parse(`${(req.socket as TLSSocket).encrypted ? 'https' : 'http'}://${req.headers.host}`)
-      if (!origin || !req.headers.host || origin.origin !== localOrigin?.origin) {
+      if (!origin || origin.origin !== localOrigin.origin) {
         event.res.status = 403
         return { error: 'cross-origin-request' }
       }

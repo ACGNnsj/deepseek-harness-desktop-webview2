@@ -176,11 +176,17 @@ function probeStdio(row: McpRow, command: string, timeoutMs: number): Promise<Mc
         clearTimeout(timer)
       child.removeAllListeners()
       child.stderr?.removeAllListeners()
-      child.kill()
-      if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) {
-        const killer = setTimeout(() => child.kill('SIGKILL'), MCP_KILL_GRACE_MS)
-        killer.unref()
-        child.once('exit', () => clearTimeout(killer))
+      if (needsShell && process.platform === 'win32' && child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+        killer.on('error', () => {})
+      }
+      else {
+        child.kill()
+        if (process.platform !== 'win32' && child.exitCode === null && child.signalCode === null) {
+          const killer = setTimeout(() => child.kill('SIGKILL'), MCP_KILL_GRACE_MS)
+          killer.unref()
+          child.once('exit', () => clearTimeout(killer))
+        }
       }
       resolve(result)
     }
@@ -204,8 +210,18 @@ export function needsShellLaunch(command: string, platform: string = process.pla
   return platform === 'win32' && /\.(?:cmd|bat)$/iu.test(command)
 }
 
-function shellCommandLine(command: string, args: string[]): string {
-  const quote = (value: string): string => /^[\w.:\\/-]+$/u.test(value) ? value : `"${value.replace(/"/gu, '""')}"`
+export function shellCommandLine(command: string, args: string[]): string {
+  const quote = (value: string): string => {
+    if (/[\r\n\0]/u.test(value))
+      throw new Error('MCP command argument contains disallowed control character')
+    if (/^[\w.:\\/-]+$/u.test(value))
+      return value
+    const escaped = value
+      .replace(/(\\*)"/gu, '$1$1\\"')
+      .replace(/(\\+)$/u, '$1$1')
+      .replace(/([%!])/gu, '"^$1"')
+    return `"${escaped}"`
+  }
   return [quote(command), ...args.map(quote)].join(' ')
 }
 
