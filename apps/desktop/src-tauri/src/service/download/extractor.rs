@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{BufWriter, Cursor, copy};
+use std::io::{BufWriter, Cursor, Write, copy};
 use std::path::Path;
 use std::time::Duration;
 
@@ -181,6 +181,10 @@ fn extract_zip(buffer: &[u8], dest: &Path) -> Result<ExtractedEntries, String> {
                 log::error!("Failed to copy file {:?}: {}", outpath, e);
                 e.to_string()
             })?;
+            outfile.flush().map_err(|e| {
+                log::error!("Failed to flush file {:?}: {}", outpath, e);
+                e.to_string()
+            })?;
             written.files += 1;
         }
 
@@ -215,6 +219,7 @@ fn extract_tgz(buffer: &[u8], dest: &Path) -> Result<ExtractedEntries, String> {
 
     let mut declared = ExtractedEntries::default();
     let mut written = ExtractedEntries::default();
+    let mut skipped = 0usize;
     for entry_result in entries {
         let mut entry = entry_result.map_err(|e| {
             log::error!("Failed to read TGZ entry: {}", e);
@@ -225,24 +230,29 @@ fn extract_tgz(buffer: &[u8], dest: &Path) -> Result<ExtractedEntries, String> {
             e.to_string()
         })?;
 
-        if entry.header().entry_type().is_dir() {
+        let is_dir = entry.header().entry_type().is_dir();
+        if is_dir {
             declared.dirs += 1;
         } else {
             declared.files += 1;
         }
-        let is_dir = entry.header().entry_type().is_dir();
-        entry.unpack_in(dest).map_err(|e| {
+        let unpacked = entry.unpack_in(dest).map_err(|e| {
             log::error!("Failed to unpack entry {:?}: {}", path, e);
             e.to_string()
         })?;
-        if is_dir {
-            written.dirs += 1;
+        if unpacked {
+            if is_dir {
+                written.dirs += 1;
+            } else {
+                written.files += 1;
+            }
         } else {
-            written.files += 1;
+            log::warn!("Skipped TGZ entry outside destination: {:?}", path);
+            skipped += 1;
         }
     }
     log::info!("TGZ extraction completed");
-    verify_extracted(written, declared, 0)
+    verify_extracted(written, declared, skipped)
 }
 
 #[cfg(test)]

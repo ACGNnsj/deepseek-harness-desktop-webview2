@@ -211,14 +211,14 @@ pub async fn stop<R: tauri::Runtime>(
     .await
     .map_err(|e| format!("STOP_FAILED: {e}"))?
     .map_err(|()| "STOP_FAILED: Harness process did not stop".to_string())?;
-    // 清理孤儿清扫标记：正常停止的实例不应被下次启动当作残留
-    let _ = fs::remove_file(harness_pid_path(&app_handle, Some(ctx.profile())));
 
+    let pid_path = harness_pid_path(&app_handle, Some(ctx.profile()));
     let port = ctx.port(&app_handle);
     #[cfg(windows)]
     let entry = crate::service::core::active_dsh_binary(&app_handle);
     let reclaim_ctx = ctx.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let _ = fs::remove_file(&pid_path);
         if terminated && wait_for_port_release(port, PORT_RELEASE_WAIT) {
             return Ok(());
         }

@@ -87,7 +87,10 @@ pub(super) fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../../icons/macos-tray.png"))?;
     #[cfg(not(target_os = "macos"))]
-    let icon = app.default_window_icon().unwrap().clone();
+    let Some(icon) = app.default_window_icon().cloned() else {
+        log::warn!("[tray] default window icon unavailable, skipping tray construction");
+        return Ok(());
+    };
 
     let open_label = crate::config::i18n::t("menu.open_panel");
     let copy_login_link_label = crate::config::i18n::t("menu.copy_login_link");

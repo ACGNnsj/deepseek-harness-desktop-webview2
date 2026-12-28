@@ -564,14 +564,29 @@ module.exports = function registerNativePackages(archive, cache) {
   }
 
   function publish(staging, destination) {
-    if (fs.existsSync(destination) && !complete(destination))
-      fs.rmSync(destination, { recursive: true, force: true })
+    let stale = null
+    if (fs.existsSync(destination) && !complete(destination)) {
+      const candidate = `${destination}.stale-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      try {
+        fs.renameSync(destination, candidate)
+        stale = candidate
+      }
+      catch {}
+    }
     try {
       fs.renameSync(staging, destination)
     }
     catch (error) {
       if (!complete(destination))
         throw error
+    }
+    finally {
+      if (stale) {
+        try {
+          fs.rmSync(stale, { recursive: true, force: true })
+        }
+        catch {}
+      }
     }
   }
 
@@ -724,6 +739,12 @@ module.exports = function registerNativePackages(archive, cache) {
     return false
   }
 
+  function sameExecutablePath(left, right) {
+    const a = path.resolve(left)
+    const b = path.resolve(right)
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  }
+
   function wrapChildProcess(name, method) {
     return function nativeChildProcess(filename, args, ...rest) {
       if (name === 'fork' && !Array.isArray(args)) {
@@ -731,14 +752,14 @@ module.exports = function registerNativePackages(archive, cache) {
         args = []
       }
       if (name === 'fork') {
-        if (entrypoint(filename, []) && (!rest[0]?.execPath || path.resolve(rest[0].execPath) === process.execPath)) {
+        if (entrypoint(filename, []) && (!rest[0]?.execPath || sameExecutablePath(rest[0].execPath, process.execPath))) {
           const options = rest[0] || {}
           rest[0] = environment({ ...options, execArgv: [...(options.execArgv || process.execArgv)] })
           if (!rest[0].execArgv.includes(__filename))
             rest[0].execArgv.push('--require', __filename)
         }
       }
-      else if (path.resolve(filename) === process.execPath && Array.isArray(args) && entrypoint(null, args)) {
+      else if (sameExecutablePath(filename, process.execPath) && Array.isArray(args) && entrypoint(null, args)) {
         args = [...args]
         if (!args.includes(__filename))
           args.unshift('--require', __filename)
@@ -803,7 +824,7 @@ module.exports = function registerNativePackages(archive, cache) {
       return
     const delimiter = process.argv.indexOf('--', 1)
     const program = delimiter < 0 ? undefined : process.argv[delimiter + 1]
-    if (program === undefined || path.resolve(program) !== process.execPath)
+    if (program === undefined || !sameExecutablePath(program, process.execPath))
       return
     const target = process.argv.slice(delimiter + 2)
     if (target.includes(__filename))
