@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "deepseek-harness-desktop"
-version = "0.37.5"
+version = "0.37.6"
 dependencies = [
  "arboard",
  "async-trait",
