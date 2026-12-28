@@ -132,8 +132,12 @@ pub(crate) fn strip_unresolved_entries_in(
         }
         let stamp = now_stamp();
         let backup = backup_path(&layer, "bak", &stamp);
-        std::fs::copy(&layer, &backup)
-            .map_err(|e| format!("PATCH_LAYER_STRIP_BACKUP_FAILED: {}: {e}", backup.display()))?;
+        write_patch_layer_atomically(&backup, &raw).map_err(|error| {
+            format!(
+                "PATCH_LAYER_STRIP_BACKUP_FAILED: {}: {error}",
+                backup.display()
+            )
+        })?;
         let rendered = render_patch_layer(&Value::Sequence(kept))
             .map_err(|e| format!("PATCH_LAYER_STRIP_RENDER_FAILED: {e}"))?;
         write_patch_layer_atomically(&layer, &rendered).map_err(|error| {

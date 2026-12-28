@@ -121,7 +121,13 @@ pub(super) async fn rename_active_with_resweep(
 ) -> Result<(), std::io::Error> {
     const SWEEP_ROUNDS: u32 = 2;
     for round in 1..=SWEEP_ROUNDS {
-        let Err(e) = std::fs::rename(active_dir, backup_dir) else {
+        let from = active_dir.to_path_buf();
+        let to = backup_dir.to_path_buf();
+        let rename_result =
+            tauri::async_runtime::spawn_blocking(move || std::fs::rename(from, to))
+                .await
+                .map_err(std::io::Error::other)?;
+        let Err(e) = rename_result else {
             return Ok(());
         };
         log::warn!("core dir locked (round {round}/{SWEEP_ROUNDS}), sweeping again: {e}");

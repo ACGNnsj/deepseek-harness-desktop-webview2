@@ -350,10 +350,7 @@ fn with_shell_chrome<'a>(
         .min_inner_size(860.0, 620.0)
         .resizable(true);
 
-    #[cfg(windows)]
-    let builder = builder.icon(app.default_window_icon().unwrap().clone())?;
-
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = match app.default_window_icon() {
         Some(icon) => builder.icon(icon.clone())?,
         None => builder,
