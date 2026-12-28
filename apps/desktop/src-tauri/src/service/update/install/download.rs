@@ -288,7 +288,9 @@ pub(super) fn write_installer_digest(path: &Path, digest: &str) -> Result<(), St
 /// 按旧行为下载（兼容早期未填摘要的发布），下载后若有摘要则强制校验。
 pub async fn download(app_handle: &AppHandle) -> Result<DesktopUpdateInfo, String> {
     // 副作用之前就拒绝：这里之后要么复用已落盘的包，要么开始下载并登记「待安装」。
-    ensure_self_updatable()?;
+    tokio::task::spawn_blocking(ensure_self_updatable)
+        .await
+        .map_err(|e| format!("UPDATE_CHECK_TASK: {e}"))??;
     let release = fetch_latest_release(app_handle)
         .await?
         .ok_or_else(|| "UPDATE_NONE".to_string())?;
@@ -349,68 +351,81 @@ pub(super) async fn download_installer(
             }
         }
     }
-    match std::fs::read_dir(parent) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = match entry {
-                    Ok(entry) => entry,
-                    Err(error) => {
-                        log::warn!("Failed to inspect installer cache entry: {error}");
+    let parent_owned = parent.to_path_buf();
+    let path_owned = path.to_path_buf();
+    let expected_digest = release.digest.clone();
+    let asset_name = release.asset_name.clone();
+    let maybe_tmp = tokio::task::spawn_blocking(move || {
+        match std::fs::read_dir(&parent_owned) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(error) => {
+                            log::warn!("Failed to inspect installer cache entry: {error}");
+                            continue;
+                        }
+                    };
+                    let name = entry.file_name();
+                    if !name.to_str().is_some_and(|name| {
+                        name.starts_with(".installer-") && name.ends_with(".part")
+                    }) {
                         continue;
                     }
-                };
-                let name = entry.file_name();
-                if !name
-                    .to_str()
-                    .is_some_and(|name| name.starts_with(".installer-") && name.ends_with(".part"))
-                {
-                    continue;
-                }
-                match entry.file_type() {
-                    Ok(kind) if kind.is_file() => {
-                        if let Err(error) = std::fs::remove_file(entry.path()) {
-                            log::warn!(
-                                "Failed to remove stale installer part {}: {error}",
-                                entry.path().display()
-                            );
+                    match entry.file_type() {
+                        Ok(kind) if kind.is_file() => {
+                            if let Err(error) = std::fs::remove_file(entry.path()) {
+                                log::warn!(
+                                    "Failed to remove stale installer part {}: {error}",
+                                    entry.path().display()
+                                );
+                            }
                         }
+                        Ok(_) => {}
+                        Err(error) => log::warn!(
+                            "Failed to inspect installer cache entry {}: {error}",
+                            entry.path().display()
+                        ),
                     }
-                    Ok(_) => {}
+                }
+            }
+            Err(error) => log::warn!(
+                "Failed to read installer cache {}: {error}",
+                parent_owned.display()
+            ),
+        }
+        match std::fs::symlink_metadata(&path_owned) {
+            Ok(_) => {
+                let verified = expected_digest
+                    .map_or_else(|| read_installer_digest(&path_owned), Ok)
+                    .and_then(|expected| verify_installer_sha256(&path_owned, &expected));
+                match verified {
+                    Ok(digest) => {
+                        write_installer_digest(&path_owned, &digest)?;
+                        return Ok::<Option<tempfile::TempPath>, String>(None);
+                    }
                     Err(error) => log::warn!(
-                        "Failed to inspect installer cache entry {}: {error}",
-                        entry.path().display()
+                        "Discarding unusable installer cache for {asset_name}: {error}"
                     ),
                 }
+                std::fs::remove_file(&path_owned).map_err(|e| format!("UPDATE_FILE: {e}"))?;
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("UPDATE_FILE: {error}")),
         }
-        Err(error) => log::warn!(
-            "Failed to read installer cache {}: {error}",
-            parent.display()
-        ),
-    }
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => {
-            let cached_path = path.to_path_buf();
-            let expected_digest = release.digest.clone();
-            let verified = tokio::task::spawn_blocking(move || {
-                let expected = expected_digest
-                    .map_or_else(|| read_installer_digest(&cached_path), Ok)?;
-                verify_installer_sha256(&cached_path, &expected)
-            })
-            .await
-            .map_err(|e| format!("UPDATE_VERIFY_TASK: {e}"))?;
-            match verified {
-                Ok(digest) => return write_installer_digest(path, &digest),
-                Err(error) => log::warn!(
-                    "Discarding unusable installer cache for {}: {error}",
-                    release.asset_name
-                ),
-            }
-            std::fs::remove_file(path).map_err(|e| format!("UPDATE_FILE: {e}"))?;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("UPDATE_FILE: {error}")),
-    }
+        let tmp = tempfile::Builder::new()
+            .prefix(".installer-")
+            .suffix(".part")
+            .tempfile_in(&parent_owned)
+            .map_err(|e| format!("UPDATE_FILE: {e}"))?
+            .into_temp_path();
+        Ok(Some(tmp))
+    })
+    .await
+    .map_err(|e| format!("UPDATE_VERIFY_TASK: {e}"))??;
+    let Some(tmp) = maybe_tmp else {
+        return Ok(());
+    };
     // 用户代理站 → 官方直连 → （可选）内置代理镜像。安装包无 SHA-256 元数据，切换源时
     // 丢弃上一源的部分字节从头下载，避免混用两个源的字节流。
     // 安全策略：第三方代理站要求已有可信摘要，否则不提供（宁可失败）。
@@ -421,12 +436,6 @@ pub(super) async fn download_installer(
             release.asset_name
         );
     }
-    let tmp = tempfile::Builder::new()
-        .prefix(".installer-")
-        .suffix(".part")
-        .tempfile_in(parent)
-        .map_err(|e| format!("UPDATE_FILE: {e}"))?
-        .into_temp_path();
     let mut last_err = String::new();
     for (index, url) in urls.iter().enumerate() {
         if index > 0 {

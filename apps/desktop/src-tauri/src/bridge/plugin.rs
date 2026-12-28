@@ -168,17 +168,24 @@ pub async fn cancel_internal_plugins(
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_preinstall_pending(
+pub async fn get_preinstall_pending(
     app_handle: AppHandle,
     _window: Window,
 ) -> Result<bool, IpcError> {
-    Ok(plugin::preinstall_pending(&app_handle))
+    let pending = tauri::async_runtime::spawn_blocking(move || plugin::preinstall_pending(&app_handle))
+        .await
+        .map_err(|e| IpcError::from(format!("PREINSTALL_PENDING_TASK: {e}")))?;
+    Ok(pending)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn open_preinstall_repo(app_handle: AppHandle, id: String) -> Result<(), IpcError> {
-    let url = plugin::repo_url_of(&app_handle, &id)
+    let lookup_app = app_handle.clone();
+    let lookup_id = id.clone();
+    let url = tauri::async_runtime::spawn_blocking(move || plugin::repo_url_of(&lookup_app, &lookup_id))
+        .await
+        .map_err(|e| IpcError::from(format!("PREINSTALL_REPO_TASK: {e}")))?
         .ok_or_else(|| format!("PREINSTALL_INVALID_ID: {id}"))?;
     app_handle
         .opener()
