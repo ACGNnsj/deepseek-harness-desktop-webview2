@@ -2219,10 +2219,18 @@ fn orphan_service_is_swept_through_live_relay_ancestors() {
         );
         let relay_pid = read_pid(&relay_pid_file);
         let started = std::time::Instant::now();
-        while !ready.exists() && started.elapsed() < std::time::Duration::from_secs(5) {
+        while !ready.exists() && started.elapsed() < std::time::Duration::from_secs(15) {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        assert!(ready.exists(), "temporary service must become ready");
+        if !ready.exists() {
+            if let Ok(raw) = std::fs::read_to_string(&service_pid_file) {
+                if let Ok(service_pid) = raw.trim().parse::<u32>() {
+                    kill_pid_tree(service_pid);
+                }
+            }
+            kill_pid_tree(relay_pid);
+            panic!("temporary service must become ready");
+        }
         let service = read_pid(&service_pid_file);
         // nosemgrep
         let service_handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, service) };

@@ -19,7 +19,10 @@ pub struct DesktopUpdateInfo {
 /// 检查是否有新版本可用（含安装包是否已下载）
 pub async fn check(app_handle: &AppHandle) -> Result<Option<DesktopUpdateInfo>, String> {
     ensure_self_updatable()?;
-    prune_old_installers(app_handle);
+    let prune_app = app_handle.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || prune_old_installers(&prune_app)).await {
+        log::warn!("UPDATE_PRUNE: background prune task failed: {e}");
+    }
     match fetch_latest_release(app_handle).await? {
         None => Ok(None),
         Some(r) => {
@@ -75,15 +78,35 @@ pub(super) async fn download_from_source(
         .map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
 
     let total = res.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(tmp).map_err(|e| format!("UPDATE_FILE: {e}"))?;
-    use std::io::Write;
+    let tmp_path = tmp.to_path_buf();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    let writer = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp_path).map_err(|e| format!("UPDATE_FILE: {e}"))?;
+        while let Some(chunk) = rx.blocking_recv() {
+            file.write_all(&chunk)
+                .map_err(|e| format!("UPDATE_FILE: {e}"))?;
+        }
+        file.flush().map_err(|e| format!("UPDATE_FILE: {e}"))?;
+        Ok::<(), String>(())
+    });
+
     let mut downloaded: u64 = 0;
     let mut stream = res.bytes_stream();
+    let mut stream_err: Option<String> = None;
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("UPDATE_DOWNLOAD: {e}"))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("UPDATE_FILE: {e}"))?;
-        downloaded += chunk.len() as u64;
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                stream_err = Some(format!("UPDATE_DOWNLOAD: {e}"));
+                break;
+            }
+        };
+        let chunk_len = chunk.len() as u64;
+        if tx.send(chunk).await.is_err() {
+            break;
+        }
+        downloaded += chunk_len;
         let pct = if total > 0 {
             (downloaded as f64 / total as f64) * 100.0
         } else {
@@ -96,8 +119,14 @@ pub(super) async fn download_from_source(
             message: None,
         });
     }
-    drop(file);
-    Ok(())
+    drop(tx);
+    let write_res = writer
+        .await
+        .map_err(|e| format!("UPDATE_FILE: {e}"))?;
+    if let Some(err) = stream_err {
+        return Err(err);
+    }
+    write_res
 }
 
 /// 安装包下载客户端：长超时（安装包可达数百 MB，慢镜像需要更久），
