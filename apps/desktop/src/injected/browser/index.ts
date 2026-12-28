@@ -4,6 +4,7 @@ import { createEventSubscriber, getTauriInternals, injectedWindow } from '../tau
 import { installClipboardBridge } from './clipboard'
 import { installDropBridge } from './drop'
 import { installGuestElement } from './guest-element'
+import { installNotificationBridge } from './notification'
 
 interface BrowserOpenPayload {
   lease?: string
@@ -60,6 +61,7 @@ function installBrowserBridge(): void {
   if (!ipc)
     return
   const tauri = ipc
+  installNotificationBridge(tauri)
   const subscribers = createEventSubscriber(tauri)
   const listeners = new Map<string, Set<(url: string) => void>>()
   const stateListeners = new Map<string, Set<(state: GuestState) => void>>()
@@ -145,7 +147,7 @@ function installBrowserBridge(): void {
     })
   }
 
-  if (typeof document === 'undefined')
+  if (typeof document === 'undefined' || typeof document.addEventListener !== 'function')
     return
 
   installDropBridge(tauri)
