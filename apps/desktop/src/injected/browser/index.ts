@@ -65,7 +65,6 @@ function installBrowserBridge(): void {
   const subscribers = createEventSubscriber(tauri)
   const listeners = new Map<string, Set<(url: string) => void>>()
   const stateListeners = new Map<string, Set<(state: GuestState) => void>>()
-  const pendingOpen: string[] = []
   const seenOpen = new Set<number>()
 
   function listenOpen(): Promise<number> {
@@ -82,7 +81,6 @@ function installBrowserBridge(): void {
       if (!listeners.size) {
         tauri.invoke('open_external_url', { url: payload.url }).catch((error: unknown) => {
           console.error('Desktop browser external open failed', error)
-          pendingOpen.push(payload.url)
         })
         return
       }
@@ -120,16 +118,7 @@ function installBrowserBridge(): void {
         stateListeners.delete(lease)
       },
       onOpenRequested(lease: string, listener: (url: string) => void): Unsubscribe {
-        const unsubscribe = subscribe(listeners, lease, listener)
-        for (const url of pendingOpen.splice(0)) {
-          try {
-            listener(url)
-          }
-          catch (error) {
-            console.error('Desktop browser bridge handler failed', error)
-          }
-        }
-        return unsubscribe
+        return subscribe(listeners, lease, listener)
       },
     },
   } satisfies Partial<DesktopBrowserBridge> & Record<string, unknown>

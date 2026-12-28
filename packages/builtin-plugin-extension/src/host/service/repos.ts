@@ -117,8 +117,10 @@ async function downloadTarball(url: string): Promise<Buffer> {
     },
   })
   const declared = Number(response.headers?.get('content-length'))
-  if (Number.isFinite(declared) && declared > TARBALL_MAX_BYTES)
+  if (Number.isFinite(declared) && declared > TARBALL_MAX_BYTES) {
+    await (response._data as ReadableStream<Uint8Array> | undefined)?.cancel?.().catch(() => {})
     throw new Error('repository tarball too large')
+  }
   const data = response._data
   if (data instanceof ArrayBuffer) {
     if (data.byteLength > TARBALL_MAX_BYTES)

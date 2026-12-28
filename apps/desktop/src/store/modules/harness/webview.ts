@@ -148,7 +148,10 @@ export const webviewActions = {
   async handleHostedDocumentTimeout() {
     if (this.status !== 'ready' || !this.serviceHealthy || this.restartPending || this.webviewAlive || !isHostedServiceDocument())
       return
+    const token = runtime.bootToken
     const error = await attachStartupDiagnostics(new Error(i18next.t('errors.hosted_document_timeout')))
+    if (token !== runtime.bootToken || this.status !== 'ready' || !this.serviceHealthy || this.restartPending || this.webviewAlive || !isHostedServiceDocument())
+      return
     this.fail(
       error.message,
       error.logs,

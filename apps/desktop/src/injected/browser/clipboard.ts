@@ -69,9 +69,8 @@ export function installClipboardBridge(ipc: TauriInternals, subscriber: EventSub
     }
     if (imageError !== null) {
       console.warn('[dsh-host-paths] native paste image unavailable', imageError)
-      return
     }
-    const bytes = normalizeBytes(imageResult)
+    const bytes = imageError === null ? normalizeBytes(imageResult) : null
     const text = typeof textResult === 'string' ? textResult : ''
     if (!bytes || bytes.byteLength === 0) {
       if (text === '')
@@ -96,7 +95,7 @@ export function installClipboardBridge(ipc: TauriInternals, subscriber: EventSub
   document.addEventListener('keydown', (event) => {
     if (!nativeImageClipboard)
       return
-    if (!event.ctrlKey || event.altKey || event.shiftKey)
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
       return
     if (event.code !== 'KeyV')
       return

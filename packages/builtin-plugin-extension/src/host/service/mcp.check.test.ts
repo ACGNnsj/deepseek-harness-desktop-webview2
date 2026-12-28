@@ -61,7 +61,8 @@ describe('mcp.check 的 stdio 启动探测', () => {
 
 describe('shellCommandLine', () => {
   it('escapes quotes and env expansion tokens and rejects newlines', () => {
-    expect(shellCommandLine('C:/a/shim.cmd', ['--flag', 'a "b" & calc', '%TEMP%'])).toBe('C:/a/shim.cmd --flag "a \\"b\\" & calc" ""^%"TEMP"^%""')
-    expect(() => shellCommandLine('C:/a/shim.cmd', ['bad\ncmd'])).toThrow(/control character/)
+    expect(shellCommandLine('C:/a/shim.cmd', ['--flag', 'a b & calc', '%TEMP%'])).toBe('C:/a/shim.cmd --flag "a b & calc" ""^%"TEMP"^%""')
+    expect(() => shellCommandLine('C:/a/shim.cmd', ['a "b" & calc'])).toThrow(/disallowed/)
+    expect(() => shellCommandLine('C:/a/shim.cmd', ['bad\ncmd'])).toThrow(/disallowed/)
   })
 })

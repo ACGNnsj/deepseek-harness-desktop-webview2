@@ -13,7 +13,7 @@ const TAR_LIMITS = {
 
 export const tar = defineService({
   save(archive: Buffer, target: string, options: ExtractOptions = {}): number {
-    const bytes = gunzipSync(archive, { maxOutputLength: TAR_LIMITS.totalBytes + 512 * (TAR_LIMITS.entries + 2) })
+    const bytes = gunzipSync(archive, { maxOutputLength: TAR_LIMITS.totalBytes + 1024 * TAR_LIMITS.entries + 2048 })
     const strip = options.stripComponents ?? 0
     let offset = 0
     let written = 0

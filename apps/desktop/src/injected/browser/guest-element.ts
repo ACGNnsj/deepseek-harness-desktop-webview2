@@ -51,7 +51,9 @@ export function installGuestElement(options: GuestElementOptions): void {
       this.#lease = this.getAttribute('name') || ''
       if (this.#lease === '' || this.#observer !== undefined)
         return
-      void listenGuestState()
+      void listenGuestState().catch((error: unknown) => {
+        console.error('Desktop browser guest state listener failed', error)
+      })
       this.#unsubscribe = subscribeState(this.#lease, (state) => {
         this.#apply(state)
       })

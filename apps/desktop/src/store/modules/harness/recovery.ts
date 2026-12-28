@@ -76,8 +76,15 @@ export const recoveryActions = {
       return
     }
 
-    if (isHostedServiceDocument() && await unwrapIpc(commands.getRemoteShellState()) !== null)
-      return
+    if (isHostedServiceDocument()) {
+      try {
+        if (await unwrapIpc(commands.getRemoteShellState()) !== null)
+          return
+      }
+      catch (err) {
+        console.warn('[Harness] failed to query remote shell state during exit handling:', err)
+      }
+    }
 
     const probe = await checkHealthViaProxy()
     if (!shouldAcceptRuntimeExit({
