@@ -362,7 +362,8 @@ it('falls to a retryable error page when the hosted document never becomes ready
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000)
     })
-    expect(view.getByTestId('dsh-setup-error').textContent).toContain('errors.hosted_document_timeout')
+    vi.useRealTimers()
+    expect((await view.findByTestId('dsh-setup-error')).textContent).toContain('errors.hosted_document_timeout')
     expect(harness.status).toBe('error')
     expect(harness.serviceRunning).toBe(true)
     await act(async () => {
@@ -402,6 +403,6 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   await flushFrame()
   expect(harness.status).toBe('error')
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(view.getByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
+  expect(await view.findByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.remove_one' })).toBeTruthy()
 })
