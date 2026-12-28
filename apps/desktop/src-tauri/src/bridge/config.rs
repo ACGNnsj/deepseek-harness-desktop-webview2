@@ -534,8 +534,13 @@ pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTes
 /// 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
 #[tauri::command]
 #[specta::specta]
-pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
-    config::get_dsh_theme(&app_handle)
+pub async fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
+    tauri::async_runtime::spawn_blocking(move || config::get_dsh_theme(&app_handle))
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("get_dsh_theme task failed: {e}");
+            config::DshTheme::System
+        })
 }
 
 /// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）
