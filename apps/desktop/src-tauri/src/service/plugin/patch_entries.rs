@@ -755,8 +755,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(scan_unresolved_entries_in(&profile, &home, None).len(), 1);
-        assert!(scan_unresolved_entries_in(&profile, &home, Some(&anchor)).is_empty());
+        assert_eq!(scan_unresolved_entries_in(&profile, &home, None, &RuntimeCaches::default()).len(), 1);
+        assert!(scan_unresolved_entries_in(&profile, &home, Some(&anchor), &RuntimeCaches::default()).is_empty());
     }
 
     #[test]
@@ -774,7 +774,7 @@ mod tests {
         )
         .unwrap();
 
-        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor));
+        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor), &RuntimeCaches::default());
 
         assert_eq!(entries.len(), 1, "{entries:?}");
         assert_eq!(entries[0].name, "@deepseek-ai/dsh-missing");
@@ -810,7 +810,7 @@ mod tests {
         )
         .unwrap();
 
-        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor));
+        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor), &RuntimeCaches::default());
 
         assert_eq!(entries.len(), 1, "{entries:?}");
         assert_eq!(entries[0].name, "@deepseek-ai/dsh-missing");
