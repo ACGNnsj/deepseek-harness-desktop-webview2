@@ -121,7 +121,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
   const view = render(<Shell />)
   await act(async () => {})
   expect(invoke).toHaveBeenCalledExactlyOnceWith('host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' })
-  expect(view.getByTestId('dsh-setup-error').textContent).toContain(failure)
+  expect((await view.findByTestId('dsh-setup-error')).textContent).toContain(failure)
   expect(view.getByRole('button', { name: 'app.retry' }).hasAttribute('disabled')).toBe(false)
   expect(harness.serviceRunning).toBe(true)
   vi.mocked(invoke).mockImplementation(async (command) => {
@@ -184,12 +184,12 @@ it.each([true, false])('only offers removal for a version refusal resolved to a 
   expect(view.queryByTestId('dsh-hosted-loading')).toBeNull()
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   if (!resolved) {
-    expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-test@1.2.3')
+    expect((await view.findByTestId('dsh-setup-error')).textContent).toContain('dsh-test@1.2.3')
     expect(view.queryByRole('button', { name: 'recovery.remove_one' })).toBeNull()
     return
   }
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(view.getByText('dsh-test')).toBeTruthy()
+  expect(await view.findByText('dsh-test')).toBeTruthy()
   expect(view.getByText('recovery.reason.version_incompatible.title')).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.upgrade' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.restart' })).toBeTruthy()
@@ -362,7 +362,8 @@ it('falls to a retryable error page when the hosted document never becomes ready
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000)
     })
-    expect(view.getByTestId('dsh-setup-error').textContent).toContain('errors.hosted_document_timeout')
+    vi.useRealTimers()
+    expect((await view.findByTestId('dsh-setup-error')).textContent).toContain('errors.hosted_document_timeout')
     expect(harness.status).toBe('error')
     expect(harness.serviceRunning).toBe(true)
     await act(async () => {
@@ -402,6 +403,6 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   await flushFrame()
   expect(harness.status).toBe('error')
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(view.getByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
+  expect(await view.findByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.remove_one' })).toBeTruthy()
 })
