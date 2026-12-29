@@ -367,8 +367,22 @@ jobs:
             for file in "$dir"*; do
               [ -f "$file" ] || continue
               base="$(basename "$file")"
-              ext="${base##*.}"
-              cp "$file" "upload/Deepseek.Harness.Desktop_Bundle_${VERSION}${suffix}.${ext}"
+              case "$base" in
+                *.tar.gz.sig) ext="tar.gz.sig" ;;
+                *.tar.gz) ext="tar.gz" ;;
+                *.AppImage.sig) ext="AppImage.sig" ;;
+                *.msi.sig) ext="msi.sig" ;;
+                *.exe.sig) ext="exe.sig" ;;
+                *.dmg.sig) ext="dmg.sig" ;;
+                *.deb.sig) ext="deb.sig" ;;
+                *) ext="${base##*.}" ;;
+              esac
+              dest="upload/Deepseek.Harness.Desktop_Bundle_${VERSION}${suffix}.${ext}"
+              if [ -e "$dest" ]; then
+                echo "::error::Duplicate bundle asset destination: $dest"
+                exit 1
+              fi
+              cp "$file" "$dest"
             done
           done
           find upload -type f -print | sort

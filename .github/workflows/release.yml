@@ -30,7 +30,7 @@ on:
           - linux
 
 permissions:
-  contents: write
+  contents: read
 
 # 同一 tag/PR 的重复运行整体排队，平台内部再通过 needs 链串行写 Release。
 concurrency:
@@ -40,6 +40,8 @@ concurrency:
 jobs:
   prepare:
     name: Prepare Release
+    permissions:
+      contents: write
     if: >-
       github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
@@ -240,6 +242,8 @@ jobs:
   # 单一 writer 下载全部成功构建的产物，一次性上传并发布 Release。
   finalize:
     name: Publish GitHub Release
+    permissions:
+      contents: write
     needs: [prepare, build-macos, build-windows, build-linux]
     if: >-
       always() && needs.prepare.result == 'success' &&
