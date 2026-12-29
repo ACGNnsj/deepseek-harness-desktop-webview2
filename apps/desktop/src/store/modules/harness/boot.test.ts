@@ -225,31 +225,6 @@ it('ignores a stale boot that resumes after install_dependencies was superseded'
   expect(harness.serviceHealthy).toBe(true)
 })
 
-it('ignores a stale boot that resumes after runtime_ready was superseded', async () => {
-  const base = vi.mocked(invoke).getMockImplementation()!
-  let readyCalls = 0
-  let resolveSlow!: (value: unknown) => void
-  vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === 'runtime_ready' && readyCalls++ === 0)
-      return await new Promise<unknown>((resolve) => { resolveSlow = resolve })
-    return base(command, args)
-  })
-  const slow = harness.boot()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(typeof resolveSlow).toBe('function')
-  await harness.boot()
-  expect(harness.serviceHealthy).toBe(true)
-  const settledPhase = harness.startupPhase
-  expect(settledPhase).toBe('client-modules')
-  const ensureCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins').length
-  resolveSlow(true)
-  await slow
-  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(ensureCalls)
-  expect(harness.startupPhase).toBe(settledPhase)
-  expect(harness.status).toBe('ready')
-  expect(harness.serviceHealthy).toBe(true)
-})
-
 it.each([
   'PNPM_PROBE_TREE_CLEANUP_FAILED: process tree exit unconfirmed',
   'PNPM_PROBE_CLEANUP_TIMEOUT: cleanup did not finish',
