@@ -1,7 +1,6 @@
 catalogMode: prefer
-minimumReleaseAgeExcludePrune: true
-inject-workspace-packages: true
 
+minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeExclude:
   - dsh-taiwind
   - '@deepseek-ai/cordis-plugin-group@1.3.0'
