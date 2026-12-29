@@ -37,7 +37,7 @@ index 8faa3939..abd3a653 100644
 +	const { currentVersion, newVersion } = operation.state;
 +	let modified = false;
 +	const file = await readTextFile(relPath, cwd);
-+	const packageSectionMatch = file.data.match(/(^\[package\][^\n]*\r?\n)([\s\S]*?)(?=^\[|\s*$)/m);
++	const packageSectionMatch = file.data.match(/(^\[package\][^\n]*\r?\n)([\s\S]*?)(?=^\[|(?![\s\S]))/m);
 +	if (packageSectionMatch) {
 +		const escapedCurrentVersion = currentVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 +		const versionPattern = new RegExp(`(^\\s*version\\s*=\\s*["']?)${escapedCurrentVersion}(["']?\\s*$)`, "m");
@@ -68,7 +68,7 @@ index 8faa3939..abd3a653 100644
 +	if (existsSync(cargoTomlPath)) {
 +		const cargoTomlRelPath = path$1.relative(cwd, cargoTomlPath);
 +		const cargoTomlContent = await readTextFile(cargoTomlRelPath, cwd);
-+		const pkgSection = cargoTomlContent.data.match(/^\[package\][^\n]*\r?\n([\s\S]*?)(?=^\[|\s*$)/m);
++		const pkgSection = cargoTomlContent.data.match(/^\[package\][^\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
 +		const nameMatch = pkgSection?.[1].match(/^\s*name\s*=\s*["']([^"']+)["']/m);
 +		if (nameMatch) {
 +			packageName = nameMatch[1];
