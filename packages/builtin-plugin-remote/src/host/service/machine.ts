@@ -430,8 +430,10 @@ async function checkHostKey(machineId: MachineId, hostKey: Buffer): Promise<bool
     return true
   if (verdict === 'unknown') {
     await knownHosts.accept(machineId, fingerprint)
+    events.append(machineId, 'auth', `首次连接已记录远端 SSH 主机指纹（TOFU）：${fingerprint}`)
     return true
   }
+  events.append(machineId, 'auth', `远端 SSH 主机指纹不匹配，已拒绝连接：${fingerprint}`)
   return false
 }
 

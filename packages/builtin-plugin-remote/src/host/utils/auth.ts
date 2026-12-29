@@ -2,7 +2,9 @@ import type { RemoteAuthFailureRecord, RemoteSessionTicket } from '../types/inde
 import { Buffer } from 'node:buffer'
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+export const DEVICE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000
 
 const AUTH_FAILURE_LIMIT = 5
 
@@ -16,27 +18,33 @@ const LINK_TOKEN_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 
 const SESSION_VERSION = 'v1'
 
+const DEVICE_SESSION_VERSION = 'd1'
+
 export function signSession(secret: string, now: number, ttlMs = SESSION_TTL_MS): RemoteSessionTicket {
-  return signTicket(secret, now, now + ttlMs)
+  return signTicket(SESSION_VERSION, secret, now, now + ttlMs)
 }
 
-export function signDeviceSession(secret: string, now: number): RemoteSessionTicket {
-  return signTicket(secret, now, 0)
+export function signDeviceSession(secret: string, now: number, ttlMs = DEVICE_SESSION_TTL_MS): RemoteSessionTicket {
+  return signTicket(DEVICE_SESSION_VERSION, secret, now, now + ttlMs)
 }
 
 export function verifySession(value: string | undefined, secret: string, now: number): boolean {
-  return verifyTicket(value, secret, now, false)
+  return verifyTicket(SESSION_VERSION, value, secret, now)
 }
 
 export function verifyDeviceSession(value: string | undefined, secret: string, now: number): boolean {
-  return verifyTicket(value, secret, now, true)
+  return verifyTicket(DEVICE_SESSION_VERSION, value, secret, now)
 }
 
-function signTicket(secret: string, issuedAt: number, expiresAt: number): RemoteSessionTicket {
-  return { value: `${SESSION_VERSION}.${issuedAt}.${expiresAt}.${signatureOf(secret, issuedAt, expiresAt)}`, issuedAt, expiresAt }
+export function isSessionOrDeviceTokenPrefix(value: string | undefined): boolean {
+  return value !== undefined && (value.startsWith(`${DEVICE_SESSION_VERSION}.`) || value.startsWith(`${SESSION_VERSION}.`))
 }
 
-function verifyTicket(value: string | undefined, secret: string, now: number, device: boolean): boolean {
+function signTicket(version: string, secret: string, issuedAt: number, expiresAt: number): RemoteSessionTicket {
+  return { value: `${version}.${issuedAt}.${expiresAt}.${signatureOf(version, secret, issuedAt, expiresAt)}`, issuedAt, expiresAt }
+}
+
+function verifyTicket(expectedVersion: string, value: string | undefined, secret: string, now: number): boolean {
   if (value === undefined || secret === '')
     return false
   const segments = value.split('.')
@@ -44,12 +52,12 @@ function verifyTicket(value: string | undefined, secret: string, now: number, de
   const issuedAt = Number(segments[1])
   const expiresAt = Number(segments[2])
   const mac = segments[3]
-  if (segments.length !== 4 || version !== SESSION_VERSION || mac === undefined
+  if (segments.length !== 4 || version !== expectedVersion || mac === undefined
     || !Number.isSafeInteger(issuedAt) || issuedAt < 0 || !Number.isSafeInteger(expiresAt)
-    || (device ? expiresAt !== 0 : expiresAt <= now || expiresAt <= issuedAt)) {
+    || expiresAt <= now || expiresAt <= issuedAt) {
     return false
   }
-  return matches(Buffer.from(signatureOf(secret, issuedAt, expiresAt)), Buffer.from(mac))
+  return matches(Buffer.from(signatureOf(expectedVersion, secret, issuedAt, expiresAt)), Buffer.from(mac))
 }
 
 export function createLinkToken(): string {
@@ -82,8 +90,8 @@ export function rateLimitBlockedMs(record: RemoteAuthFailureRecord | undefined, 
   return record === undefined ? 0 : Math.max(0, record.bannedUntil - now)
 }
 
-function signatureOf(secret: string, issuedAt: number, expiresAt: number): string {
-  return createHmac('sha256', secret).update(`${SESSION_VERSION}.${issuedAt}.${expiresAt}`).digest('hex')
+function signatureOf(version: string, secret: string, issuedAt: number, expiresAt: number): string {
+  return createHmac('sha256', secret).update(`${version}.${issuedAt}.${expiresAt}`).digest('hex')
 }
 
 function matches(left: Buffer, right: Buffer): boolean {

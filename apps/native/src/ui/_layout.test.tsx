@@ -228,7 +228,7 @@ vi.mock('react-native-webview', async () => {
 
 const alpha = { id: 'http://bridge.local:3080', url: 'http://bridge.local:3080/tasks', host: 'bridge.local', port: 3080 }
 const beta = { id: 'https://second.local', url: 'https://second.local/workspaces', host: 'second.local', port: 443 }
-const deviceToken = `v1.1700000000000.0.${'a'.repeat(64)}`
+const deviceToken = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
 const snapshot = { version: 1 as const, history: [{ ...alpha, lastConnectedAt: 20 }, { ...beta, lastConnectedAt: 10 }], guidedHosts: ['http://bridge.local:3080', 'https://second.local'] }
 let screen: ReactTestRenderer | undefined
 let store: typeof import('@/store/modules/connection')

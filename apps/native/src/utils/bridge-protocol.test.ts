@@ -201,7 +201,7 @@ describe('connect URL and label', () => {
   })
 
   it('exchanges a device ticket only at its origin root without forwarding the deep route or public query', () => {
-    const token = `v1.1700000000000.0.${'a'.repeat(64)}`
+    const token = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
     const address = { id: 'https://bridge.local:8443', url: 'https://bridge.local:8443/tasks?session=7', host: 'bridge.local', port: 8443, token }
     expect(buildConnectUrl(address)).toBe(`https://bridge.local:8443/?auth=${token}`)
     expect(address.url).toBe('https://bridge.local:8443/tasks?session=7')

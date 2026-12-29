@@ -112,8 +112,12 @@ export function rebuildAddress(address: BridgeAddress, raw: string): BridgeAddre
 }
 
 export function isDeviceSession(value: unknown): value is string {
-  return typeof value === 'string' && /^v1\.(?:0|[1-9]\d{0,15})\.0\.[a-f0-9]{64}$/u.test(value)
-    && Number.isSafeInteger(Number(value.split('.')[1]))
+  if (typeof value !== 'string' || !/^d1\.(?:0|[1-9]\d{0,15})\.[1-9]\d{0,15}\.[a-f0-9]{64}$/u.test(value))
+    return false
+  const [, issuedRaw, expiresRaw] = value.split('.')
+  const issuedAt = Number(issuedRaw)
+  const expiresAt = Number(expiresRaw)
+  return Number.isSafeInteger(issuedAt) && Number.isSafeInteger(expiresAt) && expiresAt > issuedAt
 }
 
 export function buildConnectUrl(address: BridgeAddress): string {

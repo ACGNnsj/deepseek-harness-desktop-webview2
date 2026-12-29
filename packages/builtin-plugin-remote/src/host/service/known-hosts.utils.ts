@@ -4,8 +4,14 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'pathe'
 
+const SHA256_FINGERPRINT_PATTERN = /^SHA256:[A-Za-z0-9+/]{43}$/u
+
 export function fingerprintHostKey(key: Buffer): string {
   return `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/u, '')}`
+}
+
+export function isValidHostKeyFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && SHA256_FINGERPRINT_PATTERN.test(value)
 }
 
 export async function readHostKeyRecords(file: string): Promise<HostKeyRecord[]> {
@@ -28,13 +34,14 @@ export async function readHostKeyRecords(file: string): Promise<HostKeyRecord[]>
   if (!Array.isArray(parsed))
     throw new Error(`known-hosts file has invalid format (${file}): expected array`)
   for (const record of parsed) {
+    const entry = record as Partial<HostKeyRecord> | null
     if (
-      typeof record !== 'object'
-      || record === null
-      || typeof (record as Partial<HostKeyRecord>).machineId !== 'string'
-      || (record as Partial<HostKeyRecord>).machineId === ''
-      || typeof (record as Partial<HostKeyRecord>).fingerprint !== 'string'
-      || (record as Partial<HostKeyRecord>).fingerprint === ''
+      typeof entry !== 'object'
+      || entry === null
+      || typeof entry.machineId !== 'string'
+      || entry.machineId === ''
+      || !isValidHostKeyFingerprint(entry.fingerprint)
+      || (entry.firstSeenAt !== undefined && (!Number.isSafeInteger(entry.firstSeenAt) || entry.firstSeenAt < 0))
     ) {
       throw new Error(`known-hosts file contains malformed record (${file})`)
     }

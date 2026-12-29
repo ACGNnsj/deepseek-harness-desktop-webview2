@@ -284,14 +284,14 @@ describe('parseNativeMessage', () => {
 })
 
 describe('paired device authorization bridge', () => {
-  const token = `v1.1700000000000.0.${'a'.repeat(64)}`
+  const token = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
 
   it('accepts a device ticket only through the nonce- and origin-verified native envelope', () => {
     const payload = { type: 'dsh://device-session', token }
     expect(parseNativeMessage(envelope(payload), nativeUrl, origin, nonce)).toEqual(payload)
     expect(parseNativeMessage(envelope(payload), nativeUrl, origin, 'stale')).toBeNull()
     expect(parseNativeMessage(envelope(payload), 'https://foreign.test/', origin, nonce)).toBeNull()
-    for (const token of ['AB23CD45', '', `v1.1700000000000.1702592000000.${'a'.repeat(64)}`, `v1.9007199254740992.0.${'a'.repeat(64)}`, null, 123])
+    for (const token of ['AB23CD45', '', `v1.1700000000000.0.${'a'.repeat(64)}`, `v1.1700000000000.1702592000000.${'a'.repeat(64)}`, `d1.1700000000000.0.${'a'.repeat(64)}`, `d1.1700000000000.1700000000000.${'a'.repeat(64)}`, `d1.9007199254740992.9007199254740993.${'a'.repeat(64)}`, null, 123])
       expect(parseNativeMessage(envelope({ type: 'dsh://device-session', token }), nativeUrl, origin, nonce)).toBeNull()
   })
 
