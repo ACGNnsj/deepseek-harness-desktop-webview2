@@ -8,7 +8,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 
 const alpha: BridgeAddress = { id: 'http://bridge.local:3080', url: 'http://bridge.local:3080/tasks?theme=dark', host: 'bridge.local', port: 3080 }
 const beta: BridgeAddress = { id: 'https://second.local', url: 'https://second.local/workspaces', host: 'second.local', port: 443 }
-const deviceToken = `v1.1700000000000.0.${'a'.repeat(64)}`
+const deviceToken = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
 
 function load(address: BridgeAddress, at: number) {
   expect(connection.accept(address)).toBe(true)

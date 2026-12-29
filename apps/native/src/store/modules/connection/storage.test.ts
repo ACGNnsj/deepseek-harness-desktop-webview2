@@ -18,8 +18,8 @@ vi.mock('expo-localization', () => ({ getLocales: () => [{ languageTag: 'zh-CN' 
 
 const alpha = { id: 'http://bridge.local:3080', url: 'http://bridge.local:3080/tasks?theme=dark', host: 'bridge.local', port: 3080 }
 const beta = { id: 'https://second.local', url: 'https://second.local/workspaces', host: 'second.local', port: 443 }
-const deviceToken = `v1.1700000000000.0.${'a'.repeat(64)}`
-const betaDeviceToken = `v1.1700000000001.0.${'b'.repeat(64)}`
+const deviceToken = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
+const betaDeviceToken = `d1.1700000000001.1707776000001.${'b'.repeat(64)}`
 const alphaKey = 'dsh-bridge.token.0068007400740070003a002f002f006200720069006400670065002e006c006f00630061006c003a0033003000380030'
 const betaKey = 'dsh-bridge.token.00680074007400700073003a002f002f007300650063006f006e0064002e006c006f00630061006c'
 const emptySnapshot: ConnectionSnapshot = { version: 1, history: [], guidedHosts: [] }

@@ -345,7 +345,7 @@ afterEach(async () => {
 })
 
 describe('rendered paired device authorization', () => {
-  const token = `v1.1700000000000.0.${'a'.repeat(64)}`
+  const token = `d1.1700000000000.1707776000000.${'a'.repeat(64)}`
 
   it('forces a new tokenless origin through pairing without persisting the pairing flag, while retaining remembered-host reconnects', async () => {
     await mount()
@@ -400,7 +400,7 @@ describe('rendered paired device authorization', () => {
     expect(connection.viewGeneration).toBe(generation)
     expect(native.scheduleNotificationAsync).not.toHaveBeenCalled()
     runtime.connectAddress(beta)
-    await message({ type: 'dsh://device-session', token: `v1.1700000000001.0.${'b'.repeat(64)}` })
+    await message({ type: 'dsh://device-session', token: `d1.1700000000001.1707776000001.${'b'.repeat(64)}` })
     expect(connection.tokens).toEqual({ [alpha.id]: token })
   })
 })
@@ -1002,7 +1002,7 @@ describe('rendered Bridge WebView connection diagnostics', () => {
   })
 
   it('never writes the access token into the copied diagnostics', async () => {
-    const secret = `v1.1700000000000.0.${'b'.repeat(64)}`
+    const secret = `d1.1700000000000.1707776000000.${'b'.repeat(64)}`
     await unmount()
     runtime.connectAddress({ ...alpha, token: secret })
     await mount(connection.current!)

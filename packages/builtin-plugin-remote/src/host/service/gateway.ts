@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream'
 import { defineService } from 'dsh-tauri'
 import { messageOf } from '../../shared/error'
 import { ensureSourceSession } from '../config/runtime'
-import { rateLimitAfterFailure, rateLimitBlockedMs, signDeviceSession, signSession, tokenMatches, verifyDeviceSession, verifySession } from '../utils/auth'
+import { isSessionOrDeviceTokenPrefix, rateLimitAfterFailure, rateLimitBlockedMs, signDeviceSession, signSession, tokenMatches, verifyDeviceSession, verifySession } from '../utils/auth'
 import { classifySource, decideSourceAccess, isAuthConfigured, rateLimitKeyOf } from '../utils/source'
 import { authorityFor, cookiePairsOf, createCompressor, createDecompressor, deniedHtml, entryUrlOf, forwardHeadersOf, isCrossSiteRequest, isNavigationRequest, isReplayable, isUpgradeOf, loginPageHtml, mergeCookieHeader, parseCookieHeader, parseFormField, responseHeadersOf, responsePlanOf, supportsZstd, tunnelClientIpOf, upstreamPortOf } from './gateway.utils'
 
@@ -320,7 +320,8 @@ async function dispatchRequest(entry: GatewayEntry, request: IncomingMessage, re
       writeAuthChallenge(request, response, undefined, 401, 0)
       return
     }
-    const body = JSON.stringify({ token: signDeviceSession(policy.sessionSecret, now).value })
+    const ticket = signDeviceSession(policy.sessionSecret, now)
+    const body = JSON.stringify({ token: ticket.value, expiresAt: ticket.expiresAt })
     response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(body)), 'cache-control': 'no-store' })
     response.end(body)
     return
@@ -336,7 +337,7 @@ async function dispatchRequest(entry: GatewayEntry, request: IncomingMessage, re
     writeAuthChallenge(request, response, undefined, 401, 0)
     return
   }
-  const exchange = entry.kind !== 'outbound' && isAuthConfigured(policy) && (source !== 'loopback' || url.searchParams.get(AUTH_QUERY)?.startsWith('v1.') || pairing) && url.pathname === '/' && ((request.method === 'GET' && url.searchParams.has(AUTH_QUERY)) || isLoginSubmission(request))
+  const exchange = entry.kind !== 'outbound' && isAuthConfigured(policy) && (source !== 'loopback' || isSessionOrDeviceTokenPrefix(url.searchParams.get(AUTH_QUERY) ?? undefined) || pairing) && url.pathname === '/' && ((request.method === 'GET' && url.searchParams.has(AUTH_QUERY)) || isLoginSubmission(request))
   if (decision === 'authenticate' || exchange) {
     if (policy === undefined || !await admitAuthenticated(entry, request, response, source, policy))
       return
@@ -356,7 +357,7 @@ async function admitAuthenticated(entry: GatewayEntry, request: IncomingMessage,
   const provided = request.method === 'GET' && url.pathname === '/' ? url.searchParams.get(AUTH_QUERY) ?? undefined : undefined
   const pairing = url.pathname === '/' && url.searchParams.get('pair') === '1'
   const authenticated = !pairing && verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, now)
-  if (verifyDeviceSession(provided, policy.sessionSecret, now) || (authenticated && provided?.startsWith('v1.'))) {
+  if (verifyDeviceSession(provided, policy.sessionSecret, now) || (authenticated && isSessionOrDeviceTokenPrefix(provided))) {
     authFailures.delete(bucket)
     writeSessionRedirect(response, policy, url.pathname, now, entry.kind === 'tunnel')
     return false

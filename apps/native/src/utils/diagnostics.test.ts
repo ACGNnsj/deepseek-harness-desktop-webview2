@@ -53,7 +53,7 @@ describe('buildDiagnosticLog', () => {
   })
 
   it('只标记令牌有无，绝不写明文', () => {
-    const secret = `v1.1700000000000.0.${'b'.repeat(64)}`
+    const secret = `d1.1700000000000.1707776000000.${'b'.repeat(64)}`
     const log = buildDiagnosticLog(inputOf({ address: { ...address, token: secret }, authenticated: true }))
     expect(log).toContain('hasToken: yes')
     expect(log).toContain('hasDeviceSession: yes')
