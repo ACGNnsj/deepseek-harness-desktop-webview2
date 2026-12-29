@@ -20,12 +20,13 @@ fn is_blocked_flag(token: &str) -> bool {
 }
 
 pub fn merged(extra: Option<&str>) -> Option<String> {
-    let filtered: Vec<&str> = extra?
+    let raw = extra.map(str::trim).filter(|value| !value.is_empty())?;
+    let filtered: Vec<&str> = raw
         .split_whitespace()
         .filter(|token| !is_blocked_flag(token))
         .collect();
     if filtered.is_empty() {
-        return None;
+        return Some(DEFAULT_ARGS.to_string());
     }
     Some(format!("{DEFAULT_ARGS} {}", filtered.join(" ")))
 }
@@ -72,6 +73,6 @@ mod tests {
                     .to_string()
             )
         );
-        assert_eq!(merged(Some("--disable-web-security")), None);
+        assert_eq!(merged(Some("--disable-web-security")), Some(super::DEFAULT_ARGS.to_string()));
     }
 }
