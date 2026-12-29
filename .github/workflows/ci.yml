@@ -52,7 +52,7 @@ jobs:
       # 跳过本步时其输出为空字符串，下游 should_skip != 'true' 判断天然成立。
       - id: skip_check
         if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'ci:full-matrix') }}
-        uses: fkirc/skip-duplicate-actions@v5.3.2
+        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5.3.2
         with:
           concurrent_skipping: same_content
           skip_after_successful_duplicate: true
@@ -60,7 +60,7 @@ jobs:
 
       - name: Checkout repository
         if: ${{ steps.skip_check.outputs.should_skip != 'true' }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # --changed 与 merge-base 需要完整提交历史；仅在 preflight 做一次。
           fetch-depth: 0
@@ -174,7 +174,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
@@ -199,7 +199,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
@@ -230,7 +230,7 @@ jobs:
           echo "reason=${{ needs.preflight.outputs.reason }}"
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # --changed 仅在 PR 增量单测时需要历史；全量场景浅克隆即可。
           fetch-depth: ${{ needs.preflight.outputs.full == '1' && 1 || 0 }}
@@ -285,7 +285,7 @@ jobs:
           echo "reason=${{ needs.preflight.outputs.reason }}"
 
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
 
@@ -316,7 +316,7 @@ jobs:
           packages: dbus libappindicator3-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb libx11-dev libxtst-dev mold
 
       - name: Install Rust 1.98.1
-        uses: dtolnay/rust-toolchain@1.98.1
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
 
       # nextest 每测试一进程跑满多核，比 cargo test 线程池跑 3400+ 内联测试快数倍；
       # doctest 它不支持，rust_lane 里单独一步 cargo test --doc 保覆盖。
@@ -329,7 +329,7 @@ jobs:
         uses: ./.github/actions/setup-xcode
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}

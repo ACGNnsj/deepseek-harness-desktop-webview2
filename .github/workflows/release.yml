@@ -56,7 +56,7 @@ jobs:
       source_ref: ${{ steps.meta.outputs.source_ref }}
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
@@ -74,7 +74,7 @@ jobs:
       # PR 合并建 tag：bumpp --pr 不在本地打 tag，由这里在 merge commit 上建。
       - name: Create release tag
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_SHA: ${{ steps.meta.outputs.source_ref }}
@@ -125,7 +125,7 @@ jobs:
           - **iOS（IPA）**: 桌面端发布后追加 `_unsigned.ipa`；需自行签名，不能直接安装
 
           > 文件名带 `_Bundle` 后缀的是**离线捆绑包**：安装包里已内置 npm、pnpm 与打包好的
-          > dsh 内核（Node 由应用自带的 Electron 运行时提供），首次启动无需联网即可直接运行。不带该后缀的是常规安装包，
+          > dsh 内核，首次启动无需联网即可直接运行。不带该后缀的是常规安装包，
           > 首次启动时按需下载运行时依赖。
           EOF
           gh release edit "$RELEASE_TAG" --notes-file release_notes.md
@@ -180,14 +180,14 @@ jobs:
 
       - name: Checkout repository
         if: steps.check.outputs.should_run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
           persist-credentials: false
 
       - name: Checkout workflow macOS build action
         if: steps.check.outputs.should_run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           path: .workflow-actions
@@ -264,7 +264,7 @@ jobs:
           echo "::warning::Some platform builds did not succeed (macos=${{ needs.build-macos.result }}, windows=${{ needs.build-windows.result }}, linux=${{ needs.build-linux.result }}); publishing only the assets that were built. Users on the missing platforms will not get this release."
 
       - name: Download build outputs
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: release-*
           path: release-assets
@@ -288,7 +288,13 @@ jobs:
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --draft --title "Release $RELEASE_TAG"
           fi
-          mapfile -d '' assets < <(find release-assets -type f -print0)
+          mapfile -d '' assets < <(find release-assets -type f ! -name 'SHA256SUMS.txt' -print0)
+          (
+            for f in "${assets[@]}"; do
+              printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
+            done
+          ) | LC_ALL=C sort -k2,2 > release-assets/SHA256SUMS.txt
+          assets+=(release-assets/SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           if [ "$PRERELEASE" = "true" ]; then
             # 预发布（semver pre-release 与 workflow_dispatch 的 test-* 构建）在放开草稿前

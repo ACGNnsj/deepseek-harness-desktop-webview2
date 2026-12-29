@@ -71,7 +71,7 @@ jobs:
       dsh_tag: ${{ steps.meta.outputs.dsh_tag }}
     steps:
       - name: Checkout triggering commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # 只用它推导默认 tag 与试跑路径的构建源：workflow_run 用触发运行时的 head_sha，
           # 手动触发用所选 ref。合并 release/* PR 时这个 head_sha 只是 PR 分支的 head，
@@ -188,7 +188,7 @@ jobs:
       # 发布提交，后面的 `scripts/bundle-metadata.mjs` 与产物版本号都以它为准。
       - name: Checkout release commit
         if: steps.release.outputs.should_build == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.release.outputs.source_ref }}
           fetch-depth: 0
@@ -252,14 +252,14 @@ jobs:
 
       - name: Checkout repository
         if: steps.check.outputs.should_run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
           persist-credentials: false
 
       - name: Checkout workflow macOS build action
         if: steps.check.outputs.should_run == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           path: .workflow-actions
@@ -342,7 +342,7 @@ jobs:
           echo "::warning::Some platform builds did not succeed (macos=${{ needs.build-macos.result }}, windows=${{ needs.build-windows.result }}, linux=${{ needs.build-linux.result }}); publishing only the offline bundles that were built."
 
       - name: Download build outputs
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: release-bundle-*
           path: release-assets
@@ -422,7 +422,13 @@ jobs:
               gh release create "$RELEASE_TAG" --draft --title "$title"
             fi
           fi
-          mapfile -d '' assets < <(find upload -type f -print0)
+          mapfile -d '' assets < <(find upload -type f ! -name 'SHA256SUMS-bundle.txt' -print0)
+          (
+            for f in "${assets[@]}"; do
+              printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
+            done
+          ) | LC_ALL=C sort -k2,2 > upload/SHA256SUMS-bundle.txt
+          assets+=(upload/SHA256SUMS-bundle.txt)
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           if [ "$PRERELEASE" = "true" ]; then
             gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
