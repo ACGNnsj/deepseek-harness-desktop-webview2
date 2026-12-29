@@ -79,8 +79,13 @@ export const tar = defineService({
 })
 
 function octal(block: Buffer, offset: number, length: number): number {
-  const raw = block.toString('utf8', offset, offset + length).replace(/[\0 ]+$/, '')
-  return raw === '' ? 0 : Number.parseInt(raw, 8)
+  const raw = block.toString('utf8', offset, offset + length).replace(/^[\0 ]+|[\0 ]+$/g, '')
+  if (raw === '')
+    return 0
+  if (!/^[0-7]+$/.test(raw))
+    return Number.NaN
+  const value = Number.parseInt(raw, 8)
+  return Number.isSafeInteger(value) && value >= 0 ? value : Number.NaN
 }
 
 function field(block: Buffer, offset: number, length: number): string {
@@ -104,7 +109,10 @@ function readHeader(block: Buffer): TarHeader | null {
     if (prefix !== '')
       name = `${prefix}/${name}`
   }
-  return { name, size: octal(block, 124, 12), type: block.toString('utf8', 156, 157) }
+  const size = octal(block, 124, 12)
+  if (!Number.isSafeInteger(size) || size < 0)
+    throw new Error('invalid tar entry size')
+  return { name, size, type: block.toString('utf8', 156, 157) }
 }
 
 function safeJoin(target: string, name: string): string | null {

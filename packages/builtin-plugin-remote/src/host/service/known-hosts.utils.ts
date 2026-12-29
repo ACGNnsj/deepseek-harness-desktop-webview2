@@ -18,13 +18,28 @@ export async function readHostKeyRecords(file: string): Promise<HostKeyRecord[]>
       return []
     throw error
   }
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed as HostKeyRecord[] : []
+    parsed = JSON.parse(raw)
   }
-  catch {
-    return []
+  catch (error) {
+    throw new Error(`known-hosts file is corrupted (${file}): ${error instanceof Error ? error.message : String(error)}`)
   }
+  if (!Array.isArray(parsed))
+    throw new Error(`known-hosts file has invalid format (${file}): expected array`)
+  for (const record of parsed) {
+    if (
+      typeof record !== 'object'
+      || record === null
+      || typeof (record as Partial<HostKeyRecord>).machineId !== 'string'
+      || (record as Partial<HostKeyRecord>).machineId === ''
+      || typeof (record as Partial<HostKeyRecord>).fingerprint !== 'string'
+      || (record as Partial<HostKeyRecord>).fingerprint === ''
+    ) {
+      throw new Error(`known-hosts file contains malformed record (${file})`)
+    }
+  }
+  return parsed as HostKeyRecord[]
 }
 
 export async function writeHostKeyRecords(file: string, records: HostKeyRecord[]): Promise<void> {

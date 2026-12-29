@@ -209,6 +209,38 @@ pub fn extract_archive_gzip(archive: &Path, dest: &Path) -> Result<(), String> {
     extract_tar_entries(&mut archive, dest)
 }
 
+/// 校验归档内符号链接的目标路径不会逃逸恢复根目录。
+/// 拒绝绝对路径、Windows 盘符前缀以及向上穿越出恢复目录的相对目标。
+fn is_safe_symlink_target(link_rel_path: &Path, target: &Path) -> bool {
+    if target.is_absolute() || target.has_root() {
+        return false;
+    }
+    let mut depth: usize = link_rel_path
+        .parent()
+        .map(|p| {
+            p.components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .count()
+        })
+        .unwrap_or(0);
+    for comp in target.components() {
+        match comp {
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => return false,
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            std::path::Component::Normal(_) => {
+                depth += 1;
+            }
+        }
+    }
+    true
+}
+
 /// 判断条目的中间目录里是否存在链接（symlink / junction）。
 ///
 /// 只检查 `relative` 的父级组件，不含 `dest` 自身：目标目录本身就是链接是
@@ -329,11 +361,17 @@ fn extract_tar_entries<R: Read>(archive: &mut tar::Archive<R>, dest: &Path) -> R
             #[cfg(unix)]
             directory_modes.push((stripped, entry_mode(entry.header())?));
         } else if entry_type.is_symlink() {
-            // 符号链接：读取 target 并创建链接
+            // 符号链接：读取 target 并校验其解析目标不会逃逸出 dest
             let target = entry
                 .link_name()
                 .map_err(|e| format!("BACKUP_EXTRACT_LINK_NAME: {e} (path={})", path.display()))?
                 .ok_or_else(|| format!("BACKUP_EXTRACT_NO_LINK_NAME: {path:?}"))?;
+            if !is_safe_symlink_target(&stripped, &target) {
+                return Err(format!(
+                    "BACKUP_EXTRACT_SYMLINK_ESCAPE: symlink {:?} -> {:?} escapes the restore directory",
+                    path, target
+                ));
+            }
             if let Some(parent) = dest_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
@@ -451,6 +489,16 @@ fn list_archive_entries(archive: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn symlink_target_escape_is_rejected() {
+        use std::path::Path;
+        assert!(!super::is_safe_symlink_target(Path::new("a/link"), Path::new("/etc/passwd")));
+        assert!(!super::is_safe_symlink_target(Path::new("a/link"), Path::new("../../outside")));
+        assert!(!super::is_safe_symlink_target(Path::new("link"), Path::new("../outside")));
+        assert!(super::is_safe_symlink_target(Path::new("a/b/link"), Path::new("../c/file")));
+        assert!(super::is_safe_symlink_target(Path::new("a/link"), Path::new("./sibling")));
+    }
+
     use super::*;
     use std::path::PathBuf;
 

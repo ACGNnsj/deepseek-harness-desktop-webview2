@@ -11,6 +11,8 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
 function isAllowedLocalRequest(req: IncomingMessage | undefined): boolean {
   if (!req || !LOCALHOST_IPS.has(req.socket.remoteAddress ?? ''))
     return false
+  if (req.headers['x-dsh-remote-source'] !== undefined || req.headers['x-dsh-remote-session'] !== undefined)
+    return false
   if (req.headers['sec-fetch-site'] === 'cross-site')
     return false
   const localOrigin = req.headers.host
