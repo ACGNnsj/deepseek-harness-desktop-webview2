@@ -15,16 +15,26 @@ pub async fn list(app_handle: &AppHandle, core_asar: Option<bool>) -> Vec<Harnes
         let (release_metas, remote_catalog_available) = fetch_release_catalog(app_handle).await;
         rows_with_release_catalog(app_handle, release_metas, remote_catalog_available)
     } else {
-        match download::npm::fetch_versions(app_handle).await {
-            Ok(versions) => rows_with_npm_catalog(app_handle, versions, true),
-            Err(error) => {
-                log::warn!(
-                    "Failed to fetch dsh versions from npm ({}), falling back to disk scan",
-                    error
-                );
-                rows_with_npm_catalog(app_handle, Vec::new(), false)
+        let (versions, remote_catalog_available) = if super::super::directory_core_uses_pkg() {
+            let (release_metas, remote_catalog_available) =
+                fetch_release_catalog(app_handle).await;
+            (
+                super::super::directory_versions_from_releases(&release_metas),
+                remote_catalog_available,
+            )
+        } else {
+            match download::npm::fetch_versions(app_handle).await {
+                Ok(versions) => (versions, true),
+                Err(error) => {
+                    log::warn!(
+                        "Failed to fetch dsh versions from npm ({}), falling back to disk scan",
+                        error
+                    );
+                    (Vec::new(), false)
+                }
             }
-        }
+        };
+        rows_with_npm_catalog(app_handle, versions, remote_catalog_available)
     }
 }
 
@@ -468,15 +478,21 @@ pub(super) fn rows_with_npm_catalog<R: tauri::Runtime>(
     });
 
     let mut active_rendered = false;
+    let delivery = super::super::directory_core_delivery();
     for version in &versions {
-        let slot = existing_slot_dir_in(&npm_root, version)
+        let installed = existing_slot_dir_in(&npm_root, version)
             .filter(|dir| installed_npm_slot(dir, app_handle));
-        let is_active = npm_running && recorded.as_deref() == Some(version.as_str()) && slot.is_some();
+        let slot = installed
+            .as_ref()
+            .filter(|dir| super::super::directory_slot_ready(dir, delivery));
+        let is_active =
+            npm_running && recorded.as_deref() == Some(version.as_str()) && installed.is_some();
         if is_active {
             active_rendered = true;
         }
-        let removable = slot.is_some() && !is_active;
-        let (present, path, dir) = if let Some(slot) = &slot {
+        let removable = installed.is_some() && !is_active;
+        let shown = if is_active { installed.as_ref() } else { slot };
+        let (present, path, dir) = if let Some(slot) = &shown {
             let slot = slot.to_string_lossy().into_owned();
             (true, slot.clone(), slot)
         } else {
@@ -575,7 +591,8 @@ pub(super) fn rows_with_npm_catalog<R: tauri::Runtime>(
             if version.is_empty() {
                 continue;
             }
-            let present = installed_npm_slot(&dir, app_handle);
+            let present = installed_npm_slot(&dir, app_handle)
+                && super::super::directory_slot_ready(&dir, delivery);
             let orphaned = remote_catalog_available && !seen_versions.contains(&version);
             if !orphaned && !seen_versions.insert(version.clone()) {
                 continue;

@@ -344,6 +344,15 @@ async getDshStatus() : Promise<Status> {
     return await TAURI_INVOKE("get_dsh_status");
 },
 /**
+ * Linux 目录核心仍是无 provenance 标记的旧 npm/pnpm 安装时，检查是否真有可用的 pkg 目录产物。
+ * 
+ * 只在确实能修复时返回 true；最新 pkg release 取不到、或已装版本高于最新且无对应 pkg 发布时
+ * 返回 false，避免把会保留的旧槽位反复当作待安装。runtime_ready 自身保持纯本地判定。
+ */
+async pkgDirectoryRepairPending() : Promise<boolean> {
+    return await TAURI_INVOKE("pkg_directory_repair_pending");
+},
+/**
  * 运行时文件是否已全部在盘（Dsh / pnpm / npm；Windows 还要求 Git 可用，
  * 纯本地检查、无网络）。
  * 
@@ -935,6 +944,14 @@ async setToolTakeover(tool: string, enabled: boolean) : Promise<Result<Toolchain
 async setToolchainMode(mode: string) : Promise<Result<ToolchainStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_toolchain_mode", { mode }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setPackageManager(packageManager: string) : Promise<Result<ToolchainStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_package_manager", { packageManager }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2345,7 +2362,11 @@ plugin_registry?: string | null;
 /**
  * 核心 npm 渠道使用的 registry 地址；空值表示按地区自动选择官方源或 npmmirror。
  */
-core_npm_registry?: string | null }
+core_npm_registry?: string | null; 
+/**
+ * 包管理器偏好：`auto` 保持现有探测顺序，显式值让本地核心探测、更新优先所选包管理器。
+ */
+package_manager?: string }
 /**
  * 设置变更（序列化后的 `Setting` JSON 值）。
  */
@@ -2400,7 +2421,7 @@ export type ToolInfo = { tool: string; path: string | null; node_path: string | 
 export type ToolSource = "override" | "user_env" | "user_selected" | "bundled" | "missing"
 export type ToolTakeoverSetting = { node: boolean; npm: boolean; pnpm: boolean }
 export type ToolchainOverrideSetting = { node?: string | null; npm?: string | null; pnpm?: string | null }
-export type ToolchainStatus = { mode: string; override_paths: ToolchainOverrideSetting; node: ToolInfo; npm: ToolInfo; pnpm: ToolInfo; node_path: string | null; npm_cli: string | null; pnpm_cli: string | null; compatible: boolean; modified_local_commands: boolean; bin_dir: string; cli_link_enabled: boolean; path_registered: boolean; managed_commands: string[]; last_applied_at: string | null; migration_diffs: string[]; diagnostics: Partial<{ [key in string]: string }> }
+export type ToolchainStatus = { mode: string; package_manager: string; override_paths: ToolchainOverrideSetting; node: ToolInfo; npm: ToolInfo; pnpm: ToolInfo; node_path: string | null; npm_cli: string | null; pnpm_cli: string | null; compatible: boolean; modified_local_commands: boolean; bin_dir: string; cli_link_enabled: boolean; path_registered: boolean; managed_commands: string[]; last_applied_at: string | null; migration_diffs: string[]; diagnostics: Partial<{ [key in string]: string }> }
 export type UpdateInfo = { version: string; core_asar: boolean }
 export type ViewMenuEntry = { id: string; enabled: boolean; shortcut: string | null }
 

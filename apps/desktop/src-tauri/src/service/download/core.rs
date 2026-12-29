@@ -1,7 +1,6 @@
 //! 文件下载（断点续传 + 多源回退）、SHA-256 完整性校验与原子解压落盘。
 //! GitHub 发行版元数据与更新判定见 [`super::github`]。
 
-#[cfg(test)]
 use std::collections::HashMap;
 use crate::app_services::{DownloadServices, ensure_services};
 use futures_util::StreamExt;
@@ -9,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::service::download::ProgressTracker;
@@ -521,17 +520,48 @@ pub(crate) async fn commit_staged_install(
     Ok(())
 }
 
+/// 固定备份目录名：与 `ensure_extract` / pkg 目录发布的提交路径共用，崩溃恢复依赖该命名。
+pub(crate) fn install_backup_path(dest: &Path) -> PathBuf {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    let leaf = dest
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("package");
+    parent.join(format!(".{leaf}.backup"))
+}
+
+/// 恢复在 `dest -> backup` 之后、`staging -> dest` 之前中断的槽位安装。
+///
+/// 只依赖本地固定备份目录，不联网、不下载；与安装提交共用目标槽位的互斥锁。
+pub(crate) async fn recover_interrupted_commit(dest: &Path) -> Result<bool, String> {
+    let backup = install_backup_path(dest);
+    if dest.exists() || !backup.exists() {
+        return Ok(false);
+    }
+    let lock = slot_lock(dest);
+    let _slot = lock.lock().await;
+    if dest.exists() || !backup.exists() {
+        return Ok(false);
+    }
+    rename_with_retry(&backup, dest).await.map_err(|error| {
+        format!(
+            "INSTALL_RECOVERY_FAILED: {} -> {}: {error}",
+            backup.display(),
+            dest.display()
+        )
+    })?;
+    Ok(true)
+}
+
 /// 同一 dest 的安装锁。
 ///
 /// 暂存目录与备份目录都按 dest 的叶子名派生，同进程内并发安装同一个核心时，
 /// 后一次开头的清理会删掉前一次已写好的文件，前一次随后把残缺树 rename 进
 /// 正式槽位（issue #1610）。锁按 dest 路径收敛，不同核心之间互不阻塞。
-fn slot_lock(
-    services: &DownloadServices,
-    dest: &Path,
-) -> Arc<tokio::sync::Mutex<()>> {
-    let mut locks = services
-        .extract_locks
+pub(crate) fn slot_lock(dest: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS
+        .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     Arc::clone(locks.entry(dest.to_path_buf()).or_default())
@@ -621,8 +651,7 @@ pub async fn ensure_extract<'a, R: Runtime>(
 ) -> Result<(), String> {
     log::info!("Starting file extraction: {} -> {:?}", name, dest);
     // 始终先落到同盘临时路径，全部成功后再原子切换，避免更新失败破坏旧版本。
-    let services = &ensure_services(tracker.window.app_handle()).download;
-    let lock = slot_lock(services, &dest);
+    let lock = slot_lock(&dest);
     let _slot = lock.lock().await;
 
     let parent = dest.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -632,7 +661,7 @@ pub async fn ensure_extract<'a, R: Runtime>(
         .unwrap_or("package")
         .to_string();
     let staging = staging_path(&parent, &leaf);
-    let backup = parent.join(format!(".{leaf}.backup"));
+    let backup = install_backup_path(&dest);
     remove_stale_staging(&parent, &leaf).await;
 
     let result = stage_and_publish(tracker, &name, buffer, &staging, &dest, &backup).await;
@@ -860,19 +889,18 @@ mod tests {
 
     #[tokio::test]
     async fn installs_of_the_same_dest_serialize_but_other_dests_do_not() {
-        let services = DownloadServices::default();
         let dest = PathBuf::from("deps").join("dsh-0.2.3");
-        let guard = slot_lock(&services, &dest).lock_owned().await;
+        let guard = slot_lock(&dest).lock_owned().await;
 
-        assert!(slot_lock(&services, &dest).try_lock_owned().is_err());
+        assert!(slot_lock(&dest).try_lock_owned().is_err());
         assert!(
-            slot_lock(&services, &PathBuf::from("deps").join("dsh-0.2.4"))
+            slot_lock(&PathBuf::from("deps").join("dsh-0.2.4"))
                 .try_lock_owned()
                 .is_ok()
         );
 
         drop(guard);
-        assert!(slot_lock(&services, &dest).try_lock_owned().is_ok());
+        assert!(slot_lock(&dest).try_lock_owned().is_ok());
     }
 
     #[tokio::test]
@@ -897,5 +925,53 @@ mod tests {
     async fn missing_parent_directory_is_not_an_error_for_staging_sweep() {
         let root = tempfile::tempdir().unwrap();
         remove_stale_staging(&root.path().join("absent"), "dsh").await;
+    }
+
+    #[tokio::test]
+    async fn interrupted_commit_restores_previous_slot_from_backup_without_network() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("0.3.0-rc.5");
+        let backup = install_backup_path(&dest);
+        assert_eq!(
+            backup.file_name().unwrap().to_string_lossy(),
+            ".0.3.0-rc.5.backup"
+        );
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("entry.js"), "old working core").unwrap();
+
+        assert!(recover_interrupted_commit(&dest).await.unwrap());
+        assert_eq!(
+            fs::read_to_string(dest.join("entry.js")).unwrap(),
+            "old working core"
+        );
+        assert!(!backup.exists());
+        assert!(!recover_interrupted_commit(&dest).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn interrupted_commit_recovery_waits_for_the_destination_slot_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("0.3.0-rc.5");
+        let backup = install_backup_path(&dest);
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("entry.js"), "old working core").unwrap();
+        let guard = slot_lock(&dest).lock_owned().await;
+
+        let mut recovery = Box::pin(recover_interrupted_commit(&dest));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), &mut recovery)
+                .await
+                .is_err(),
+            "recovery must wait for the same destination slot lock as installs"
+        );
+        assert!(!dest.exists());
+        assert!(backup.exists());
+
+        drop(guard);
+        assert!(recovery.await.unwrap());
+        assert_eq!(
+            fs::read_to_string(dest.join("entry.js")).unwrap(),
+            "old working core"
+        );
     }
 }

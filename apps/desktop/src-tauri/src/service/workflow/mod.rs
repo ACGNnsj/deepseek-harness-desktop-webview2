@@ -33,9 +33,9 @@ mod sweep;
 pub use health::{harness_output_progress, proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
-#[cfg(test)]
-pub(crate) use install::dsh_task_outdated;
+pub(crate) use install::{dsh_task_outdated, InstallFailure};
 pub use launch::{launch, restart, start};
+pub(crate) use launch::start_with_transition;
 pub(crate) use launch::escape_inherited_redirection_guard;
 pub(crate) use runtime::{node_command, runtime_heap_cap};
 pub(crate) use crate::config::node_executable;

@@ -198,6 +198,11 @@ pub(super) async fn switch_app_version(
         .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
         return Ok(());
     }
+    if !super::super::directory_slot_ready(&target_dir, super::super::directory_core_delivery()) {
+        return Err(format!(
+            "CORE_VERSION_NOT_DELIVERED: {slot} was not installed from a deepseek-harness-pkg directory payload; reinstall it before switching on Linux"
+        ));
+    }
     let old_entry = super::super::active_dsh_binary(app_handle);
     let was_running = workflow::has_owned_process(ctx);
     let previous_root =
@@ -558,11 +563,20 @@ pub(crate) async fn switch_format_to(
     })?;
     let root = config::dependencies::npm_deps_root(app_handle);
     let dest = safe_slot_path(&root, &version)?;
-    if !installed_npm_slot(&dest, app_handle) {
+    if !installed_npm_slot(&dest, app_handle)
+        || !super::super::directory_slot_ready(&dest, super::super::directory_core_delivery())
+    {
         let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
             .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
         let mut tracker = download::ProgressTracker::new(&window, 1);
-        super::super::install_into(app_handle, &dest, &version, &mut tracker).await?;
+        super::super::install_into(
+            app_handle,
+            &dest,
+            &version,
+            &mut tracker,
+            super::super::PkgInstallSite::CallerSerialized,
+        )
+        .await?;
     }
     ensure_app_core_supported(&ensure_services(app_handle).caches, 
         &dest,
@@ -649,17 +663,34 @@ pub async fn install_version(
     version: &str,
 ) -> Result<HarnessCore, String> {
     fs_guard::validate_id(version)?;
-    let _transition_guard = workflow::acquire_core_transition(&ensure_services(&
-        app_handle).workflow).await?;
+    let _transition_guard = if super::super::directory_core_uses_pkg() {
+        None
+    } else {
+        Some(workflow::acquire_core_transition(&ensure_services(app_handle).workflow).await?)
+    };
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
-    if installed_npm_slot(&dest, app_handle) {
+    if super::super::directory_core_uses_pkg() {
+        download::recover_interrupted_commit(&dest)
+            .await
+            .map_err(|error| format!("CORE_INSTALL_RECOVERY_FAILED: {error}"))?;
+    }
+    if installed_npm_slot(&dest, app_handle)
+        && super::super::directory_slot_ready(&dest, super::super::directory_core_delivery())
+    {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
     let window = crate::service::workflow::operation_window(app_handle, ctx.profile())
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
-    super::super::install_into(app_handle, &dest, version, &mut tracker).await?;
+    super::super::install_into(
+        app_handle,
+        &dest,
+        version,
+        &mut tracker,
+        super::super::PkgInstallSite::Standalone(ctx),
+    )
+    .await?;
     log::info!("Installed dsh core {version} to {}", dest.display());
     Ok(row_for_npm_version(app_handle, version, &dest))
 }
