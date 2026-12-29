@@ -181,22 +181,22 @@ catalog:
   dsh-taiwind: 0.4.1
   fake-indexeddb: ^6.2.9
   h3: 2.1.2
-  react-native-lucide: npm:lucide-react-native@1.94.0
+  react-native-lucide: npm:lucide-react-native@1.96.0
   valtio: ^2.3.2
 
 catalogs:
   build:
     '@tailwindcss/postcss': 4.3.5
     '@tailwindcss/vite': 4.3.5
-    '@vitejs/plugin-react': ^6.3.1
+    '@vitejs/plugin-react': ^6.4.0
     babel-plugin-react-compiler: ^1.0.0
     postcss: ^8.5.35
     tailwindcss: 4.3.5
     tsx: ^4.23.16
-    vite: ^8.4.5
+    vite: ^8.4.6
   cli:
     publint: ^0.3.25
-    tsdown: ^0.17.3
+    tsdown: ^0.17.4
     typescript: ^6.0.3
   dsh:
     '@deepseek-ai/cordis': 4.3.0
@@ -238,7 +238,7 @@ catalogs:
     '@deepseek-ai/dsh-workspace': 0.4.0-rc.1
   lint:
     '@antfu/eslint-config': ^10.0.0
-    '@eslint-react/eslint-plugin': ^5.30.9
+    '@eslint-react/eslint-plugin': ^5.30.10
     eslint: ^10.17.0
     eslint-plugin-react-refresh: ^0.5.8
   native:
@@ -278,17 +278,17 @@ catalogs:
     bumpp: 12.3.0
     changelogithub: 15.0.5
   runtime:
-    '@gravity-ui/icons': ^2.24.1
+    '@gravity-ui/icons': ^2.25.0
     '@heroui/react': ^3.2.9
     '@heroui/styles': ^3.2.9
     '@overlastic/react': ^0.9.1
     '@reause/core': ^0.1.9
-    '@tanstack/react-query': ^5.108.9
-    i18next: ^26.3.6
-    react: ^19.2.8
+    '@tanstack/react-query': ^5.109.0
+    i18next: ^26.6.0
+    react: ^19.3.1
     react-aria: ^3.53.1
-    react-dom: ^19.2.8
-    react-i18next: ^17.0.11
+    react-dom: ^19.3.1
+    react-i18next: ^17.1.9
     react-if-lite: ^0.1.0
     react-stately: ^3.51.0
     semver: ^7.8.6
@@ -299,20 +299,20 @@ catalogs:
     '@tauri-apps/cli': ^2.13.1
     '@tauri-apps/plugin-http': 2.10.0
   testing:
-    '@shikijs/langs': 4.7.0
+    '@shikijs/langs': 4.8.2
     '@testing-library/dom': ^10.4.2
     '@testing-library/react': ^16.3.3
     '@vitest/coverage-v8': ^5.1.2
     anser: 2.4.0
     diff: 9.0.0
-    immer: 11.2.15
+    immer: 11.2.26
     jsdom: ^31.3.0
     playwright: ^1.66.1
-    shiki: 4.7.0
-    simple-icons: 16.41.0
+    shiki: 4.8.2
+    simple-icons: 16.42.0
     vitest: ^5.1.2
     yaml: ^2.9.1
-    zustand: ^5.1.0
+    zustand: ^5.1.1
   types:
     '@types/lodash-es': ^4.17.12
     '@types/node': ^26.6.12
@@ -326,7 +326,7 @@ catalogs:
     '@css-render/plugin-bem': ^0.15.14
     css-render: ^0.15.14
     dompurify: ^3.5.2
-    marked: ^18.4.2
+    marked: ^18.4.4
   utils:
     date-fns: ^4.4.0
     hookable: ^6.1.2
@@ -337,6 +337,6 @@ catalogs:
     schemastery: ^3.18.0
     smol-toml: ^1.9.1
     ssh2: ^1.17.0
-    unstorage: ^1.17.5
+    unstorage: ^1.17.6
 
     zod: ^4.6.7
