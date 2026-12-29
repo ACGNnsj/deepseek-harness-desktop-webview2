@@ -11,7 +11,7 @@ Version:        @VERSION@
 Release:        @RELEASE@%{?dist}
 Summary:        @SUMMARY@
 License:        MIT
-URL:            https://github.com/dsh-tauri/deepseek-harness-desktop
+URL:            https://github.com/ACGNnsj/deepseek-harness-desktop-webview2
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64 aarch64
 
@@ -29,12 +29,11 @@ BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(bzip2)
 BuildRequires:  pkgconfig(librsvg-2.0)
 BuildRequires:  libappindicator-gtk3-devel
+BuildRequires:  pkgconfig(webkit2gtk-4.1)
+BuildRequires:  pkgconfig(libsoup-3.0)
 
 Requires:       libappindicator-gtk3
-Requires:       alsa-lib
-Requires:       nss
-Requires:       mesa-libgbm
-Requires:       libdrm
+Requires:       webkit2gtk4.1
 Conflicts:      @CONFLICTS@
 
 %description
@@ -72,8 +71,6 @@ pnpm tauri build --no-bundle
 install -Dpm0755 apps/desktop/src-tauri/target/release/%{binname} %{buildroot}%{_bindir}/%{binname}
 install -dm0755 "%{buildroot}%{appdir}"
 cp -a apps/desktop/src-tauri/resources "%{buildroot}%{appdir}/resources"
-cp -a apps/desktop/src-tauri/target/electron "%{buildroot}%{appdir}/runtime"
-chmod 4755 "%{buildroot}%{appdir}"/runtime/linux-*/chrome-sandbox
 install -Dpm0644 apps/desktop/src-tauri/icons/32x32.png "%{buildroot}%{appdir}/icons/32x32.png"
 install -Dpm0644 apps/desktop/src-tauri/icons/32x32.png %{buildroot}%{_datadir}/icons/hicolor/32x32/apps/%{binname}.png
 install -Dpm0644 apps/desktop/src-tauri/icons/128x128.png %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/%{binname}.png

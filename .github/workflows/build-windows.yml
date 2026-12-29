@@ -160,36 +160,6 @@ jobs:
             subst S: /D
           }
 
-      # 安装包里的 Electron 运行时由 bundler 从这里取；缺了它 arm64 安装包会装上却启动不了。
-      - name: Verify arm64 Electron runtime
-        if: steps.check.outputs.should_run == 'true' && matrix.arch == 'arm64' && inputs.bundle_dsh_tag == ''
-        shell: bash
-        run: |
-          runtime="apps/desktop/src-tauri/target/${{ matrix.target }}/release/runtime/win32-arm64"
-          marker="$runtime/electron-rs.json"
-          # 本仓发布线走 Wry，不产出 Electron 运行时；只有实验 Electron 链才需要校验这些文件。
-          if [ ! -f "$marker" ]; then
-            echo "::notice::$marker is absent; this build uses the Wry runtime, skipping the Electron runtime check"
-            exit 0
-          fi
-          binary="$(node -e 'const fs = require("node:fs"); const marker = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(String(marker.binary ?? ""))' "$marker")"
-          case "$binary" in
-            ''|/*|*:*|..|../*|*/..)
-              echo "::error::$marker does not name a safe relative runtime binary: $binary"
-              exit 1
-              ;;
-          esac
-          if [ ! -f "$runtime/$binary" ]; then
-            echo "::error::$runtime/$binary is missing; the arm64 installer would carry no usable runtime"
-            exit 1
-          fi
-          shopt -s nullglob
-          dlls=("$runtime"/*.dll)
-          if [ "${#dlls[@]}" -eq 0 ]; then
-            echo "::error::$runtime has no Electron DLLs"
-            exit 1
-          fi
-
       - name: Normalize release asset names
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi

@@ -577,7 +577,7 @@ pub fn get_force_xwayland(app: AppHandle) -> bool {
 #[specta::specta]
 pub async fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
     if !cfg!(target_os = "linux") {
-        return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports Electron X11 mode".into());
+        return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports X11 mode".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         config::update_store_dat_setting(&app, |setting| {
