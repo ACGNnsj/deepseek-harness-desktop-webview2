@@ -1,6 +1,5 @@
 catalogMode: prefer
 minimumReleaseAgeExcludePrune: true
-inject-workspace-packages: true
 
 minimumReleaseAgeExclude:
   - dsh-taiwind
