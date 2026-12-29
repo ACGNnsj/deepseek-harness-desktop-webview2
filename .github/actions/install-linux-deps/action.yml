@@ -11,15 +11,28 @@ runs:
   steps:
     - name: Install apt packages
       shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
       run: |
         set -euo pipefail
+        read -r -a pkgs <<< "$PACKAGES"
+        if [ "${#pkgs[@]}" -eq 0 ]; then
+          echo "::error::No apt packages specified"
+          exit 1
+        fi
+        for pkg in "${pkgs[@]}"; do
+          if [[ ! "$pkg" =~ ^[a-zA-Z0-9.+:@_-]+$ ]]; then
+            echo "::error::Invalid apt package name: $pkg"
+            exit 1
+          fi
+        done
         for i in {1..3}; do
           if timeout 180 sudo apt-get update \
             -o Acquire::Retries=5 \
             -o Acquire::http::Timeout=60 \
             -o Acquire::https::Timeout=60 \
             -o Acquire::ftp::Timeout=60 \
-            && sudo apt-get install -y -o Acquire::Retries=3 ${{ inputs.packages }}; then
+            && sudo apt-get install -y -o Acquire::Retries=3 -- "${pkgs[@]}"; then
             exit 0
           fi
           echo "apt-get 失败，准备重试 ($i/3)..."
