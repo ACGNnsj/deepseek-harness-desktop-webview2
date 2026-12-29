@@ -190,6 +190,7 @@ commands.allow = [
   "sync_view_menu",
   "toggle_devtools",
   "log_frontend",
+  "remote",
   "remote_bridge_ping",
   "remote_open_window",
 ]

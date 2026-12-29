@@ -242,6 +242,12 @@ pub async fn navigate_remote_harness(
         let ctx = crate::service::workflow::instances::ProfileCtx::for_window(&app, &label);
         let port = ctx.port(&app);
         let url = crate::config::get_dsh_service_url(port);
+        if webview.label().starts_with(REMOTE_WINDOW_LABEL_PREFIX) {
+            if let Ok(parsed) = tauri::Url::parse(&url) {
+                let capability = build_local_shell_capability(&label, webview.label(), &parsed)?;
+                app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
+            }
+        }
         // 认证等待期间若已有更新导航登记，旧请求不导航、也不清掉新请求写入的远端状态。
         let still_current = || registry.is_current_remote_navigation(&label, &ticket);
         let navigated = crate::desktop::window::host_harness_document_unless(
@@ -285,11 +291,24 @@ fn build_remote_shell_capability(label: &str, webview_label: &str, url: &tauri::
         permissions.retain(|entry| {
             !matches!(
                 entry.as_str(),
-                Some("allow-shell-commands" | "opener:allow-reveal-item-in-dir")
+                Some("allow-shell-commands" | "opener:default" | "opener:allow-reveal-item-in-dir")
             )
         });
         permissions.insert(0, serde_json::json!("allow-remote-shell-commands"));
     }
+    Ok(capability)
+}
+
+/// 为切回本机 DSH 服务的 `remote-*` 弹窗授予该本机精确 origin 的完整壳层 capability，
+/// 避免弹窗回切后丢失壳层 IPC，同时不恢复静态通配回环授权。
+fn build_local_shell_capability(label: &str, webview_label: &str, url: &tauri::Url) -> Result<Value, String> {
+    let port = url.port().ok_or("LOCAL_URL_INVALID")?;
+    let origin = url.origin().ascii_serialization();
+    let mut capability: Value = serde_json::from_str(include_str!("../../capabilities/hosted-shell.json"))
+        .map_err(|error| error.to_string())?;
+    capability["identifier"] = format!("local-shell-{label}-{port}").into();
+    capability["webviews"] = serde_json::json!([webview_label]);
+    capability["remote"] = serde_json::json!({"urls": [format!("{origin}/*")]});
     Ok(capability)
 }
 
@@ -405,7 +424,7 @@ pub async fn remote_open_window(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_remote_shell_capability, machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
+    use super::{build_local_shell_capability, build_remote_shell_capability, machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
     use serde_json::{json, Value};
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -437,7 +456,14 @@ mod tests {
         let perms = cap["permissions"].as_array().unwrap();
         assert!(perms.iter().any(|p| p.as_str() == Some("allow-remote-shell-commands")));
         assert!(!perms.iter().any(|p| p.as_str() == Some("allow-shell-commands")));
+        assert!(!perms.iter().any(|p| p.as_str() == Some("opener:default")));
         assert!(!perms.iter().any(|p| p.as_str() == Some("opener:allow-reveal-item-in-dir")));
+
+        let local_url = tauri::Url::parse("http://127.0.0.1:43124/").unwrap();
+        let local_cap = build_local_shell_capability("remote-1", "remote-1", &local_url).unwrap();
+        assert_eq!(local_cap["identifier"], "local-shell-remote-1-43124");
+        assert_eq!(local_cap["remote"]["urls"], json!(["http://127.0.0.1:43124/*"]));
+        assert!(local_cap["permissions"].as_array().unwrap().iter().any(|p| p.as_str() == Some("allow-shell-commands")));
     }
 
     #[test]
