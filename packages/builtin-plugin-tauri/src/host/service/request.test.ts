@@ -92,11 +92,12 @@ describe('desktop carrier request authorization', () => {
     expect(await response.json()).toEqual({ error: 'cross-origin-request' })
   })
 
-  it('rejects gateway-proxied requests carrying remote source headers', async () => {
-    const response = await fetch(`${origin}/api/known`, {
-      headers: { 'x-dsh-remote-source': 'tunnel', 'cookie': 'dsh-auth-test=session' },
+  it('rejects gateway-proxied mutation requests carrying remote source headers', async () => {
+    const response = await fetch(`${origin}/api/mutation`, {
+      method: 'POST',
+      headers: { 'origin': origin, 'x-dsh-remote-source': 'tunnel', 'cookie': 'dsh-auth-test=session' },
     })
     expect(response.status).toBe(403)
-    expect(await response.json()).toEqual({ error: 'forbidden' })
+    expect(await response.json()).toEqual({ error: 'Change operation is limited to local machine (127.0.0.1) calls only' })
   })
 })

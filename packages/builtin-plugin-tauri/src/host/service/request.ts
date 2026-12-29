@@ -40,12 +40,11 @@ export const guard: Middleware = async (event, next) => {
     return rejectionPayload(rejection)
   }
 
-  if (req.headers['x-dsh-remote-source'] !== undefined || req.headers['x-dsh-remote-session'] !== undefined) {
-    event.res.status = 403
-    return { error: 'forbidden' }
-  }
-
   if (MUTATION_METHODS.has(event.req.method)) {
+    if (req.headers['x-dsh-remote-source'] !== undefined || req.headers['x-dsh-remote-session'] !== undefined) {
+      event.res.status = 403
+      return { error: 'Change operation is limited to local machine (127.0.0.1) calls only' }
+    }
     if (!LOCALHOST_IPS.has(req.socket.remoteAddress ?? '')) {
       event.res.status = 403
       return { error: 'Change operation is limited to local machine (127.0.0.1) calls only' }

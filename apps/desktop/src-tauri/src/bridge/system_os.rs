@@ -241,7 +241,7 @@ pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String>
         else {
             return Err(format!("OPEN_DIR_REJECTED: {path}"));
         };
-        tauri_plugin_opener::open_path(real_path.to_string_lossy(), None::<&str>)
+        tauri_plugin_opener::open_path(&real_path, None::<&str>)
             .map_err(|e| format!("OPEN_DIR_FAILED: {e}"))
     })
     .await

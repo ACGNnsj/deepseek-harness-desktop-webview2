@@ -27,6 +27,18 @@ export async function readHostKeyRecords(file: string): Promise<HostKeyRecord[]>
   }
   if (!Array.isArray(parsed))
     throw new Error(`known-hosts file has invalid format (${file}): expected array`)
+  for (const record of parsed) {
+    if (
+      typeof record !== 'object'
+      || record === null
+      || typeof (record as Partial<HostKeyRecord>).machineId !== 'string'
+      || (record as Partial<HostKeyRecord>).machineId === ''
+      || typeof (record as Partial<HostKeyRecord>).fingerprint !== 'string'
+      || (record as Partial<HostKeyRecord>).fingerprint === ''
+    ) {
+      throw new Error(`known-hosts file contains malformed record (${file})`)
+    }
+  }
   return parsed as HostKeyRecord[]
 }
 

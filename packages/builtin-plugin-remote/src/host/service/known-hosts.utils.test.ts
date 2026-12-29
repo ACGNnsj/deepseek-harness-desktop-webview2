@@ -36,4 +36,11 @@ describe('readHostKeyRecords', () => {
     writeFileSync(file, JSON.stringify({ host: 'example.com' }), 'utf8')
     await expect(readHostKeyRecords(file)).rejects.toThrow('known-hosts file has invalid format')
   })
+
+  it('fails closed when known-hosts.json contains malformed records', async () => {
+    const dir = makeTempDir()
+    const file = join(dir, 'known-hosts.json')
+    writeFileSync(file, JSON.stringify([{ machineId: '', fingerprint: 'SHA256:abc' }]), 'utf8')
+    await expect(readHostKeyRecords(file)).rejects.toThrow('known-hosts file contains malformed record')
+  })
 })
