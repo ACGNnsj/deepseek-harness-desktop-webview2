@@ -62,7 +62,7 @@ jobs:
       source_ref: ${{ steps.plan.outputs.source_ref }}
     steps:
       - name: Checkout default branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
@@ -185,13 +185,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
           persist-credentials: false
 
       - name: Checkout workflow macOS build action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           path: .workflow-actions
@@ -257,7 +257,7 @@ jobs:
       NIGHTLY_SHA: ${{ needs.prepare.outputs.source_ref }}
     steps:
       - name: Download build outputs
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: release-*
           # 放在 workspace 之外：下一步 actions/checkout 会清空 workspace 目录
@@ -282,7 +282,7 @@ jobs:
       # 产物校验通过（Windows/Linux 与 macOS Intel 齐备；ARM64 因队列取消缺失时降级告警并继续发布）后移动日期 tag、生成变更日志：校验失败时已发布的 Release
       # 及其 tag 保持原样。
       - name: Point dated nightly tag at this commit
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           NIGHTLY_SHA: ${{ needs.prepare.outputs.source_ref }}
           NIGHTLY_TAG: ${{ needs.prepare.outputs.tag }}
@@ -298,7 +298,7 @@ jobs:
             }
 
       - name: Checkout source for changelog
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
           fetch-depth: 0
@@ -341,11 +341,17 @@ jobs:
       - name: Upload assets to the draft release
         run: |
           set -euo pipefail
-          mapfile -d '' assets < <(find "$RUNNER_TEMP/release-assets" -type f -print0)
+          mapfile -d '' assets < <(find "$RUNNER_TEMP/release-assets" -type f ! -name 'SHA256SUMS.txt' -print0)
+          (
+            for f in "${assets[@]}"; do
+              printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
+            done
+          ) | LC_ALL=C sort -k2,2 > "$RUNNER_TEMP/release-assets/SHA256SUMS.txt"
+          assets+=("$RUNNER_TEMP/release-assets/SHA256SUMS.txt")
           gh release upload "$NIGHTLY_TAG" "${assets[@]}" --clobber
 
       - name: Point rolling alias tag at this commit
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           NIGHTLY_SHA: ${{ needs.prepare.outputs.source_ref }}
         with:
@@ -426,7 +432,7 @@ jobs:
 
       - name: Prune stale nightly installer assets
         if: success()
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const fs = require('node:fs');
