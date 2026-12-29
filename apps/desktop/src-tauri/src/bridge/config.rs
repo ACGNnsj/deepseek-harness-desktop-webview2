@@ -437,6 +437,38 @@ pub async fn set_package_manager(
 /// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
 #[tauri::command]
 #[specta::specta]
+fn validate_toolchain_override_path(tool: &str, raw: Option<String>) -> Result<Option<String>, String> {
+    let Some(trimmed) = raw.map(|text| text.trim().to_string()).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.contains(' ') || trimmed.contains('
+') || trimmed.contains('') {
+        return Err(format!("TOOLCHAIN_OVERRIDE_INVALID: invalid control characters in {tool} path"));
+    }
+    let path = std::path::Path::new(&trimmed);
+    let meta = std::fs::metadata(path).map_err(|e| {
+        format!("TOOLCHAIN_OVERRIDE_INVALID: {tool} path does not exist ({trimmed}): {e}")
+    })?;
+    if !meta.is_file() {
+        return Err(format!("TOOLCHAIN_OVERRIDE_INVALID: {tool} path is not a file ({trimmed})"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return Err(format!("TOOLCHAIN_OVERRIDE_INVALID: {tool} path is not executable ({trimmed})"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "exe" | "cmd" | "bat" | "com" | "ps1") {
+            return Err(format!("TOOLCHAIN_OVERRIDE_INVALID: {tool} path is not a Windows executable ({trimmed})"));
+        }
+    }
+    Ok(Some(trimmed))
+}
+
 pub async fn set_toolchain_override(
     app_handle: AppHandle,
     scope: Option<String>,
@@ -444,15 +476,10 @@ pub async fn set_toolchain_override(
     npm: Option<String>,
     pnpm: Option<String>,
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
-    let clean = |value: Option<String>| {
-        value
-            .map(|text| text.trim().to_string())
-            .filter(|text| !text.is_empty())
-    };
     let override_setting = config::ToolchainOverrideSetting {
-        node: clean(node),
-        npm: clean(npm),
-        pnpm: clean(pnpm),
+        node: validate_toolchain_override_path("node", node)?,
+        npm: validate_toolchain_override_path("npm", npm)?,
+        pnpm: validate_toolchain_override_path("pnpm", pnpm)?,
     };
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {

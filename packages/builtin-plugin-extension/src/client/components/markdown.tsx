@@ -16,7 +16,13 @@ const MD_BODY = [
 ].join(' ')
 
 export function MarkdownPreview(props: { text: string }): ReactElement {
-  const html = useMemo(() => DOMPurify.sanitize(marked.parse(props.text, { async: false, gfm: true, breaks: false })), [props.text])
+  const html = useMemo(
+    () => DOMPurify.sanitize(
+      marked.parse(props.text, { async: false, gfm: true, breaks: false }),
+      { FORBID_ATTR: ['target', 'rel'] },
+    ).replace(/<a\b/gi, '<a target="_blank" rel="noopener noreferrer"'),
+    [props.text],
+  )
   // eslint-disable-next-line react/dom-no-dangerously-set-innerhtml -- DOMPurify 净化后保留原生 HTML 属性语义
   return <div className={MD_BODY} dangerouslySetInnerHTML={{ __html: html }} />
 }
