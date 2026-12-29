@@ -852,6 +852,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn prepare_active_runtime_succeeds_with_readonly_core_root() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "dsh-core-runtime-ro-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let core = root.join("core");
+        let profile = root.join("profile");
+        std::fs::create_dir_all(&core).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        let core_binary = write_core_archive(&core);
+        std::fs::write(profile.join("package.json"), r#"{"dependencies":{}}"#).unwrap();
+
+        // Simulate Linux .deb installation under root-owned read-only /usr/lib/<product>/
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = prepare_active_runtime_at(
+            &RuntimePreparationPaths {
+                source: CoreSource::App,
+                core_root: &core,
+                core_binary: &core_binary,
+                profile: &profile,
+            },
+            &RuntimeCaches::default(),
+        );
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(result.is_ok(), "prepare_active_runtime_at should not write into read-only core_root: {result:?}");
+    }
+
     fn write_package_version(modules: &Path, name: &str, version: &str) {
         let dir = modules.join("@deepseek-ai").join(name);
         std::fs::create_dir_all(&dir).unwrap();
