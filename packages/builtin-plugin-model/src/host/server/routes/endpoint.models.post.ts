@@ -1,8 +1,8 @@
 import type { EventHandlerRequest } from 'h3'
 import type { IncomingMessage } from 'node:http'
 import type { TLSSocket } from 'node:tls'
-import type { EndpointModelsResponse, GetEndpointModelsQuery } from './index.types'
-import { defineEventHandler, getQuery } from 'h3'
+import type { EndpointModelsResponse, PostEndpointModelsBody } from './index.types'
+import { defineEventHandler, readBody } from 'h3'
 import { endpointModels } from '../../service/endpoint-models'
 
 const LOCALHOST_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
@@ -34,13 +34,21 @@ export default defineEventHandler<EventHandlerRequest, Promise<EndpointModelsRes
     event.res.status = 403
     return { ok: false, error: 'forbidden' }
   }
-  const query = getQuery<GetEndpointModelsQuery>(event)
+  let body: PostEndpointModelsBody | undefined
+  try {
+    body = await readBody<PostEndpointModelsBody>(event, { type: 'json' })
+  }
+  catch {
+    event.res.status = 400
+    return { ok: false, error: 'invalid request body' }
+  }
+  const payload = body && typeof body === 'object' ? body : {}
   const result = await endpointModels.list({
-    ns: typeof query.ns === 'string' ? query.ns : '',
-    profilePath: typeof query.profilePath === 'string' ? query.profilePath : undefined,
-    baseURL: typeof query.baseURL === 'string' ? query.baseURL : undefined,
-    apiKey: typeof query.apiKey === 'string' ? query.apiKey : undefined,
-    headers: typeof query.headers === 'string' ? query.headers : undefined,
+    ns: typeof payload.ns === 'string' ? payload.ns : '',
+    profilePath: typeof payload.profilePath === 'string' ? payload.profilePath : undefined,
+    baseURL: typeof payload.baseURL === 'string' ? payload.baseURL : undefined,
+    apiKey: typeof payload.apiKey === 'string' ? payload.apiKey : undefined,
+    headers: typeof payload.headers === 'string' ? payload.headers : undefined,
   })
   if (!result.ok) {
     event.res.status = 502

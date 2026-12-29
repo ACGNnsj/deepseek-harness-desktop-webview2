@@ -1,5 +1,5 @@
 import type { LlmDiscoveredModel } from '../types/remotes.ts'
-import { getEndpointModels, postConfigOpen } from '../apis'
+import { postConfigOpen, postEndpointModels } from '../apis'
 
 export interface EndpointProbe {
   settingsNs: string
@@ -29,7 +29,7 @@ export interface ModelDiscoveryChannel {
 
 async function fetchEndpointModels(probe: EndpointProbe): Promise<ModelCapacityFetch> {
   try {
-    const response = await getEndpointModels({
+    const response = await postEndpointModels({
       ns: probe.settingsNs,
       profilePath: JSON.stringify([...probe.profilePath]),
       ...probe.baseURL === undefined || probe.baseURL.length === 0 ? {} : { baseURL: probe.baseURL },
