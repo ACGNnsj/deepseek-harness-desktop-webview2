@@ -82,7 +82,14 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           TESTFLIGHT_BETA_GROUP_ID: ${{ vars.TESTFLIGHT_BETA_GROUP_ID }}
-        run: python3 .github/scripts/ios-beta-review.py ${{ inputs.check_only && '--check' || '' }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+        shell: bash
+        run: |
+          args=(.github/scripts/ios-beta-review.py)
+          if [ "$CHECK_ONLY" = "true" ]; then
+            args+=(--check)
+          fi
+          python3 "${args[@]}"
 
       - name: Always remove temporary API key
         if: always()

@@ -240,11 +240,11 @@ jobs:
   finalize:
     name: Publish Nightly Release
     needs: [prepare, build-macos, build-windows, build-linux]
-    # macos 聚合结果不做枚举白名单限制，避免队列取消返回意外状态导致误跳过；
-    # 产物是否完整由下方 Verify 步骤报错拦截，不会静默发残缺 nightly。
+    # 允许 macOS 队列超时被取消（cancelled），但不允许真实构建失败（failure）静默发布残缺 nightly。
     if: >-
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') &&
       needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success'
     runs-on: ubuntu-latest

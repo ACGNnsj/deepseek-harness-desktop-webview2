@@ -134,7 +134,16 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
+          NIGHTLY_VERSION: ${{ inputs.version }}
+          TARGET: ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          $tauriArgs = @('tauri', 'build')
+          if ($env:NIGHTLY_VERSION) {
+            $tauriArgs += @('--config', 'src-tauri/tauri.nightly.conf.json')
+          }
+          $tauriArgs += @('--target', $env:TARGET, '--config', 'release-msi-version.tmp.json')
+          pnpm @tauriArgs
 
       - name: Build offline application
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag != ''
@@ -147,22 +156,26 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: pwsh
         run: |
-          if (Test-Path S:\) { throw "S: is already in use" }
-          subst S: "$env:GITHUB_WORKSPACE"
-          if ($LASTEXITCODE -ne 0) { throw "Failed to map the build workspace" }
+          $drive = @('S:', 'T:', 'U:', 'V:', 'W:', 'X:', 'Y:', 'Z:') | Where-Object { -not (Test-Path "$_\") } | Select-Object -First 1
+          if (-not $drive) { throw "No free drive letter (S:-Z:) available for subst" }
+          subst $drive "$env:GITHUB_WORKSPACE"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to map the build workspace to $drive" }
           try {
-            Set-Location S:\apps\desktop
+            Set-Location "$drive\apps\desktop"
             # NSIS cannot open long resource paths; pnpm --filter resolves the short drive back to the long path.
             node ../../node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis
             if ($LASTEXITCODE -ne 0) { throw "Offline installer build failed" }
           } finally {
             Set-Location "$env:GITHUB_WORKSPACE"
-            subst S: /D
+            subst $drive /D
           }
 
       - name: Normalize release asset names
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
-        run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: pwsh
+        run: node scripts/rename-release-assets.mjs "apps/desktop/src-tauri/target/$env:TARGET/release/bundle/nsis" "apps/desktop/src-tauri/target/$env:TARGET/release/bundle/msi"
 
       - name: Upload build outputs
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''

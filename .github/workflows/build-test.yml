@@ -87,10 +87,23 @@ jobs:
       # 不注入任何签名/公证 secrets，产出未签名（unsigned/no-notarized）bundle，
       # 依然完整走一遍 beforeBuildCommand（build:plugins + 前端）+ cargo release 构建。
       - name: Build package
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config src-tauri/tauri.macos-bundle.conf.json
+        env:
+          TARGET: ${{ matrix.target }}
+          NIGHTLY: ${{ inputs.nightly }}
+        shell: bash
+        run: |
+          tauri_args=(tauri build --target "$TARGET")
+          if [ "$NIGHTLY" = "true" ]; then
+            tauri_args+=(--config src-tauri/tauri.nightly.conf.json)
+          fi
+          tauri_args+=(--config src-tauri/tauri.macos-bundle.conf.json)
+          pnpm "${tauri_args[@]}"
 
       - name: Normalize release asset names
-        run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: node scripts/rename-release-assets.mjs "apps/desktop/src-tauri/target/$TARGET/release/bundle/dmg"
 
       - name: Upload build outputs
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -143,7 +156,15 @@ jobs:
         run: node scripts/stamp-version.mjs 0.0.0-nightly.test
 
       - name: Build packages
-        run: pnpm tauri build --bundles appimage,deb ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }}
+        env:
+          NIGHTLY: ${{ inputs.nightly }}
+        shell: bash
+        run: |
+          tauri_args=(tauri build --bundles appimage,deb)
+          if [ "$NIGHTLY" = "true" ]; then
+            tauri_args+=(--config src-tauri/tauri.nightly.conf.json)
+          fi
+          pnpm "${tauri_args[@]}"
 
       - name: Fix AppImage host libraries and GTK backend
         shell: bash
@@ -227,7 +248,16 @@ jobs:
           "
 
       - name: Build packages
-        run: pnpm tauri build ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config release-msi-version.tmp.json
+        env:
+          NIGHTLY: ${{ inputs.nightly }}
+        shell: pwsh
+        run: |
+          $tauriArgs = @('tauri', 'build')
+          if ($env:NIGHTLY -eq 'true') {
+            $tauriArgs += @('--config', 'src-tauri/tauri.nightly.conf.json')
+          }
+          $tauriArgs += @('--config', 'release-msi-version.tmp.json')
+          pnpm @tauriArgs
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/release/bundle/nsis apps/desktop/src-tauri/target/release/bundle/msi

@@ -34,7 +34,7 @@ for (const file of ['apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri
 }
 run('git', ['init', '-q', repo])
 run('git', ['-C', repo, 'add', '.'])
-for (const name of ['tauri-runtime-electron', 'electron-rs', 'tauri-plugin-notifications']) {
+for (const name of ['tauri-plugin-notifications']) {
   const dir = join(repo, 'crates', name)
   mkdirSync(dir, { recursive: true })
   run('git', ['init', '-q', dir])
@@ -77,12 +77,12 @@ check('SRPM fills Next metadata, picks highest release and includes required sub
   assert.match(spec, /MimeType=x-scheme-handler\/dsh/)
   assert.doesNotMatch(spec, /@[A-Z_]+@/)
   const files = run('bash', ['-c', 'tar -tzf source.tar.gz', '_'], { cwd: join(work, 'output') }).trim().split('\n')
-  for (const name of ['tauri-runtime-electron', 'electron-rs', 'tauri-plugin-notifications']) {
+  for (const name of ['tauri-plugin-notifications']) {
     assert.ok(files.includes(`dsh-tauri-beta-0.3.0~pre.alpha.2/crates/${name}/Cargo.toml`))
   }
   assert.ok(files.every(file => !/untracked-secret|\/source\/|\.temp-sentinel|\/\.git\//.test(file)))
   const source = join(repo, 'apps/desktop/src-tauri')
-  for (const file of ['target/release/deepseek-harness-desktop', 'resources/manifest.jsonc', 'target/electron/linux-x64/electron', 'target/electron/linux-x64/chrome-sandbox', 'target/electron/linux-x64/runtime/main.cjs', 'icons/32x32.png', 'icons/128x128.png', 'icons/128x128@2x.png', 'icons/icon.png']) {
+  for (const file of ['target/release/deepseek-harness-desktop', 'resources/manifest.jsonc', 'icons/32x32.png', 'icons/128x128.png', 'icons/128x128@2x.png', 'icons/icon.png']) {
     put(join(source, file), file)
   }
   const buildroot = join(work, 'buildroot').replaceAll('\\', '/')
@@ -93,7 +93,6 @@ check('SRPM fills Next metadata, picks highest release and includes required sub
       return macros[key]
     })
   run('bash', ['-eu', '-c', install], { cwd: repo })
-  assert.equal(readFileSync(join(buildroot, 'usr/lib/DeepSeek Harness/runtime/linux-x64/runtime/main.cjs'), 'utf8'), 'target/electron/linux-x64/runtime/main.cjs')
   assert.equal(readFileSync(join(buildroot, 'usr/lib/DeepSeek Harness/resources/manifest.jsonc'), 'utf8'), 'resources/manifest.jsonc')
   assert.match(readFileSync(join(buildroot, 'usr/share/applications/DeepSeek Harness.desktop'), 'utf8'), /Exec=deepseek-harness-desktop[\s\S]*MimeType=x-scheme-handler\/dsh/)
 })
@@ -112,5 +111,5 @@ check('SRPM keeps cross-arch Tailwind bindings out of automatic requires', () =>
   for (const arch of ['x64', 'arm64']) {
     assert.match(`${appdir}/resources/node_modules/@tailwindcss/oxide-linux-${arch}-gnu/tailwindcss-oxide.linux-${arch}-gnu.node`, pattern)
   }
-  assert.doesNotMatch(`${appdir}/runtime/linux-x64/electron`, pattern)
+  assert.doesNotMatch(`${appdir}/resources/manifest.jsonc`, pattern)
 })

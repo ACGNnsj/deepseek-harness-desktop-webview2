@@ -116,16 +116,24 @@ runs:
         APPLE_ID: ${{ inputs.apple-id }}
         APPLE_PASSWORD: ${{ inputs.apple-password }}
         APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+        SIGNED: ${{ steps.signing.outputs.signed }}
+        NIGHTLY_VERSION: ${{ inputs.version }}
+        TARGET: ${{ inputs.target }}
       # 公证走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain -1009
       # "offline" 会让整次打包失败；重试即可规避，非网络类失败立刻放弃。
       run: |
-        if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+        if [ "$SIGNED" != "true" ]; then
           export APPLE_SIGNING_IDENTITY="-"
           unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
         fi
+        tauri_args=(tauri build)
+        if [ -n "$NIGHTLY_VERSION" ]; then
+          tauri_args+=(--config src-tauri/tauri.nightly.conf.json)
+        fi
+        tauri_args+=(--target "$TARGET" --config src-tauri/tauri.macos-bundle.conf.json)
         for attempt in 1 2 3; do
           log="tauri-build-$attempt.log"
-          if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ inputs.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+          if pnpm "${tauri_args[@]}" 2>&1 | tee "$log"; then
             exit 0
           fi
           if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
@@ -150,17 +158,19 @@ runs:
         APPLE_ID: ${{ inputs.apple-id }}
         APPLE_PASSWORD: ${{ inputs.apple-password }}
         APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+        SIGNED: ${{ steps.signing.outputs.signed }}
+        TARGET: ${{ inputs.target }}
       # 公证（notarize）走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain
       # -1009 "offline" 直接让整次打包失败。代码签名与产物就绪都不是原因，重试即可
       # 规避；只有非网络类失败才立刻放弃，避免把真实错误耗成多次重试。
       run: |
-        if [ "${{ steps.signing.outputs.signed }}" != "true" ]; then
+        if [ "$SIGNED" != "true" ]; then
           export APPLE_SIGNING_IDENTITY="-"
           unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
         fi
         for attempt in 1 2 3; do
           log="tauri-build-$attempt.log"
-          if pnpm tauri build --target ${{ inputs.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+          if pnpm tauri build --target "$TARGET" --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
             exit 0
           fi
           if [ "$attempt" -eq 3 ] || ! grep -Eq 'NSURLError|Internet connection appears to be offline' "$log"; then
@@ -180,7 +190,9 @@ runs:
     - name: Normalize release asset names
       if: inputs.bundle-dsh-tag == ''
       shell: bash
-      run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ inputs.target }}/release/bundle/dmg
+      env:
+        TARGET: ${{ inputs.target }}
+      run: node scripts/rename-release-assets.mjs "apps/desktop/src-tauri/target/$TARGET/release/bundle/dmg"
 
     - name: Upload build output
       if: inputs.bundle-dsh-tag == ''

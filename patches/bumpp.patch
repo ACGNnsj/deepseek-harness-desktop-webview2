@@ -24,7 +24,7 @@ index 8faa3939..abd3a653 100644
  	if (file.data.version == null) return modified;
  	if (file.data.version !== newVersion) {
  		file.modified.push([["version"], newVersion]);
-@@ -6394,6 +6400,94 @@ async function updateManifestFile(relPath, operation) {
+@@ -6394,6 +6400,99 @@ async function updateManifestFile(relPath, operation) {
  	return modified;
  }
  /**
@@ -37,12 +37,16 @@ index 8faa3939..abd3a653 100644
 +	const { currentVersion, newVersion } = operation.state;
 +	let modified = false;
 +	const file = await readTextFile(relPath, cwd);
-+	// Match version in [package] section: version = "x.y.z"
-+	const versionPattern = new RegExp(`(^\\s*version\\s*=\\s*["']?)${currentVersion.replace(/(\W)/g, "\\$1")}(["']?\\s*$)`, "m");
-+	if (versionPattern.test(file.data)) {
-+		file.data = file.data.replace(versionPattern, `$1${newVersion}$2`);
-+		await writeTextFile(file);
-+		modified = true;
++	const packageSectionMatch = file.data.match(/(^\[package\][^\n]*\r?\n)([\s\S]*?)(?=^\[|(?![\s\S]))/m);
++	if (packageSectionMatch) {
++		const escapedCurrentVersion = currentVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++		const versionPattern = new RegExp(`(^\\s*version\\s*=\\s*["']?)${escapedCurrentVersion}(["']?\\s*$)`, "m");
++		if (versionPattern.test(packageSectionMatch[2])) {
++			const updatedBody = packageSectionMatch[2].replace(versionPattern, `$1${newVersion}$2`);
++			file.data = file.data.replace(packageSectionMatch[0], `${packageSectionMatch[1]}${updatedBody}`);
++			await writeTextFile(file);
++			modified = true;
++		}
 +	}
 +	return modified;
 +}
@@ -57,24 +61,25 @@ index 8faa3939..abd3a653 100644
 +	let modified = false;
 +	const file = await readTextFile(relPath, cwd);
 +	// Only update the main package version, not dependencies.
-+	// Read the package name from Cargo.toml to identify the main package.
++	// Read the package name from Cargo.toml [package] section to identify the main package.
 +	const lockDir = path$1.dirname(path$1.join(cwd, relPath));
 +	const cargoTomlPath = path$1.join(lockDir, "Cargo.toml");
 +	let packageName = null;
 +	if (existsSync(cargoTomlPath)) {
 +		const cargoTomlRelPath = path$1.relative(cwd, cargoTomlPath);
 +		const cargoTomlContent = await readTextFile(cargoTomlRelPath, cwd);
-+		const nameMatch = cargoTomlContent.data.match(/^name\s*=\s*["']([^"']+)["']/m);
++		const pkgSection = cargoTomlContent.data.match(/^\[package\][^\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
++		const nameMatch = pkgSection?.[1].match(/^\s*name\s*=\s*["']([^"']+)["']/m);
 +		if (nameMatch) {
 +			packageName = nameMatch[1];
 +		}
 +	}
 +	if (packageName) {
-+		// Match version only for the main package: [[package]] followed by
-+		// name = "package-name" followed by version = "x.y.z"
++		// Match version only within the single [[package]] block for packageName.
 +		const escapedPackageName = packageName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 +		const escapedCurrentVersion = currentVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-+		const mainPackagePattern = new RegExp(`(\\[\\[package\\]\\][\\s\\S]*?name\\s*=\\s*["']${escapedPackageName}["'][\\s\\S]*?version\\s*=\\s*["']?)${escapedCurrentVersion}(["'])`, "m");
++		const blockSpan = "(?:(?!\\r?\\n\\[\\[package\\]\\])[\\s\\S])*?";
++		const mainPackagePattern = new RegExp(`(\\[\\[package\\]\\]${blockSpan}name\\s*=\\s*["']${escapedPackageName}["']${blockSpan}version\\s*=\\s*["']?)${escapedCurrentVersion}(["'])`, "m");
 +		if (mainPackagePattern.test(file.data)) {
 +			file.data = file.data.replace(mainPackagePattern, `$1${newVersion}$2`);
 +			await writeTextFile(file);
