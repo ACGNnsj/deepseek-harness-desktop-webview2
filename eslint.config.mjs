@@ -11,4 +11,14 @@ export default antfu({
 }, {
   files: ['tests/**/*.{ts,tsx}'],
   rules: { 'style/max-statements-per-line': 'off' },
+}, {
+  files: ['apps/desktop/src/**/*.{ts,tsx}'],
+  rules: {
+    'no-restricted-imports': ['error', {
+      patterns: [{
+        group: ['**/packages/builtin-plugin-*', '**/packages/builtin-plugin-*/**'],
+        message: 'Use explicit workspace subpath aliases (e.g. dsh-tauri/*, dsh-tauri-ui/*) instead of relative imports into packages/builtin-plugin-*.',
+      }],
+    }],
+  },
 })

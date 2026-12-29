@@ -158,12 +158,10 @@ impl Default for PluginServices {
 }
 
 pub(crate) type DownloadDigests = Arc<Mutex<HashMap<usize, String>>>;
-pub(crate) type ExtractLocks = Arc<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>>;
 
 #[derive(Clone, Default)]
 pub struct DownloadServices {
     pub download_digests: DownloadDigests,
-    pub extract_locks: ExtractLocks,
     pub cooldown_until: Arc<Mutex<Option<std::time::Instant>>>,
     pub update_download_lock: Arc<tokio::sync::Mutex<()>>,
 }

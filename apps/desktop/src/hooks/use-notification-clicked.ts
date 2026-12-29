@@ -1,8 +1,8 @@
 import type { PluginListener } from '@tauri-apps/api/core'
 import type { NotificationExtra } from './use-notification-action'
 import { onNotificationClicked } from '@choochmeque/tauri-plugin-notifications-api'
+import { isNativeNotificationAvailable } from 'dsh-tauri/client/tauri'
 import { useEffect, useRef } from 'react'
-import { isNativeNotificationAvailable } from '../../../../packages/builtin-plugin-tauri/src/client/service/tauri'
 
 export interface NotificationClickEvent {
   id?: number

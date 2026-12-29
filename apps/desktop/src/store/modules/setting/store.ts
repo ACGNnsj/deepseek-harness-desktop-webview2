@@ -1,8 +1,7 @@
 import type { AppSettingUpdate, ZoomAction } from './types'
+import { APPEARANCE_DEFAULTS, normalizeAppearance } from 'dsh-tauri/appearance'
 import { defineStore } from 'valtio-define'
 import { commands, events, unwrapIpc } from '@/ipc'
-
-import { APPEARANCE_DEFAULTS, normalizeAppearance } from '../../../../../../packages/builtin-plugin-tauri/src/shared/appearance'
 import { ZOOM_FACTOR_STEP } from './constants'
 import { normalizeZoomFactor } from './utils'
 
