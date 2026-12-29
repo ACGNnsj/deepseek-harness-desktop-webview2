@@ -315,11 +315,15 @@ export const bootActions = {
       // 每次启动都做纯本地运行时检查：旧版本升级后 installed 仍为 true，但新版
       // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
       // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
+      if (!Object.is(token, runtime.bootToken))
+        return
       const [runtimeInfo, , ready] = await Promise.all([
         unwrapIpc(commands.getRuntimeInfo()),
         setting.refresh(),
         unwrapIpc(commands.runtimeReady()),
       ])
+      if (!Object.is(token, runtime.bootToken))
+        return
       this.serviceUrl = runtimeInfo.service_url
       this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
       mark('runtime-info')
@@ -328,12 +332,19 @@ export const bootActions = {
       // 而本次 boot 的判断应当基于「启动开始时是否已安装」
       const config = { ...setting.$state }
       mark(`runtime-ready:${ready}`)
-      if (!ready || !config.installed) {
-        if (!ready) {
+      const pkgRepairPending = ready && config.installed && config.core_asar === false
+        ? await commands.pkgDirectoryRepairPending()
+        : false
+      if (!Object.is(token, runtime.bootToken))
+        return
+      if (!ready || !config.installed || pkgRepairPending) {
+        if (!ready || pkgRepairPending) {
           this.status = 'installing'
           this.installer = { ...initialInstaller, title: i18next.t('status.installing') }
         }
         await unwrapIpc(commands.installDependencies())
+        if (!Object.is(token, runtime.bootToken))
+          return
       }
 
       // 内置插件自愈是独立、显式且有界的启动阶段。后端 heartbeat 只延长无活动

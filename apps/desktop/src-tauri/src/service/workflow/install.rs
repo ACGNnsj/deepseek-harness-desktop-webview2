@@ -8,6 +8,62 @@ use crate::service::download::Installable;
 
 use super::process::{has_owned_process, stop, terminate_stale_harness_processes};
 
+#[derive(Debug)]
+pub struct InstallFailure {
+    pub message: String,
+    pub committed: bool,
+    pub service_was_running: bool,
+    pub service_restored: bool,
+    pub previous_core_runnable: bool,
+}
+
+impl InstallFailure {
+    fn early(message: String) -> Self {
+        Self {
+            message,
+            committed: false,
+            service_was_running: false,
+            service_restored: false,
+            previous_core_runnable: false,
+        }
+    }
+}
+
+impl From<String> for InstallFailure {
+    fn from(message: String) -> Self {
+        Self::early(message)
+    }
+}
+
+impl std::fmt::Display for InstallFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+struct RunningCoreSnapshot {
+    root: std::path::PathBuf,
+    binary: std::path::PathBuf,
+}
+
+impl RunningCoreSnapshot {
+    fn capture(app_handle: &crate::AppHandle) -> Self {
+        Self {
+            root: config::dependencies::active_root(
+                app_handle,
+                config::dependencies::DEP_DSH,
+            ),
+            binary: crate::service::core::active_dsh_binary(app_handle),
+        }
+    }
+
+    fn matches(&self, app_handle: &crate::AppHandle) -> bool {
+        self.root
+            == config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
+            && self.binary == crate::service::core::active_dsh_binary(app_handle)
+    }
+}
+
 pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
     app_handle: &crate::AppHandle<R>,
     core_asar: bool,
@@ -45,13 +101,15 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
                     ))
         })
     } else {
-        dsh_latest.is_some_and(|info| {
-            dsh_version.is_some_and(|target| installed_version.as_deref() != Some(target))
-                || (!local_active
-                    && !download::record_matches_latest_release(
-                        config::get_dsh_pkg_commit(app_handle).as_deref(),
-                        config::get_dsh_pkg_tag(app_handle).as_deref(),
-                        info,
+        dsh_version.is_some_and(|target| {
+            installed_version.as_deref() != Some(target)
+                || (crate::service::core::directory_core_uses_pkg()
+                    && crate::service::core::active_is_managed_npm_directory(app_handle)
+                    && !crate::service::core::is_pkg_directory_slot(
+                        &config::dependencies::active_root(
+                            app_handle,
+                            config::dependencies::DEP_DSH,
+                        ),
                     ))
         })
     }
@@ -67,15 +125,19 @@ pub async fn install(
     app_handle: &crate::AppHandle,
     mut dsh_latest: Option<download::LatestDshPkg>,
     dsh_version: Option<String>,
-) -> Result<bool, String> {
+) -> Result<bool, InstallFailure> {
     let services = ensure_services(app_handle);
     let _transition =
         super::process::acquire_core_transition_for_install(&services.workflow).await?;
     ctx.require_exclusive()?;
     log::info!("Starting installation process");
+    let had_running = has_owned_process(ctx);
+    let stopped_core = had_running.then(|| RunningCoreSnapshot::capture(app_handle));
+    let mut core_committed = false;
     // dsh 任务实际下载解压时置 true
     let mut dsh_updated = false;
 
+    let result: Result<bool, String> = async {
     // 安装前先停止本应用持有的 Harness 服务：运行中的 node 进程会把
     // 原生模块 DLL（如 sharp 的 libvips-42.dll）加载进内存并锁住文件，
     // 不停止的话覆盖解压必然失败（Windows os error 32）。
@@ -160,15 +222,12 @@ pub async fn install(
         // 同一 git commit（record_commit 不变），只比 commit 会把 rc.8 之于
         // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
         // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
-        let dsh_target = dsh_latest
-            .as_ref()
-            .and_then(|info| download::parse_version_from_tag(&info.tag));
         let outdated = kind == download::InstallKind::Dsh
             && dsh_task_outdated(
                 app_handle,
-                config::get_store_dat_setting(app_handle).core_asar,
+                core_asar,
                 dsh_latest.as_ref(),
-                dsh_target.as_deref(),
+                dsh_version.as_deref(),
             );
         if task.check_installed(app_handle) && !outdated {
             log::debug!(
@@ -196,8 +255,10 @@ pub async fn install(
                 &version,
                 &mut tracker,
                 &npm_registry,
+                crate::service::core::PkgInstallSite::CallerSerialized,
             )
             .await?;
+            core_committed = true;
             tracker.skip_phases(1);
             crate::service::core::ensure_app_core_supported(&ensure_services(app_handle).caches, 
                 &dest,
@@ -285,6 +346,7 @@ pub async fn install(
         log::debug!("Installation path: {:?}", dest);
         download::ensure_extract(&tracker, name, buffer, dest.clone()).await?;
         if kind == download::InstallKind::Dsh {
+            core_committed = true;
             config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(dest));
         }
         log::info!("Extraction completed");
@@ -309,6 +371,107 @@ pub async fn install(
     );
 
     Ok(dsh_updated)
+    }.await;
+
+    let previous_core_runnable = download::Dsh.check_installed(app_handle);
+    match result {
+        Ok(updated) => {
+            if !updated && had_running && !core_committed && !has_owned_process(ctx) {
+                let snapshot = stopped_core.as_ref().expect("running core snapshot");
+                return match restore_previous_service(
+                    ctx,
+                    app_handle,
+                    _transition,
+                    snapshot,
+                    previous_core_runnable,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        log::warn!(
+                            "Installation made no changes after stopping the running service; restored the previous core"
+                        );
+                        Ok(false)
+                    }
+                    Err(restore_error) => Err(InstallFailure {
+                        message: format!(
+                            "installation made no changes but restoring the previous service failed: {restore_error}"
+                        ),
+                        committed: false,
+                        service_was_running: true,
+                        service_restored: false,
+                        previous_core_runnable,
+                    }),
+                };
+            }
+            Ok(updated)
+        }
+        Err(error) => {
+            if !core_committed && had_running && !has_owned_process(ctx) && previous_core_runnable {
+                let snapshot = stopped_core.as_ref().expect("running core snapshot");
+                return match restore_previous_service(
+                    ctx,
+                    app_handle,
+                    _transition,
+                    snapshot,
+                    previous_core_runnable,
+                )
+                .await
+                {
+                    Ok(()) => Err(InstallFailure {
+                        message: error,
+                        committed: false,
+                        service_was_running: true,
+                        service_restored: true,
+                        previous_core_runnable: true,
+                    }),
+                    Err(restore_error) => Err(InstallFailure {
+                        message: format!(
+                            "{error}; restoring the previous service failed: {restore_error}"
+                        ),
+                        committed: false,
+                        service_was_running: true,
+                        service_restored: false,
+                        previous_core_runnable: true,
+                    }),
+                };
+            }
+            Err(InstallFailure {
+                message: error,
+                committed: core_committed,
+                service_was_running: had_running,
+                service_restored: false,
+                previous_core_runnable,
+            })
+        }
+    }
+}
+
+async fn restore_previous_service(
+    ctx: &super::instances::ProfileCtx,
+    app_handle: &crate::AppHandle,
+    transition: tokio::sync::OwnedMutexGuard<()>,
+    snapshot: &RunningCoreSnapshot,
+    previous_core_runnable: bool,
+) -> Result<(), String> {
+    if !previous_core_runnable {
+        return Err("previous core is no longer runnable".to_string());
+    }
+    if !config::get_store_dat_setting(app_handle).installed {
+        return Err("installed flag no longer marks the runtime ready".to_string());
+    }
+    if !snapshot.matches(app_handle) {
+        return Err(
+            "active core changed after the previous service was stopped; refusing to start a different core"
+                .to_string(),
+        );
+    }
+    ctx.require_exclusive()?;
+    super::start_with_transition(ctx, app_handle.clone(), transition).await?;
+    if !has_owned_process(ctx) {
+        return Err("previous core service did not start".to_string());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

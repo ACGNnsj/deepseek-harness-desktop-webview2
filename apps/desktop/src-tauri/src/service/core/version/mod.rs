@@ -44,7 +44,7 @@ fn dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::deps_root(app_handle)
 }
 
-fn same_dir(left: &Path, right: &Path) -> bool {
+pub(super) fn same_dir(left: &Path, right: &Path) -> bool {
     match (dunce::canonicalize(left), dunce::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => dunce::simplified(left) == dunce::simplified(right),

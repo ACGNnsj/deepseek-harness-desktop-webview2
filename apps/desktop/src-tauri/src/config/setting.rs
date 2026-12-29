@@ -121,6 +121,9 @@ pub struct Setting {
     /// 核心 npm 渠道使用的 registry 地址；空值表示按地区自动选择官方源或 npmmirror。
     #[serde(default)]
     pub core_npm_registry: Option<String>,
+    /// 包管理器偏好：`auto` 保持现有探测顺序，显式值让本地核心探测、更新优先所选包管理器。
+    #[serde(default = "default_package_manager")]
+    pub package_manager: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -150,6 +153,7 @@ pub struct ToolchainOverrideSetting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pnpm: Option<String>,
 }
+
 
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
 pub const ZOOM_FACTOR_MAX: f64 = 2.0;
@@ -198,6 +202,25 @@ fn default_cli_link_enabled() -> bool {
 pub const TOOLCHAIN_MODE_AUTO: &str = "auto";
 pub const TOOLCHAIN_MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
 pub const TOOLCHAIN_MODE_ALWAYS_BUNDLED: &str = "always_bundled";
+
+pub const PACKAGE_MANAGER_AUTO: &str = "auto";
+pub const PACKAGE_MANAGER_NPM: &str = "npm";
+pub const PACKAGE_MANAGER_PNPM: &str = "pnpm";
+
+fn default_package_manager() -> String {
+    PACKAGE_MANAGER_AUTO.to_string()
+}
+
+pub fn normalize_package_manager(value: &str) -> String {
+    match value {
+        PACKAGE_MANAGER_AUTO | PACKAGE_MANAGER_NPM | PACKAGE_MANAGER_PNPM => value.to_string(),
+        _ => default_package_manager(),
+    }
+}
+
+pub fn package_manager_preference<R: Runtime>(app_handle: &AppHandle<R>) -> String {
+    normalize_package_manager(&get_store_dat_setting(app_handle).package_manager)
+}
 
 fn default_toolchain_mode() -> String {
     TOOLCHAIN_MODE_AUTO.to_string()
@@ -313,6 +336,7 @@ fn normalize_setting(setting: &mut Setting) {
         .core_npm_registry
         .take()
         .and_then(|value| normalize_plugin_registry(&value));
+    setting.package_manager = normalize_package_manager(&setting.package_manager);
 }
 
 /// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
@@ -383,6 +407,7 @@ impl Default for Setting {
             dependencies_root: None,
             plugin_registry: None,
             core_npm_registry: None,
+            package_manager: default_package_manager(),
         }
     }
 }
@@ -526,6 +551,7 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.plugin_registry.clone_from(&current.plugin_registry);
     replacement.dsh_core_version.clone_from(&current.dsh_core_version);
     replacement.core_npm_registry.clone_from(&current.core_npm_registry);
+    replacement.package_manager.clone_from(&current.package_manager);
     replacement
 }
 
@@ -793,7 +819,8 @@ pub fn get_core_npm_registry(app_handle: &AppHandle) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
+        default_close_action, default_zoom_factor, normalize_close_action,
+        normalize_package_manager, normalize_plugin_registry, normalize_setting,
         normalize_update_mirror, normalize_zoom_factor, preserve_persisted_fields,
         apply_changed_value, resolve_e2e_app_data_dir, resolve_store_dat_file,
         restore_changed_value, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
@@ -1466,4 +1493,39 @@ mod tests {
         assert_eq!(super::normalize_core_version("not-a-version"), None);
     }
 
+    #[test]
+    fn package_manager_preference_defaults_normalizes_and_survives_legacy_writes() {
+        let legacy: Setting = serde_json::from_value(serde_json::json!({
+            "installed": true,
+            "port": 4099,
+            "auto_start": true,
+            "language": "en-US"
+        }))
+        .expect("legacy setting should deserialize");
+        assert_eq!(legacy.package_manager, "auto");
+        assert_eq!(normalize_package_manager(&legacy.package_manager), "auto");
+
+        for raw in ["", "AUTO", "yarn", "pnpm ", "npm;drop"] {
+            assert_eq!(normalize_package_manager(raw), "auto", "{raw}");
+        }
+        assert_eq!(normalize_package_manager("npm"), "npm");
+        assert_eq!(normalize_package_manager("pnpm"), "pnpm");
+
+        let tampered: Setting = serde_json::from_value(serde_json::json!({
+            "installed": true,
+            "port": 4099,
+            "auto_start": true,
+            "language": "en-US",
+            "package_manager": "bogus"
+        }))
+        .expect("tampered setting should deserialize");
+        let normalized = setting_from_value(Some(&serde_json::to_value(tampered).unwrap()));
+        assert_eq!(normalized.package_manager, "auto");
+        assert_eq!(normalized.port, 4099);
+
+        let mut current = Setting::default();
+        current.package_manager = "pnpm".to_string();
+        let replacement = preserve_persisted_fields(Setting::default(), &current);
+        assert_eq!(replacement.package_manager, "pnpm");
+    }
 }
