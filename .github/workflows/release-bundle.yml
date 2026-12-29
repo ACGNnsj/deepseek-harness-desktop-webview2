@@ -1,7 +1,7 @@
 name: Build & Release (Offline Bundle)
 
 # 离线安装包：在普通发布流程（release.yml）成功后追加一次带资源构建。
-# 产物把 npm CLI、推荐 dsh 内核、pnpm 随安装包分发（Node 由 Electron 提供），并在构建期把
+# 产物把 npm CLI、推荐 dsh 内核、pnpm 随安装包分发，并在构建期把
 # `resources/manifest.jsonc` 的托管根改写成 `$Resources/...`，首次启动直接使用
 # 随包资源，全程不联网。只随包启动 dsh 必需的资源：MinGit 默认不携带（git 托管的
 # 能力在真正使用时才需要，`bundle_git` 可显式开启）。
@@ -324,9 +324,11 @@ jobs:
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
       ((github.event_name != 'workflow_dispatch' &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') &&
         needs.build-windows.result == 'success' &&
         needs.build-linux.result == 'success') ||
        (github.event_name == 'workflow_dispatch' &&
+        (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled' || needs.build-macos.result == 'skipped') &&
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest
@@ -338,8 +340,12 @@ jobs:
           needs.build-macos.result != 'success' ||
           needs.build-windows.result != 'success' ||
           needs.build-linux.result != 'success'
+        env:
+          MACOS_RESULT: ${{ needs.build-macos.result }}
+          WINDOWS_RESULT: ${{ needs.build-windows.result }}
+          LINUX_RESULT: ${{ needs.build-linux.result }}
         run: |
-          echo "::warning::Some platform builds did not succeed (macos=${{ needs.build-macos.result }}, windows=${{ needs.build-windows.result }}, linux=${{ needs.build-linux.result }}); publishing only the offline bundles that were built."
+          echo "::warning::Some platform builds did not succeed (macos=$MACOS_RESULT, windows=$WINDOWS_RESULT, linux=$LINUX_RESULT); publishing only the offline bundles that were built."
 
       - name: Download build outputs
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -423,11 +429,30 @@ jobs:
             fi
           fi
           mapfile -d '' assets < <(find upload -type f ! -name 'SHA256SUMS-bundle.txt' -print0)
-          (
-            for f in "${assets[@]}"; do
-              printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
-            done
-          ) | LC_ALL=C sort -k2,2 > upload/SHA256SUMS-bundle.txt
+          existing_sums="$(mktemp)"
+          new_sums="$(mktemp)"
+          trap 'rm -f "$existing_sums" "$new_sums"' EXIT
+          if ! gh release download "$RELEASE_TAG" -p 'SHA256SUMS-bundle.txt' -O "$existing_sums" 2>/dev/null; then
+            : > "$existing_sums"
+          fi
+          for f in "${assets[@]}"; do
+            printf '%s  %s\n' "$(sha256sum "$f" | awk '{print $1}')" "$(basename "$f")"
+          done > "$new_sums"
+          awk '
+            function fname(line, idx) {
+              idx = index(line, "  ")
+              return idx > 0 ? substr(line, idx + 2) : ""
+            }
+            NR == FNR {
+              k = fname($0)
+              if (k != "") { seen[k] = 1; print }
+              next
+            }
+            {
+              k = fname($0)
+              if (k != "" && !(k in seen)) print
+            }
+          ' "$new_sums" "$existing_sums" | LC_ALL=C sort -k2,2 > upload/SHA256SUMS-bundle.txt
           assets+=(upload/SHA256SUMS-bundle.txt)
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           if [ "$PRERELEASE" = "true" ]; then

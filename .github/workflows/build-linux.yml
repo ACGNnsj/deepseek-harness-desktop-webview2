@@ -112,7 +112,14 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build --bundles appimage,deb ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }}
+          NIGHTLY_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          tauri_args=(tauri build --bundles appimage,deb)
+          if [ -n "$NIGHTLY_VERSION" ]; then
+            tauri_args+=(--config src-tauri/tauri.nightly.conf.json)
+          fi
+          pnpm "${tauri_args[@]}"
 
       # 只出 deb：AppImage 由 linuxdeploy 打包，而离线包往 AppDir 里塞了 300 MiB /
       # 一万余文件，linuxdeploy 在这种规模的 AppDir 上直接失败（普通安装包没有这份

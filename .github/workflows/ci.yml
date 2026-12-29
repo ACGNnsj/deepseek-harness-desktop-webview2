@@ -224,10 +224,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Scope
+        env:
+          PREFLIGHT_BASE: ${{ needs.preflight.outputs.base }}
+          PREFLIGHT_FULL: ${{ needs.preflight.outputs.full }}
+          PREFLIGHT_REASON: ${{ needs.preflight.outputs.reason }}
         run: |
-          echo "baseline=${{ needs.preflight.outputs.base }}"
-          echo "full=${{ needs.preflight.outputs.full }}"
-          echo "reason=${{ needs.preflight.outputs.reason }}"
+          echo "baseline=$PREFLIGHT_BASE"
+          echo "full=$PREFLIGHT_FULL"
+          echo "reason=$PREFLIGHT_REASON"
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -255,13 +259,17 @@ jobs:
 
       - name: Unit test (full)
         if: ${{ needs.preflight.outputs.full == '1' }}
+        env:
+          PREFLIGHT_REASON: ${{ needs.preflight.outputs.reason }}
         run: |
-          echo "fallback to full suite: ${{ needs.preflight.outputs.reason }}"
+          echo "fallback to full suite: $PREFLIGHT_REASON"
           node node_modules/vitest/vitest.mjs run --project unit
 
       - name: Unit test (changed)
         if: ${{ needs.preflight.outputs.full != '1' && needs.preflight.outputs.unit == '1' }}
-        run: node node_modules/vitest/vitest.mjs run --project unit --changed "${{ needs.preflight.outputs.base }}"
+        env:
+          PREFLIGHT_BASE: ${{ needs.preflight.outputs.base }}
+        run: node node_modules/vitest/vitest.mjs run --project unit --changed "$PREFLIGHT_BASE"
 
   rust-e2e:
     name: Rust tests & Desktop CDP E2E (${{ matrix.runner }})
@@ -278,11 +286,17 @@ jobs:
       DSH_DESKTOP_SCOPE: ${{ needs.preflight.outputs.full == '1' || needs.preflight.outputs.desktop == '1' }}
     steps:
       - name: Scope
+        env:
+          PREFLIGHT_FULL: ${{ needs.preflight.outputs.full }}
+          PREFLIGHT_RUST: ${{ needs.preflight.outputs.rust }}
+          PREFLIGHT_DESKTOP: ${{ needs.preflight.outputs.desktop }}
+          PREFLIGHT_REASON: ${{ needs.preflight.outputs.reason }}
+        shell: bash
         run: |
-          echo "full=${{ needs.preflight.outputs.full }}"
-          echo "rust=${{ needs.preflight.outputs.rust }}"
-          echo "desktop=${{ needs.preflight.outputs.desktop }}"
-          echo "reason=${{ needs.preflight.outputs.reason }}"
+          echo "full=$PREFLIGHT_FULL"
+          echo "rust=$PREFLIGHT_RUST"
+          echo "desktop=$PREFLIGHT_DESKTOP"
+          echo "reason=$PREFLIGHT_REASON"
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -291,17 +305,21 @@ jobs:
 
       - name: Verify runner architecture
         shell: bash
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+          MATRIX_RUNNER: ${{ matrix.runner }}
+          RUNNER_ARCH_ACTUAL: ${{ runner.arch }}
         run: |
-          case "${{ matrix.arch }}" in
+          case "$MATRIX_ARCH" in
             x64) expected=X64 ;;
             arm64) expected=ARM64 ;;
-            *) echo "::error::unknown matrix arch '${{ matrix.arch }}'"; exit 1 ;;
+            *) echo "::error::unknown matrix arch '$MATRIX_ARCH'"; exit 1 ;;
           esac
-          if [ "${{ runner.arch }}" != "$expected" ]; then
-            echo "::error::${{ matrix.runner }} is ${{ runner.arch }}, matrix declares ${{ matrix.arch }}"
+          if [ "$RUNNER_ARCH_ACTUAL" != "$expected" ]; then
+            echo "::error::$MATRIX_RUNNER is $RUNNER_ARCH_ACTUAL, matrix declares $MATRIX_ARCH"
             exit 1
           fi
-          echo "runner arch OK: ${{ runner.arch }}"
+          echo "runner arch OK: $RUNNER_ARCH_ACTUAL"
 
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
