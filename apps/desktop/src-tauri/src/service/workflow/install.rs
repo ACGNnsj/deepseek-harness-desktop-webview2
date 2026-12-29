@@ -222,15 +222,12 @@ pub async fn install(
         // 同一 git commit（record_commit 不变），只比 commit 会把 rc.8 之于
         // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
         // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
-        let dsh_target = dsh_latest
-            .as_ref()
-            .and_then(|info| download::parse_version_from_tag(&info.tag));
         let outdated = kind == download::InstallKind::Dsh
             && dsh_task_outdated(
                 app_handle,
-                config::get_store_dat_setting(app_handle).core_asar,
+                core_asar,
                 dsh_latest.as_ref(),
-                dsh_target.as_deref(),
+                dsh_version.as_deref(),
             );
         if task.check_installed(app_handle) && !outdated {
             log::debug!(

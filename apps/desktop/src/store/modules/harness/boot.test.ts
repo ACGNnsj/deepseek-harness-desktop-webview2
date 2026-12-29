@@ -225,12 +225,12 @@ it('ignores a stale boot that resumes after install_dependencies was superseded'
   expect(harness.serviceHealthy).toBe(true)
 })
 
-it('ignores a stale boot that resumes after get_profiles was superseded', async () => {
+it('ignores a stale boot that resumes after runtime_ready was superseded', async () => {
   const base = vi.mocked(invoke).getMockImplementation()!
-  let profileCalls = 0
+  let readyCalls = 0
   let resolveSlow!: (value: unknown) => void
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === 'get_profiles' && profileCalls++ === 0)
+    if (command === 'runtime_ready' && readyCalls++ === 0)
       return await new Promise<unknown>((resolve) => { resolveSlow = resolve })
     return base(command, args)
   })
@@ -242,7 +242,7 @@ it('ignores a stale boot that resumes after get_profiles was superseded', async 
   const settledPhase = harness.startupPhase
   expect(settledPhase).toBe('client-modules')
   const ensureCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins').length
-  resolveSlow([{ id: 'tauri', active: true }])
+  resolveSlow(true)
   await slow
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(ensureCalls)
   expect(harness.startupPhase).toBe(settledPhase)

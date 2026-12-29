@@ -160,7 +160,7 @@ pub(crate) fn is_pkg_directory_slot(dir: &Path) -> bool {
     let Some(version) = download::parse_version_from_tag(tag) else {
         return false;
     };
-    config::dsh_version_at(&config::manifest_in(dir)).as_deref() == Some(version.as_str())
+    config::dsh_version_at(&config::asar::CatalogCache::default(), &config::manifest_in(dir)).as_deref() == Some(version.as_str())
 }
 
 pub(crate) fn release_tag_for_version(
@@ -638,7 +638,7 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
     download::ensure_extract(tracker, asset_name.to_string(), buffer, staged.clone())
         .await
         .map_err(|error| format!("CORE_EXTRACT_FAILED: {error}"))?;
-    let installed = config::dsh_version_at(&config::manifest_in(&staged));
+    let installed = config::dsh_version_at(&ensure_services(app).caches.catalogs, &config::manifest_in(&staged));
     if installed.as_deref() != Some(version) {
         return Err(format!(
             "CORE_INSTALL_VERSION_MISMATCH: expected dsh {version}, payload declares {}",
