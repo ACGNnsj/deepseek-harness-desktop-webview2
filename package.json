@@ -4,7 +4,7 @@
   "version": "0.37.6",
   "private": true,
   "packageManager": "pnpm@11.29.1",
-  "description": "Electron Runtime infrastructure for DeepSeek Harness",
+  "description": "Tauri Wry / WebView2 desktop shell for DeepSeek Harness",
   "scripts": {
     "dev": "pnpm --filter dsh-desktop dev",
     "build": "pnpm --filter dsh-desktop build",

@@ -234,7 +234,9 @@ export function useRemote() {
     disconnect.mutate(machineId)
   }
 
-  async function ensureConnected(machineId: string, timeoutMs = 180_000): Promise<boolean> {
+  async function ensureConnected(machineId: string, timeoutMs = 180_000, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted)
+      return false
     const current = machines.find(machine => machine.id === machineId)
     if (current?.state === 'connected' && current.tunnelBaseUrl !== undefined)
       return true
@@ -244,15 +246,19 @@ export function useRemote() {
     catch {
     }
     const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      const rows = machineRowsOf(await getMachines()).machines
-      const row = rows.find(machine => machine.id === machineId)
-      if (row?.state === 'connected' && row.tunnelBaseUrl !== undefined) {
-        void invalidate()
-        return true
+    while (Date.now() < deadline && !signal?.aborted) {
+      try {
+        const rows = machineRowsOf(await getMachines()).machines
+        const row = rows.find(machine => machine.id === machineId)
+        if (row?.state === 'connected' && row.tunnelBaseUrl !== undefined) {
+          void invalidate()
+          return true
+        }
+        if (row?.state === 'given-up')
+          return false
       }
-      if (row?.state === 'given-up')
-        return false
+      catch {
+      }
       await new Promise(resolve => setTimeout(resolve, 1000))
     }
     return false

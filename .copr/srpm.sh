@@ -60,7 +60,7 @@ packager=$(repo log -1 --format='%an <%ae>')
 work=$(mktemp -d "${TMPDIR:-/tmp}/dsh-copr.XXXXXX")
 prefix="$name-$version"
 
-modules="crates/tauri-runtime-electron crates/electron-rs crates/tauri-plugin-notifications"
+modules="crates/tauri-plugin-notifications"
 repo submodule update --init -- $modules
 repo ls-files -z --cached --others --exclude-standard -- . \
   ':(exclude)archive' ':(exclude)source' ':(exclude)crates' ':(exclude).temp*' > "$work/files"
@@ -71,18 +71,22 @@ done
 tar -C "$top" --null --no-recursion -T "$work/files" \
   --transform "flags=r;s|^|$prefix/|" -czf "$work/$prefix.tar.gz"
 
-sed -e "s|@NAME@|$name|" \
-    -e "s|@CONFLICTS@|$conflicts|" \
-    -e "s|@VERSION@|$version|" \
-    -e "s|@RELEASE@|$release|" \
-    -e "s|@APPNAME@|$appname|" \
-    -e "s|@BINNAME@|$binname|" \
-    -e "s|@SUMMARY@|$summary|" \
-    -e "s|@DESCRIPTION@|$description|" \
-    -e "s|@SCHEME@|$scheme|" \
-    -e "s|@NODE_VERSION@|$node_version|" \
-    -e "s|@PACKAGER@|$packager|" \
-    -e "s|@DATE@|$(LC_ALL=C date '+%a %b %d %Y')|" \
+escape_sed() {
+  printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
+}
+
+sed -e "s|@NAME@|$(escape_sed "$name")|" \
+    -e "s|@CONFLICTS@|$(escape_sed "$conflicts")|" \
+    -e "s|@VERSION@|$(escape_sed "$version")|" \
+    -e "s|@RELEASE@|$(escape_sed "$release")|" \
+    -e "s|@APPNAME@|$(escape_sed "$appname")|" \
+    -e "s|@BINNAME@|$(escape_sed "$binname")|" \
+    -e "s|@SUMMARY@|$(escape_sed "$summary")|" \
+    -e "s|@DESCRIPTION@|$(escape_sed "$description")|" \
+    -e "s|@SCHEME@|$(escape_sed "$scheme")|" \
+    -e "s|@NODE_VERSION@|$(escape_sed "$node_version")|" \
+    -e "s|@PACKAGER@|$(escape_sed "$packager")|" \
+    -e "s|@DATE@|$(escape_sed "$(LC_ALL=C date '+%a %b %d %Y')")|" \
     "$top/.copr/dsh-tauri.spec.in" > "$work/$name.spec"
 ! grep -n '@[A-Z_]*@' "$work/$name.spec" || fail "SRPM_TEMPLATE_UNFILLED: placeholders left in spec"
 
