@@ -1,6 +1,6 @@
 name: Prepare offline bundle resources
 description: >-
-  Download and unpack the Electron asar dsh core, private npm CLI and pnpm into
+  Download and unpack the dsh core asar archive, private npm CLI and pnpm into
   apps/desktop/src-tauri/resources, then rewrite manifest.jsonc so every bundled dependency
   resolves through `$Resources/...`. The resulting `tauri build` produces an
   installer that needs no download on first launch.

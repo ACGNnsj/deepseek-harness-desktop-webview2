@@ -21,7 +21,7 @@ export default defineProject({
     setupFiles: [source('./vitest.unit.setup.ts')],
     globalSetup: [source('../scripts/vitest-injected.global-setup.ts')],
     server: { deps: { inline: ['@deepseek-ai/dsh-client-ui-primitives'] } },
-    include: ['apps/desktop/src/**/*.test.{ts,tsx}', 'packages/**/src/**/*.test.ts', 'tests/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    include: ['apps/desktop/src/**/*.test.{ts,tsx}', 'packages/**/src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/dist.injected/**', '**/target/**'],
     testTimeout: 30000,
     hookTimeout: 30000,
