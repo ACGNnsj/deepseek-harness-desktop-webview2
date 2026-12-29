@@ -7,7 +7,7 @@ export interface EndpointModelCard {
   maxTokens?: number
 }
 
-export interface GetEndpointModelsQuery {
+export interface PostEndpointModelsBody {
   ns?: string
   profilePath?: string
   baseURL?: string

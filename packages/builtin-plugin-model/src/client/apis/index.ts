@@ -13,9 +13,9 @@ export function postConfigOpen(params?: Types.PostApiTauriModelConfigOpenQuery, 
   return ofetch<Types.PostApiTauriModelConfigOpenResponse>('/api/tauri/model/config/open', { method: 'post', params, ...options })
 }
 
-/** @method get */
-export function getEndpointModels(params?: Types.GetApiTauriModelEndpointModelsQuery, options?: FetchOptions) {
-  return ofetch<Types.GetApiTauriModelEndpointModelsResponse>('/api/tauri/model/endpoint/models', { method: 'get', params, ...options })
+/** @method post */
+export function postEndpointModels(body: Types.PostApiTauriModelEndpointModelsBody, options?: FetchOptions) {
+  return ofetch<Types.PostApiTauriModelEndpointModelsResponse>('/api/tauri/model/endpoint/models', { method: 'post', body, ...options })
 }
 
 /** @method get */
