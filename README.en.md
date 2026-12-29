@@ -40,7 +40,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/images/hero-en.png" width="100%" alt="DSH Desktop banner" />
+  <img src="https://github.com/user-attachments/assets/8e5d703b-8741-48ca-951b-a3ccaedcc531" width="100%" alt="DSH Desktop banner" />
 </p>
 
 ## Features
@@ -144,7 +144,7 @@ Windows startup failures show a native dialog with the underlying error. For `ST
 
 Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
 
-- Core and preset selection follow the [resource manifest](<./src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases.
+- Core and preset selection follow the [resource manifest](<./apps/desktop/src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases.
 - CLI integration is enabled by default in release: Windows / macOS / Linux update PATH automatically. Reopen your terminal; other shells may still need manual setup.
 
 ## Community

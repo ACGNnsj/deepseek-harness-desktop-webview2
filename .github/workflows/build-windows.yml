@@ -79,11 +79,10 @@ jobs:
         if: steps.check.outputs.should_run == 'true'
         uses: ./.github/actions/setup-node-pnpm
 
-      - name: Install Rust stable
+      - name: Install Rust 1.98.1
         if: steps.check.outputs.should_run == 'true'
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
         with:
-          toolchain: stable
           targets: ${{ matrix.target }}
 
       # 离线包原本不走缓存：资源下载与压缩占大头，缓存命中不了多少，还会把普通构建的

@@ -143,7 +143,7 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 更早内核不再支持；旧兼容记录仅保留历史事实，不代表当前支持范围。
 
-- 内核与预设选择遵循[资源清单](<./src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。
+- 内核与预设选择遵循[资源清单](<./apps/desktop/src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。
 - 正式版默认启用 CLI 集成：Windows / macOS / Linux 自动更新 PATH。需重新打开终端，其他 shell 仍需要手动配置。
 
 ## 交流
