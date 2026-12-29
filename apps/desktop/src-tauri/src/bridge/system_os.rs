@@ -218,10 +218,12 @@ pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(),
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界：只允许定位允许根目录（下载目录/数据目录/$DSH_HOME）内的文件，
         // 防止第三方插件通过 IPC 驱动宿主打开任意路径。
-        if !crate::bridge::guard::is_allowed_path(&app_handle, std::path::Path::new(&path)) {
+        let Some(real_path) =
+            crate::bridge::guard::resolve_allowed_path(&app_handle, std::path::Path::new(&path))
+        else {
             return Err(format!("REVEAL_PATH_REJECTED: {path}"));
-        }
-        tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| format!("REVEAL_FAILED: {e}"))
+        };
+        tauri_plugin_opener::reveal_item_in_dir(&real_path).map_err(|e| format!("REVEAL_FAILED: {e}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -234,10 +236,13 @@ pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(),
 pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界同 reveal_in_folder：仅允许打开允许根目录内的目录
-        if !crate::bridge::guard::is_allowed_path(&app_handle, std::path::Path::new(&path)) {
+        let Some(real_path) =
+            crate::bridge::guard::resolve_allowed_path(&app_handle, std::path::Path::new(&path))
+        else {
             return Err(format!("OPEN_DIR_REJECTED: {path}"));
-        }
-        tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| format!("OPEN_DIR_FAILED: {e}"))
+        };
+        tauri_plugin_opener::open_path(real_path.to_string_lossy(), None::<&str>)
+            .map_err(|e| format!("OPEN_DIR_FAILED: {e}"))
     })
     .await
     .map_err(|e| e.to_string())?

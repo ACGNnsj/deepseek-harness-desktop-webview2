@@ -47,17 +47,21 @@ fn existing_roots(app_handle: &AppHandle) -> Vec<PathBuf> {
 /// 用 `dunce::canonicalize`（内部是 std `fs::canonicalize`）把路径与根统一归一到
 /// 常规形式（Windows 上 `fs::canonicalize` 会带 `\\?\` verbatim 前缀，dunce 剥掉），
 /// 避免某侧带前缀、另一侧不带导致 `starts_with` 边界失配。
-pub fn is_allowed_path(app_handle: &AppHandle, path: &Path) -> bool {
+/// 若 `path` canonicalize 后位于任一允许根目录内，返回规范化后的真实路径。
+pub fn resolve_allowed_path(app_handle: &AppHandle, path: &Path) -> Option<PathBuf> {
     if !path.exists() {
-        return false;
+        return None;
     }
-    let Ok(real) = dunce::canonicalize(path) else {
-        return false;
-    };
-    existing_roots(app_handle)
+    let real = dunce::canonicalize(path).ok()?;
+    let allowed = existing_roots(app_handle)
         .iter()
         .filter_map(|root| dunce::canonicalize(root).ok())
-        .any(|root| real.starts_with(&root))
+        .any(|root| real.starts_with(&root));
+    allowed.then_some(real)
+}
+
+pub fn is_allowed_path(app_handle: &AppHandle, path: &Path) -> bool {
+    resolve_allowed_path(app_handle, path).is_some()
 }
 
 #[cfg(test)]

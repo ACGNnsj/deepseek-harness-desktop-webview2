@@ -91,4 +91,12 @@ describe('desktop carrier request authorization', () => {
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'cross-origin-request' })
   })
+
+  it('rejects gateway-proxied requests carrying remote source headers', async () => {
+    const response = await fetch(`${origin}/api/known`, {
+      headers: { 'x-dsh-remote-source': 'tunnel', 'cookie': 'dsh-auth-test=session' },
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'forbidden' })
+  })
 })
