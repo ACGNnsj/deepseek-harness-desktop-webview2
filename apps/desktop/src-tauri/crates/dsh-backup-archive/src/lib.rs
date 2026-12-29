@@ -108,6 +108,14 @@ fn append_dir_filtered(
             // 符号链接：读取 target，tar Symlink 存储（GNU header 链接名上限 100 字节）
             let target =
                 std::fs::read_link(&path).map_err(|e| format!("BACKUP_ARCHIVE_READLINK: {e}"))?;
+            if !is_safe_symlink_target(&archived, &target) {
+                eprintln!(
+                    "[backup] 跳过指向恢复目录外部的符号链接: {} -> {}",
+                    path.display(),
+                    target.display()
+                );
+                continue;
+            }
             let mut header = tar::Header::new_gnu();
             header.set_entry_type(tar::EntryType::Symlink);
             header.set_size(0);

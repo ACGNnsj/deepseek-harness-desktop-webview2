@@ -5,9 +5,30 @@ const ENV_KEY: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 
 const DEFAULT_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
+const BLOCKED_FLAG_PREFIXES: &[&str] = &[
+    "--disable-web-security",
+    "--allow-running-insecure-content",
+    "--no-sandbox",
+    "--disable-site-isolation-trials",
+];
+
+fn is_blocked_flag(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    BLOCKED_FLAG_PREFIXES
+        .iter()
+        .any(|prefix| lower == *prefix || lower.starts_with(&format!("{prefix}=")))
+}
+
 pub fn merged(extra: Option<&str>) -> Option<String> {
-    let extra = extra.map(str::trim).filter(|value| !value.is_empty())?;
-    Some(format!("{DEFAULT_ARGS} {extra}"))
+    let raw = extra.map(str::trim).filter(|value| !value.is_empty())?;
+    let filtered: Vec<&str> = raw
+        .split_whitespace()
+        .filter(|token| !is_blocked_flag(token))
+        .collect();
+    if filtered.is_empty() {
+        return Some(DEFAULT_ARGS.to_string());
+    }
+    Some(format!("{DEFAULT_ARGS} {}", filtered.join(" ")))
 }
 
 pub fn from_env() -> Option<String> {
@@ -41,5 +62,17 @@ mod tests {
     fn drops_empty_env_args() {
         assert_eq!(merged(None), None);
         assert_eq!(merged(Some("   ")), None);
+    }
+
+    #[test]
+    fn strips_dangerous_security_bypass_flags() {
+        assert_eq!(
+            merged(Some("--disable-web-security --no-sandbox --remote-debugging-port=9222")),
+            Some(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port=9222"
+                    .to_string()
+            )
+        );
+        assert_eq!(merged(Some("--disable-web-security")), Some(super::DEFAULT_ARGS.to_string()));
     }
 }
