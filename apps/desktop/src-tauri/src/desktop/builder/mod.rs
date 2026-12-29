@@ -903,6 +903,22 @@ mod security_tests {
         assert!(capability.contains("\"remote-*\""));
         assert!(!capability.contains("\"*\""));
         assert!(capability.contains("\"window-*\""));
+
+        let hosted: Value =
+            serde_json::from_str(include_str!("../../../capabilities/hosted-shell.json")).unwrap();
+        let webviews = hosted["webviews"].as_array().unwrap();
+        assert!(
+            !webviews.iter().any(|w| w.as_str() == Some("remote-*")),
+            "remote-* webviews must receive per-origin dynamic capabilities rather than static hosted-shell"
+        );
+
+        let tauri_conf: Value =
+            serde_json::from_str(include_str!("../../../tauri.conf.json")).unwrap();
+        let csp = tauri_conf["app"]["security"]["csp"]
+            .as_str()
+            .expect("tauri.conf.json must configure a non-empty CSP");
+        assert!(csp.contains("object-src 'none'"));
+        assert!(csp.contains("base-uri 'self'"));
     }
 
     #[test]

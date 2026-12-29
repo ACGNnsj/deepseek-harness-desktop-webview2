@@ -220,10 +220,7 @@ pub async fn navigate_remote_harness(
         let machines = machines?;
         let url = machine_tunnel_url(&machines, &machine_id)?;
         let origin = url.origin().ascii_serialization();
-        let mut capability: Value = serde_json::from_str(include_str!("../../capabilities/hosted-shell.json")).map_err(|error| error.to_string())?;
-        capability["identifier"] = format!("remote-shell-{label}-{}", url.port().ok_or("REMOTE_URL_INVALID")?).into();
-        capability["webviews"] = serde_json::json!([webview.label()]);
-        capability["remote"] = serde_json::json!({"urls": [format!("{origin}/*")]});
+        let capability = build_remote_shell_capability(&label, webview.label(), &url)?;
         app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
         if !crate::desktop::window::set_remote_shell_if_current(
             &app,
@@ -272,6 +269,28 @@ pub async fn navigate_remote_harness(
         }
         Ok(())
     }
+}
+
+/// 为远端隧道 webview 构造最小权限动态 capability：仅绑定该 webview 与具体隧道 origin，
+/// 剥离本地高危命令集（`allow-shell-commands`）及本地目录暴露权限（`opener:allow-reveal-item-in-dir`）。
+fn build_remote_shell_capability(label: &str, webview_label: &str, url: &tauri::Url) -> Result<Value, String> {
+    let port = url.port().ok_or("REMOTE_URL_INVALID")?;
+    let origin = url.origin().ascii_serialization();
+    let mut capability: Value = serde_json::from_str(include_str!("../../capabilities/hosted-shell.json"))
+        .map_err(|error| error.to_string())?;
+    capability["identifier"] = format!("remote-shell-{label}-{port}").into();
+    capability["webviews"] = serde_json::json!([webview_label]);
+    capability["remote"] = serde_json::json!({"urls": [format!("{origin}/*")]});
+    if let Some(permissions) = capability["permissions"].as_array_mut() {
+        permissions.retain(|entry| {
+            !matches!(
+                entry.as_str(),
+                Some("allow-shell-commands" | "opener:allow-reveal-item-in-dir")
+            )
+        });
+        permissions.insert(0, serde_json::json!("allow-remote-shell-commands"));
+    }
+    Ok(capability)
 }
 
 /// 弹窗窗口 label 前缀（与 capability 的 `remote-*` glob 对应）。
@@ -386,7 +405,7 @@ pub async fn remote_open_window(
 
 #[cfg(test)]
 mod tests {
-    use super::{machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
+    use super::{build_remote_shell_capability, machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
     use serde_json::{json, Value};
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -406,6 +425,19 @@ mod tests {
         assert_eq!(machine_tunnel_url(&machines, "m2").unwrap_err(), "REMOTE_MACHINE_NOT_CONNECTED");
         assert_eq!(machine_tunnel_url(&machines, "m4").unwrap_err(), "REMOTE_MACHINE_NOT_FOUND");
         assert!(machine_tunnel_url(&machines, "m3").unwrap_err().starts_with("REMOTE_URL_INVALID:"));
+    }
+
+    #[test]
+    fn remote_shell_capability_strips_local_shell_and_reveal_permissions() {
+        let url = validate_loopback_http_url("http://127.0.0.1:43123/").unwrap();
+        let cap = build_remote_shell_capability("remote-1", "remote-1", &url).unwrap();
+        assert_eq!(cap["identifier"], "remote-shell-remote-1-43123");
+        assert_eq!(cap["webviews"], json!(["remote-1"]));
+        assert_eq!(cap["remote"]["urls"], json!(["http://127.0.0.1:43123/*"]));
+        let perms = cap["permissions"].as_array().unwrap();
+        assert!(perms.iter().any(|p| p.as_str() == Some("allow-remote-shell-commands")));
+        assert!(!perms.iter().any(|p| p.as_str() == Some("allow-shell-commands")));
+        assert!(!perms.iter().any(|p| p.as_str() == Some("opener:allow-reveal-item-in-dir")));
     }
 
     #[test]

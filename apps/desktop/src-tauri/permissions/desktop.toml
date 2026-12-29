@@ -166,3 +166,30 @@ commands.allow = [
   "get_force_xwayland",
   "set_force_xwayland",
 ]
+
+[[permission]]
+identifier = "allow-remote-shell-commands"
+description = "Least-privilege desktop shell commands available to remote tunnel webviews."
+commands.allow = [
+  "navigate_remote_harness",
+  "get_remote_shell_state",
+  "is_dev_build",
+  "set_language",
+  "toggle_sidebar",
+  "get_dsh_theme",
+  "open_external_url",
+  "read_clipboard_text",
+  "read_clipboard_file_paths",
+  "read_clipboard_native_image_state",
+  "read_clipboard_paste_image",
+  "read_dropped_file_bytes",
+  "show_drop_error",
+  "write_clipboard_text",
+  "create_app_window",
+  "activate_window",
+  "sync_view_menu",
+  "toggle_devtools",
+  "log_frontend",
+  "remote_bridge_ping",
+  "remote_open_window",
+]
