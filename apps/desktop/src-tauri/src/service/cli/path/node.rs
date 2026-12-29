@@ -29,7 +29,7 @@ pub(crate) fn find_user_node_from(
     dirs.iter()
         .filter(|dir| !dir.as_os_str().is_empty())
         .filter(|dir| absolute(dir) != shim_dir)
-        .map(|dir| dir.join(crate::service::toolchain::resolve::node_file_name()))
+        .map(|dir| dir.join(crate::service::toolchain::node_file_name()))
         .filter(|candidate| candidate.is_file())
         .find(|candidate| {
             probe(candidate).is_some_and(|(version, electron)| {
@@ -61,7 +61,7 @@ mod tests {
     }
 
     fn stub(dir: &Path) -> PathBuf {
-        let path = dir.join(crate::service::toolchain::resolve::node_file_name());
+        let path = dir.join(crate::service::toolchain::node_file_name());
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(&path, b"stub").unwrap();
         path
