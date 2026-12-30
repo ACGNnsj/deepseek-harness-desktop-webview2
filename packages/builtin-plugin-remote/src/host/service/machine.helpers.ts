@@ -69,9 +69,6 @@ export async function cancelAttempt(entryId: string, tunnel: RemoteStreamHandle)
   ])
 }
 
- * 网关的 `upstream` 是**逐请求**错误通道（超时 504 / 不可达 502），不是链路级死亡通知；只有入口自身停止
- * （`dead`）或回环隧道口不再接受连接才说明链路丢了。探测把这两种情况分开，否则一条慢请求的 504 就会
- * 换掉整条 SSH 会话与 iframe，远端实例重启窗口内的 502 也会被误判成入口死亡。
 export function terminalConnectFailure(error: unknown, target: MachineState): boolean {
   if (target.dshMissing === true || target.gatewayExhausted === true)
     return true
