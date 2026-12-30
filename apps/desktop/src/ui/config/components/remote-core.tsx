@@ -26,11 +26,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted)
     return Promise.resolve()
   return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
     const onAbort = () => {
       clearTimeout(timer)
       resolve()
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort)
       resolve()
     }, ms)
@@ -135,8 +136,12 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
       }
     },
     onSuccess: (version, input) => {
-      if (version === undefined)
+      if (version === undefined) {
+        setDownload(current => current?.machineId === input.machineId ? undefined : current)
+        if (pollAbortRef.current === null)
+          setProgress(undefined)
         return
+      }
       toast(t('core.downloaded_toast', { version }))
       setDownload(current => current?.machineId === input.machineId ? undefined : current)
       setProgress(undefined)
