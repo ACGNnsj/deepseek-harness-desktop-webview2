@@ -32,17 +32,19 @@ export const appUpdate = defineStore({
     },
   },
   actions: {
-    async check(): Promise<void> {
+    async check(): Promise<boolean> {
       if (this.checking)
-        return
+        return false
       this.checking = true
       try {
         const release = await getLatestAppRelease(Platform.OS)
         this.latestVersion = release?.version ?? null
         this.downloadUrl = release?.downloadUrl ?? null
+        return release !== null
       }
       catch (error) {
         console.error('[app-update] check failed:', error)
+        return false
       }
       finally {
         this.checking = false

@@ -17,11 +17,12 @@ export function useAppUpdate(): void {
   useEffect(() => {
     if (appState !== 'active')
       return
-    const now = Date.now()
-    if (now - lastCheckedAtRef.current < 30 * 60 * 1000)
+    if (lastCheckedAtRef.current > 0 && Date.now() - lastCheckedAtRef.current < 30 * 60 * 1000)
       return
-    lastCheckedAtRef.current = now
-    void appUpdate.check()
+    void appUpdate.check().then((ok) => {
+      if (ok)
+        lastCheckedAtRef.current = Date.now()
+    })
   }, [appState])
 
   useEffect(() => {

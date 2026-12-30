@@ -22,6 +22,21 @@ export interface UseModelConfigFetchOptions {
   onApply?: (models: ModelDraft[], applied: number, undisclosed: string[]) => void
 }
 
+function probeKey(probe: ModelProbeTarget): string {
+  const headers = probe.headers
+    ? Object.entries(probe.headers).sort(([a], [b]) => a.localeCompare(b))
+    : null
+  return JSON.stringify([
+    probe.settingsNs,
+    probe.profilePath,
+    probe.provider ?? '',
+    probe.baseURL ?? '',
+    probe.api ?? '',
+    probe.apiKey ?? '',
+    headers,
+  ])
+}
+
 export function useModelConfigFetch(options: UseModelConfigFetchOptions): UseModelConfigFetchResult {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string>()
@@ -31,6 +46,7 @@ export function useModelConfigFetch(options: UseModelConfigFetchOptions): UseMod
   const requestIdRef = useRef(0)
   const mountedRef = useRef(true)
 
+  // keep:effect 组件卸载时失效在途异步请求，避免卸载后回写状态。
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -41,6 +57,7 @@ export function useModelConfigFetch(options: UseModelConfigFetchOptions): UseMod
   const run = (targets?: readonly string[]): void => {
     const requestId = ++requestIdRef.current
     const snapshot = optionsRef.current
+    const startProbeKey = probeKey(snapshot.probe)
     void (async () => {
       setBusy(true)
       setFailure(undefined)
@@ -61,6 +78,8 @@ export function useModelConfigFetch(options: UseModelConfigFetchOptions): UseMod
         return
       const latest = optionsRef.current
       setBusy(false)
+      if (probeKey(latest.probe) !== startProbeKey)
+        return
       if (!found.ok && !presets.ok) {
         setFailure(withDetail(latest.t('configUnreachable'), found.error))
         return

@@ -25,7 +25,7 @@ vi.mock('dsh-tauri/client', () => ({
 }))
 vi.mock('../locales', () => ({ locale: { text: (key: string) => key } }))
 vi.mock('../store', () => ({ notificationSettings: { $state: {} } }))
-vi.mock('../service/native', () => ({ showNativeNotification: mocks.show, closeNativeNotifications: mocks.close }))
+vi.mock('../service/native', () => ({ showNativeNotification: mocks.show, closeNativeNotifications: mocks.close, disposeNativeNotifications: vi.fn() }))
 vi.mock('../service/sound', () => ({ createSoundPlayer: () => ({ play: mocks.play, dispose: vi.fn() }) }))
 vi.mock('../service/turn-end', () => ({ readTurnEnd: mocks.readTurnEnd }))
 

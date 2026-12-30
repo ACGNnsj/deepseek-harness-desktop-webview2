@@ -163,7 +163,7 @@ function ConnectionDrawer() {
         </View>
       </ScrollView>
       <Dialog
-        isOpen={editing !== null && !addressDialogOpen}
+        isOpen={editing !== null}
         onOpenChange={(open) => {
           if (!open)
             setEditing(null)
@@ -211,7 +211,6 @@ function ConnectionDrawer() {
       </Dialog>
       <AddressDialog
         isOpen={addressDialogOpen && editing !== null}
-        initialValue={editing?.url ?? ''}
         title={t('connection.editAddress')}
         onClose={() => setAddressDialogOpen(false)}
         onSubmit={saveAddress}

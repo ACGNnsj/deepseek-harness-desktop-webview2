@@ -170,7 +170,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       const viewedNow = typeof document !== 'undefined'
         && document.visibilityState !== 'hidden'
         && adapter.sessionList()?.current === sessionId
-      if (!viewedNow)
+      if (!viewedNow || settings.turnComplete === 'always')
         sound.play(settings.sound, settings.customSound)
       dismissViewed()
     })
