@@ -1,3 +1,4 @@
+use crate::bridge::error::IpcError;
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -364,7 +365,7 @@ pub(super) fn watch_browser_guest_navigation(
 pub async fn acquire_browser_guest(
     webview: Webview,
     workspace: String,
-) -> Result<BrowserGuestReservation, String> {
+) -> Result<BrowserGuestReservation, IpcError> {
     require_browser_guest_caller(&webview)?;
     let trimmed = workspace.trim();
     if trimmed.is_empty() {
@@ -417,7 +418,7 @@ pub async fn acquire_browser_guest(
         registry.register_browser_guest_lease(&window_label, session_id, lease.clone(), entry)
     {
         rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
-        return Err(error.to_string());
+        return Err(error.to_string().into());
     }
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
     let load_app = app.clone();
@@ -484,7 +485,7 @@ pub async fn acquire_browser_guest(
                 .browser_guests
                 .remove(&lease);
             rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     if let Err(error) = guest.hide() {
@@ -496,7 +497,7 @@ pub async fn acquire_browser_guest(
             .browser_guests
             .remove(&lease);
         rollback_created_guest_dir(&app, &data_directory, created_fresh).await;
-        return Err(error.to_string());
+        return Err(error.to_string().into());
     }
     #[cfg(windows)]
     watch_browser_guest_navigation(app.clone(), &guest, lease.clone(), window_label, session_id);
@@ -514,7 +515,7 @@ pub async fn navigate_browser_guest(
     webview: Webview,
     lease: String,
     url: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let app = webview.app_handle().clone();
     let window_label = webview.window().label().to_owned();
     let (label, _session_id) = browser_guest_label(&app, &window_label, webview.label(), &lease)?;
@@ -523,7 +524,9 @@ pub async fn navigate_browser_guest(
         return Err("BROWSER_GUEST_INVALID_URL: only http(s) without credentials is allowed".into());
     }
     let guest = app.get_webview(&label).ok_or("BROWSER_GUEST_NOT_FOUND")?;
-    guest.navigate(parsed).map_err(|error| error.to_string())
+    guest
+        .navigate(parsed)
+        .map_err(|error| IpcError::from_legacy(error.to_string()))
 }
 
 #[tauri::command]
@@ -532,7 +535,7 @@ pub async fn browser_guest_history(
     webview: Webview,
     lease: String,
     action: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let app = webview.app_handle().clone();
     let window_label = webview.window().label().to_owned();
     let (label, session_id) = browser_guest_label(&app, &window_label, webview.label(), &lease)?;
@@ -568,9 +571,13 @@ pub async fn browser_guest_history(
         Some(url) => {
             let parsed =
                 Url::parse(&url).map_err(|error| format!("BROWSER_GUEST_INVALID_URL: {error}"))?;
-            guest.navigate(parsed).map_err(|error| error.to_string())
+            guest
+                .navigate(parsed)
+                .map_err(|error| IpcError::from_legacy(error.to_string()))
         }
-        None => guest.reload().map_err(|error| error.to_string()),
+        None => guest
+            .reload()
+            .map_err(|error| IpcError::from_legacy(error.to_string())),
     }
 }
 
@@ -584,7 +591,7 @@ pub async fn update_browser_guest(
     width: f64,
     height: f64,
     visible: bool,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if ![x, y, width, height].iter().all(|value| value.is_finite()) || width < 0. || height < 0. {
         return Err("BROWSER_GUEST_INVALID_BOUNDS".into());
     }
@@ -671,7 +678,7 @@ pub(crate) fn clear_browser_guest_bounds_cache(app: &AppHandle) {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
+pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), IpcError> {
     let app = webview.app_handle().clone();
     let window_label = webview.window().label().to_owned();
     let removed = super::super::window_session::ensure_registry(&app)

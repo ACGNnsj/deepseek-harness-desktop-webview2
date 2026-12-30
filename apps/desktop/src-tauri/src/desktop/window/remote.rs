@@ -1,3 +1,4 @@
+use crate::bridge::error::IpcError;
 use tauri_specta::Event as _;
 use super::*;
 
@@ -94,7 +95,7 @@ pub(super) fn harness_guest_url(value: &str) -> Result<Url, String> {
 /// 窗口状态而漏掉还原，也可能在文档切换中途被丢弃（issue #1462）。
 #[tauri::command]
 #[specta::specta]
-pub fn activate_window(webview: Webview) -> Result<(), String> {
+pub fn activate_window(webview: Webview) -> Result<(), IpcError> {
     require_shell(&webview)?;
     crate::desktop::activation::bring_to_front(&webview.window());
     Ok(())
@@ -233,7 +234,7 @@ pub async fn create_app_window(
     presentation: Option<String>,
     sidebar_layout: Option<String>,
     profile: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let window = webview.window();
     if let Some(value) = presentation.as_deref() {
         if value != PRESENTATION_FULL_SIDEBAR {
@@ -277,7 +278,7 @@ pub async fn create_app_window(
         navigation.as_deref(),
     )
     .map(|_| ())
-    .map_err(|error| format!("WINDOW_CREATE_FAILED: {error}"))
+    .map_err(|error| IpcError::from_legacy(format!("WINDOW_CREATE_FAILED: {error}")))
 }
 
 /// 校验会话 id 与窗口形态并生成跳转脚本；JSON 序列化负责转义，避免把用户输入拼成可执行代码。

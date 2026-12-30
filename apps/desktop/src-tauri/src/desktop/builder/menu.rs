@@ -1,3 +1,4 @@
+use crate::bridge::error::IpcError;
 use super::*;
 
 #[cfg(target_os = "macos")]
@@ -459,7 +460,7 @@ pub struct ViewMenuEntry {
 
 #[tauri::command]
 #[specta::specta]
-pub fn sync_view_menu(window: crate::Window, entries: Vec<ViewMenuEntry>) -> Result<(), String> {
+pub fn sync_view_menu(window: crate::Window, entries: Vec<ViewMenuEntry>) -> Result<(), IpcError> {
     #[cfg(target_os = "macos")]
     {
         if !window.is_focused().unwrap_or(false) {

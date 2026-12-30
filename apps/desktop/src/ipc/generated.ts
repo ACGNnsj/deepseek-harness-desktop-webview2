@@ -86,7 +86,7 @@ async readClipboardNativeImageState() : Promise<Result<boolean, IpcError>> {
  * 只组合官方窗口 API：最小化先还原，再 show + set_focus。前端做同样几步会因为拿不到
  * 窗口状态而漏掉还原，也可能在文档切换中途被丢弃（issue #1462）。
  */
-async activateWindow() : Promise<Result<null, string>> {
+async activateWindow() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("activate_window") };
 } catch (e) {
@@ -94,7 +94,7 @@ async activateWindow() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async beginHarnessRestart() : Promise<Result<HarnessRestartOperation, string>> {
+async beginHarnessRestart() : Promise<Result<HarnessRestartOperation, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("begin_harness_restart") };
 } catch (e) {
@@ -102,7 +102,7 @@ async beginHarnessRestart() : Promise<Result<HarnessRestartOperation, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getHarnessRestart() : Promise<Result<HarnessRestartOperation | null, string>> {
+async getHarnessRestart() : Promise<Result<HarnessRestartOperation | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_harness_restart") };
 } catch (e) {
@@ -110,7 +110,7 @@ async getHarnessRestart() : Promise<Result<HarnessRestartOperation | null, strin
     else return { status: "error", error: e  as any };
 }
 },
-async prepareHarnessRestart(id: string) : Promise<Result<boolean, string>> {
+async prepareHarnessRestart(id: string) : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("prepare_harness_restart", { id }) };
 } catch (e) {
@@ -118,7 +118,7 @@ async prepareHarnessRestart(id: string) : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async resumeHarnessRestart(id: string) : Promise<Result<boolean, string>> {
+async resumeHarnessRestart(id: string) : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("resume_harness_restart", { id }) };
 } catch (e) {
@@ -126,7 +126,7 @@ async resumeHarnessRestart(id: string) : Promise<Result<boolean, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async finishHarnessRestart(id: string, outcome: HarnessRestartOutcome) : Promise<Result<boolean, string>> {
+async finishHarnessRestart(id: string, outcome: HarnessRestartOutcome) : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("finish_harness_restart", { id, outcome }) };
 } catch (e) {
@@ -134,7 +134,7 @@ async finishHarnessRestart(id: string, outcome: HarnessRestartOutcome) : Promise
     else return { status: "error", error: e  as any };
 }
 },
-async hostHarnessDocument(url: string) : Promise<Result<null, string>> {
+async hostHarnessDocument(url: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("host_harness_document", { url }) };
 } catch (e) {
@@ -146,7 +146,7 @@ async hostHarnessDocument(url: string) : Promise<Result<null, string>> {
  * 同步命令：命令体没有 await，直接在主线程按 IPC 到达顺序执行；改成异步任务后
  * 连续派发的窗口缩放/拖拽更新可能乱序完成，旧矩形晚到会把子视图写回旧坐标。
  */
-async updateHarnessWebview(label: string, x: number, y: number, width: number, height: number, visible: boolean, zoomFactor: number) : Promise<Result<null, string>> {
+async updateHarnessWebview(label: string, x: number, y: number, width: number, height: number, visible: boolean, zoomFactor: number) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_harness_webview", { label, x, y, width, height, visible, zoomFactor }) };
 } catch (e) {
@@ -154,7 +154,7 @@ async updateHarnessWebview(label: string, x: number, y: number, width: number, h
     else return { status: "error", error: e  as any };
 }
 },
-async prepareHarnessWebview(url: string, navigation: JsonValue | null) : Promise<Result<string, string>> {
+async prepareHarnessWebview(url: string, navigation: JsonValue | null) : Promise<Result<string, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("prepare_harness_webview", { url, navigation }) };
 } catch (e) {
@@ -162,7 +162,7 @@ async prepareHarnessWebview(url: string, navigation: JsonValue | null) : Promise
     else return { status: "error", error: e  as any };
 }
 },
-async acquireBrowserGuest(workspace: string) : Promise<Result<BrowserGuestReservation, string>> {
+async acquireBrowserGuest(workspace: string) : Promise<Result<BrowserGuestReservation, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("acquire_browser_guest", { workspace }) };
 } catch (e) {
@@ -170,7 +170,7 @@ async acquireBrowserGuest(workspace: string) : Promise<Result<BrowserGuestReserv
     else return { status: "error", error: e  as any };
 }
 },
-async navigateBrowserGuest(lease: string, url: string) : Promise<Result<null, string>> {
+async navigateBrowserGuest(lease: string, url: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("navigate_browser_guest", { lease, url }) };
 } catch (e) {
@@ -178,7 +178,7 @@ async navigateBrowserGuest(lease: string, url: string) : Promise<Result<null, st
     else return { status: "error", error: e  as any };
 }
 },
-async browserGuestHistory(lease: string, action: string) : Promise<Result<null, string>> {
+async browserGuestHistory(lease: string, action: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("browser_guest_history", { lease, action }) };
 } catch (e) {
@@ -186,7 +186,7 @@ async browserGuestHistory(lease: string, action: string) : Promise<Result<null, 
     else return { status: "error", error: e  as any };
 }
 },
-async updateBrowserGuest(lease: string, x: number, y: number, width: number, height: number, visible: boolean) : Promise<Result<null, string>> {
+async updateBrowserGuest(lease: string, x: number, y: number, width: number, height: number, visible: boolean) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_browser_guest", { lease, x, y, width, height, visible }) };
 } catch (e) {
@@ -194,7 +194,7 @@ async updateBrowserGuest(lease: string, x: number, y: number, width: number, hei
     else return { status: "error", error: e  as any };
 }
 },
-async releaseBrowserGuest(lease: string) : Promise<Result<null, string>> {
+async releaseBrowserGuest(lease: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("release_browser_guest", { lease }) };
 } catch (e) {
@@ -202,7 +202,7 @@ async releaseBrowserGuest(lease: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async releaseHarnessWebview(label: string) : Promise<Result<null, string>> {
+async releaseHarnessWebview(label: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("release_harness_webview", { label }) };
 } catch (e) {
@@ -219,7 +219,7 @@ async releaseHarnessWebview(label: string) : Promise<Result<null, string>> {
  * 异步命令（不占用主线程）是唯一安全的调用侧：`WebviewWindowBuilder::build()`
  * 需要主线程事件循环回包，主线程调用会死锁（与窗口创建路径同约束）。
  */
-async createAppWindow(sessionId: string | null, presentation: string | null, sidebarLayout: string | null, profile: string | null) : Promise<Result<null, string>> {
+async createAppWindow(sessionId: string | null, presentation: string | null, sidebarLayout: string | null, profile: string | null) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_app_window", { sessionId, presentation, sidebarLayout, profile }) };
 } catch (e) {
@@ -1441,7 +1441,7 @@ async showDropError(message: string) : Promise<Result<null, IpcError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async syncViewMenu(entries: ViewMenuEntry[]) : Promise<Result<null, string>> {
+async syncViewMenu(entries: ViewMenuEntry[]) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("sync_view_menu", { entries }) };
 } catch (e) {

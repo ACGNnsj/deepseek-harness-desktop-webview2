@@ -1,4 +1,4 @@
-//! IPC 命令的结构化错误：`bridge` 下全部 JSON 命令共用，前端 `unwrapIpc` 据此抛出 `IpcCommandError`。
+//! IPC 命令的结构化错误：全量 Tauri JSON 命令共用，前端 `unwrapIpc` 据此抛出 `IpcCommandError`。
 //!
 //! `message` 保留原始字符串（含 `CODE:` 前缀），兼容仍按文案匹配的旧调用点；
 //! `code` 与 `detail` 供前端精确分支，避免再对字符串切前缀后 `JSON.parse`。

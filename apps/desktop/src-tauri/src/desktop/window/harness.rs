@@ -1,3 +1,4 @@
+use crate::bridge::error::IpcError;
 use super::*;
 
 #[derive(Clone, Default, serde::Serialize, specta::Type)]
@@ -299,7 +300,7 @@ pub(crate) fn forget_harness_restart<R: Runtime>(
 
 #[tauri::command]
 #[specta::specta]
-pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<HarnessRestartOperation, String> {
+pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<HarnessRestartOperation, IpcError> {
     require_shell(&webview)?;
     let source_url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
@@ -315,7 +316,7 @@ pub fn begin_harness_restart(app: AppHandle, webview: Webview) -> Result<Harness
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<HarnessRestartOperation>, String> {
+pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<HarnessRestartOperation>, IpcError> {
     require_shell(&webview)?;
     let window = webview.window();
     let profile = crate::service::workflow::instances::window_profile(&app, window.label());
@@ -335,7 +336,7 @@ pub fn get_harness_restart(app: AppHandle, webview: Webview) -> Result<Option<Ha
 
 #[tauri::command]
 #[specta::specta]
-pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, String> {
+pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, IpcError> {
     require_shell(&webview)?;
     remember_harness_bootstrap(&app, &webview)?;
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
@@ -375,7 +376,7 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
 
 #[tauri::command]
 #[specta::specta]
-pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, String> {
+pub async fn resume_harness_restart(app: AppHandle, webview: Webview, id: String) -> Result<bool, IpcError> {
     require_shell(&webview)?;
     let label = webview.window().label().to_owned();
     let profile = crate::service::workflow::instances::window_profile(&app, &label);
@@ -448,7 +449,7 @@ pub fn finish_harness_restart(
     webview: Webview,
     id: String,
     outcome: HarnessRestartOutcome,
-) -> Result<bool, String> {
+) -> Result<bool, IpcError> {
     require_shell(&webview)?;
     let url = webview.url().map_err(|error| format!("HARNESS_RESTART_URL_FAILED: {error}"))?;
     let window = webview.window();
@@ -484,10 +485,11 @@ pub async fn host_harness_document(
     app: AppHandle,
     webview: Webview,
     url: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     host_harness_document_unless(&app, webview, url, || true, None)
         .await
         .map(|_| ())
+        .map_err(IpcError::from_legacy)
 }
 
 /// 与 `host_harness_document` 相同，但在认证等待前后调用 `still_current` 复核导航票据；
@@ -623,7 +625,7 @@ pub fn update_harness_webview(
     height: f64,
     visible: bool,
     zoom_factor: f64,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     require_shell(&webview)?;
     if ![x, y, width, height, zoom_factor]
         .iter()
@@ -717,7 +719,7 @@ pub async fn prepare_harness_webview(
     webview: Webview,
     url: String,
     navigation: Option<serde_json::Value>,
-) -> Result<String, String> {
+) -> Result<String, IpcError> {
     require_shell(&webview)?;
     let url = harness_guest_url(&url)?;
     let remote = webview.label().starts_with("remote-");
@@ -845,12 +847,12 @@ pub async fn prepare_harness_webview(
                     .harness_docs
                     .remove(&label);
             }
-            return Err(error.to_string());
+            return Err(error.to_string().into());
         }
     };
     if let Err(error) = guest.hide() {
         let _ = release_harness_webview(app.clone(), webview, label.clone()).await;
-        return Err(error.to_string());
+        return Err(error.to_string().into());
     }
     Ok(label)
 }
@@ -926,7 +928,7 @@ pub async fn release_harness_webview(
     app: AppHandle,
     webview: Webview,
     label: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     require_shell(&webview)?;
     if !label.starts_with("harness-") {
         return Err("HARNESS_WEBVIEW_INVALID_LABEL".into());
