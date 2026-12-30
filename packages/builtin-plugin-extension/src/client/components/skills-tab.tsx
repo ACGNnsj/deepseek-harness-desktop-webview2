@@ -1,14 +1,14 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, PathValue, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, FolderOpen, Icon, Input, LogoGithub, PathValue, Pill, Plus, Switch, Tag, Text, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
-import { MarkdownPreview } from '../components/markdown'
 import { IMPORT_REFRESH_DELAYS_MS, SKILL_REFRESH_INTERVAL_MS, SKILL_REFRESH_TIMEOUT_MS, sourceLocaleKey } from '../constants'
 import { useTimers } from '../hooks/use-timers'
 import { failText } from './outcome.utils'
+import { SkillDeleteModal, SkillEditorModal, SkillImportModal } from './skills-tab.modals'
 import { isInteractiveTarget, matchesRootQuery, matchesSkillQuery, normalizeRepository, policyTag, skillKey } from './skills-tab.utils'
 
 const headerButton = 'w-full! h-[32px]! px-[12px]! rounded-md! text-[13px]! leading-[20px]! font-normal! gap-[4px]!'
@@ -671,89 +671,37 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
             </>
           )}
 
-      <Modal open={editor !== null} onClose={() => setEditor(null)} closeLabel={t('close')} title={editor?.mode === 'edit' ? t('editSkill') : t('viewSkill')} className="w-[min(760px,100%)]!" contentClassName="max-h-[calc(100vh-160px)]! overflow-y-auto">
-        {editor && (
-          <div className="flex flex-col gap-[10px]">
-            <Field label={t('skillName')}>
-              <Input value={editor.name} disabled />
-            </Field>
-            <Field label={t('skillDescription')}>
-              <Input value={editor.description} disabled={readOnly} onChange={event => setEditor({ ...editor, description: event.target.value })} />
-            </Field>
-            <Field label={t('skillWhenToUse')}>
-              <Input value={editor.whenToUse} disabled={readOnly} onChange={event => setEditor({ ...editor, whenToUse: event.target.value })} />
-            </Field>
-            <div className="flex items-center gap-[16px] flex-wrap">
-              <Checkbox checked={editor.modelInvocable} disabled={readOnly} onChange={next => setEditor({ ...editor, modelInvocable: next })}>
-                {t('modelInvocable')}
-              </Checkbox>
-              <Checkbox checked={editor.userInvocable} disabled={readOnly} onChange={next => setEditor({ ...editor, userInvocable: next })}>
-                {t('userInvocable')}
-              </Checkbox>
-            </div>
-            <div className="flex flex-col gap-[4px] text-[12px] leading-[18px] text-secondary [&>span:first-child]:text-tertiary">
-              <div className="flex items-center gap-[6px] flex-wrap">
-                <span>{t('skillContent')}</span>
-                <span className="flex-1" />
-                <SegmentedControl
-                  label={t('skillContent')}
-                  value={preview ? 'preview' : 'text'}
-                  options={[
-                    { value: 'preview', label: t('skillPreview') },
-                    { value: 'text', label: readOnly ? t('skillPlainText') : t('edit') },
-                  ]}
-                  onChange={next => setPreview(next === 'preview')}
-                />
-              </div>
-              {preview ? <div className="min-h-[320px] max-h-[60vh] overflow-y-auto border border-border-l2 rounded-[8px] px-[12px] py-[8px] bg-layer-1 text-[13px]"><MarkdownPreview text={editor.content} /></div> : <Textarea value={editor.content} readOnly={readOnly} onChange={event => setEditor({ ...editor, content: event.target.value })} />}
-            </div>
-            {formError && <Text tone="error">{formError}</Text>}
-            <div className="flex items-center gap-[6px] flex-wrap">
-              <span className="flex-1" />
-              <Button variant="ghost" onClick={() => { setEditor(null) }}>{readOnly ? t('close') : t('cancel')}</Button>
-              {!readOnly && <Button variant="primary" disabled={busy} onClick={() => { doSave() }}>{t('save')}</Button>}
-            </div>
-          </div>
-        )}
-      </Modal>
-      <Modal
+      <SkillEditorModal
+        editor={editor}
+        readOnly={readOnly}
+        preview={preview}
+        busy={busy}
+        formError={formError}
+        t={t}
+        onChange={setEditor}
+        onPreviewChange={setPreview}
+        onSave={() => { doSave() }}
+      />
+      <SkillDeleteModal
         open={confirm !== null}
-        onClose={() => setConfirm(null)}
-        closeLabel={t('close')}
         title={confirmTitle}
         description={confirmDescription}
-        footer={(
-          <>
-            <Button variant="ghost" disabled={busy} onClick={() => { setConfirm(null) }}>{t('cancel')}</Button>
-            <Button variant="danger" disabled={busy} onClick={() => { doConfirmDelete() }}>{t('delete')}</Button>
-          </>
-        )}
-      >
-        <p>{confirmBody}</p>
-      </Modal>
-      <Modal open={importOpen} onClose={() => setImportOpen(false)} closeLabel={t('close')} title={t('importRepositoryTitle')} className="w-[min(680px,100%)]!">
-        <div className="flex flex-col gap-[10px]">
-          <Text tone="tertiary">{t('importRepositoryHint')}</Text>
-          <Field label={t('repository')}>
-            <Input
-              autoFocus
-              placeholder={t('importRepositoryPlaceholder')}
-              value={repositoryUrl}
-              onChange={event => setRepositoryUrl(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter')
-                  doImport()
-              }}
-            />
-          </Field>
-          {formError && <Text tone="error">{formError}</Text>}
-          <div className="flex items-center gap-[6px] flex-wrap">
-            <span className="flex-1" />
-            <Button variant="ghost" disabled={busy} onClick={() => { setImportOpen(false) }}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={busy || repositoryUrl.trim() === ''} onClick={() => { doImport() }}>{t('importRepository')}</Button>
-          </div>
-        </div>
-      </Modal>
+        body={confirmBody}
+        busy={busy}
+        t={t}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => { doConfirmDelete() }}
+      />
+      <SkillImportModal
+        open={importOpen}
+        repositoryUrl={repositoryUrl}
+        busy={busy}
+        formError={formError}
+        t={t}
+        onClose={() => setImportOpen(false)}
+        onUrlChange={setRepositoryUrl}
+        onImport={() => { doImport() }}
+      />
       {toast !== null && <Toast key={toast.seq} text={toast.text} icon={<Icon as={Warning} />} onDone={() => setToast(null)} />}
     </div>
   )
