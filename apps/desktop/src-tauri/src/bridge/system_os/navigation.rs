@@ -1,5 +1,6 @@
 //! 系统浏览器唤起、剪贴板链接复制、前台放权与文件管理器定位。
 
+use crate::bridge::error::IpcError;
 use crate::config;
 use crate::AppHandle;
 use tauri_plugin_opener::OpenerExt;
@@ -10,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 pub async fn open_in_browser(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     ensure_local_login_document(&app_handle, window.label())?;
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
@@ -18,7 +19,7 @@ pub async fn open_in_browser(
     app_handle
         .opener()
         .open_url(url, None::<&str>)
-        .map_err(|error| error.to_string())
+        .map_err(|error| IpcError::from(error.to_string()))
 }
 
 /// 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
@@ -27,8 +28,10 @@ pub async fn open_in_browser(
 pub async fn copy_login_link(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
-    copy_login_link_for_window(&app_handle, window.label()).await
+) -> Result<(), IpcError> {
+    copy_login_link_for_window(&app_handle, window.label())
+        .await
+        .map_err(IpcError::from_legacy)
 }
 
 pub(super) fn local_document_allowed(remote: bool) -> Result<(), String> {
@@ -70,7 +73,7 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
 pub async fn copy_service_url(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let url = config::get_dsh_service_url(ctx.port(&app_handle));
@@ -94,7 +97,7 @@ pub async fn copy_service_url(
 pub fn allow_foreground_window(
     webview: crate::Webview,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let is_remote = crate::desktop::window::remote_shell_state(
         &app_handle,
         webview.window().label(),
@@ -103,7 +106,7 @@ pub fn allow_foreground_window(
     let shell_or_guest = webview.label().starts_with("harness-")
         || crate::desktop::window::require_shell(&webview).is_ok();
     if !open_in_app_source_allowed(shell_or_guest, is_remote) {
-        return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
+        return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()).into());
     }
     allow_any_foreground();
     Ok(())
@@ -137,7 +140,7 @@ fn allow_any_foreground() {}
 pub async fn open_in_app(
     webview: crate::Webview,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let is_remote = crate::desktop::window::remote_shell_state(
         &app_handle,
         webview.window().label(),
@@ -146,7 +149,7 @@ pub async fn open_in_app(
     let shell_or_guest = webview.label().starts_with("harness-")
         || crate::desktop::window::require_shell(&webview).is_ok();
     if !open_in_app_source_allowed(shell_or_guest, is_remote) {
-        return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()));
+        return Err(format!("OPEN_IN_APP_REJECTED: {}", webview.label()).into());
     }
     Ok(())
 }
@@ -157,7 +160,7 @@ pub(super) fn open_in_app_source_allowed(shell_or_guest_allowed: bool, is_remote
 /// 在系统文件管理器中定位指定文件（Session 日志下载完成后的"在文件夹中显示"）
 #[tauri::command]
 #[specta::specta]
-pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(), String> {
+pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(), IpcError> {
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界：只允许定位允许根目录（下载目录/数据目录/$DSH_HOME）内的文件，
         // 防止第三方插件通过 IPC 驱动宿主打开任意路径。
@@ -170,13 +173,14 @@ pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(),
     })
     .await
     .map_err(|e| e.to_string())?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统文件管理器中打开指定目录（核心版本「打开目录」按钮；目录用 open 而非
 /// reveal——reveal 是定位父目录，open 是直接打开该目录本身）。
 #[tauri::command]
 #[specta::specta]
-pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String> {
+pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), IpcError> {
     tauri::async_runtime::spawn_blocking(move || {
         // 安全边界同 reveal_in_folder：仅允许打开允许根目录内的目录
         let Some(real_path) =
@@ -189,12 +193,13 @@ pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), String>
     })
     .await
     .map_err(|e| e.to_string())?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统文件管理器中打开数据目录（官方 $DSH_HOME，即 ~/.dsh）
 #[tauri::command]
 #[specta::specta]
-pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
+pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), IpcError> {
     let dsh_home = config::get_dsh_data_path(&app_handle);
     tauri::async_runtime::spawn_blocking(move || {
         // 目录可能尚未创建（全新安装），先建好再打开，避免资源管理器报路径不存在
@@ -203,6 +208,7 @@ pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统浏览器中打开任意 http(s) 链接（更新说明 / 关于对话框仓库链接等）。
@@ -211,12 +217,12 @@ pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), String> {
 /// 顶到最前，而不是被壳窗口挡住（issue #1462）。
 #[tauri::command]
 #[specta::specta]
-pub async fn open_external_url(app_handle: AppHandle, url: String) -> Result<(), String> {
+pub async fn open_external_url(app_handle: AppHandle, url: String) -> Result<(), IpcError> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(format!("EXTERNAL_URL_INVALID: {url}"));
+        return Err(format!("EXTERNAL_URL_INVALID: {url}").into());
     }
     app_handle
         .opener()
         .open_url(url, None::<&str>)
-        .map_err(|error| error.to_string())
+        .map_err(|error| IpcError::from(error.to_string()))
 }

@@ -9,7 +9,7 @@
 
 
 export const commands = {
-async remote(method: string, payload: JsonValue | null) : Promise<Result<JsonValue, string>> {
+async remote(method: string, payload: JsonValue | null) : Promise<Result<JsonValue, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remote", { method, payload }) };
 } catch (e) {
@@ -17,7 +17,7 @@ async remote(method: string, payload: JsonValue | null) : Promise<Result<JsonVal
     else return { status: "error", error: e  as any };
 }
 },
-async getRemoteShellState() : Promise<Result<RemoteShellState | null, string>> {
+async getRemoteShellState() : Promise<Result<RemoteShellState | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_remote_shell_state") };
 } catch (e) {
@@ -25,7 +25,7 @@ async getRemoteShellState() : Promise<Result<RemoteShellState | null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async navigateRemoteHarness(machineId: string | null, seq: number | null) : Promise<Result<null, string>> {
+async navigateRemoteHarness(machineId: string | null, seq: number | null) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("navigate_remote_harness", { machineId, seq }) };
 } catch (e) {
@@ -40,7 +40,7 @@ async remoteBridgePing() : Promise<string> {
  * 打开（已开则聚焦）当前档案的远端窗口。
  * 
  */
-async remoteOpenWindow(machineId: string) : Promise<Result<null, string>> {
+async remoteOpenWindow(machineId: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remote_open_window", { machineId }) };
 } catch (e) {
@@ -48,7 +48,7 @@ async remoteOpenWindow(machineId: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async readClipboardText() : Promise<Result<string | null, string>> {
+async readClipboardText() : Promise<Result<string | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("read_clipboard_text") };
 } catch (e) {
@@ -56,7 +56,7 @@ async readClipboardText() : Promise<Result<string | null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async readClipboardFilePaths() : Promise<Result<ClipboardFilePath[], string>> {
+async readClipboardFilePaths() : Promise<Result<ClipboardFilePath[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("read_clipboard_file_paths") };
 } catch (e) {
@@ -64,7 +64,7 @@ async readClipboardFilePaths() : Promise<Result<ClipboardFilePath[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async writeClipboardText(text: string) : Promise<Result<null, string>> {
+async writeClipboardText(text: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("write_clipboard_text", { text }) };
 } catch (e) {
@@ -72,7 +72,7 @@ async writeClipboardText(text: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async readClipboardNativeImageState() : Promise<Result<boolean, string>> {
+async readClipboardNativeImageState() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("read_clipboard_native_image_state") };
 } catch (e) {
@@ -247,7 +247,7 @@ async toggleDevtools() : Promise<void> {
  * 
  * 启动逻辑由前端显式调用 `launch_harness` 完成，避免重复拉起进程。
  */
-async installDependencies() : Promise<Result<boolean, string>> {
+async installDependencies() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("install_dependencies") };
 } catch (e) {
@@ -262,7 +262,7 @@ async installDependencies() : Promise<Result<boolean, string>> {
  * 抑制——旧实现把槽位也算「已装」，用户下载过一次新版（哪怕没切换、或切换
  * 失败留下残槽）更新提示就被永久吞掉，只能自己去核心面板手动下载。
  */
-async checkDshUpdate() : Promise<Result<UpdateInfo | null, string>> {
+async checkDshUpdate() : Promise<Result<UpdateInfo | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("check_dsh_update") };
 } catch (e) {
@@ -273,7 +273,7 @@ async checkDshUpdate() : Promise<Result<UpdateInfo | null, string>> {
 /**
  * 启动 Harness 服务
  */
-async launchHarness() : Promise<Result<null, string>> {
+async launchHarness() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("launch_harness") };
 } catch (e) {
@@ -284,7 +284,7 @@ async launchHarness() : Promise<Result<null, string>> {
 /**
  * 停止 Harness 服务
  */
-async shutdownHarness() : Promise<Result<null, string>> {
+async shutdownHarness() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("shutdown_harness") };
 } catch (e) {
@@ -295,7 +295,7 @@ async shutdownHarness() : Promise<Result<null, string>> {
 /**
  * 重启 Harness 服务
  */
-async restartHarness() : Promise<Result<null, string>> {
+async restartHarness() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restart_harness") };
 } catch (e) {
@@ -310,7 +310,7 @@ async restartHarness() : Promise<Result<null, string>> {
  * 即可恢复；不切档案、不动插件。只要有损坏层没能移走就返回错误，前端不重启——否则
  * 会立刻回到同一个解析失败。
  */
-async quarantineBrokenPatchLayers() : Promise<Result<PatchQuarantineReport, string>> {
+async quarantineBrokenPatchLayers() : Promise<Result<PatchQuarantineReport, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("quarantine_broken_patch_layers") };
 } catch (e) {
@@ -329,7 +329,7 @@ async quarantineBrokenPatchLayers() : Promise<Result<PatchQuarantineReport, stri
  * 判定规则与启动前预检完全一致（见 `service::plugin::patch_entries`），因此本命令
  * 移除的正是预检报出的那批条目；没有可移除项时返回空报告，前端照常重启。
  */
-async stripUnresolvedPatchEntries() : Promise<Result<PatchEntryStripReport, string>> {
+async stripUnresolvedPatchEntries() : Promise<Result<PatchEntryStripReport, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("strip_unresolved_patch_entries") };
 } catch (e) {
@@ -361,7 +361,7 @@ async pkgDirectoryRepairPending() : Promise<boolean> {
  * 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
  * 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
  */
-async runtimeReady() : Promise<Result<boolean, string>> {
+async runtimeReady() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("runtime_ready") };
 } catch (e) {
@@ -462,7 +462,7 @@ async updateLocalCore() : Promise<Result<string, IpcError>> {
 /**
  * 档案列表（$DSH_HOME/profiles 下的目录，含 active/default 标记）
  */
-async getProfiles() : Promise<Result<Profile[], string>> {
+async getProfiles() : Promise<Result<Profile[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_profiles") };
 } catch (e) {
@@ -473,7 +473,7 @@ async getProfiles() : Promise<Result<Profile[], string>> {
 /**
  * 新建档案（初始化 $DSH_HOME/profiles/<id>，web 模板）
  */
-async createProfile(name: string) : Promise<Result<Profile, string>> {
+async createProfile(name: string) : Promise<Result<Profile, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("create_profile", { name }) };
 } catch (e) {
@@ -485,7 +485,7 @@ async createProfile(name: string) : Promise<Result<Profile, string>> {
  * 切换当前窗口的档案。只有主窗口的切换会持久化成下次启动档案；额外窗口的
  * 切换只在本次会话生效，否则退出前在额外窗口选过的档案会顶替主窗口档案。
  */
-async setActiveProfile(id: string) : Promise<Result<Profile, string>> {
+async setActiveProfile(id: string) : Promise<Result<Profile, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_active_profile", { id }) };
 } catch (e) {
@@ -496,7 +496,7 @@ async setActiveProfile(id: string) : Promise<Result<Profile, string>> {
 /**
  * 删除档案（默认档案与使用中的档案不可删除）
  */
-async removeProfile(id: string) : Promise<Result<null, string>> {
+async removeProfile(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_profile", { id }) };
 } catch (e) {
@@ -507,7 +507,7 @@ async removeProfile(id: string) : Promise<Result<null, string>> {
 /**
  * 重置档案（清空档案目录并按模板重新初始化；会话数据在档案目录之外，保留）
  */
-async resetProfile(id: string) : Promise<Result<null, string>> {
+async resetProfile(id: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reset_profile", { id }) };
 } catch (e) {
@@ -522,7 +522,7 @@ async resetProfile(id: string) : Promise<Result<null, string>> {
  * 避免阻塞 Tauri 异步运行时导致 UI 卡顿。内部 `copy_dir_tree` 已用 rayon
  * 并行处理同级条目。
  */
-async cloneProfile(sourceId: string, name: string | null) : Promise<Result<Profile, string>> {
+async cloneProfile(sourceId: string, name: string | null) : Promise<Result<Profile, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("clone_profile", { sourceId, name }) };
 } catch (e) {
@@ -533,7 +533,7 @@ async cloneProfile(sourceId: string, name: string | null) : Promise<Result<Profi
 /**
  * 分析源档案的可迁移插件与档案级数据（只读，判定基准 = 当前核心版本）
  */
-async analyzeProfileMigration(sourceId: string) : Promise<Result<MigrationAnalysis, string>> {
+async analyzeProfileMigration(sourceId: string) : Promise<Result<MigrationAnalysis, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("analyze_profile_migration", { sourceId }) };
 } catch (e) {
@@ -544,7 +544,7 @@ async analyzeProfileMigration(sourceId: string) : Promise<Result<MigrationAnalys
 /**
  * 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
  */
-async migrateProfileData(sourceId: string, items: MigrationDataKind[]) : Promise<Result<MigrateReport, string>> {
+async migrateProfileData(sourceId: string, items: MigrationDataKind[]) : Promise<Result<MigrateReport, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("migrate_profile_data", { sourceId, items }) };
 } catch (e) {
@@ -835,7 +835,7 @@ async deletePluginBackup(id: string) : Promise<Result<null, IpcError>> {
 /**
  * 当前桌面端配置
  */
-async getAppConfig() : Promise<Result<Setting, string>> {
+async getAppConfig() : Promise<Result<Setting, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_app_config") };
 } catch (e) {
@@ -850,7 +850,7 @@ async getAppConfig() : Promise<Result<Setting, string>> {
  * `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值，再按运行时实测上限收窄。
  * 运行时探测有缓存，重复调用不会反复拉起 Electron。
  */
-async getHeapLimitInfo() : Promise<Result<HeapLimitInfo, string>> {
+async getHeapLimitInfo() : Promise<Result<HeapLimitInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_heap_limit_info") };
 } catch (e) {
@@ -872,7 +872,7 @@ async isDevBuild() : Promise<boolean> {
 /**
  * 设置页写入，归一化由 `normalize_backup_fields` 统一负责。
  */
-async updateAppConfig(patch: AppConfigPatch) : Promise<Result<Setting, string>> {
+async updateAppConfig(patch: AppConfigPatch) : Promise<Result<Setting, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_app_config", { patch }) };
 } catch (e) {
@@ -886,7 +886,7 @@ async updateAppConfig(patch: AppConfigPatch) : Promise<Result<Setting, string>> 
  * 系统启动项才是真实来源：用户可能在 Windows 任务管理器或其它平台的系统设置中
  * 改动它，因此不能用应用 store 中的布尔值代替实际状态。
  */
-async getLaunchOnLogin() : Promise<Result<boolean, string>> {
+async getLaunchOnLogin() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_launch_on_login") };
 } catch (e) {
@@ -897,7 +897,7 @@ async getLaunchOnLogin() : Promise<Result<boolean, string>> {
 /**
  * 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
  */
-async setLaunchOnLogin(enabled: boolean) : Promise<Result<boolean, string>> {
+async setLaunchOnLogin(enabled: boolean) : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_launch_on_login", { enabled }) };
 } catch (e) {
@@ -908,7 +908,7 @@ async setLaunchOnLogin(enabled: boolean) : Promise<Result<boolean, string>> {
 /**
  * 命令行集成状态（shim 文件与 PATH 注册情况）
  */
-async getCliLinkStatus() : Promise<Result<CliLinkStatus, string>> {
+async getCliLinkStatus() : Promise<Result<CliLinkStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_cli_link_status") };
 } catch (e) {
@@ -919,7 +919,7 @@ async getCliLinkStatus() : Promise<Result<CliLinkStatus, string>> {
 /**
  * 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
  */
-async getToolchainStatus(scope: string | null) : Promise<Result<ToolchainStatus, string>> {
+async getToolchainStatus(scope: string | null) : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_toolchain_status", { scope }) };
 } catch (e) {
@@ -930,7 +930,7 @@ async getToolchainStatus(scope: string | null) : Promise<Result<ToolchainStatus,
 /**
  * 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
  */
-async setToolTakeover(tool: string, enabled: boolean) : Promise<Result<ToolchainStatus, string>> {
+async setToolTakeover(tool: string, enabled: boolean) : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_tool_takeover", { tool, enabled }) };
 } catch (e) {
@@ -941,7 +941,7 @@ async setToolTakeover(tool: string, enabled: boolean) : Promise<Result<Toolchain
 /**
  * 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
  */
-async setToolchainMode(mode: string) : Promise<Result<ToolchainStatus, string>> {
+async setToolchainMode(mode: string) : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_toolchain_mode", { mode }) };
 } catch (e) {
@@ -949,7 +949,7 @@ async setToolchainMode(mode: string) : Promise<Result<ToolchainStatus, string>> 
     else return { status: "error", error: e  as any };
 }
 },
-async setPackageManager(packageManager: string) : Promise<Result<ToolchainStatus, string>> {
+async setPackageManager(packageManager: string) : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_package_manager", { packageManager }) };
 } catch (e) {
@@ -960,7 +960,7 @@ async setPackageManager(packageManager: string) : Promise<Result<ToolchainStatus
 /**
  * 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
  */
-async setToolchainOverride(scope: string | null, node: string | null, npm: string | null, pnpm: string | null) : Promise<Result<ToolchainStatus, string>> {
+async setToolchainOverride(scope: string | null, node: string | null, npm: string | null, pnpm: string | null) : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_toolchain_override", { scope, node, npm, pnpm }) };
 } catch (e) {
@@ -971,7 +971,7 @@ async setToolchainOverride(scope: string | null, node: string | null, npm: strin
 /**
  * 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
  */
-async cleanupToolchainPath() : Promise<Result<string[], string>> {
+async cleanupToolchainPath() : Promise<Result<string[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("cleanup_toolchain_path") };
 } catch (e) {
@@ -982,7 +982,7 @@ async cleanupToolchainPath() : Promise<Result<string[], string>> {
 /**
  * 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
  */
-async revokeToolchain() : Promise<Result<ToolchainStatus, string>> {
+async revokeToolchain() : Promise<Result<ToolchainStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("revoke_toolchain") };
 } catch (e) {
@@ -1003,7 +1003,7 @@ async setLanguage(lang: string) : Promise<void> {
 /**
  * 切换侧边栏（布局状态保存在前端，保留该命令以对齐参考实现）
  */
-async toggleSidebar() : Promise<Result<boolean, string>> {
+async toggleSidebar() : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("toggle_sidebar") };
 } catch (e) {
@@ -1014,7 +1014,7 @@ async toggleSidebar() : Promise<Result<boolean, string>> {
 /**
  * 用当前保存的代理地址向更新源发一次真实请求，返回连通性结果
  */
-async testProxy() : Promise<Result<ProxyTestResult, string>> {
+async testProxy() : Promise<Result<ProxyTestResult, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("test_proxy") };
 } catch (e) {
@@ -1037,7 +1037,7 @@ async getForceXwayland() : Promise<boolean> {
 /**
  * 切换强制 X11 开关（仅 Linux 支持）
  */
-async setForceXwayland(enabled: boolean) : Promise<Result<boolean, string>> {
+async setForceXwayland(enabled: boolean) : Promise<Result<boolean, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_force_xwayland", { enabled }) };
 } catch (e) {
@@ -1048,7 +1048,7 @@ async setForceXwayland(enabled: boolean) : Promise<Result<boolean, string>> {
 /**
  * 健康检查（通过 Rust 代理，避免 WebView CORS 问题）
  */
-async proxyHealthCheck() : Promise<Result<HealthCheck, string>> {
+async proxyHealthCheck() : Promise<Result<HealthCheck, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("proxy_health_check") };
 } catch (e) {
@@ -1067,7 +1067,7 @@ async harnessOutputProgress() : Promise<number> {
  * 
  * 失败时返回与探测路径同一条 `HARNESS_NOT_OWNED` 信号，错误页据此识别进程退出。
  */
-async harnessOwnership() : Promise<Result<null, string>> {
+async harnessOwnership() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("harness_ownership") };
 } catch (e) {
@@ -1078,7 +1078,7 @@ async harnessOwnership() : Promise<Result<null, string>> {
 /**
  * 运行时/版本/诊断信息（侧边栏展示）
  */
-async getRuntimeInfo() : Promise<Result<RuntimeInfo, string>> {
+async getRuntimeInfo() : Promise<Result<RuntimeInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_runtime_info") };
 } catch (e) {
@@ -1089,7 +1089,7 @@ async getRuntimeInfo() : Promise<Result<RuntimeInfo, string>> {
 /**
  * 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
  */
-async openInBrowser() : Promise<Result<null, string>> {
+async openInBrowser() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_in_browser") };
 } catch (e) {
@@ -1100,7 +1100,7 @@ async openInBrowser() : Promise<Result<null, string>> {
 /**
  * 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
  */
-async copyLoginLink() : Promise<Result<null, string>> {
+async copyLoginLink() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("copy_login_link") };
 } catch (e) {
@@ -1115,7 +1115,7 @@ async copyLoginLink() : Promise<Result<null, string>> {
  * 其它环境使用惰性短期句柄），规避 Wayland 合成器不支持 data-control 时
  * 长生命周期单例剪贴板导致的崩溃/挂死（同「复制日志」）。
  */
-async copyServiceUrl() : Promise<Result<null, string>> {
+async copyServiceUrl() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("copy_service_url") };
 } catch (e) {
@@ -1136,7 +1136,7 @@ async copyServiceUrl() : Promise<Result<null, string>> {
  * 调用方守卫与 `open_in_app` 相同：只接受壳内嵌的本地 Harness guest
  * （label 形如 `harness-N`）或已认证的 hosted shell。
  */
-async allowForegroundWindow() : Promise<Result<null, string>> {
+async allowForegroundWindow() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("allow_foreground_window") };
 } catch (e) {
@@ -1156,7 +1156,7 @@ async allowForegroundWindow() : Promise<Result<null, string>> {
  * 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）或已认证的 hosted shell。
  * 远程窗口的 webview label 与所属窗口同名，注入脚本在远端也没有可调的 IPC。
  */
-async openInApp() : Promise<Result<null, string>> {
+async openInApp() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_in_app") };
 } catch (e) {
@@ -1167,7 +1167,7 @@ async openInApp() : Promise<Result<null, string>> {
 /**
  * 在系统文件管理器中定位指定文件（Session 日志下载完成后的"在文件夹中显示"）
  */
-async revealInFolder(path: string) : Promise<Result<null, string>> {
+async revealInFolder(path: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reveal_in_folder", { path }) };
 } catch (e) {
@@ -1179,7 +1179,7 @@ async revealInFolder(path: string) : Promise<Result<null, string>> {
  * 在系统文件管理器中打开指定目录（核心版本「打开目录」按钮；目录用 open 而非
  * reveal——reveal 是定位父目录，open 是直接打开该目录本身）。
  */
-async openDir(path: string) : Promise<Result<null, string>> {
+async openDir(path: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_dir", { path }) };
 } catch (e) {
@@ -1190,7 +1190,7 @@ async openDir(path: string) : Promise<Result<null, string>> {
 /**
  * 在系统文件管理器中打开数据目录（官方 $DSH_HOME，即 ~/.dsh）
  */
-async revealDataDir() : Promise<Result<null, string>> {
+async revealDataDir() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("reveal_data_dir") };
 } catch (e) {
@@ -1211,7 +1211,7 @@ async logFrontend(level: string, target: string, message: string) : Promise<void
 async logFrontendBatch(entries: FrontendLogEntry[]) : Promise<void> {
     await TAURI_INVOKE("log_frontend_batch", { entries });
 },
-async readServiceLogs(maxBytes: number | null) : Promise<Result<string, string>> {
+async readServiceLogs(maxBytes: number | null) : Promise<Result<string, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("read_service_logs", { maxBytes }) };
 } catch (e) {
@@ -1219,7 +1219,7 @@ async readServiceLogs(maxBytes: number | null) : Promise<Result<string, string>>
     else return { status: "error", error: e  as any };
 }
 },
-async clearServiceLogs() : Promise<Result<null, string>> {
+async clearServiceLogs() : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("clear_service_logs") };
 } catch (e) {
@@ -1227,7 +1227,7 @@ async clearServiceLogs() : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async readRunLogs() : Promise<Result<string, string>> {
+async readRunLogs() : Promise<Result<string, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("read_run_logs") };
 } catch (e) {
@@ -1241,7 +1241,7 @@ async readRunLogs() : Promise<Result<string, string>> {
  * 交接前台发生在交给系统之前：浏览器被拉起时前台处置权已在它手上，窗口才会真的
  * 顶到最前，而不是被壳窗口挡住（issue #1462）。
  */
-async openExternalUrl(url: string) : Promise<Result<null, string>> {
+async openExternalUrl(url: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_external_url", { url }) };
 } catch (e) {
@@ -1252,7 +1252,7 @@ async openExternalUrl(url: string) : Promise<Result<null, string>> {
 /**
  * 当前数据目录状态（注册表/目录探测放阻塞线程，避免卡主线程事件循环）。
  */
-async getDataDirStatus() : Promise<Result<DataDirStatus, string>> {
+async getDataDirStatus() : Promise<Result<DataDirStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_data_dir_status") };
 } catch (e) {
@@ -1268,7 +1268,7 @@ async getDataDirStatus() : Promise<Result<DataDirStatus, string>> {
  * Linux 上用 xdg-desktop-portal 后端；没有 portal 的会话（纯 X11、无 DBus）会
  * 失败，前端据此提示用户手填路径。
  */
-async pickDataDir() : Promise<Result<string | null, string>> {
+async pickDataDir() : Promise<Result<string | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("pick_data_dir") };
 } catch (e) {
@@ -1279,7 +1279,7 @@ async pickDataDir() : Promise<Result<string | null, string>> {
 /**
  * 数据目录下的顶层条目及占用空间（遍历目录树，脱离异步运行时）。
  */
-async listDataDirEntries() : Promise<Result<DataDirEntry[], string>> {
+async listDataDirEntries() : Promise<Result<DataDirEntry[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_data_dir_entries") };
 } catch (e) {
@@ -1290,7 +1290,7 @@ async listDataDirEntries() : Promise<Result<DataDirEntry[], string>> {
 /**
  * 迁移预检：目标合法性、体积、磁盘空间（遍历目录树，脱离异步运行时）。
  */
-async previewDataDirMigration(parent: string, leaf: string) : Promise<Result<MigrationPlan, string>> {
+async previewDataDirMigration(parent: string, leaf: string) : Promise<Result<MigrationPlan, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("preview_data_dir_migration", { parent, leaf }) };
 } catch (e) {
@@ -1304,7 +1304,7 @@ async previewDataDirMigration(parent: string, leaf: string) : Promise<Result<Mig
  * 顺序与 `export_recovery_backup` 一致：先停 Harness 再动文件，锁守卫活到
  * 任务结束，期间任何安装 / 备份 / 核心切换请求都会排队等待。
  */
-async migrateDataDir(parent: string, leaf: string) : Promise<Result<MigrationOutcome, string>> {
+async migrateDataDir(parent: string, leaf: string) : Promise<Result<MigrationOutcome, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("migrate_data_dir", { parent, leaf }) };
 } catch (e) {
@@ -1315,7 +1315,7 @@ async migrateDataDir(parent: string, leaf: string) : Promise<Result<MigrationOut
 /**
  * 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
  */
-async rollbackDataDir(backup: string | null) : Promise<Result<MigrationOutcome, string>> {
+async rollbackDataDir(backup: string | null) : Promise<Result<MigrationOutcome, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("rollback_data_dir", { backup }) };
 } catch (e) {
@@ -1323,7 +1323,7 @@ async rollbackDataDir(backup: string | null) : Promise<Result<MigrationOutcome, 
     else return { status: "error", error: e  as any };
 }
 },
-async exportRecoveryBackup(includeCredentials: boolean) : Promise<Result<BackupInfo, string>> {
+async exportRecoveryBackup(includeCredentials: boolean) : Promise<Result<BackupInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("export_recovery_backup", { includeCredentials }) };
 } catch (e) {
@@ -1331,7 +1331,7 @@ async exportRecoveryBackup(includeCredentials: boolean) : Promise<Result<BackupI
     else return { status: "error", error: e  as any };
 }
 },
-async backupProfile(profileId: string | null, includeCredentials: boolean) : Promise<Result<BackupInfo, string>> {
+async backupProfile(profileId: string | null, includeCredentials: boolean) : Promise<Result<BackupInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("backup_profile", { profileId, includeCredentials }) };
 } catch (e) {
@@ -1339,7 +1339,7 @@ async backupProfile(profileId: string | null, includeCredentials: boolean) : Pro
     else return { status: "error", error: e  as any };
 }
 },
-async restoreProfile(profileId: string | null, timestamp: string, asNew: boolean) : Promise<Result<null, string>> {
+async restoreProfile(profileId: string | null, timestamp: string, asNew: boolean) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("restore_profile", { profileId, timestamp, asNew }) };
 } catch (e) {
@@ -1347,7 +1347,7 @@ async restoreProfile(profileId: string | null, timestamp: string, asNew: boolean
     else return { status: "error", error: e  as any };
 }
 },
-async listBackups(profileId: string | null) : Promise<Result<BackupInfo[], string>> {
+async listBackups(profileId: string | null) : Promise<Result<BackupInfo[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_backups", { profileId }) };
 } catch (e) {
@@ -1359,7 +1359,7 @@ async listBackups(profileId: string | null) : Promise<Result<BackupInfo[], strin
  * `delete_backup` 的泛型实现保留给单测（mock runtime）；specta 收集需要具体签名，
  * 故命令层用 Wry 具体包装转发，注册名不变。
  */
-async deleteBackup(profileId: string | null, timestamp: string) : Promise<Result<null, string>> {
+async deleteBackup(profileId: string | null, timestamp: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_backup", { profileId, timestamp }) };
 } catch (e) {
@@ -1373,7 +1373,7 @@ async deleteBackup(profileId: string | null, timestamp: string) : Promise<Result
  * 与 `pick_data_dir` 同款：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自带线程
  * （macOS 会派发到主线程），可以直接在异步命令里 `.await`。
  */
-async pickDependenciesRoot() : Promise<Result<string | null, string>> {
+async pickDependenciesRoot() : Promise<Result<string | null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("pick_dependencies_root") };
 } catch (e) {
@@ -1384,7 +1384,7 @@ async pickDependenciesRoot() : Promise<Result<string | null, string>> {
 /**
  * 当前依赖根状态（只读：会扫一遍文件数，脱离异步运行时）。
  */
-async getDependenciesRootStatus() : Promise<Result<DependenciesRootStatus, string>> {
+async getDependenciesRootStatus() : Promise<Result<DependenciesRootStatus, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_dependencies_root_status") };
 } catch (e) {
@@ -1395,7 +1395,7 @@ async getDependenciesRootStatus() : Promise<Result<DependenciesRootStatus, strin
 /**
  * 迁移预检：目标合法性、体积、磁盘空间（遍历目标与源，脱离异步运行时）。
  */
-async previewDependenciesRootMigration(path: string) : Promise<Result<DependenciesRootPreview, string>> {
+async previewDependenciesRootMigration(path: string) : Promise<Result<DependenciesRootPreview, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("preview_dependencies_root_migration", { path }) };
 } catch (e) {
@@ -1409,7 +1409,7 @@ async previewDependenciesRootMigration(path: string) : Promise<Result<Dependenci
  * 顺序与 `migrate_data_dir` 一致：先停 Harness 再动文件，锁守卫活到任务结束，期间
  * 任何安装 / 备份 / 核心切换请求都会排队等待。
  */
-async migrateDependenciesRoot(path: string) : Promise<Result<DependenciesMigrationOutcome, string>> {
+async migrateDependenciesRoot(path: string) : Promise<Result<DependenciesMigrationOutcome, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("migrate_dependencies_root", { path }) };
 } catch (e) {
@@ -1417,7 +1417,7 @@ async migrateDependenciesRoot(path: string) : Promise<Result<DependenciesMigrati
     else return { status: "error", error: e  as any };
 }
 },
-async getTaskManagerProcesses() : Promise<Result<TaskManagerProcess[], string>> {
+async getTaskManagerProcesses() : Promise<Result<TaskManagerProcess[], IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_task_manager_processes") };
 } catch (e) {
@@ -1425,7 +1425,7 @@ async getTaskManagerProcesses() : Promise<Result<TaskManagerProcess[], string>> 
     else return { status: "error", error: e  as any };
 }
 },
-async endTaskManagerProcess(pid: number, startTime: number) : Promise<Result<null, string>> {
+async endTaskManagerProcess(pid: number, startTime: number) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("end_task_manager_process", { pid, startTime }) };
 } catch (e) {
@@ -1433,7 +1433,7 @@ async endTaskManagerProcess(pid: number, startTime: number) : Promise<Result<nul
     else return { status: "error", error: e  as any };
 }
 },
-async showDropError(message: string) : Promise<Result<null, string>> {
+async showDropError(message: string) : Promise<Result<null, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("show_drop_error", { message }) };
 } catch (e) {

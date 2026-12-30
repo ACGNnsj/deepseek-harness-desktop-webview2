@@ -1,5 +1,6 @@
 //! Harness 核心更新检查与目录修复判定。
 
+use crate::bridge::error::IpcError;
 use super::install::plan_pkg_directory_install;
 use crate::config;
 use crate::service::core;
@@ -44,7 +45,7 @@ pub(super) fn is_update_suppressed(latest_version: Option<&str>, active_version:
 #[specta::specta]
 pub async fn check_dsh_update(
     app_handle: AppHandle,
-) -> Result<Option<npm::UpdateInfo>, String> {
+) -> Result<Option<npm::UpdateInfo>, IpcError> {
     if !download::Dsh.check_installed(&app_handle) {
         return Ok(None);
     }
@@ -63,7 +64,7 @@ pub async fn check_dsh_update(
                     "DSH_UPDATE_CHECK_FAILED: cannot resolve the latest dsh release while running {}: {e}",
                     active.as_deref().unwrap_or_default()
                 );
-                return Err(e);
+                return Err(e.into());
             }
         }
     } else {
@@ -74,7 +75,7 @@ pub async fn check_dsh_update(
                     "DSH_UPDATE_CHECK_FAILED: cannot resolve the latest dsh version while running {}: {error}",
                     active.as_deref().unwrap_or_default()
                 );
-                return Err(error);
+                return Err(error.into());
             }
         }
     };

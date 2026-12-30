@@ -3,6 +3,7 @@
 //! 桌面端自身设置（端口/自启/语言/主题/侧边栏）的读写，以及命令行集成的
 //! 状态查询；命令行集成开关的落库顺序与 CLI Link 的文件/PATH 操作绑定。
 
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::cli;
@@ -16,7 +17,7 @@ use tauri::Manager;
 pub async fn get_app_config(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<config::Setting, String> {
+) -> Result<config::Setting, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mut setting = config::get_store_dat_setting(&app_handle);
@@ -32,7 +33,7 @@ pub async fn get_app_config(
 /// 运行时探测有缓存，重复调用不会反复拉起 Electron。
 #[tauri::command]
 #[specta::specta]
-pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
+pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, IpcError> {
     let binary = crate::service::workflow::node_executable(&app_handle)?;
     let cap = crate::service::workflow::runtime_heap_cap(&ensure_services(&app_handle).workflow,
         &binary).await;
@@ -91,7 +92,7 @@ pub async fn update_app_config(
     window: crate::Window,
     app_handle: AppHandle,
     patch: AppConfigPatch,
-) -> Result<config::Setting, String> {
+) -> Result<config::Setting, IpcError> {
     let AppConfigPatch {
         proxy_url,
         appearance,
@@ -148,7 +149,7 @@ pub async fn update_app_config(
     if let Some(port) = port
         && port == 0
     {
-        return Err("port must be a positive number".to_string());
+        return Err("port must be a positive number".into());
     }
     // 命令行集成与设置写入在同一个串行化事务内：资源先应用、设置后提交，
     // 失败时回滚资源；旧的状态刷新不能在这之间用过期设置重新写回 shim。
@@ -265,30 +266,32 @@ pub async fn update_app_config(
 /// 改动它，因此不能用应用 store 中的布尔值代替实际状态。
 #[tauri::command]
 #[specta::specta]
-pub async fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, String> {
+pub async fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, IpcError> {
     tauri::async_runtime::spawn_blocking(move || crate::desktop::autostart::is_enabled(&app_handle))
         .await
         .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
+        .map_err(IpcError::from_legacy)
 }
 
 /// 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
 #[tauri::command]
 #[specta::specta]
-pub async fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool, String> {
+pub async fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result<bool, IpcError> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::desktop::autostart::set_enabled(&app_handle, enabled)
     })
     .await
     .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 命令行集成状态（shim 文件与 PATH 注册情况）
 #[tauri::command]
 #[specta::specta]
-pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, String> {
+pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, IpcError> {
     tauri::async_runtime::spawn_blocking(move || cli::get_status(&app_handle))
         .await
-        .map_err(|e| format!("CLI_LINK_STATUS_TASK: {e}"))
+        .map_err(|e| IpcError::from(format!("CLI_LINK_STATUS_TASK: {e}")))
 }
 
 /// 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
@@ -297,7 +300,7 @@ pub async fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkSt
 pub async fn get_toolchain_status(
     app_handle: AppHandle,
     scope: Option<String>,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         cli::with_cli_sync(|| {
@@ -309,6 +312,7 @@ pub async fn get_toolchain_status(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_STATUS_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在 CLI 同步锁内提交工具链设置：先暂存新设置并应用 shim/PATH，成功后再广播；
@@ -358,7 +362,7 @@ pub async fn set_tool_takeover(
     app_handle: AppHandle,
     tool: String,
     enabled: bool,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         cli::with_cli_sync(|| {
@@ -387,6 +391,7 @@ pub async fn set_tool_takeover(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
@@ -395,10 +400,10 @@ pub async fn set_tool_takeover(
 pub async fn set_toolchain_mode(
     app_handle: AppHandle,
     mode: String,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let normalized = config::normalize_toolchain_mode(&mode);
     if normalized != mode {
-        return Err(format!("TOOLCHAIN_MODE_INVALID: {mode}"));
+        return Err(format!("TOOLCHAIN_MODE_INVALID: {mode}").into());
     }
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -410,6 +415,7 @@ pub async fn set_toolchain_mode(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -417,10 +423,10 @@ pub async fn set_toolchain_mode(
 pub async fn set_package_manager(
     app_handle: AppHandle,
     package_manager: String,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let normalized = config::normalize_package_manager(&package_manager);
     if normalized != package_manager {
-        return Err(format!("PACKAGE_MANAGER_INVALID: {package_manager}"));
+        return Err(format!("PACKAGE_MANAGER_INVALID: {package_manager}").into());
     }
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -432,6 +438,7 @@ pub async fn set_package_manager(
     })
     .await
     .map_err(|error| format!("PACKAGE_MANAGER_UPDATE_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 fn validate_toolchain_override_path(
@@ -501,7 +508,7 @@ pub async fn set_toolchain_override(
     node: Option<String>,
     npm: Option<String>,
     pnpm: Option<String>,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let override_setting = config::ToolchainOverrideSetting {
@@ -522,15 +529,17 @@ pub async fn set_toolchain_override(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
 #[tauri::command]
 #[specta::specta]
-pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>, String> {
+pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>, IpcError> {
     tauri::async_runtime::spawn_blocking(move || cli::cleanup_persistent_path(&app_handle))
         .await
         .map_err(|error| format!("TOOLCHAIN_CLEANUP_FAILED: {error}"))?
+        .map_err(IpcError::from_legacy)
 }
 
 /// 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
@@ -538,7 +547,7 @@ pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>
 #[specta::specta]
 pub async fn revoke_toolchain(
     app_handle: AppHandle,
-) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+) -> Result<crate::service::toolchain::ToolchainStatus, IpcError> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         cli::with_cli_sync(|| {
@@ -548,6 +557,7 @@ pub async fn revoke_toolchain(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_REVOKE_FAILED: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 保存界面语言偏好。
@@ -590,14 +600,14 @@ pub async fn set_language(app_handle: AppHandle, lang: String) {
 /// 切换侧边栏（布局状态保存在前端，保留该命令以对齐参考实现）
 #[tauri::command]
 #[specta::specta]
-pub async fn toggle_sidebar() -> Result<bool, String> {
+pub async fn toggle_sidebar() -> Result<bool, IpcError> {
     Ok(true)
 }
 
 /// 用当前保存的代理地址向更新源发一次真实请求，返回连通性结果
 #[tauri::command]
 #[specta::specta]
-pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTestResult, String> {
+pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTestResult, IpcError> {
     Ok(config::proxy::test(
         &config::get_store_dat_setting(&app_handle).proxy_url,
         config::PROXY_TEST_URL,
@@ -628,7 +638,7 @@ pub fn get_force_xwayland(app: AppHandle) -> bool {
 /// 切换强制 X11 开关（仅 Linux 支持）
 #[tauri::command]
 #[specta::specta]
-pub async fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
+pub async fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, IpcError> {
     if !cfg!(target_os = "linux") {
         return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports X11 mode".into());
     }
@@ -639,5 +649,5 @@ pub async fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, S
         .force_xwayland
     })
     .await
-    .map_err(|e| format!("FORCE_XWAYLAND_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("FORCE_XWAYLAND_TASK: {e}")))
 }

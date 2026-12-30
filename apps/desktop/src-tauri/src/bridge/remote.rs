@@ -1,3 +1,4 @@
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use std::time::Duration;
@@ -177,18 +178,20 @@ pub async fn remote(
     app_handle: AppHandle,
     method: String,
     payload: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<Value, IpcError> {
     let (method, path) = remote_method(&method)?;
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let port = ctx.port(&app_handle);
     let host = crate::service::workflow::auth::authenticated_host(&ctx, port).await?;
-    remote_request_authenticated(port, method, path, payload, Some(host.cookie_header())).await
+    remote_request_authenticated(port, method, path, payload, Some(host.cookie_header()))
+        .await
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_remote_shell_state(webview: crate::Webview) -> Result<Option<crate::desktop::window::RemoteShellState>, String> {
+pub fn get_remote_shell_state(webview: crate::Webview) -> Result<Option<crate::desktop::window::RemoteShellState>, IpcError> {
     crate::desktop::window::require_shell(&webview)?;
     Ok(crate::desktop::window::remote_shell_state(webview.app_handle(), webview.window().label()))
 }
@@ -200,7 +203,7 @@ pub async fn navigate_remote_harness(
     webview: crate::Webview,
     machine_id: Option<String>,
     seq: Option<u64>,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::desktop::window::require_shell(&webview)?;
     let label = webview.window().label().to_owned();
     let registry = crate::desktop::window_session::ensure_registry(&app);
@@ -230,7 +233,9 @@ pub async fn navigate_remote_harness(
         ) {
             return Ok(());
         }
-        webview.navigate(url).map_err(|error| error.to_string())
+        webview
+            .navigate(url)
+            .map_err(|error| IpcError::from(error.to_string()))
     } else {
         // 已在本机且本条已是该窗口最新票据：过闸时更早的在途请求都已结束或被 is_current
         // 拦下，重 host 只会无谓刷新页面，直接跳过；若某条远端导航先持闸完成，它会先
@@ -381,7 +386,7 @@ pub async fn remote_open_window(
     window: crate::Window,
     app_handle: AppHandle,
     machine_id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     if machine_id.trim().is_empty() {
         return Err("REMOTE_WINDOW_FAILED: machineId must not be empty".into());
     }
@@ -419,7 +424,7 @@ pub async fn remote_open_window(
     .inspect_err(|_| {
         crate::service::workflow::instances::release_window(&label);
     })
-    .map_err(|err| format!("REMOTE_WINDOW_FAILED: {err}"))
+    .map_err(|err| IpcError::from(format!("REMOTE_WINDOW_FAILED: {err}")))
 }
 
 #[cfg(test)]

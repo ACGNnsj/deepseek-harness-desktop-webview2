@@ -14,7 +14,7 @@ use crate::AppHandle;
 pub async fn check_desktop_update(
     app_handle: AppHandle,
 ) -> Result<Option<update::DesktopUpdateInfo>, IpcError> {
-    update::check(&app_handle).await.map_err(IpcError::from)
+    update::check(&app_handle).await.map_err(IpcError::from_legacy)
 }
 
 /// 下载桌面端新版本安装包；已下载则直接返回。进度通过 `desktop-update-progress` 事件推送
@@ -23,14 +23,14 @@ pub async fn check_desktop_update(
 pub async fn download_desktop_update(
     app_handle: AppHandle,
 ) -> Result<update::DesktopUpdateInfo, IpcError> {
-    update::download(&app_handle).await.map_err(IpcError::from)
+    update::download(&app_handle).await.map_err(IpcError::from_legacy)
 }
 
 /// 打开已下载的桌面端安装包（exe/msi/dmg...，交给系统默认处理器）
 #[tauri::command]
 #[specta::specta]
 pub async fn open_desktop_installer(app_handle: AppHandle, path: String) -> Result<(), IpcError> {
-    update::open_installer(&app_handle, path).await.map_err(IpcError::from)
+    update::open_installer(&app_handle, path).await.map_err(IpcError::from_legacy)
 }
 
 /// 是否由系统包管理器管理更新（发行版仓库构建）：前端据此提示改用包管理器更新

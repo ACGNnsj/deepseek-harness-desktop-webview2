@@ -5,6 +5,7 @@
 //! - 命令先取核心切换锁、停 Harness、持插件操作锁，再进 `spawn_blocking`；
 //! - 进度通过 `data-dir://progress` 事件推送，前端订阅渲染。
 
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use std::path::{Path, PathBuf};
 
@@ -50,10 +51,10 @@ fn confirm_harness_stopped(
 /// 当前数据目录状态（注册表/目录探测放阻塞线程，避免卡主线程事件循环）。
 #[tauri::command]
 #[specta::specta]
-pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::DataDirStatus, String> {
+pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::DataDirStatus, IpcError> {
     tauri::async_runtime::spawn_blocking(move || data_dir::status(&app_handle))
         .await
-        .map_err(|e| format!("DATA_DIR_STATUS_TASK: {e}"))
+        .map_err(|e| IpcError::from(format!("DATA_DIR_STATUS_TASK: {e}")))
 }
 
 /// 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
@@ -64,7 +65,7 @@ pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::Data
 /// 失败，前端据此提示用户手填路径。
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_data_dir(app_handle: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_data_dir(app_handle: AppHandle) -> Result<Option<String>, IpcError> {
     let start = crate::config::get_dsh_data_path(&app_handle);
     let picked = rfd::AsyncFileDialog::new()
         .set_title("选择数据存放目录")
@@ -79,11 +80,12 @@ pub async fn pick_data_dir(app_handle: AppHandle) -> Result<Option<String>, Stri
 #[specta::specta]
 pub async fn list_data_dir_entries(
     app_handle: AppHandle,
-) -> Result<Vec<data_dir::DataDirEntry>, String> {
+) -> Result<Vec<data_dir::DataDirEntry>, IpcError> {
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || data_dir::entries(&app))
         .await
         .map_err(|e| format!("DATA_DIR_TASK: {e}"))?
+        .map_err(IpcError::from_legacy)
 }
 
 /// 迁移预检：目标合法性、体积、磁盘空间（遍历目录树，脱离异步运行时）。
@@ -93,11 +95,12 @@ pub async fn preview_data_dir_migration(
     app_handle: AppHandle,
     parent: String,
     leaf: String,
-) -> Result<data_dir::MigrationPlan, String> {
+) -> Result<data_dir::MigrationPlan, IpcError> {
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || data_dir::preview(&app, Path::new(&parent), &leaf))
         .await
         .map_err(|e| format!("DATA_DIR_TASK: {e}"))?
+        .map_err(IpcError::from_legacy)
 }
 
 /// 把数据目录迁到 `<parent>\<leaf>`。
@@ -111,7 +114,7 @@ pub async fn migrate_data_dir(
     app_handle: AppHandle,
     parent: String,
     leaf: String,
-) -> Result<data_dir::MigrationOutcome, String> {
+) -> Result<data_dir::MigrationOutcome, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
@@ -125,7 +128,9 @@ pub async fn migrate_data_dir(
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
-    data_dir::migrate(app, PathBuf::from(parent), leaf, mutation).await
+    data_dir::migrate(app, PathBuf::from(parent), leaf, mutation)
+        .await
+        .map_err(IpcError::from_legacy)
 }
 
 /// 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
@@ -135,7 +140,7 @@ pub async fn rollback_data_dir(
     window: crate::Window,
     app_handle: AppHandle,
     backup: Option<String>,
-) -> Result<data_dir::MigrationOutcome, String> {
+) -> Result<data_dir::MigrationOutcome, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
@@ -147,7 +152,9 @@ pub async fn rollback_data_dir(
     crate::service::workflow::stop(&ctx, app_handle.clone()).await?;
     confirm_harness_stopped(recorded)?;
     let app = app_handle.clone();
-    data_dir::rollback(app, backup.map(PathBuf::from), mutation).await
+    data_dir::rollback(app, backup.map(PathBuf::from), mutation)
+        .await
+        .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]

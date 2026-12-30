@@ -1,5 +1,6 @@
 //! 前端日志透传、服务日志读取/清空与报障日志汇总。
 
+use crate::bridge::error::IpcError;
 use crate::app_services::ensure_services;
 use crate::config;
 use crate::logger;
@@ -182,7 +183,7 @@ pub async fn read_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
     max_bytes: Option<usize>,
-) -> Result<String, String> {
+) -> Result<String, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let log_path = config::get_service_log_path(&app_handle, Some(ctx.profile()));
@@ -190,6 +191,7 @@ pub async fn read_service_logs(
     tauri::async_runtime::spawn_blocking(move || read_service_log_tail(&log_path, max_bytes))
         .await
         .map_err(|e| e.to_string())?
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -197,7 +199,7 @@ pub async fn read_service_logs(
 pub async fn clear_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let log_path = config::get_service_log_path(&app_handle, Some(ctx.profile()));
@@ -205,6 +207,7 @@ pub async fn clear_service_logs(
     tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path, &clear_app))
     .await
     .map_err(|e| e.to_string())?
+    .map_err(IpcError::from_legacy)
 }
 
 /// 拼装「复制日志」的环境信息段（纯函数，便于单测锁定报障格式）。
@@ -242,7 +245,7 @@ pub(super) fn format_env_info(
 pub async fn read_run_logs(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<String, String> {
+) -> Result<String, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     const MAX_LINES: usize = 100;

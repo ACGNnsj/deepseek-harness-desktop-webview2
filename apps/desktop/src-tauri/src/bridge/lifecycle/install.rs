@@ -1,5 +1,6 @@
 //! 依赖安装、自愈与并发安装互斥。
 
+use crate::bridge::error::IpcError;
 use super::update::version_order;
 use crate::app_services::{AppServices, ensure_services};
 use crate::config;
@@ -156,7 +157,7 @@ fn sync_cli_link(app_handle: &AppHandle) {
 pub async fn install_dependencies(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<bool, String> {
+) -> Result<bool, IpcError> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
@@ -229,7 +230,7 @@ pub async fn install_dependencies(
         if let Err(e) = workflow::install(&ctx, &app_handle, None, None).await {
             log::error!("Auxiliary dependency installation failed, resetting status: {e}");
             reset_install_status(&ctx, &app_handle);
-            return Err(e.message);
+            return Err(e.message.into());
         }
         sync_cli_link(&app_handle);
         return Ok(false);
@@ -423,7 +424,7 @@ pub async fn install_dependencies(
                 .unwrap_or("<unknown>");
             return Err(format!(
                 "CORE_REPAIR_UNAVAILABLE: installed directory core {version} is damaged or incomplete and no published deepseek-harness-pkg 0.3 release can repair it; refusing to mark installed or downgrade automatically"
-            ));
+            ).into());
         }
         (None, target, need)
     } else {
@@ -518,7 +519,7 @@ pub async fn install_dependencies(
                 return Ok(false);
             }
             log::error!("Installation failed, resetting status: {}", failure.message);
-            return Err(failure.message);
+            return Err(failure.message.into());
         }
     };
     log::debug!("Installation completed, marked as installed");

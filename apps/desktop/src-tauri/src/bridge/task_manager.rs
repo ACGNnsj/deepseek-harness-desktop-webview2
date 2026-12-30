@@ -1,3 +1,4 @@
+use super::error::IpcError;
 use crate::app_services::{AppServices, ensure_services};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -215,7 +216,7 @@ fn validate_end(process: &TaskManagerProcess, start_time: u64) -> Result<(), Str
 #[specta::specta]
 pub async fn get_task_manager_processes(
     webview: crate::Webview,
-) -> Result<Vec<TaskManagerProcess>, String> {
+) -> Result<Vec<TaskManagerProcess>, IpcError> {
     ensure_shell(&webview)?;
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
@@ -232,6 +233,7 @@ pub async fn get_task_manager_processes(
     })
     .await
     .map_err(|error| format!("TASK_MANAGER_READ: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -240,7 +242,7 @@ pub async fn end_task_manager_process(
     webview: crate::Webview,
     pid: u32,
     start_time: u64,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     ensure_shell(&webview)?;
     let ctx =
         workflow::instances::ProfileCtx::for_window(webview.app_handle(), webview.window().label());
@@ -272,6 +274,7 @@ pub async fn end_task_manager_process(
     })
     .await
     .map_err(|error| format!("TASK_MANAGER_END: {error}"))?
+    .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]
