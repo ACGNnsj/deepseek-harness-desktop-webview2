@@ -133,11 +133,10 @@ function realPathWithin(dir: string, parent: string): boolean {
 }
 
 async function customSkillWritable(dir: string): Promise<boolean> {
-  if (realPathWithin(dir, SKILLS_DATA_DIR))
+  if (pathWithin(dir, SKILLS_DATA_DIR))
     return true
   return (await readSources()).some(entry =>
-    (entry.path !== undefined && realPathWithin(dir, entry.path))
-    || entry.roots.some(root => realPathWithin(dir, root)))
+    entry.roots.some(root => pathWithin(dir, root)))
 }
 
 async function skillWritable(skill: HostSkill, dir: string | undefined): Promise<boolean> {
