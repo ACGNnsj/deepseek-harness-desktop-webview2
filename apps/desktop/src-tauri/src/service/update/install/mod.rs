@@ -33,6 +33,6 @@ mod apply;
 #[cfg(test)]
 mod tests;
 
-use prune::*;
+pub(super) use prune::*;
 pub use download::*;
 pub use apply::*;
