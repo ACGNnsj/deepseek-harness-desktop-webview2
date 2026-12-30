@@ -17,16 +17,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use crate::AppHandle;
 
 use super::errors::{self, PluginError};
 use super::installed::{installed_name, profile_dir, ProfilePackageJson};
 use super::preset::{load_presets, PreinstallPluginInfo};
-
-/// 前端监听的事件名（插件列表变化时推送）
-pub(crate) const PLUGINS_UPDATED_EVENT: &str = "dsh-plugins-updated";
 
 /// 防抖窗口：pnpm 安装/卸载会在数秒内连续写盘，窗口内只保留最新指纹，
 /// 避免每个 tick 都推送一次中间态

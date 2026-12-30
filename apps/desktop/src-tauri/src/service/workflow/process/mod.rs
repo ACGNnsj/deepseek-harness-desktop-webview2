@@ -27,10 +27,15 @@ use super::utils::wait_for_port_release;
 mod inspect;
 mod owned;
 mod stop;
+#[cfg(windows)]
 mod win_cmd;
+#[cfg(windows)]
 mod win_orphan;
+#[cfg(windows)]
 mod win_process_snapshot;
+#[cfg(windows)]
 mod win_snapshot;
+#[cfg(windows)]
 mod win_stop;
 #[cfg(test)]
 mod tests;
@@ -38,8 +43,13 @@ mod tests;
 pub use inspect::*;
 pub use owned::*;
 pub use stop::*;
+#[cfg(windows)]
 pub use win_cmd::*;
+#[cfg(windows)]
 pub use win_orphan::*;
+#[cfg(windows)]
 pub use win_process_snapshot::*;
+#[cfg(windows)]
 pub use win_snapshot::*;
+#[cfg(windows)]
 pub use win_stop::*;

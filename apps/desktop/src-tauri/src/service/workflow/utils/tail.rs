@@ -302,7 +302,7 @@ pub(super) fn flush_tail_handler(pending: &mut Vec<u8>, handler: &mut TailLineHa
 }
 
 pub(super) fn switch_tail_to_active_log(
-    log_path: &Path,
+    #[cfg_attr(windows, allow(unused_variables))] log_path: &Path,
     file: &mut std::fs::File,
     offset: &mut u64,
     pending: &mut Vec<u8>,

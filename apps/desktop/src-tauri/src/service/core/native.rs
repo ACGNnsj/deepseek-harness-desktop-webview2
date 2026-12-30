@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 
 pub(crate) use dsh_cli_shim::native::prepare_native_bridge;
 

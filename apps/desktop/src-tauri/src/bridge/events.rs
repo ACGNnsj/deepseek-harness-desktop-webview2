@@ -88,7 +88,6 @@ pub fn emit<R: tauri::Runtime, H: tauri::Emitter<R> + tauri::Manager<R>, E: taur
     handle: &H,
     event: E,
 ) -> tauri::Result<()> {
-    use tauri::Emitter as _;
     handle.emit(E::NAME, event)
 }
 
@@ -98,6 +97,5 @@ pub fn emit_to<R: tauri::Runtime, H: tauri::Emitter<R> + tauri::Manager<R>, I: I
     target: I,
     event: E,
 ) -> tauri::Result<()> {
-    use tauri::Emitter as _;
     handle.emit_to(target, E::NAME, event)
 }

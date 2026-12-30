@@ -327,7 +327,7 @@ mod tests {
             .plugin(tauri_plugin_store::Builder::default().build())
             .build(context)
             .unwrap();
-        let app_services = crate::app_services::ensure_services(app.handle());
+        let _app_services = crate::app_services::ensure_services(app.handle());
         let app = app.handle();
         for id in ["profile-a", "profile-b"] {
             std::fs::create_dir_all(profile::profile_dir_of(app, id)).unwrap();

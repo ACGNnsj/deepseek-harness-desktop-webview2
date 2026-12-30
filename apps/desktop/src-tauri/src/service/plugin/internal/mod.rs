@@ -99,6 +99,6 @@ mod links;
 #[cfg(test)]
 mod tests;
 
-pub use coordinator::*;
-pub use install::*;
-pub use links::*;
+pub(crate) use coordinator::*;
+pub(crate) use install::*;
+pub(crate) use links::*;

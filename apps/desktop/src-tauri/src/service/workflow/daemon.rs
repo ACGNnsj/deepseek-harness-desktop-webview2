@@ -280,6 +280,7 @@ fn process_start_identity(_pid: u32) -> Option<String> {
     None
 }
 
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LinuxProcessIdentity {
     Alive,

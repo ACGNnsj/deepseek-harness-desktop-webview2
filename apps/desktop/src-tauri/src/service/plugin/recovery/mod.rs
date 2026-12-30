@@ -23,8 +23,10 @@ pub use dsh_plugin_recovery::{
     PluginRecoveryInfo, is_actionable_plugin_ref, is_core_package,
     is_package_name,
 };
+pub(crate) use dsh_plugin_recovery::{detect_at, patch_entry_targets};
+#[cfg(test)]
 pub(crate) use dsh_plugin_recovery::{
-    detect_at, patch_entry_targets, refs_text,
+    refs_text,
     extract::{
         classify_reason, extract_duplicate_loader_entry, extract_plugin_refs, extract_slot_conflict,
         version_refusals,

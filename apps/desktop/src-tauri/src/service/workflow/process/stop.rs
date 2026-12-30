@@ -216,6 +216,7 @@ pub async fn stop<R: tauri::Runtime>(
     let port = ctx.port(&app_handle);
     #[cfg(windows)]
     let entry = crate::service::core::active_dsh_binary(&app_handle);
+    #[cfg(windows)]
     let reclaim_ctx = ctx.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let _ = fs::remove_file(&pid_path);

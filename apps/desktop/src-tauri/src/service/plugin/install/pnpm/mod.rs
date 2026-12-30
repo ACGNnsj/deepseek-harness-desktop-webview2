@@ -21,7 +21,6 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{ Emitter};
 use super::acquire_process_lock;
 use super::new_process_owner;
 use super::profile_dir;
@@ -355,5 +354,5 @@ mod version_cache;
 #[cfg(test)]
 mod tests;
 
-pub use probe::*;
-pub use store_compat::*;
+pub(crate) use probe::*;
+pub(crate) use store_compat::*;

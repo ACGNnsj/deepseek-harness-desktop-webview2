@@ -15,15 +15,21 @@ use std::path::{Path, PathBuf};
 use tauri::Runtime;
 
 pub use dsh_cli_shim::{
-    INTERNAL_PNPM_SHIM_DIR_NAME, escape_path_cmd, escape_path_ps1, escape_path_sh,
-    is_generated_shim, portable_path_cmd, remove_shims, trusted_pnpm_shim_dir, user_dsh_preserved,
+    INTERNAL_PNPM_SHIM_DIR_NAME, is_generated_shim, remove_shims, trusted_pnpm_shim_dir,
+    user_dsh_preserved,
+};
+#[cfg(test)]
+pub use dsh_cli_shim::{
+    escape_path_cmd, escape_path_ps1, escape_path_sh, portable_path_cmd,
     write_internal_pnpm_shim_at, write_shims_at,
 };
 #[cfg(windows)]
 pub use dsh_cli_shim::{
-    CONSOLE_PRELOAD_NAME, NODE_SHIM_CMD_NAME, NPM_SHIM_CMD_NAME, NPM_SHIM_PS1_NAME,
-    NPX_SHIM_CMD_NAME, NPX_SHIM_PS1_NAME, PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME, SHIM_CMD_NAME,
-    SHIM_PS1_NAME,
+    NODE_SHIM_CMD_NAME, NPM_SHIM_CMD_NAME, NPX_SHIM_CMD_NAME, PNPM_SHIM_CMD_NAME, SHIM_CMD_NAME,
+};
+#[cfg(all(windows, test))]
+pub use dsh_cli_shim::{
+    CONSOLE_PRELOAD_NAME, NPM_SHIM_PS1_NAME, NPX_SHIM_PS1_NAME, PNPM_SHIM_PS1_NAME, SHIM_PS1_NAME,
 };
 #[cfg(unix)]
 pub use dsh_cli_shim::{NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME, SHIM_SH_NAME};

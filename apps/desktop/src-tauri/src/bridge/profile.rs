@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn stale_setting_writes_never_replace_the_startup_profile() {
-        use crate::{config, service::profile, service::workflow::instances};
+        use crate::{config, service::profile};
         use tauri::utils::config::AppDirectoriesOverride;
 
         if std::env::var_os("DSH_TEST_PROFILE_PERSISTENCE").is_none() {

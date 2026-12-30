@@ -1,10 +1,8 @@
 use crate::app_services::{AppServices, ensure_services};
-#[cfg(target_os = "macos")]
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 use std::sync::OnceLock;
-use tauri::{Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, ipc::Invoke};
+use tauri::{Manager, Runtime, WebviewUrl, WebviewWindowBuilder, ipc::Invoke};
 use tauri_plugin_window_state::WindowExt;
 #[cfg(windows)]
 use windows_sys::Win32::UI::{
@@ -321,18 +319,6 @@ fn with_shell_chrome<'a>(
     let transparency_risk = super::window_effects::native_transparency_at_risk();
     #[cfg(target_os = "macos")]
     let theme = crate::config::get_dsh_theme(app);
-    // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
-    // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
-    // 建窗参数是唯一能把透明底色带到 Electron 的通道。macOS 的材质在 webContents 之下，
-    // 底色必须透明，否则那层不透明底色会把材质盖住；不透明窗则先铺主题底色，避免首帧闪白。
-    #[cfg(target_os = "macos")]
-    let clear = if transparent {
-        Some(tauri::webview::Color(0, 0, 0, 0))
-    } else {
-        crate::config::window_background(theme, None)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
         .transparent(native_transparent)
         .initialization_script(native_notifications_script(app))

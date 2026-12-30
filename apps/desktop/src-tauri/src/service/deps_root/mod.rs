@@ -14,13 +14,9 @@
 use crate::app_services::{ensure_services};
 use crate::AppHandle;
 use std::path::{Component, Path, PathBuf};
-use tauri::Emitter as _;
 
 use super::data_dir::{CopyProgress, ProgressPayload, ProgressSink, TreeStats};
 use super::workflow;
-
-/// 迁移进度事件（前端进度条订阅）。
-pub const PROGRESS_EVENT: &str = "deps-root://progress";
 
 /// 预留的磁盘空间余量（百分比）：把目标卷填到 0 字节会让系统与其它程序一起失灵。
 const SPACE_MARGIN_PERCENT: u64 = 5;
