@@ -1015,6 +1015,7 @@ describe('rendered root app update', () => {
     expect(native.openURL).toHaveBeenCalledTimes(1)
 
     await changeAppState('background')
+    await act(async () => vi.advanceTimersByTimeAsync(30 * 60 * 1000))
     await changeAppState('active')
     expect(native.getLatestAppRelease).toHaveBeenCalledTimes(2)
     expect(native.toastShow).toHaveBeenCalledTimes(1)

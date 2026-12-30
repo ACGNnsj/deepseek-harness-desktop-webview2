@@ -18,13 +18,21 @@ export function AddressDialog({ isOpen, initialValue = '', title, onClose, onSub
   const { t } = useTranslation()
   const [value, setValue] = useState(initialValue)
   const [invalid, setInvalid] = useState(false)
+
   const { address, invalid: parsedInvalid } = parseAddressInput(value)
   const canSubmit = address !== null
+  function handleClose() {
+    setValue(initialValue)
+    setInvalid(false)
+    onClose()
+  }
   function submit() {
     if (!canSubmit) {
       setInvalid(parsedInvalid)
       return
     }
+    setValue(initialValue)
+    setInvalid(false)
     onSubmit(address.url)
   }
   function change(text: string) {
@@ -36,7 +44,7 @@ export function AddressDialog({ isOpen, initialValue = '', title, onClose, onSub
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open)
-          onClose()
+          handleClose()
       }}
     >
       <Dialog.Portal unstable_accessibilityContainerViewIsModal>
@@ -62,7 +70,7 @@ export function AddressDialog({ isOpen, initialValue = '', title, onClose, onSub
             <Then><Text className="text-sm text-danger" accessibilityLiveRegion="polite">{t('scan.invalidAddress')}</Text></Then>
           </If>
           <View className="flex-row justify-end gap-3">
-            <Button variant="ghost" onPress={onClose}>{t('common.cancel')}</Button>
+            <Button variant="ghost" onPress={handleClose}>{t('common.cancel')}</Button>
             <Button isDisabled={!canSubmit} onPress={submit}>{t('scan.connect')}</Button>
           </View>
         </Dialog.Content>

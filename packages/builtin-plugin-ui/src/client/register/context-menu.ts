@@ -13,8 +13,8 @@ const MENU_ORDER_STEP = 10
 
 const DESKTOP_GLOBAL = 'dshDesktop'
 
-function copyText(text: string): void {
-  void navigator.clipboard.writeText(text)
+function copyText(text: string): Promise<void> {
+  return navigator.clipboard.writeText(text)
 }
 
 function isFormalSession(ctx: ClientContext, sessionId: SessionId): boolean {

@@ -24,7 +24,7 @@ const HANDLER_LIMIT = 64
 
 const handlers = new Map<string, Handlers>()
 const actionTypes = new Map<string, { id: string, actions: unknown[] }>()
-let subscription: Promise<unknown> | undefined
+let subscription: Promise<(() => void) | undefined> | undefined
 
 function dispatch(payload: ClickedPayload): void {
   if (payload.sourceOrigin !== location.origin)
@@ -47,7 +47,15 @@ function ensureSubscription(): void {
     .catch((error: unknown) => {
       subscription = undefined
       console.warn(`[${PLUGIN_ID}] failed to listen notification events`, error)
+      return undefined
     })
+}
+
+export function disposeNativeNotifications(): void {
+  const pending = subscription
+  subscription = undefined
+  handlers.clear()
+  void pending?.then(unlisten => unlisten?.())
 }
 
 function remember(tag: string, entry: Handlers): void {
@@ -127,13 +135,12 @@ export async function showNativeNotification(input: NativeNotificationInput): Pr
   if (!isNativeNotificationAvailable())
     return false
   const deliveryKey = input.deliveryKey === undefined ? undefined : JSON.stringify([location.origin, input.deliveryKey])
-  remember(input.tag, { sessionId: input.sessionId, deliveryKey, onClick: input.onClick, onAction: input.onAction })
   ensureSubscription()
   try {
     if (!await ensurePermission())
       return false
     const actionTypeId = await registerActions(input)
-    return await invoke<boolean>('plugin:notifications|notify', {
+    const accepted = await invoke<boolean>('plugin:notifications|notify', {
       options: {
         id: notificationId(`${location.origin}:${input.tag}`),
         title: input.title,
@@ -143,6 +150,9 @@ export async function showNativeNotification(input: NativeNotificationInput): Pr
         extra: { sessionId: input.sessionId, title: input.title, tag: input.tag, windowLabel: getCurrentWindow().label, sourceOrigin: location.origin, deliveryKey },
       },
     })
+    if (accepted)
+      remember(input.tag, { sessionId: input.sessionId, deliveryKey, onClick: input.onClick, onAction: input.onAction })
+    return accepted
   }
   catch (error) {
     console.error(`[${PLUGIN_ID}] sendNotification failed`, error)

@@ -81,12 +81,16 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
     )
   })
 
-  useEventListener('pointerup', () => {
+  const stopDragging = (): void => {
     if (!draggingRef.current)
       return
     draggingRef.current = false
     setDragging(false)
-  })
+  }
+
+  useEventListener('pointerup', stopDragging)
+  useEventListener('pointercancel', stopDragging)
+  useEventListener('blur', stopDragging)
 
   useEventListener(documentRef, 'keydown', (event: KeyboardEvent) => {
     if (typeof useModalLayer !== 'function' && ui.open && event.key === 'Escape')

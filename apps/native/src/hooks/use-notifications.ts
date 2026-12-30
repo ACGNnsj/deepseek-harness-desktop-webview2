@@ -83,7 +83,7 @@ export function useNotifications(): void {
         return {
           shouldShowBanner: background,
           shouldShowList: background,
-          shouldPlaySound: background && notification.request.content.sound !== null,
+          shouldPlaySound: background && Boolean(notification.request.content.sound),
           shouldSetBadge: false,
         }
       },

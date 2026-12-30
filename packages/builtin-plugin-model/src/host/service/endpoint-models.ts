@@ -86,8 +86,11 @@ export const endpointModels = defineService({
       const response = await fetch(url, {
         method: 'GET',
         headers,
+        redirect: 'manual',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
+      if (response.status >= 300 && response.status < 400)
+        return { ok: false, error: `${url} redirected (${response.status}); redirects are not followed` }
       if (!response.ok) {
         const hint = response.status === 401 || response.status === 403 ? '; check the API key' : ''
         return { ok: false, error: `${url} answered ${response.status}${hint}` }
