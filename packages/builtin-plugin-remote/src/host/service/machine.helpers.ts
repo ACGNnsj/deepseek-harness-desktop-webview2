@@ -1,15 +1,15 @@
-import type { Buffer} from 'node:buffer'
-import type { MachineProfile, MachineView, RemoteSession, RemoteStreamHandle} from '../types/index'
-import type { BootstrapHooks} from './bootstrap.types'
-import type { MachineState} from './machine.types'
-import { hostConfig, machineProfiles, machineRuntimeDeps, machineStates} from '../config/runtime'
-import { MachineId, RemoteError} from '../types/index'
-import { remoteWebTokenCommand} from './bootstrap.utils'
-import { events} from './events'
-import { gateway} from './gateway'
-import { knownHosts} from './known-hosts'
-import { fingerprintHostKey} from './known-hosts.utils'
-import { describeSshFailure} from './machine.profiles'
+import type { Buffer } from 'node:buffer'
+import type { MachineProfile, MachineView, RemoteSession, RemoteStreamHandle } from '../types/index'
+import type { BootstrapHooks } from './bootstrap.types'
+import type { MachineState } from './machine.types'
+import { hostConfig, machineProfiles, machineRuntimeDeps, machineStates } from '../config/runtime'
+import { MachineId, RemoteError } from '../types/index'
+import { remoteWebTokenCommand } from './bootstrap.utils'
+import { events } from './events'
+import { gateway } from './gateway'
+import { knownHosts } from './known-hosts'
+import { fingerprintHostKey } from './known-hosts.utils'
+import { describeSshFailure } from './machine.profiles'
 
 export function ensureState(machineId: MachineId): MachineState {
   let target = machineStates.get(machineId)
@@ -69,7 +69,6 @@ export async function cancelAttempt(entryId: string, tunnel: RemoteStreamHandle)
   ])
 }
 
-/**
  * 网关的 `upstream` 是**逐请求**错误通道（超时 504 / 不可达 502），不是链路级死亡通知；只有入口自身停止
  * （`dead`）或回环隧道口不再接受连接才说明链路丢了。探测把这两种情况分开，否则一条慢请求的 504 就会
  * 换掉整条 SSH 会话与 iframe，远端实例重启窗口内的 502 也会被误判成入口死亡。
