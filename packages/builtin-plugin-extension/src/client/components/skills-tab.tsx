@@ -5,10 +5,10 @@ import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, FolderOpen, Ic
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
-import { SkillDeleteModal, SkillEditorModal, SkillImportModal } from './skills-tab.modals'
 import { IMPORT_REFRESH_DELAYS_MS, SKILL_REFRESH_INTERVAL_MS, SKILL_REFRESH_TIMEOUT_MS, sourceLocaleKey } from '../constants'
 import { useTimers } from '../hooks/use-timers'
 import { failText } from './outcome.utils'
+import { SkillDeleteModal, SkillEditorModal, SkillImportModal } from './skills-tab.modals'
 import { isInteractiveTarget, matchesRootQuery, matchesSkillQuery, normalizeRepository, policyTag, skillKey } from './skills-tab.utils'
 
 const headerButton = 'w-full! h-[32px]! px-[12px]! rounded-md! text-[13px]! leading-[20px]! font-normal! gap-[4px]!'

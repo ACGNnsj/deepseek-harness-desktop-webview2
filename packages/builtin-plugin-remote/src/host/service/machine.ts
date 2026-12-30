@@ -1,9 +1,9 @@
-import type { MachineProfile, MachineSaveRow, MachineSecretWrite, MachineView, RemoteInstallResult, RemoteLink, RemoteMachineStatus, RemoteProgress, RemoteSession, RemoteTestResult } from '../types/index'
+import type { MachineId, MachineProfile, MachineSaveRow, MachineSecretWrite, MachineView, RemoteInstallResult, RemoteLink, RemoteMachineStatus, RemoteProgress, RemoteSession, RemoteTestResult } from '../types/index'
 import type { WorkspaceAllowlist } from '../utils/allowlist'
 import type { MachineHostHooks } from './machine.ops'
 import { defineService } from 'dsh-tauri'
 import { homeDirPath, machineProfiles, machineRuntimeDeps, machineStates, machineTable, sshDirPath } from '../config/runtime'
-import { MachineId, RemoteError } from '../types/index'
+import { RemoteError } from '../types/index'
 import { loadSshConfigBlocks } from '../utils/ssh-config'
 import { describeExecFailure, safeProfileName } from './bootstrap.utils'
 import { events } from './events'
@@ -162,7 +162,7 @@ export const machine = defineService({
       target.progress = { phase: 'handshake' }
       emit(machineId)
       const generation = target.generation
-      const attempt = performConnect(hostHooks, machineId, profile, signal)
+      const attempt = performConnect(hostHooks(), machineId, profile, signal)
       target.connecting = attempt.finally(() => {
         if (generation === target.generation)
           delete target.connecting
@@ -172,10 +172,10 @@ export const machine = defineService({
         if (current !== target || current.generation !== generation)
           return
         if (terminalConnectFailure(error, current)) {
-          giveUp(hostHooks, machineId, current)
+          giveUp(hostHooks(), machineId, current)
           return
         }
-        beginReconnect(hostHooks, machineId)
+        beginReconnect(hostHooks(), machineId)
       })
     }
     return target.connecting
@@ -235,7 +235,7 @@ export const machine = defineService({
           await machine.disconnect(machineId)
         target.progress = { phase: 'installing' }
         emit(machineId)
-        return performInstall(hostHooks, machineId, profile, options, signal)
+        return performInstall(hostHooks(), machineId, profile, options, signal)
       })()
       target.installing = attempt.finally(() => {
         delete machineStates.get(machineId)?.installing
@@ -252,7 +252,7 @@ export const machine = defineService({
     if (target.installing !== undefined)
       throw new RemoteError('machine-restart-failed', machineId, 'machine is installing; wait for it to finish before restarting the instance')
     if (target.restarting === undefined) {
-      const attempt = performRestart(hostHooks, machineId, profile)
+      const attempt = performRestart(hostHooks(), machineId, profile)
       target.restarting = attempt.finally(() => {
         delete machineStates.get(machineId)?.restarting
       })
@@ -277,8 +277,10 @@ function emit(machineId: MachineId): void {
   machineRuntimeDeps().emitStatus(machineId, machine.status(machineId))
 }
 
-const hostHooks: MachineHostHooks = {
-  emit,
-  localAllowlist: () => machine.localAllowlist(),
-  connect: (machineId: MachineId) => machine.connect(machineId),
+function hostHooks(): MachineHostHooks {
+  return {
+    emit,
+    localAllowlist: () => machine.localAllowlist(),
+    connect: (machineId: MachineId) => machine.connect(machineId),
+  }
 }
