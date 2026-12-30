@@ -25,6 +25,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -179,12 +180,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.build.outputs.version }}
+          IOS_VERSION: ${{ needs.build-ios.outputs.version }}
           SIGNING_MODE: ${{ needs.build.outputs.signing }}
         run: |
           set -euo pipefail
           apk="release/Deepseek.Harness.Android_${VERSION}.apk"
           [ -f "$apk" ] || { echo "::error::$apk was not downloaded"; exit 1; }
-          ipa="release/Deepseek.Harness.iOS_${VERSION}_unsigned.ipa"
+          ipa="release/Deepseek.Harness.iOS_${IOS_VERSION}_unsigned.ipa"
           [ -f "$ipa" ] || { echo "::error::$ipa was not downloaded"; exit 1; }
           gh release upload "$RELEASE_TAG" "$apk" "$ipa" release/SHA256SUMS-Android.txt release/SHA256SUMS-iOS.txt release/THIRD_PARTY_NOTICES.md --clobber
           {

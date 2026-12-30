@@ -80,7 +80,7 @@ function stampVersion(repo, version) {
   if (base.version === version)
     throw stampError(`stamped version ${version} equals the checked-out release version`)
 
-  const written = []
+  const pending = []
   for (const file of STAMPED_FILES) {
     const filePath = path.join(repo, ...file.segments)
     let content
@@ -92,10 +92,14 @@ function stampVersion(repo, version) {
     }
 
     const stamped = file.stamp(content, version, file.label)
-    if (stamped === content)
-      continue
-    writeFileSync(filePath, stamped, 'utf8')
-    written.push(file.label)
+    if (stamped !== content)
+      pending.push({ filePath, label: file.label, stamped })
+  }
+
+  const written = []
+  for (const item of pending) {
+    writeFileSync(item.filePath, item.stamped, 'utf8')
+    written.push(item.label)
   }
 
   const result = readReleaseIdentity(repo)

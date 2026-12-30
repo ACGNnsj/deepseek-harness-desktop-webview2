@@ -118,9 +118,9 @@ record_symbols_from() {
   local report="$1" label="$2" symbol
   while IFS= read -r symbol; do
     [ -n "$symbol" ] || continue
-    printf '%s\t%s\n' "$label" "$symbol" >> "$host_symbols"
+    printf '%s\t%s\n' "$label" "$symbol"
     host_symbol_count=$((host_symbol_count + 1))
-  done < <(host_symbols_from "$report")
+  done < <(host_symbols_from "$report") >> "$host_symbols"
 }
 
 record_host_symbols() {
@@ -205,18 +205,26 @@ for artifact in "$@"; do
   case "$artifact" in
     *.AppImage)
       elf_count=$((elf_count + 1))
-      record_host_symbols "$artifact" "AppImage runtime $(basename "$artifact")"
-      runtime_versions="$(elf_versions "$artifact")"
-      if [ -n "$runtime_versions" ]; then
-        versioned_count=$((versioned_count + 1))
-        runtime_max="$(printf '%s\n' "$runtime_versions" | tail -n 1)"
-        echo "AppImage runtime ${artifact}: highest GLIBC requirement GLIBC_${runtime_max} (limit ${max})"
-        if version_gt "$runtime_max" "$max"; then
-          violations=$((violations + 1))
-          echo "::error::${artifact} (AppImage runtime): requires GLIBC_${runtime_max} (> ${max}); required versions: $(printf '%s' "$runtime_versions" | tr '\n' ' ')"
-        fi
+      runtime_report="$(mktemp -p "$work")"
+      if ! read_version_report "$artifact" "$runtime_report"; then
+        rm -f "$runtime_report"
+        unreadable_elf=$((unreadable_elf + 1))
+        echo "::error::${artifact} (AppImage runtime): failed to read ELF version info"
       else
-        echo "AppImage runtime ${artifact}: no GLIBC version requirement"
+        record_symbols_from "$runtime_report" "AppImage runtime $(basename "$artifact")"
+        runtime_versions="$(glibc_versions_from "$runtime_report")"
+        rm -f "$runtime_report"
+        if [ -n "$runtime_versions" ]; then
+          versioned_count=$((versioned_count + 1))
+          runtime_max="$(printf '%s\n' "$runtime_versions" | tail -n 1)"
+          echo "AppImage runtime ${artifact}: highest GLIBC requirement GLIBC_${runtime_max} (limit ${max})"
+          if version_gt "$runtime_max" "$max"; then
+            violations=$((violations + 1))
+            echo "::error::${artifact} (AppImage runtime): requires GLIBC_${runtime_max} (> ${max}); required versions: $(printf '%s' "$runtime_versions" | tr '\n' ' ')"
+          fi
+        else
+          echo "AppImage runtime ${artifact}: no GLIBC version requirement"
+        fi
       fi
 
       extract="$work/extract-$index"

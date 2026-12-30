@@ -195,7 +195,11 @@ export function bundleAssets({ platform, arch, constants, dshTag, withGit = fals
     },
     dsh: {
       name: dshName,
-      url: `${constants.dshCoreUrl.replace(DSH_LATEST_DOWNLOAD_SEGMENT, `releases/download/${dshTag}/`)}${dshName}`,
+      url: (() => {
+        if (!constants.dshCoreUrl.includes(DSH_LATEST_DOWNLOAD_SEGMENT))
+          throw bundleError(`dshCoreUrl is missing ${DSH_LATEST_DOWNLOAD_SEGMENT}: ${constants.dshCoreUrl}`)
+        return `${constants.dshCoreUrl.replace(DSH_LATEST_DOWNLOAD_SEGMENT, `releases/download/${dshTag}/`)}${dshName}`
+      })(),
       sha256: '',
     },
   }
@@ -248,7 +252,7 @@ async function githubJson(url) {
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
   if (token)
     headers.authorization = `Bearer ${token}`
-  const response = await fetch(url, { headers })
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) })
   if (!response.ok)
     throw bundleError(`GitHub API ${url} responded ${response.status}`)
   return response.json()
@@ -344,21 +348,28 @@ export async function resolveLatestStableDshTag(
   fetchJson = githubJson,
   repo = process.env.GITHUB_WORKSPACE || process.cwd(),
 ) {
-  const releases = await fetchJson(
-    `https://api.github.com/repos/${DSH_PKG_REPO}/releases?per_page=100`,
-  )
-  if (!Array.isArray(releases))
-    throw bundleError('GitHub releases response is not an array')
   const requiredAssets = ['windows', 'macos', 'linux']
     .flatMap(platform => ['x64', 'arm64'].map(arch => dshAssetName(platform, arch)))
-  const release = releases.find((item) => {
-    if (item?.draft === true || item?.prerelease === true)
-      return false
-    const version = parseVersionFromTag(item?.tag_name)
-    return isSupportedDshVersion(version, repo)
-      && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
-        && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
-  })
+  const MAX_RELEASE_PAGES = 5
+  const PER_PAGE = 100
+  let release
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+    const releases = await fetchJson(
+      `https://api.github.com/repos/${DSH_PKG_REPO}/releases?per_page=${PER_PAGE}&page=${page}`,
+    )
+    if (!Array.isArray(releases))
+      throw bundleError('GitHub releases response is not an array')
+    release = releases.find((item) => {
+      if (item?.draft === true || item?.prerelease === true)
+        return false
+      const version = parseVersionFromTag(item?.tag_name)
+      return isSupportedDshVersion(version, repo)
+        && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
+          && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
+    })
+    if (release || releases.length < PER_PAGE)
+      break
+  }
   if (!release) {
     const baseline = coreBaseline(repo)
     throw bundleError(`no stable ${baseline.major}.${baseline.minor}.${baseline.patch} ${DSH_PKG_REPO} release with verified asar assets found`)

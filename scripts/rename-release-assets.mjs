@@ -6,7 +6,7 @@ import { readReleaseIdentity } from './release-identity.mjs'
 const repo = process.env.GITHUB_WORKSPACE || process.cwd()
 const { version, semver } = readReleaseIdentity(repo)
 const configFile = semver.prerelease?.split('.')[0] === 'nightly' ? 'tauri.nightly.conf.json' : 'tauri.conf.json'
-const { productName } = JSON.parse(readFileSync(path.join(repo, 'apps/desktop/src-tauri', configFile), 'utf8'))
+const { productName } = JSON.parse(readFileSync(path.join(repo, 'apps/desktop/src-tauri', configFile), 'utf8').replace(/^\uFEFF/, ''))
 const sourcePrefix = `${productName}_${version}_`
 const baseVersion = version.split('-')[0].split('+')[0]
 const wixMsiPrefix = baseVersion !== version ? `${productName}_${baseVersion}_` : null
@@ -16,6 +16,8 @@ const directories = process.argv.slice(2).map(directory => path.resolve(repo, di
 if (directories.length === 0)
   throw new Error('RELEASE_ASSETS_DIR: provide bundle directories')
 
+const planned = []
+const plannedTargets = new Set()
 for (const directory of directories) {
   const files = readdirSync(directory, { withFileTypes: true })
     .filter(file => file.isFile() && /\.(?:exe|msi|dmg|AppImage|deb)(?:\.sig)?$/.test(file.name))
@@ -34,10 +36,16 @@ for (const directory of directories) {
     if (!matchedPrefix)
       throw new Error(`RELEASE_ASSET_NAME: ${file.name}`)
 
+    const source = path.join(directory, file.name)
     const target = path.join(directory, assetPrefix + file.name.slice(matchedPrefix.length))
-    if (existsSync(target))
+    if (existsSync(target) || plannedTargets.has(target))
       throw new Error(`RELEASE_ASSET_EXISTS: ${target}`)
-    console.log(`${path.join(directory, file.name)} -> ${target}`)
-    renameSync(path.join(directory, file.name), target)
+    plannedTargets.add(target)
+    planned.push({ source, target })
   }
+}
+
+for (const { source, target } of planned) {
+  console.log(`${source} -> ${target}`)
+  renameSync(source, target)
 }

@@ -118,35 +118,39 @@ readonly EXCLUDED_ALL=(
 detect_squashfs_offset() {
   local file="$1"
   python3 - "$file" <<'PY'
+import mmap
+import os
 import struct
 import sys
 
 path = sys.argv[1]
 with open(path, 'rb') as handle:
-    data = handle.read()
-
-start = 0
-while True:
-    index = data.find(b'hsqs', start)
-    if index < 0:
-        break
-    start = index + 1
-    if index + 32 > len(data):
-        continue
-    (magic, _inodes, _mtime, block_size, _fragments, compression, block_log,
-     _flags, _no_ids, s_major, s_minor) = struct.unpack_from('<IIIIIHHHHHH', data, index)
-    if magic != 0x73717368:
-        continue
-    if s_major != 4 or s_minor != 0:
-        continue
-    if block_size < 4096 or block_size > 1048576 or block_size & (block_size - 1):
-        continue
-    if compression < 1 or compression > 6:
-        continue
-    if (1 << block_log) != block_size:
-        continue
-    print(index)
-    sys.exit(0)
+    size = os.fstat(handle.fileno()).st_size
+    if size < 32:
+        sys.exit(1)
+    with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        start = 0
+        while True:
+            index = data.find(b'hsqs', start)
+            if index < 0:
+                break
+            start = index + 1
+            if index + 32 > size:
+                continue
+            (magic, _inodes, _mtime, block_size, _fragments, compression, block_log,
+             _flags, _no_ids, s_major, s_minor) = struct.unpack_from('<IIIIIHHHHHH', data, index)
+            if magic != 0x73717368:
+                continue
+            if s_major != 4 or s_minor != 0:
+                continue
+            if block_size < 4096 or block_size > 1048576 or block_size & (block_size - 1):
+                continue
+            if compression < 1 or compression > 6:
+                continue
+            if (1 << block_log) != block_size:
+                continue
+            print(index)
+            sys.exit(0)
 sys.exit(1)
 PY
 }
@@ -225,25 +229,41 @@ if [ ! -d "$tree" ]; then
   exit 1
 fi
 
-removed=()
-# #1209：整套媒体栈交给宿主，避免版本混用。#1165：libsoup-2.4 混进 WebKitGTK 的 libsoup-3 进程会 SIGTRAP，打包物里不得残留。
+exclude_expr=()
 for lib in "${EXCLUDED_ALL[@]}"; do
-  while IFS= read -r -d '' found; do
-    rm -rf "$found"
-    removed+=("${found#"$tree"/}")
-  done < <(find "$tree" -name "$lib" -prune -print0)
+  if [ "${#exclude_expr[@]}" -gt 0 ]; then
+    exclude_expr+=(-o)
+  fi
+  exclude_expr+=(-name "$lib")
 done
 
+removed=()
+# #1209：整套媒体栈交给宿主，避免版本混用。#1165：libsoup-2.4 混进 WebKitGTK 的 libsoup-3 进程会 SIGTRAP，打包物里不得残留。
+while IFS= read -r -d '' found; do
+  rm -rf "$found"
+  removed+=("${found#"$tree"/}")
+done < <(find "$tree" \( "${exclude_expr[@]}" \) -prune -print0)
+
 launcher_changed=0
-if grep -Eq "$GSTREAMER_SOURCE_PATTERN" "$tree/AppRun"; then
+if [ -f "$tree/AppRun" ] && grep -Eq "$GSTREAMER_SOURCE_PATTERN" "$tree/AppRun"; then
   sed -Ei "\|$GSTREAMER_SOURCE_PATTERN|d" "$tree/AppRun"
   launcher_changed=1
 fi
 
 native_changed=0
-# #1209：apprun-old 用 Qt 路径覆盖 GST；等长改名保留宿主默认值及用户配置。
+# #1209：apprun-old 用 Qt 路径覆盖 GST；等长字节替换保留宿主默认值及用户配置（避免 sed 在 UTF-8 locale 下改坏 ELF 或补尾换行）。
 if [ -f "$tree/AppRun.wrapped" ] && grep -aEq "$GSTREAMER_NATIVE_PATTERN" "$tree/AppRun.wrapped"; then
-  sed -Ei 's/GST_PLUGIN_SYSTEM_PATH(_1_0)?=/DSH_PLUGIN_SYSTEM_PATH\1=/g' "$tree/AppRun.wrapped"
+  python3 - "$tree/AppRun.wrapped" <<'PY_PATCH'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+data = path.read_bytes()
+patched, count = re.subn(rb'GST_PLUGIN_SYSTEM_PATH(_1_0)?=', rb'DSH_PLUGIN_SYSTEM_PATH\1=', data)
+if count > 0:
+    path.write_bytes(patched)
+PY_PATCH
   native_changed=1
 fi
 
@@ -317,12 +337,10 @@ else
   fi
 fi
 
-for lib in "${EXCLUDED_ALL[@]}"; do
-  if find "$verified" -name "$lib" -print -quit | grep -q .; then
-    echo "fix-appimage-host-libs: verification failed, $lib is still bundled" >&2
-    verdict=1
-  fi
-done
+while IFS= read -r -d '' leftover; do
+  echo "fix-appimage-host-libs: verification failed, ${leftover#"$verified"/} is still bundled" >&2
+  verdict=1
+done < <(find "$verified" \( "${exclude_expr[@]}" \) -prune -print0)
 if find "$verified" -type f \( -name 'libgstsoup.so' -o -name 'libgstwebrtc.so' \) -print -quit | grep -q .; then
   echo "fix-appimage-host-libs: verification failed, libsoup-2.4 GStreamer plugins are still bundled (#1165)" >&2
   verdict=1
@@ -331,7 +349,7 @@ fi
 # 由 scripts/appimage_lib_closure.py 在 CI 的 check-linux-glibc-abi.sh 里做，此处只守 libsoup。
 if command -v readelf >/dev/null 2>&1; then
   while IFS= read -r -d '' elf; do
-    if readelf -d "$elf" 2>/dev/null | grep -q 'NEEDED.*libsoup-2[.]4'; then
+    if readelf -d "$elf" 2>/dev/null | grep -E 'NEEDED.*libsoup-2[.]4' >/dev/null; then
       echo "fix-appimage-host-libs: verification failed, ${elf#"$verified"/} still links libsoup-2.4 (#1165)" >&2
       verdict=1
     fi
@@ -341,7 +359,7 @@ if [ -f "$verified/AppRun.wrapped" ] && grep -aEq "$GSTREAMER_NATIVE_PATTERN" "$
   echo "fix-appimage-host-libs: verification failed, native AppRun still overrides the host GStreamer path" >&2
   verdict=1
 fi
-if grep -Eq "$GSTREAMER_SOURCE_PATTERN" "$verified/AppRun"; then
+if [ -f "$verified/AppRun" ] && grep -Eq "$GSTREAMER_SOURCE_PATTERN" "$verified/AppRun"; then
   echo "fix-appimage-host-libs: verification failed, AppRun still sources the removed GStreamer hook" >&2
   verdict=1
 fi

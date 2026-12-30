@@ -9,6 +9,8 @@ set -uo pipefail
 binary="${HDIUTIL_BIN:-/usr/bin/hdiutil}"
 delay="${HDIUTIL_RETRY_DELAY:-2}"
 attempts="${HDIUTIL_RETRY_ATTEMPTS:-5}"
+case "$delay" in ''|*[!0-9]*) echo "hdiutil: invalid HDIUTIL_RETRY_DELAY: $delay" >&2; exit 2 ;; esac
+case "$attempts" in ''|0|*[!0-9]*) echo "hdiutil: invalid HDIUTIL_RETRY_ATTEMPTS: $attempts" >&2; exit 2 ;; esac
 subcommand="${1:-}"
 
 # create 失败会留下半个镜像，重跑撞 "File exists"，先把上一次的残骸删掉。输出名是最后一个参数。
@@ -37,7 +39,7 @@ for (( attempt = 1; ; attempt++ )); do
     echo "hdiutil failed $attempt times, giving up" >&2
     exit "$status"
   fi
-  echo "hdiutil retry $((attempt + 1))/$attempts: $(tail -n 1 "$out" "$err" | tail -n 1)" >&2
+  echo "hdiutil retry $((attempt + 1))/$attempts: $(cat "$out" "$err" | awk 'NF{line=$0} END{print line}')" >&2
   [ -n "$created" ] && [ -f "$created" ] && rm -f "$created"
   sleep $(( delay * attempt ))
 done
