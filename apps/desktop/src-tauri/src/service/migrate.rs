@@ -15,9 +15,6 @@
 use std::fs;
 use std::path::Path;
 
-/// 旧版独立 Node 运行时在依赖映射表里的键名。
-#[allow(dead_code)]
-const LEGACY_NODE_MAPPING_KEY: &str = "node";
 /// 已移除的单插件快照目录名（issue #1615 之后仅剩清理职责）。
 
 /// 清除 `root` 下携带过来的 pnpm 安装元数据（`node_modules/.modules.yaml`）。
@@ -55,48 +52,6 @@ pub(crate) fn purge_carried_pnpm_metadata(root: &Path) {
         } else {
             purge_carried_pnpm_metadata(&path);
         }
-    }
-}
-
-/// 启动自愈：删除历史遗留的独立 Node 运行时目录（`$AppData/runtime`）。
-///
-/// dsh 与 pnpm 已改为以随包 Electron 的 Node 模式运行，该目录不再被任何路径
-/// 使用；但旧安装可能残留一整套 node 发行版（debug 构建下含 corepack/npm 与
-/// `node_modules`），既占空间，也会让「打开运行环境目录」指向一个已废弃的运行时。
-///
-/// 同时把映射表里的 `node` 记录一并清掉：映射值会让解析链把该槽位当作「已 pin」，
-/// 目录删掉后记录悬空反而更容易误导后续诊断。幂等、best-effort，仅告警不阻断启动。
-#[allow(dead_code)]
-pub fn remove_legacy_node_runtime(app_handle: &crate::AppHandle) -> Result<(), String> {
-    let legacy = crate::config::legacy_node_root(app_handle);
-    let mut failures = Vec::new();
-    if legacy.is_dir() {
-        match fs::remove_dir_all(&legacy) {
-            Ok(()) => log::info!("removed legacy node runtime: {}", legacy.display()),
-            // Windows 上仍有句柄未释放时保留目录，下次启动再试。
-            Err(error) => failures.push(format!("{}: {error}", legacy.display())),
-        }
-    }
-    // 独立 Node 运行时已改为 Electron Node 模式；清理 alpha.1 遗留的默认
-    // `dependencies/node` 目录及对应旧映射。
-    let legacy_dependency = crate::config::dependencies::deps_root(app_handle).join("node");
-    if legacy_dependency.is_dir() {
-        match fs::remove_dir_all(&legacy_dependency) {
-            Ok(()) => log::info!(
-                "removed retired node dependency: {}",
-                legacy_dependency.display()
-            ),
-            Err(error) => failures.push(format!("{}: {error}", legacy_dependency.display())),
-        }
-    }
-    crate::config::dependencies::remove(
-        app_handle,
-        crate::config::dependencies::DEP_NODE,
-    );
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("LEGACY_NODE_CLEANUP_FAILED: {}", failures.join("; ")))
     }
 }
 

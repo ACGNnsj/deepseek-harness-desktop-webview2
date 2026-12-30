@@ -216,7 +216,7 @@ try {
 }
 "#;
 
-#[allow(dead_code)]
+#[cfg(not(windows))]
 pub(super) const SH_NODE_RESOLVE: &str = r#"
 NODE=""
 # The only runtime is the bundled Electron in Node mode — see the CMD shim for
@@ -289,7 +289,7 @@ exit /b %ERRORLEVEL%
 :after_user_node
 "#;
 
-#[cfg_attr(windows, allow(dead_code))] // 仅 Unix node 启动器使用
+#[cfg(not(windows))]
 pub(super) const SH_USER_NODE_PRECEDENCE: &str = r#"
 NODE=""
 if [ -n "$DSH_TOOLCHAIN_NODE" ] && [ -x "$DSH_TOOLCHAIN_NODE" ]; then
@@ -327,7 +327,6 @@ fi
 // dsh shim，见 write_shims），debug 下这些常量/函数未使用，允许 dead_code。
 // ---------------------------------------------------------------------------
 
-#[cfg_attr(debug_assertions, allow(dead_code))]
 pub(super) const CMD_USER_DSH_PRECEDENCE: &str = r#"
 rem Prefer a user-installed dsh on PATH (skip our own shim dir), fall back to bundled.
 rem This preserves your own dsh binary and its $DSH_HOME config; nothing is overwritten.
@@ -355,7 +354,6 @@ if defined USER_DSH (
 )
 "#;
 
-#[cfg_attr(debug_assertions, allow(dead_code))]
 pub(super) const PS1_USER_DSH_PRECEDENCE: &str = r#"
 # Prefer a user-installed dsh on PATH (skip our own shim dir), fall back to bundled.
 # This preserves your own dsh binary and its $env:DSH_HOME config; nothing is overwritten.
@@ -369,7 +367,7 @@ if ($userDsh) {
 }
 "#;
 
-#[cfg_attr(any(windows, debug_assertions), allow(dead_code))] // 仅 Unix shim 使用
+#[cfg(not(windows))]
 pub(super) const SH_USER_DSH_PRECEDENCE: &str = r#"
 # Prefer a user-installed dsh on PATH (skip our own shim dir), fall back to bundled.
 # This preserves your own dsh binary and its $DSH_HOME config; nothing is overwritten.

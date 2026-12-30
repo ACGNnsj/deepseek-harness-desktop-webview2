@@ -120,7 +120,6 @@ impl ShimPaths {
             .unwrap_or_else(|| escape_path_ps1(&self.pnpm_bin))
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
     fn pnpm_cli_sh(&self) -> String {
         self.pnpm_cli
             .as_deref()
@@ -198,7 +197,6 @@ fn ps1_single_quote(text: &str) -> String {
 // ---------------------------------------------------------------------------
 /// Windows `dsh.cmd` 内容。`paths` 为解析后的依赖入口路径，`dsh_home` 为官方
 /// `$DSH_HOME`（release 为 `~/.dsh`，生成时写死，与桌面端/官方一致）。
-#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 构建写入 dsh shim
 pub fn build_cmd_shim(paths: &ShimPaths, dsh_home: &Path) -> String {
     let asar = dsh_asar::asar_ancestor(&paths.dsh_bin);
     normalize_cmd_line_endings(format!(
@@ -253,7 +251,6 @@ exit /b 1
     ))
 }
 /// Windows `dsh.ps1` 内容
-#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 构建写入 dsh shim
 pub fn build_ps1_shim(paths: &ShimPaths, dsh_home: &Path) -> String {
     let asar = dsh_asar::asar_ancestor(&paths.dsh_bin);
     format!(
@@ -308,7 +305,6 @@ exit $LASTEXITCODE
 }
 /// Unix `dsh` shell 脚本内容（POSIX sh）
 #[cfg(not(windows))]
-#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 构建写入 dsh shim
 pub fn build_sh_shim(paths: &ShimPaths, dsh_home: &Path) -> String {
     let asar = dsh_asar::asar_ancestor(&paths.dsh_bin);
     format!(
@@ -363,7 +359,6 @@ exec "$NODE"{native_bridge}{system_ca} --input-type=module '{carrier}' "$DSH_BIN
 ///   再展开一次，`call` 即多出一层解释，把调用方（execa 只按单层批处理转义）
 ///   已经转义好的 `^` 翻倍成 `^^`，`pnpm add "x@^0.21.1"` 因此整批失败
 ///   （issue #715）。Unix 侧用 `exec` 转发本就没有多余层，此处与之一致。
-#[cfg_attr(all(not(windows), not(test)), allow(dead_code))] // 仅 Windows 的 shim 落盘与单测使用
 pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
     let pnpm_candidates = cmd_echo_text(&candidates_text(&paths.pnpm_candidates));
     // When the bundled package exists it is the local fallback; a resolved user
@@ -448,7 +443,6 @@ exit /b 1
     ))
 }
 /// Windows `pnpm.ps1` 内容：与 cmd 版本一致，按显式路径直启 Node + pnpm 入口。
-#[cfg_attr(all(not(windows), not(test)), allow(dead_code))] // 仅 Windows 的 shim 落盘与单测使用
 pub fn build_pnpm_ps1_shim(paths: &ShimPaths) -> String {
     format!(
         r#"# DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -521,7 +515,6 @@ exit $LASTEXITCODE
     )
 }
 /// Unix `pnpm` shell 脚本内容（POSIX sh）：按显式路径直启 Node + pnpm 入口。
-#[allow(dead_code)]
 pub fn build_pnpm_sh_shim(paths: &ShimPaths) -> String {
     let use_tool_node = paths.tool_node.is_some();
     let tool_node_baked = escape_path_sh(paths.tool_node_bin());
@@ -633,7 +626,6 @@ exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
 // 用户终端/其它应用解析到的 `node` 仍是系统 node，不再被随包 Electron 顶替。
 // ---------------------------------------------------------------------------
 /// Windows `node.cmd` 内容。
-#[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
 pub fn build_node_cmd_shim(paths: &ShimPaths) -> String {
     normalize_cmd_line_endings(format!(
         r#"@echo off
@@ -770,12 +762,10 @@ exit /b 1
     ))
 }
 /// Windows `npx.cmd` 内容（见 npx/npm shim 段注释）。
-#[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
 pub fn build_npx_cmd_shim(paths: &ShimPaths) -> String {
     build_npm_cli_cmd_shim(paths, "npx", "npx-cli.js")
 }
 /// Windows `npm.cmd` 内容（见 npx/npm shim 段注释）。
-#[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
 pub fn build_npm_cmd_shim(paths: &ShimPaths) -> String {
     build_npm_cli_cmd_shim(paths, "npm", "npm-cli.js")
 }

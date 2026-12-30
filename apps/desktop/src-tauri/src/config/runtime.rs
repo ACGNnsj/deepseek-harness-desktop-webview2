@@ -41,15 +41,6 @@ pub(crate) fn base_dir_from(app_data: impl FnOnce() -> PathBuf) -> PathBuf {
     }
 }
 
-/// 旧版独立 Node 运行时的托管根（`$AppData/runtime`）。
-///
-/// 仅用于启动时清理：dsh 与 pnpm 已改为以随包 Electron 的 Node 模式运行，这个
-/// 目录只可能是历史安装留下的残留。
-#[allow(dead_code)]
-pub fn legacy_node_root<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
-    get_base_dir(app_handle).join(LEGACY_NODE_ROOT_DIR)
-}
-
 /// 私有 npm CLI 安装目录（纯 JS 包，由 Electron Node Runtime 执行）。
 pub fn get_npm_install_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     dependencies::active_root(app_handle, dependencies::DEP_NPM)

@@ -254,7 +254,7 @@ pub(crate) static SINGLE_INSTANCE_HOOKS: std::sync::OnceLock<SingleInstanceHooks
     std::sync::OnceLock::new();
 
 #[cfg(all(windows, any(not(debug_assertions), test)))]
-#[allow(dead_code)]
+#[cfg_attr(debug_assertions, allow(dead_code))]
 pub(crate) fn set_single_instance_hooks(hooks: SingleInstanceHooks) {
     let _ = SINGLE_INSTANCE_HOOKS.set(hooks);
 }

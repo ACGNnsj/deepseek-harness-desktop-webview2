@@ -41,18 +41,6 @@ pub(crate) fn authenticated_session_key(profile: &str, label: &str) -> String {
     format!("{prefix}-{readable}-{digest}")
 }
 
-/// 窗口自己那个 webview 的持久分区 key（宿主窗口即 DSH 页面本身时使用）。
-#[allow(dead_code)]
-pub(crate) fn window_authenticated_session_key<R: tauri::Runtime>(
-    app: &crate::AppHandle<R>,
-    label: &str,
-) -> String {
-    authenticated_session_key(
-        &crate::service::workflow::instances::window_profile(app, label),
-        label,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::authenticated_session_key;

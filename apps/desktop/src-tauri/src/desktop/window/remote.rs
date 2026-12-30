@@ -162,7 +162,7 @@ pub(crate) fn remote_shell_state<R: Runtime>(
         .clone()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn set_remote_shell<R: Runtime>(
     app: &crate::AppHandle<R>,
     label: &str,
