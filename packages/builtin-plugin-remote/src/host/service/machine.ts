@@ -1,4 +1,4 @@
-import type { MachineProfile, MachineSaveRow, MachineSecretWrite, MachineView, RemoteInstallResult, RemoteLink, RemoteMachineStatus, RemoteSession, RemoteTestResult} from '../types/index'
+import type { MachineProfile, MachineSaveRow, MachineSecretWrite, MachineView, RemoteInstallResult, RemoteLink, RemoteMachineStatus, RemoteProgress, RemoteSession, RemoteTestResult} from '../types/index'
 import type { WorkspaceAllowlist} from '../utils/allowlist'
 import type { MachineHostHooks} from './machine.ops'
 import { defineService} from 'dsh-tauri'
@@ -9,7 +9,7 @@ import { events} from './events'
 import { gateway} from './gateway'
 import { ensureState, openTransportSession, profileView, redacted, refuseWhileReconnecting, stopReconnect, terminalConnectFailure} from './machine.helpers'
 import { beginReconnect, giveUp, performConnect, performInstall, performRestart} from './machine.ops'
-import { buildProfile, describeSshFailure, discoveredProfiles, manualProfiles, requireCapabilities, requireProfile, transportCapabilities, unsupportedCapabilityMessage} from './machine.profiles'
+import { applyStartDefaults, buildProfile, describeSshFailure, discoveredProfiles, manualProfiles, requireCapabilities, requireProfile, transportCapabilities, unsupportedCapabilityMessage} from './machine.profiles'
 import { state} from './state'
 
 export const machine = defineService({

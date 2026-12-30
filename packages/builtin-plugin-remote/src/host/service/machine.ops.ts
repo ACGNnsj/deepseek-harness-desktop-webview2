@@ -13,7 +13,7 @@ import { assertRemoteDshVersion, checkMissingCommand, describeExecFailure, ensur
 import { events} from './events'
 import { gateway} from './gateway'
 import { AttemptCancelled, cancelAttempt, ensureState, noteConnectFailure, openSessionOrFail, readRemoteWebToken, redacted, settlingEventSink, stopReconnect, terminalConnectFailure} from './machine.helpers'
-import { isGatewayPortExhausted, outboundEntryId, tunnelRefused} from './machine.profiles'
+import { copyCredentials, isGatewayPortExhausted, outboundEntryId, tunnelRefused} from './machine.profiles'
 
 export interface MachineHostHooks {
   emit: (machineId: MachineId) => void
