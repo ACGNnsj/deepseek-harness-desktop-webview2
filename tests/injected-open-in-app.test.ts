@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const originalFetch = window.fetch
 
 interface TestInternals {
+  __dshOpenInAppInstalled?: boolean
   __TAURI_INTERNALS__?: {
     invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>
   }
@@ -20,6 +21,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   window.fetch = originalFetch
   delete (window as unknown as TestInternals).__TAURI_INTERNALS__
+  delete (window as unknown as TestInternals).__dshOpenInAppInstalled
 })
 
 describe('open_in_app injected bridge', () => {
