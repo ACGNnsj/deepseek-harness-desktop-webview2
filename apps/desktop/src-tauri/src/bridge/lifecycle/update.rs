@@ -46,16 +46,24 @@ pub(super) fn is_update_suppressed(latest_version: Option<&str>, active_version:
 pub async fn check_dsh_update(
     app_handle: AppHandle,
 ) -> Result<Option<npm::UpdateInfo>, IpcError> {
-    if !download::Dsh.check_installed(&app_handle) {
+    let app_clone = app_handle.clone();
+    let local_state = tokio::task::spawn_blocking(move || {
+        if !download::Dsh.check_installed(&app_clone) {
+            return None;
+        }
+        if crate::service::core::format_pending(&app_clone) {
+            return None;
+        }
+        let preview_active = active_is_preview_core(&app_clone);
+        let active = active_dsh_version(&app_clone);
+        let core_asar = config::get_store_dat_setting(&app_clone).core_asar;
+        Some((preview_active, active, core_asar))
+    })
+    .await
+    .map_err(|e| format!("DSH_UPDATE_LOCAL_CHECK: {e}"))?;
+    let Some((preview_active, active, core_asar)) = local_state else {
         return Ok(None);
-    }
-    if crate::service::core::format_pending(&app_handle) {
-        return Ok(None);
-    }
-
-    let preview_active = active_is_preview_core(&app_handle);
-    let active = active_dsh_version(&app_handle);
-    let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
+    };
     let latest = if update_check_uses_pkg(core_asar, core::directory_core_uses_pkg()) {
         match download::fetch_latest_dsh_pkg_info(&app_handle).await {
             Ok(latest) => download::parse_version_from_tag(&latest.tag),
@@ -118,17 +126,24 @@ pub async fn check_dsh_update(
 #[specta::specta]
 pub async fn pkg_directory_repair_pending(app_handle: AppHandle) -> bool {
     core::recover_interrupted_pkg_commits(&app_handle).await;
-    if !core::directory_core_uses_pkg()
-        || !download::Dsh.check_installed(&app_handle)
-        || !core::active_is_managed_npm_directory(&app_handle)
-        || core::is_pkg_directory_slot(&config::dependencies::active_root(
-            &app_handle,
-            config::dependencies::DEP_DSH,
-        ))
-    {
-        return false;
-    }
-    let Some(installed) = core::installed_core_version(&app_handle) else {
+    let app_clone = app_handle.clone();
+    let installed = tokio::task::spawn_blocking(move || {
+        if !core::directory_core_uses_pkg()
+            || !download::Dsh.check_installed(&app_clone)
+            || !core::active_is_managed_npm_directory(&app_clone)
+            || core::is_pkg_directory_slot(&config::dependencies::active_root(
+                &app_clone,
+                config::dependencies::DEP_DSH,
+            ))
+        {
+            return None;
+        }
+        core::installed_core_version(&app_clone)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(installed) = installed else {
         return false;
     };
     let latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;

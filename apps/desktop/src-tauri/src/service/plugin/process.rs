@@ -12,14 +12,14 @@ use crate::Window;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
-use crate::utils::decode_process_line;
+use crate::utils::{MAX_PROCESS_LINE_BYTES, decode_process_line, read_bounded_line};
 
 #[cfg(windows)]
 use crate::service::workflow;
@@ -778,12 +778,37 @@ fn spawn_line_emitter<R: Read + Send + 'static>(
     });
 }
 
+const MAX_CAPTURED_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+
+fn append_captured_line(acc: &mut String, line: &str, max_bytes: usize) {
+    acc.push_str(line);
+    acc.push('\n');
+    // 使用高水位阈值（max_bytes + 25%）摊销前段裁剪开销，避免满缓冲后每行都搬移整块内存。
+    let compact_at = max_bytes.saturating_add(max_bytes / 4);
+    if acc.len() <= compact_at {
+        return;
+    }
+    let excess = acc.len() - max_bytes;
+    let cut = acc.as_bytes()[excess..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map(|offset| excess + offset + 1)
+        .unwrap_or_else(|| {
+            let mut idx = excess;
+            while idx < acc.len() && !acc.is_char_boundary(idx) {
+                idx += 1;
+            }
+            idx
+        });
+    acc.drain(..cut);
+}
+
 fn read_lines<R: Read, F: FnMut(&str)>(reader: R, captured: &Mutex<String>, mut on_line: F) {
     let mut buf = BufReader::new(reader);
     let mut acc_buf = Vec::new();
     loop {
         acc_buf.clear();
-        match buf.read_until(b'\n', &mut acc_buf) {
+        match read_bounded_line(&mut buf, &mut acc_buf, MAX_PROCESS_LINE_BYTES) {
             Ok(0) => break,
             Ok(_) => {
                 // 非法 UTF-8 不能中断本线程：管道读端一关，子进程写 stderr
@@ -800,8 +825,7 @@ fn read_lines<R: Read, F: FnMut(&str)>(reader: R, captured: &Mutex<String>, mut 
                     .to_string();
                 on_line(&trimmed);
                 if let Ok(mut acc) = captured.lock() {
-                    acc.push_str(&trimmed);
-                    acc.push('\n');
+                    append_captured_line(&mut acc, &trimmed, MAX_CAPTURED_OUTPUT_BYTES);
                 }
             }
             Err(e) => {

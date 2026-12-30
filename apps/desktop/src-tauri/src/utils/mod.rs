@@ -10,6 +10,46 @@ use std::path::Path;
 ///
 /// 任何情况下都不能中断读取：管道读端一关，dsh 主进程写 stderr 就收到 EPIPE
 /// 并静默退出（见 `service/workflow/utils::drain_subprocess_output`）。
+/// 单行子进程输出保留上限（字节）：超出部分仍会排空到换行符以保持管道畅通、避免 EPIPE，
+/// 但不再继续往堆里追加，防止无换行的巨型输出撑爆内存。
+pub const MAX_PROCESS_LINE_BYTES: usize = 256 * 1024;
+
+/// 从 `BufRead` 读取一行到 `buf`（包含行尾 `\n`，如有），最多保留 `max_bytes` 字节。
+///
+/// 若单行超过 `max_bytes`，继续消耗并丢弃剩余字节直到 `\n` 或 EOF，确保不关闭管道读端
+/// 也不把截断后的残片误当作下一行。返回值语义与 `BufRead::read_until` 一致：`Ok(0)` 表示 EOF。
+pub fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    let mut total = 0usize;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(slice) => slice,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            return Ok(total);
+        }
+        let (consume, found_newline) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (pos + 1, true),
+            None => (available.len(), false),
+        };
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining > 0 {
+            let take = consume.min(remaining);
+            buf.extend_from_slice(&available[..take]);
+        }
+        reader.consume(consume);
+        total = total.saturating_add(consume);
+        if found_newline {
+            return Ok(total);
+        }
+    }
+}
+
 pub fn decode_process_line(bytes: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.to_owned();

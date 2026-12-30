@@ -18,7 +18,7 @@ pub(super) fn drain_subprocess_output<R: Read + Send + 'static>(
 ) {
     loop {
         let mut bytes = Vec::new();
-        match reader.read_until(b'\n', &mut bytes) {
+        match read_bounded_line(&mut reader, &mut bytes, MAX_PROCESS_LINE_BYTES) {
             Ok(0) => break, // EOF
             Ok(_) => {
                 // 去除行尾 \n / \r\n（与旧 lines() 行为一致）
@@ -51,13 +51,22 @@ pub(super) fn log_level_name(level: log::Level) -> &'static str {
 pub(in crate::service::workflow) fn append_log(services: &WorkflowServices, log_path: &PathBuf, line: &str) {
     // 与 `logger` 的 `desktop.log` / `desktop.frontdesk.log` 保持一致：5MiB × 3 轮转
     let _guard = dsh_log_lock(services).lock().unwrap_or_else(|e| e.into_inner());
-    if let Ok(meta) = std::fs::metadata(log_path)
+    let mut file = match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+    {
+        Ok(file) => file,
+        Err(_) => return,
+    };
+    if let Ok(meta) = file.metadata()
         && meta
             .len()
             .saturating_add(line.len() as u64)
             .saturating_add(1)
             > DSH_MAX_LOG_BYTES
     {
+        drop(file);
         let _ = std::fs::remove_file(indexed_log_path(log_path, DSH_MAX_BACKUPS));
         for i in (1..DSH_MAX_BACKUPS).rev() {
             let from = indexed_log_path(log_path, i);
@@ -70,15 +79,16 @@ pub(in crate::service::workflow) fn append_log(services: &WorkflowServices, log_
         if log_path.exists() {
             let _ = std::fs::rename(log_path, indexed_log_path(log_path, 1));
         }
+        file = match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            Ok(file) => file,
+            Err(_) => return,
+        };
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path)
-    {
-        let _ = writeln!(file, "{}", line);
-        let _ = file.flush();
-    }
+    let _ = writeln!(file, "{}", line);
 }
 
 /// 轮转日志文件名：`dsh-web.log`（index 0）、`dsh-web.log.1`、`dsh-web.log.2`……
