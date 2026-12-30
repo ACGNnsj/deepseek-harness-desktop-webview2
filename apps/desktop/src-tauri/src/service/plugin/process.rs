@@ -783,17 +783,16 @@ const MAX_CAPTURED_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 fn append_captured_line(acc: &mut String, line: &str, max_bytes: usize) {
     acc.push_str(line);
     acc.push('\n');
-    if acc.len() <= max_bytes {
+    // 使用高水位阈值（max_bytes + 25%）摊销前段裁剪开销，避免满缓冲后每行都搬移整块内存。
+    let compact_at = max_bytes.saturating_add(max_bytes / 4);
+    if acc.len() <= compact_at {
         return;
     }
     let excess = acc.len() - max_bytes;
-    let cut = acc
-        .as_bytes()
+    let cut = acc.as_bytes()[excess..]
         .iter()
-        .enumerate()
-        .skip(excess)
-        .find(|(_, &b)| b == b'\n')
-        .map(|(idx, _)| idx + 1)
+        .position(|&b| b == b'\n')
+        .map(|offset| excess + offset + 1)
         .unwrap_or_else(|| {
             let mut idx = excess;
             while idx < acc.len() && !acc.is_char_boundary(idx) {
