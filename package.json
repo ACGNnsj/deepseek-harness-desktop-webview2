@@ -118,7 +118,6 @@
     "typescript": "catalog:cli",
     "vite": "catalog:build",
     "vitest": "catalog:testing",
-    "zod": "catalog:utils",
-    "zustand": "catalog:testing"
+    "zod": "catalog:utils"
   }
 }
