@@ -124,7 +124,8 @@ export function App() {
   const lastToastedVersionRef = useRef<string | null>(null)
   useWatch([updateInfo, updating], () => {
     if (!updateInfo) {
-      lastToastedVersionRef.current = null
+      if (!updating)
+        lastToastedVersionRef.current = null
       return
     }
     if (updating || lastToastedVersionRef.current === updateInfo.version)

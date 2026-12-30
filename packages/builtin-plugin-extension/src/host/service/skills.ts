@@ -125,7 +125,7 @@ async function writeSources(sources: SkillSourceEntry[]): Promise<void> {
 
 function realPathWithin(dir: string, parent: string): boolean {
   try {
-    return pathWithin(realpathSync(dir), realpathSync(parent))
+    return pathWithin(realpathSync(resolve(dir)), realpathSync(resolve(parent)))
   }
   catch {
     return false
@@ -136,20 +136,15 @@ async function customSkillWritable(dir: string): Promise<boolean> {
   if (realPathWithin(dir, SKILLS_DATA_DIR))
     return true
   return (await readSources()).some(entry =>
-    entry.roots.some(root => realPathWithin(dir, root)))
+    (entry.path !== undefined && realPathWithin(dir, entry.path))
+    || entry.roots.some(root => realPathWithin(dir, root)))
 }
 
 async function skillWritable(skill: HostSkill, dir: string | undefined): Promise<boolean> {
   if (dir === undefined)
     return false
-  if (skill.source === 'user-dsh') {
-    try {
-      return pathWithin(realpathSync(dir), realpathSync(SKILLS_DATA_DIR))
-    }
-    catch {
-      return false
-    }
-  }
+  if (skill.source === 'user-dsh')
+    return realPathWithin(dir, SKILLS_DATA_DIR)
   return skill.source === 'custom' && await customSkillWritable(dir)
 }
 

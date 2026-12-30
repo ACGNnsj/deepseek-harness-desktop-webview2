@@ -64,7 +64,9 @@ export function McpTab({ t }: McpTabProps): ReactElement {
           let nextIndex = 0
           const concurrency = Math.min(4, checkTargets.length)
           const runWorker = async (): Promise<void> => {
-            while (current && nextIndex < checkTargets.length) {
+            while (nextIndex < checkTargets.length) {
+              if (!current)
+                break
               const row = checkTargets[nextIndex++]
               try {
                 const result = await postMcpCheck({ id: row.id, scope: rowScope(row) })
