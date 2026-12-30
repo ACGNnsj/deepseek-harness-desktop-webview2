@@ -22,9 +22,9 @@ pub fn decode_process_line(bytes: &[u8]) -> String {
 }
 
 #[cfg(windows)]
-pub(crate) use dsh_cli_shim::windows::{
-    console_code_page, decode_multibyte, encode_multibyte, short_path,
-};
+pub(crate) use dsh_cli_shim::windows::decode_multibyte;
+#[cfg(all(windows, test))]
+pub(crate) use dsh_cli_shim::windows::{console_code_page, encode_multibyte, short_path};
 
 /// issue #1064：AppImage 的 `$APPDIR` 旧库经 `LD_LIBRARY_PATH` 置顶后，会随环境
 /// 泄漏给子进程；子进程里的宿主二进制（目录选择器、git/pnpm）于是绑定到镜像内

@@ -12,7 +12,6 @@ use ownership::resolve_recovery_plugins;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::LazyLock;
 
 pub use uninstall::{
     patch_entry_targets, remove_plugin_dir, remove_plugin_from_manifest, strip_cordis_patch_for,

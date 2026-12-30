@@ -12,12 +12,9 @@ use crate::app_services::{PluginServices, ensure_services};
 use crate::{AppHandle};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::{ Emitter, Manager};
+use tauri::Manager;
 
 use super::process::{ActivePluginProcess, ProcessOwner};
-
-/// 前端监听“安装已取消”事件名
-const PREINSTALL_CANCEL_EVENT: &str = "preinstall-cancelled";
 
 /// 取消事件载荷（预留扩展字段）
 #[derive(Clone, Serialize, specta::Type)]

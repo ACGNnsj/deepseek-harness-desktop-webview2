@@ -2,7 +2,7 @@ use crate::{Window};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Runtime};
+use tauri::Runtime;
 
 #[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

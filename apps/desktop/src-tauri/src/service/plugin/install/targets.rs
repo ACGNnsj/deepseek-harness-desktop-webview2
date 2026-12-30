@@ -40,10 +40,6 @@ pub(super) fn plugin_cli_prefix(
     Ok(plugin_cli_carrier_args(&ensure_services(app_handle).caches, native_bridge.as_deref(), node))
 }
 
-use pnpm::ensure_pnpm;
-
-use single::single_plugin_args;
-
 pub(crate) use spec::local_spec_from_path;
 
 use spec::{bundled_dir_of, normalize_git_spec, preset_spec_for_install};

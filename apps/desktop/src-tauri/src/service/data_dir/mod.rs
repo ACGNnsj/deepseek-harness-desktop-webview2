@@ -21,7 +21,6 @@
 use crate::{AppHandle};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use tauri::{ Emitter as _};
 
 mod env;
 mod fs_ops;
@@ -42,9 +41,6 @@ pub fn restore_process_env() {
     #[cfg(unix)]
     unix_env::restore_process_env();
 }
-
-/// 迁移进度事件（前端进度条订阅；与 `install-progress` 同款「后端推、前端渲染」）。
-pub const PROGRESS_EVENT: &str = "data-dir://progress";
 
 /// 数据目录状态（`supported` 为 false 时前端只展示说明、不展示任何动作）。
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]

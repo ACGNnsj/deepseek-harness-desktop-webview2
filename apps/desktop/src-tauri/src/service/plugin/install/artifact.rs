@@ -7,7 +7,6 @@ use crate::{AppHandle, Window};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use tauri::{ Emitter};
 
 use serde_json::Value as JsonValue;
 

@@ -346,6 +346,7 @@ mod x11_owner_tests {
         assert_eq!(slot.as_deref(), Some("owner"));
     }
 }
+#[cfg(windows)]
 #[derive(serde::Serialize)]
 pub struct ClipboardPasteImage {
     pub name: String,

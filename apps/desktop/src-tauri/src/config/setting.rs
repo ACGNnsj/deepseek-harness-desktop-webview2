@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use tauri::{Emitter, Manager, Runtime};
+use tauri::{Manager, Runtime};
 use tauri_plugin_store::StoreExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -820,7 +820,7 @@ pub fn get_core_npm_registry(app_handle: &AppHandle) -> Option<String> {
 mod tests {
     use super::{
         default_close_action, default_zoom_factor, normalize_close_action,
-        normalize_package_manager, normalize_plugin_registry, normalize_setting,
+        normalize_package_manager, normalize_setting,
         normalize_update_mirror, normalize_zoom_factor, preserve_persisted_fields,
         apply_changed_value, resolve_e2e_app_data_dir, resolve_store_dat_file,
         restore_changed_value, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,

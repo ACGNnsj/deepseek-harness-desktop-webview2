@@ -4,7 +4,7 @@ use crate::bridge::error::IpcError;
 
 #[cfg(test)]
 use crate::app_services::AppServices;
-use crate::app_services::{PluginServices, ensure_services};
+use crate::app_services::ensure_services;
 use crate::{AppHandle, Window};
 use crate::config;
 use crate::service::{plugin, workflow::instances};

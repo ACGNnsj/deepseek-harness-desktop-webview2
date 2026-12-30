@@ -42,7 +42,6 @@ use crate::{AppHandle, Window, config};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use tauri::Emitter;
 
 // plugin 兄弟模块的再导出：子模块经 `super::` 统一从这里取，跨模块边界只在此定义。
 pub(crate) use super::ensure_profile_npmrc;
@@ -546,5 +545,5 @@ mod retry;
 #[cfg(test)]
 mod tests;
 
-pub use targets::*;
+pub(crate) use targets::*;
 pub use retry::*;

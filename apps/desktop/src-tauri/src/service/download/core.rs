@@ -778,7 +778,7 @@ mod tests {
     fn verify_sha256_reuses_streamed_digest_then_falls_back_to_full_hash() {
         let services = DownloadServices::default();
         let buffer = b"abc".to_vec();
-        &services.download_digests
+        services.download_digests
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .insert(buffer.as_ptr() as usize, "wrong-streamed-digest".to_string());

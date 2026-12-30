@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::config;
@@ -33,6 +33,6 @@ mod apply;
 #[cfg(test)]
 mod tests;
 
-pub use prune::*;
+pub(crate) use prune::*;
 pub use download::*;
 pub use apply::*;

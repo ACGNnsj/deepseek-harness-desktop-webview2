@@ -864,13 +864,13 @@ mod tests {
     #[test]
     fn output_with_timeout_gives_up_on_a_hung_runtime() {
         #[cfg(windows)]
-        let mut slow = {
+        let slow = {
             let mut command = std::process::Command::new("cmd.exe");
             command.args(["/c", "ping -n 6 127.0.0.1"]);
             command
         };
         #[cfg(not(windows))]
-        let mut slow = {
+        let slow = {
             let mut command = std::process::Command::new("sh");
             command.args(["-c", "sleep 5"]);
             command

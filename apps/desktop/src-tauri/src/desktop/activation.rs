@@ -12,9 +12,6 @@ use crate::app_services::ensure_services;
 use crate::{AppHandle, Window};
 pub use crate::config::{CLOSE_ACTION_QUIT, CLOSE_ACTION_TRAY};
 
-#[cfg(target_os = "macos")]
-use std::sync::{Mutex, OnceLock};
-
 use tauri::Runtime;
 
 #[cfg(target_os = "macos")]

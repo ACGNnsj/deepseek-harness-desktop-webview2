@@ -264,6 +264,6 @@ mod bootstrap;
 #[cfg(test)]
 mod tests;
 
-pub use policy::*;
+pub(crate) use policy::*;
 pub use fs_ops::*;
 pub use bootstrap::*;

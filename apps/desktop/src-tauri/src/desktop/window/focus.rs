@@ -1,6 +1,4 @@
 use crate::{AppHandle, Window};
-#[cfg(target_os = "macos")]
-use tauri::Manager;
 use tauri::Runtime;
 
 pub fn show_window<R: Runtime>(window: &Window<R>) {

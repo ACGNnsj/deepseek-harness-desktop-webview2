@@ -152,8 +152,7 @@ pub(super) fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result
     // 托盘菜单里已有「打开面板 / 退出」，这个 tooltip 不提供额外信息。
     #[cfg(target_os = "macos")]
     let _ = TrayIconBuilder::new()
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| handle_menu_event(app, &event))

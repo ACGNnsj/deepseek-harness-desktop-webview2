@@ -19,7 +19,6 @@ use std::path::Path;
 #[allow(dead_code)]
 const LEGACY_NODE_MAPPING_KEY: &str = "node";
 /// 已移除的单插件快照目录名（issue #1615 之后仅剩清理职责）。
-const RETIRED_PLUGIN_SNAPSHOT_DIR: &str = ".plugin-backups";
 
 /// 清除 `root` 下携带过来的 pnpm 安装元数据（`node_modules/.modules.yaml`）。
 ///

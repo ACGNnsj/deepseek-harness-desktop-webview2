@@ -1,5 +1,4 @@
 use crate::bridge::error::IpcError;
-use tauri_specta::Event as _;
 use super::*;
 
 pub fn on_new_window(app_handle: crate::AppHandle, url: Url) {
