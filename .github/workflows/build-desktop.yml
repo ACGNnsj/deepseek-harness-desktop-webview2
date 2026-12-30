@@ -56,14 +56,7 @@ jobs:
       # WiX 只接受纯数字版本，NSIS 仍用完整 SemVer。
       - name: Prepare MSI version override
         shell: bash
-        run: |
-          node -e "
-            const fs = require('fs');
-            const rawVer = require('./apps/desktop/src-tauri/tauri.conf.json').version;
-            const cleanVer = rawVer.replace(/[-+].*$/, '');
-            fs.writeFileSync('apps/desktop/release-msi-version.tmp.json', JSON.stringify({ bundle: { windows: { wix: { version: cleanVer } } } }));
-            console.log('MSI version override ->', cleanVer);
-          "
+        run: node scripts/prepare-msi-version.mjs
 
       - name: Build installers
         run: pnpm tauri build --config release-msi-version.tmp.json

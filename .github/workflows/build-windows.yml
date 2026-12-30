@@ -119,14 +119,7 @@ jobs:
       - name: Prepare MSI version override
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
         shell: bash
-        run: |
-          node -e "
-            const fs = require('fs');
-            const rawVer = require('./apps/desktop/src-tauri/tauri.conf.json').version;
-            const cleanVer = rawVer.replace(/[-+].*$/, '');
-            fs.writeFileSync('apps/desktop/release-msi-version.tmp.json', JSON.stringify({ bundle: { windows: { wix: { version: cleanVer } } } }));
-            console.log('MSI version override ->', cleanVer);
-          "
+        run: node scripts/prepare-msi-version.mjs
 
       - name: Build packages
         if: steps.check.outputs.should_run == 'true' && inputs.bundle_dsh_tag == ''
