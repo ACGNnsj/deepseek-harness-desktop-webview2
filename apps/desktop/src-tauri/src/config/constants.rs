@@ -1,12 +1,5 @@
 use std::time::Duration;
 
-/// 旧版独立 Node 运行时的托管目录名（`$AppData/runtime`）。
-///
-/// 仅用于启动时清理历史安装：dsh 与 pnpm 现在一律以随包 Electron 的 Node 模式
-/// 运行，不再下载、安装或解析独立 Node。
-#[allow(dead_code)]
-pub const LEGACY_NODE_ROOT_DIR: &str = "runtime";
-
 /// 私有 npm CLI 的版本（纯 JS 包，经随包 Electron 的 Node 模式执行）。
 pub const NPM_VERSION: &str = "10.9.4";
 /// npm 官方 registry tarball 下载地址前缀。
