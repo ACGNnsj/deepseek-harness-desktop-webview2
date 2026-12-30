@@ -411,6 +411,8 @@ export const bootActions = {
             throw startupError('plugin-install', message, 'failed')
           }
           const profiles = await unwrapIpc(commands.getProfiles())
+          if (!Object.is(token, runtime.bootToken))
+            return
           const profile = profiles.find(item => item.active)?.id
           if (!installProfile || profile !== installProfile)
             throw startupError('plugin-install', message, 'failed')
@@ -426,6 +428,8 @@ export const bootActions = {
       // 由 Rust 侧记录内容指纹到 app-data（.store.dat），启动时比对是否有变更。
       mark('internal-plugins')
       const preinstallPending = await unwrapIpc(commands.getPreinstallPending())
+      if (!Object.is(token, runtime.bootToken))
+        return
       mark(`preinstall-pending:${preinstallPending}`)
       if (preinstallPending) {
         this.status = 'preinstall'

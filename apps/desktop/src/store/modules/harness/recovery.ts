@@ -210,7 +210,7 @@ export const recoveryActions = {
   async runPatchRepair(action: PatchRepairAction, repair: () => Promise<void>) {
     if (this.busyAction)
       return
-    ++runtime.bootToken
+    const token = ++runtime.bootToken
     this.resetFrontendPreload()
     this.busyAction = 'repair'
     try {
@@ -219,6 +219,8 @@ export const recoveryActions = {
     catch (err) {
       console.error(action === 'quarantine' ? PATCH_REPAIR_LOG.quarantine : PATCH_REPAIR_LOG.strip, err)
       const error = await attachStartupDiagnostics(err)
+      if (token !== runtime.bootToken)
+        return
       this.fail(
         error.message,
         error.logs,
@@ -232,6 +234,8 @@ export const recoveryActions = {
     finally {
       this.busyAction = null
     }
+    if (token !== runtime.bootToken)
+      return
     await this.restart()
   },
 

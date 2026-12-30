@@ -2,14 +2,14 @@ import type { Buffer } from 'node:buffer'
 import type { RemoteMachineStage, RemoteSession } from '../types/index'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import semver from 'semver'
 import { BOOTSTRAP_LOG_PREFIX, REMOTE_ROOT } from '../config/constants'
 import { readListenerState, remoteInstanceStopCommand, remoteSlotClaimShell } from './instance'
+import { shQuote } from './shell'
 
 const REMOTE_PLUGINS_DIR = `${REMOTE_ROOT}/plugins`
 /** 这份插件目录的状态：内容哈希 + 部署它的桌面版本。它描述目录本身，跟着目录走。 */
@@ -290,21 +290,19 @@ function walkTree(root: string): TreeEntry[] {
   return entries
 }
 
+async function buildPluginsTar(root: string): Promise<Buffer> {
+  const pending = promisify(execFile)('tar', ['-czf', '-', '-C', root, '.'], {
+    maxBuffer: 64 * 1024 * 1024,
+    encoding: 'buffer',
+  })
+  pending.child.stdin?.end()
+  const { stdout: tar } = await pending
+  return tar
+}
+
 export async function buildPluginsBundle(tree: BundledPluginsTree): Promise<{ tar: Buffer, hash: string }> {
-  const staging = mkdtempSync(join(tmpdir(), 'dsh-plugins-wire-'))
-  try {
-    writeFileSync(join(staging, '_wire.js'), WIRE_SCRIPT)
-    const pending = promisify(execFile)('tar', ['-czf', '-', '-C', tree.root, '.', '-C', staging, '_wire.js'], {
-      maxBuffer: 64 * 1024 * 1024,
-      encoding: 'buffer',
-    })
-    pending.child.stdin?.end()
-    const { stdout: tar } = await pending
-    return { tar, hash: bundleContentHash(tree.root) }
-  }
-  finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
+  const tar = await buildPluginsTar(tree.root)
+  return { tar, hash: bundleContentHash(tree.root) }
 }
 
 export function pluginSyncMarkerCommand(): string {
@@ -312,7 +310,7 @@ export function pluginSyncMarkerCommand(): string {
 }
 
 export function pluginSyncProfileStateCommand(profileName: string): string {
-  return `cat "$HOME/${PROFILE_STATE_DIR}/${profileName}" 2>/dev/null || true`
+  return `cat "$HOME/${PROFILE_STATE_DIR}/"${shQuote(profileName)} 2>/dev/null || true`
 }
 
 /** 一次同步要做的事：换树与接线是两件事。 */
@@ -391,8 +389,11 @@ export function pluginSyncApplyCommand(options: {
   treeVersion: string
   pluginNames: string[]
 }): string {
-  const profile = `.dsh/profiles/${options.profileName}`
+  const quotedProfile = shQuote(options.profileName)
+  const profileDirExpr = `"$HOME/.dsh/profiles/"${quotedProfile}`
+  const profileStateExpr = `"$HOME/${PROFILE_STATE_DIR}/"${quotedProfile}`
   const wiringState = wiringStateOf(options.treeHash, options.pluginNames)
+  const markerJson = JSON.stringify({ hash: options.treeHash, version: options.treeVersion })
   return [
     'set -e',
     `ROOT="$HOME/${REMOTE_ROOT}"`,
@@ -406,15 +407,15 @@ export function pluginSyncApplyCommand(options: {
     ...remoteSlotClaimShell('dsh', { busyText: '远端实例正被其它操作改动（切换核心、强制重装或插件同步）' }),
     // 判定是在拿到声明之前做的：这期间别的桌面可能已经换过远端，这时按旧判定动手会把它顶回去。
     `CURRENT="$(sed -n 's/.*"hash":"\\([^"]*\\)".*/\\1/p' "$HOME/${SYNC_MARKER}" 2>/dev/null | head -n 1)"`,
-    `if [ "$CURRENT" != "${options.expectedHash}" ]; then`,
+    `if [ "$CURRENT" != ${shQuote(options.expectedHash)} ]; then`,
     '  echo "PLUGIN_SYNC_MARKER_CHANGED: 远端捆绑插件标记已变，本次同步作废" >&2',
     '  exit 22',
     'fi',
     ...(options.replaceTree
       ? []
       : [
-          `WIRED="$(cat "$HOME/${PROFILE_STATE_DIR}/${options.profileName}" 2>/dev/null || true)"`,
-          `if [ "$WIRED" = "${wiringState}" ]; then echo PLUGINS_SYNCED; exit 0; fi`,
+          `WIRED="$(cat ${profileStateExpr} 2>/dev/null || true)"`,
+          `if [ "$WIRED" = ${shQuote(wiringState)} ]; then echo PLUGINS_SYNCED; exit 0; fi`,
         ]),
     'cat > "$TMP/_wire.js" <<\'DSH_WIRE_EOF\'',
     WIRE_SCRIPT,
@@ -433,7 +434,7 @@ export function pluginSyncApplyCommand(options: {
           'done',
           `mkdir -p "$NEW/node_modules"`,
           `tar -xzf - -C "$NEW/node_modules"`,
-          `printf '%s\\n' '{"hash":"${options.treeHash}","version":"${options.treeVersion}"}' > "$NEW/.sync.json"`,
+          `printf '%s\\n' ${shQuote(markerJson)} > "$NEW/.sync.json"`,
         ]
       : []),
     ...remoteInstanceStopCommand(options.profileName, options.remotePort),
@@ -446,10 +447,10 @@ export function pluginSyncApplyCommand(options: {
         ]
       : []),
     // 接线：档案的 package.json 与 node_modules 指向这份插件目录。
-    `[ -f "$HOME/${profile}/package.json" ] || "$HOME/${REMOTE_ROOT}/runtime/bin/node" "$HOME/${REMOTE_ROOT}/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile ${options.profileName} --from-default-profile web --help >/dev/null 2>&1`,
-    `"$HOME/${REMOTE_ROOT}/runtime/bin/node" "$TMP/_wire.js" "$HOME/${profile}/package.json" "$BASE/node_modules" "$HOME/${PROFILE_STATE_DIR}/${options.profileName}" "${wiringState}" '${JSON.stringify(options.pluginNames)}'`,
+    `[ -f ${profileDirExpr}/package.json ] || "$HOME/${REMOTE_ROOT}/runtime/bin/node" "$HOME/${REMOTE_ROOT}/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile ${quotedProfile} --from-default-profile web --help >/dev/null 2>&1`,
+    `"$HOME/${REMOTE_ROOT}/runtime/bin/node" "$TMP/_wire.js" ${profileDirExpr}/package.json "$BASE/node_modules" ${profileStateExpr} ${shQuote(wiringState)} ${shQuote(JSON.stringify(options.pluginNames))}`,
     ...(options.replaceTree
-      ? [`printf '%s\\n' '{"hash":"${options.treeHash}","version":"${options.treeVersion}"}' > "$HOME/${SYNC_MARKER}"`]
+      ? [`printf '%s\\n' ${shQuote(markerJson)} > "$HOME/${SYNC_MARKER}"`]
       : []),
     'echo PLUGINS_SYNCED',
   ].join('\n')
@@ -466,9 +467,8 @@ export async function syncBundledPlugins(
     hooks.onEvent?.('install', '未找到本地捆绑插件树（dev 环境需先 build:plugins），跳过远端同步')
     return false
   }
-  const { tar, hash } = await buildPluginsBundle(tree)
-  const ours: PluginSyncMarker = { hash, version: tree.version }
-  const sizeMb = (tar.length / 1024 / 1024).toFixed(1)
+  const ours: PluginSyncMarker = { hash: bundleContentHash(tree.root), version: tree.version }
+  let tar: Buffer | undefined
   for (let attempt = 0; attempt < DECISION_ATTEMPTS; attempt += 1) {
     const remote = await readRemoteMarker(session)
     const wired = await readProfileState(session, profileName)
@@ -483,7 +483,10 @@ export async function syncBundledPlugins(
       hooks.onEvent?.('install', `跳过捆绑插件同步：端口 ${remotePort} 上的实例用的是档案「${listener.actual}」，与本机配置的「${profileName}」不符；为避免打断别人的实例，未写入，请在档案面板确认后再处理`)
       return false
     }
+    if (plan.replaceTree && tar === undefined)
+      tar = await buildPluginsTar(tree.root)
     if (attempt === 0) {
+      const sizeMb = tar === undefined ? '0.0' : (tar.length / 1024 / 1024).toFixed(1)
       hooks.onEvent?.('install', plan.replaceTree
         ? `同步桌面捆绑插件到远端（${tree.pluginNames.length} 个, ${sizeMb} MB）`
         : `远端捆绑插件由别的桌面部署，本机只给档案 ${profileName} 补接线`)
