@@ -113,10 +113,15 @@ export const machine = defineService({
       return { ok: false, message: unsupportedCapabilityMessage(profile, 'exec') }
     const target = ensureState(machineId)
     const previousPhase = target.phase
-    target.phase = 'testing'
-    target.progress = { phase: 'handshake' }
-    emit(machineId)
+    const trackPhase = previousPhase !== 'connecting' && previousPhase !== 'connected' && previousPhase !== 'reconnecting'
+    if (trackPhase) {
+      target.phase = 'testing'
+      target.progress = { phase: 'handshake' }
+      emit(machineId)
+    }
     const restore = (): void => {
+      if (!trackPhase)
+        return
       const current = machineStates.get(machineId)
       if (current === target && current.phase === 'testing') {
         current.phase = previousPhase === 'testing' ? 'disconnected' : previousPhase

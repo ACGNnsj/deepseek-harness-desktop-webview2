@@ -72,33 +72,45 @@ export const skills = defineService({
   },
 
   async saveSource(entry: Omit<SkillSourceEntry, 'addedAt'>): Promise<SkillSourceEntry> {
-    const sources = await readSources()
-    const stored: SkillSourceEntry = { ...entry, addedAt: Date.now() }
-    sources.push(stored)
-    await writeSources(sources)
-    return stored
+    return enqueueSourceMutation(async () => {
+      const sources = await readSources()
+      const stored: SkillSourceEntry = { ...entry, addedAt: Date.now() }
+      sources.push(stored)
+      await writeSources(sources)
+      return stored
+    })
   },
 
   async removeSource(id: string): Promise<SkillSourceEntry | null> {
-    const sources = await readSources()
-    const at = sources.findIndex(entry => entry.id === id)
-    if (at === -1)
-      return null
-    const removed = sources[at]
-    if (removed.materialDir !== undefined) {
-      if (!isOwnedMaterialDir(removed.id, removed.materialDir))
-        throw new Error(`unsafe skill material directory: ${removed.materialDir}`)
-      rmtree.remove(removed.materialDir)
-    }
-    sources.splice(at, 1)
-    await writeSources(sources)
-    return removed
+    return enqueueSourceMutation(async () => {
+      const sources = await readSources()
+      const at = sources.findIndex(entry => entry.id === id)
+      if (at === -1)
+        return null
+      const removed = sources[at]
+      if (removed.materialDir !== undefined) {
+        if (!isOwnedMaterialDir(removed.id, removed.materialDir))
+          throw new Error(`unsafe skill material directory: ${removed.materialDir}`)
+        rmtree.remove(removed.materialDir)
+      }
+      sources.splice(at, 1)
+      await writeSources(sources)
+      return removed
+    })
   },
 
   setPolicy(file: string, enabled: boolean): void {
     writeFileSync(file, rewriteSkillPolicy(readFileSync(file, 'utf8'), enabled), 'utf8')
   },
 })
+
+let sourceMutationQueue: Promise<unknown> = Promise.resolve()
+
+function enqueueSourceMutation<T>(task: () => Promise<T>): Promise<T> {
+  const run = sourceMutationQueue.then(task, task)
+  sourceMutationQueue = run.then(() => undefined, () => undefined)
+  return run
+}
 
 async function readSources(): Promise<SkillSourceEntry[]> {
   const parsed = await storage.getItem<Partial<PluginState>>(STATE_FILE_NAME)
@@ -111,11 +123,20 @@ async function writeSources(sources: SkillSourceEntry[]): Promise<void> {
   await storage.setItem(STATE_FILE_NAME, `${JSON.stringify({ skillRoots: sources }, null, 2)}\n`)
 }
 
+function realPathWithin(dir: string, parent: string): boolean {
+  try {
+    return pathWithin(realpathSync(dir), realpathSync(parent))
+  }
+  catch {
+    return false
+  }
+}
+
 async function customSkillWritable(dir: string): Promise<boolean> {
-  if (pathWithin(dir, SKILLS_DATA_DIR))
+  if (realPathWithin(dir, SKILLS_DATA_DIR))
     return true
   return (await readSources()).some(entry =>
-    entry.roots.some(root => pathWithin(dir, root)))
+    entry.roots.some(root => realPathWithin(dir, root)))
 }
 
 async function skillWritable(skill: HostSkill, dir: string | undefined): Promise<boolean> {

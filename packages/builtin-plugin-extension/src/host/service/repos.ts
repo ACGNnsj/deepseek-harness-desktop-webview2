@@ -18,6 +18,8 @@ const GITHUB_META_TIMEOUT_MS = 8_000
 
 const TARBALL_MAX_BYTES = 256 * 1024 * 1024
 
+const inFlightImports = new Map<string, Promise<SkillSourceEntry>>()
+
 export const repos = defineService({
   async create(path: string): Promise<SkillSourceEntry> {
     const resolved = resolve(path.trim().replace(/^"|"$/g, ''))
@@ -47,42 +49,57 @@ export const repos = defineService({
     const source = parseGitHubSource(url)
     if (source === null)
       throw new Error('expected a GitHub repository URL or owner/repo')
-    const existing = await skills.getSource(source.githubUrl) ?? await skills.getSource(source.label)
-    if (existing !== null)
-      throw new Error(`${source.label} is already registered`)
+    const key = source.githubUrl
+    const pending = inFlightImports.get(key)
+    if (pending !== undefined)
+      return pending
 
-    const archive = await downloadTarball(source.tarballUrl)
-    if (archive.byteLength > TARBALL_MAX_BYTES)
-      throw new Error('repository tarball too large')
+    const run = (async (): Promise<SkillSourceEntry> => {
+      const existing = await skills.getSource(source.githubUrl) ?? await skills.getSource(source.label)
+      if (existing !== null)
+        throw new Error(`${source.label} is already registered`)
 
-    const id = newEntryId('git')
-    const material = materialDirFor(id)
-    rmtree.remove(material)
-    const checkout = join(material, 'repo')
-    try {
-      mkdirSync(checkout, { recursive: true })
-      tar.save(archive, checkout, { stripComponents: 1 })
-      const detected = detectSkillRoots(checkout)
-      if (!detected.single && detected.roots.length === 0)
-        throw new Error('no SKILL.md found in that repository')
-      const roots = detected.single ? [material] : detected.roots
-      const description = await fetchGitHubDescription(source)
-      return await skills.saveSource(
-        {
-          id,
-          kind: 'git',
-          label: source.label,
-          url: source.githubUrl,
-          ref: source.ref,
-          roots,
-          materialDir: material,
-          ...(description === undefined ? {} : { description }),
-        },
-      )
-    }
-    catch (error) {
+      const archive = await downloadTarball(source.tarballUrl)
+      if (archive.byteLength > TARBALL_MAX_BYTES)
+        throw new Error('repository tarball too large')
+
+      const id = newEntryId('git')
+      const material = materialDirFor(id)
       rmtree.remove(material)
-      throw error
+      const checkout = join(material, 'repo')
+      try {
+        mkdirSync(checkout, { recursive: true })
+        await tar.saveAsync(archive, checkout, { stripComponents: 1 })
+        const detected = detectSkillRoots(checkout)
+        if (!detected.single && detected.roots.length === 0)
+          throw new Error('no SKILL.md found in that repository')
+        const roots = detected.single ? [material] : detected.roots
+        const description = await fetchGitHubDescription(source)
+        return await skills.saveSource(
+          {
+            id,
+            kind: 'git',
+            label: source.label,
+            url: source.githubUrl,
+            ref: source.ref,
+            roots,
+            materialDir: material,
+            ...(description === undefined ? {} : { description }),
+          },
+        )
+      }
+      catch (error) {
+        rmtree.remove(material)
+        throw error
+      }
+    })()
+
+    inFlightImports.set(key, run)
+    try {
+      return await run
+    }
+    finally {
+      inFlightImports.delete(key)
     }
   },
 })

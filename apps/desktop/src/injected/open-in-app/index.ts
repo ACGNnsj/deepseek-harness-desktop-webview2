@@ -4,9 +4,13 @@ const OPEN_IN_APP_ROUTE = '/api/open-in-app/open'
 const FOREGROUND_GRANT_TIMEOUT_MS = 40
 
 function installOpenInAppBridge(): void {
+  const host = window as Window & { __dshOpenInAppInstalled?: boolean }
+  if (host.__dshOpenInAppInstalled === true)
+    return
   const ipc = getTauriInternals()
   if (!ipc)
     return
+  host.__dshOpenInAppInstalled = true
   const platformFetch = window.fetch
   window.fetch = function (this: Window, ...args: [input: RequestInfo | URL, init?: RequestInit]): Promise<Response> {
     const [input, init] = args

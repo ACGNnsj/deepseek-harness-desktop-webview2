@@ -16,6 +16,7 @@ const REPORT_ATTEMPTS = 3
 const OBSERVE_THROTTLE_MS = 150
 const POLL_INTERVAL_MS = 1000
 const NO_BOOT_TIMEOUT_MS = 15000
+const MAX_WATCH_TIMEOUT_MS = 120000
 
 function installPluginBootWatcher(): void {
   const ipc = getTauriInternals()
@@ -34,6 +35,7 @@ function installPluginBootWatcher(): void {
   let timer: ReturnType<typeof setInterval> | undefined
   let evaluateTimer: ReturnType<typeof setTimeout> | undefined
   let bootTimeout: ReturnType<typeof setTimeout> | undefined
+  let maxWatchTimeout: ReturnType<typeof setTimeout> | undefined
   let lastEvaluateAt = 0
 
   function stop(): void {
@@ -47,6 +49,8 @@ function installPluginBootWatcher(): void {
       clearTimeout(evaluateTimer)
     if (bootTimeout !== undefined)
       clearTimeout(bootTimeout)
+    if (maxWatchTimeout !== undefined)
+      clearTimeout(maxWatchTimeout)
     window.removeEventListener('pagehide', stop)
   }
 
@@ -67,7 +71,7 @@ function installPluginBootWatcher(): void {
 
   function failureDetail(boot: BootNode): string | null {
     const rows = lines(boot, [])
-    const at = rows.indexOf(FAILURE_TITLE)
+    const at = rows.findIndex(row => row.includes(FAILURE_TITLE))
     return at < 0 ? null : rows.slice(at).join('\n')
   }
 
@@ -142,6 +146,7 @@ function installPluginBootWatcher(): void {
     if (!sawBoot)
       stop()
   }, NO_BOOT_TIMEOUT_MS)
+  maxWatchTimeout = setTimeout(stop, MAX_WATCH_TIMEOUT_MS)
   window.addEventListener('pagehide', stop)
   evaluate()
 }

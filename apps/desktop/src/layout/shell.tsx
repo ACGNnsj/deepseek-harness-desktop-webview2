@@ -150,7 +150,9 @@ export function Shell() {
   })
   useListen<void>('dsh://full-sidebar:ready', () => setFullSidebarRevealed(true))
   useListen<void>('dsh://window:close', () => {
-    void getCurrentWindow().close()
+    void getCurrentWindow().close().catch((error) => {
+      console.warn('[shell] window close failed:', error)
+    })
   })
   useListen<void>('dsh://appearance:ready', () => {
     const pending = pendingSettingsTabRef.current
@@ -165,7 +167,9 @@ export function Shell() {
   }
 
   function openSettingsTab(tab: string) {
-    void emitTo({ kind: 'Window', label: getCurrentWindow().label }, 'dsh://settings:open', { section: REMOTE_SECTION, tab })
+    void emitTo({ kind: 'Window', label: getCurrentWindow().label }, 'dsh://settings:open', { section: REMOTE_SECTION, tab }).catch((error) => {
+      console.warn('[shell] open settings tab failed:', error)
+    })
   }
 
   // 远端视图下设置分区需先切回本机，等待插件就绪后再定位。

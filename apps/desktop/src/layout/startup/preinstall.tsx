@@ -548,7 +548,7 @@ export function PreinstallSetup() {
                       size="sm"
                       variant="primary"
                       onPress={() => void handleGrant(approvals)}
-                      isDisabled={granting || allowed.size === 0}
+                      isDisabled={granting || !approvals.some(process => allowed.has(process.id))}
                     >
                       <If cond={granting}>
                         <Spinner size="sm" color="current" />
