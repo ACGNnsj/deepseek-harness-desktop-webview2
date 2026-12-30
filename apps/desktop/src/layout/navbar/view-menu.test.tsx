@@ -3,11 +3,11 @@ import type { EventTarget } from '@tauri-apps/api/event'
 import type { ComponentProps } from 'react'
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { shortcutsFeature } from 'dsh-tauri/client/shortcuts'
 import { useLayoutEffect } from 'react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { Shell } from '@/layout/shell'
-import { shortcutsFeature } from '../../../../../packages/builtin-plugin-tauri/src/client/register/shortcuts'
 import { Navbar } from './navbar'
 
 const { store, userAgent, openOverlay, openUrl, toggleDevtools, emitEvent } = vi.hoisted(() => {

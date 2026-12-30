@@ -51,7 +51,7 @@ fn push_candidate(
     });
 }
 
-fn node_file_name() -> &'static str {
+pub(crate) fn node_file_name() -> &'static str {
     if cfg!(windows) {
         "node.exe"
     } else {

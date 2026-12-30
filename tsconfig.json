@@ -17,14 +17,26 @@
       "dsh-tauri": [
         "./packages/builtin-plugin-tauri/src/index.ts"
       ],
+      "dsh-tauri/appearance": [
+        "./packages/builtin-plugin-tauri/src/shared/appearance.ts"
+      ],
       "dsh-tauri/client": [
         "./packages/builtin-plugin-tauri/src/client/index.ts"
+      ],
+      "dsh-tauri/client/shortcuts": [
+        "./packages/builtin-plugin-tauri/src/client/register/shortcuts.ts"
+      ],
+      "dsh-tauri/client/tauri": [
+        "./packages/builtin-plugin-tauri/src/client/service/tauri.ts"
       ],
       "dsh-tauri-ui": [
         "./packages/builtin-plugin-ui/src/index.ts"
       ],
       "dsh-tauri-ui/client": [
         "./packages/builtin-plugin-ui/src/client/index.ts"
+      ],
+      "dsh-tauri-ui/client/path-value": [
+        "./packages/builtin-plugin-ui/src/client/components/path-value.tsx"
       ]
     },
     "resolveJsonModule": true,

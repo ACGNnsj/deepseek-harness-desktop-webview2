@@ -15,6 +15,7 @@ mod probe;
 mod resolve;
 
 pub use probe::SystemProbe;
+pub(crate) use resolve::node_file_name;
 pub use resolve::{ToolchainInputs, detect_user_toolchain, resolve_with_probe};
 
 pub const MIN_PNPM_MAJOR: u32 = 10;
