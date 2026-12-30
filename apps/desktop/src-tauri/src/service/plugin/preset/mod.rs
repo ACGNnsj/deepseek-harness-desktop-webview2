@@ -233,7 +233,7 @@ mod tests;
 
 pub(crate) use bundled::{
     appimage_bundled_root, appimage_bundled_root_at, bundled_plugin_dir, bundled_plugin_dir_from,
-    ensure_stable_bundled_root, remove_legacy_bundled_plugins,
+    remove_legacy_bundled_plugins,
 };
 #[cfg(test)]
 use bundled::*;
