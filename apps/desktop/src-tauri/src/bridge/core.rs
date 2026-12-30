@@ -28,7 +28,7 @@ pub async fn set_active_core(
 ) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::set_active(&ctx, &app_handle, &id).await.map_err(IpcError::from)
+    core::set_active(&ctx, &app_handle, &id).await.map_err(IpcError::from_legacy)
 }
 
 /// 下载指定 tag 的预打包核心到历史槽位（不激活；切换由 `set_active_core` 完成）
@@ -41,7 +41,7 @@ pub async fn download_core(
 ) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::download_version(&ctx, &app_handle, &tag).await.map_err(IpcError::from)
+    core::download_version(&ctx, &app_handle, &tag).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -53,14 +53,14 @@ pub async fn install_core(
 ) -> Result<core::HarnessCore, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::install_version(&ctx, &app_handle, &version).await.map_err(IpcError::from)
+    core::install_version(&ctx, &app_handle, &version).await.map_err(IpcError::from_legacy)
 }
 
 /// 卸载已下载的历史版本（激活中的版本不可卸载）
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), IpcError> {
-    core::remove_version(&app_handle, &id).await.map_err(IpcError::from)
+    core::remove_version(&app_handle, &id).await.map_err(IpcError::from_legacy)
 }
 
 /// guest 缓存扫描放进阻塞线程池，避免数万文件遍历占用 Tokio worker。
@@ -73,7 +73,7 @@ async fn scan_browser_guest_cleanup(
     })
     .await
     .map_err(|e| format!("CLEANUP_SCAN_JOIN_FAILED: {e}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 一键清理预览：旧核心槽位与 WebView 缓存的可回收量（只统计，不删除）。
@@ -187,7 +187,7 @@ pub async fn set_core_asar(
 ) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::switch_format_to(&ctx, &app_handle, enabled, tag.as_deref()).await.map_err(IpcError::from)
+    core::switch_format_to(&ctx, &app_handle, enabled, tag.as_deref()).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -198,5 +198,5 @@ pub async fn update_local_core(
 ) -> Result<String, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    core::update_local_core(&ctx, app_handle).await.map_err(IpcError::from)
+    core::update_local_core(&ctx, app_handle).await.map_err(IpcError::from_legacy)
 }

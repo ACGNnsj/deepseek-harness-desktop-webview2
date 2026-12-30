@@ -130,7 +130,7 @@ pub async fn read_clipboard_text(app_handle: crate::AppHandle) -> Result<Option<
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -151,7 +151,7 @@ pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, IpcEr
     tokio::task::spawn_blocking(read_clipboard_file_paths_blocking)
         .await
         .map_err(|error| format!("CLIPBOARD_PATHS_TASK: {error}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[cfg(not(windows))]
@@ -264,7 +264,7 @@ pub async fn write_clipboard_text(
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 pub(crate) async fn write_protected_clipboard_text<R: tauri::Runtime>(

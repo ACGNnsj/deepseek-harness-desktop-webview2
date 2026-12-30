@@ -52,7 +52,7 @@ pub async fn preview_dependencies_root_migration(
     tauri::async_runtime::spawn_blocking(move || deps_root::preview(&app, Path::new(&path)))
         .await
         .map_err(|error| format!("DEPS_ROOT_TASK: {error}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 把依赖根迁到 `path`（绝对路径；目标必须为空或不存在）。

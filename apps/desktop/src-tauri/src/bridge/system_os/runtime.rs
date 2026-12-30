@@ -16,7 +16,7 @@ pub async fn proxy_health_check(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     crate::service::workflow::proxy_health_check(&ctx, ctx.port(&app_handle))
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
@@ -39,7 +39,7 @@ pub fn harness_ownership(
 ) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    crate::service::workflow::recheck_ownership(&ctx).map_err(IpcError::from)
+    crate::service::workflow::recheck_ownership(&ctx).map_err(IpcError::from_legacy)
 }
 
 /// 运行时/版本/诊断信息（侧边栏展示）

@@ -31,7 +31,7 @@ pub async fn copy_login_link(
 ) -> Result<(), IpcError> {
     copy_login_link_for_window(&app_handle, window.label())
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 pub(super) fn local_document_allowed(remote: bool) -> Result<(), String> {
@@ -173,7 +173,7 @@ pub async fn reveal_in_folder(app_handle: AppHandle, path: String) -> Result<(),
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统文件管理器中打开指定目录（核心版本「打开目录」按钮；目录用 open 而非
@@ -193,7 +193,7 @@ pub async fn open_dir(app_handle: AppHandle, path: String) -> Result<(), IpcErro
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统文件管理器中打开数据目录（官方 $DSH_HOME，即 ~/.dsh）
@@ -208,7 +208,7 @@ pub async fn reveal_data_dir(app_handle: AppHandle) -> Result<(), IpcError> {
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在系统浏览器中打开任意 http(s) 链接（更新说明 / 关于对话框仓库链接等）。

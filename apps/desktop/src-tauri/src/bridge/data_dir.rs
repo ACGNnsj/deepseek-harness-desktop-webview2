@@ -85,7 +85,7 @@ pub async fn list_data_dir_entries(
     tauri::async_runtime::spawn_blocking(move || data_dir::entries(&app))
         .await
         .map_err(|e| format!("DATA_DIR_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 迁移预检：目标合法性、体积、磁盘空间（遍历目录树，脱离异步运行时）。
@@ -100,7 +100,7 @@ pub async fn preview_data_dir_migration(
     tauri::async_runtime::spawn_blocking(move || data_dir::preview(&app, Path::new(&parent), &leaf))
         .await
         .map_err(|e| format!("DATA_DIR_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 把数据目录迁到 `<parent>\<leaf>`。
@@ -130,7 +130,7 @@ pub async fn migrate_data_dir(
     let app = app_handle.clone();
     data_dir::migrate(app, PathBuf::from(parent), leaf, mutation)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 回滚到旧目录备份（`backup` 为空时按「会话数优先、时间戳其次」自动挑选）。
@@ -154,7 +154,7 @@ pub async fn rollback_data_dir(
     let app = app_handle.clone();
     data_dir::rollback(app, backup.map(PathBuf::from), mutation)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]

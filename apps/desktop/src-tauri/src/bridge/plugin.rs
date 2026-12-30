@@ -109,7 +109,7 @@ pub async fn inspect_plugin_specs(
     specs: Vec<String>,
     dsh: Option<String>,
 ) -> Result<Vec<plugin::compat::PluginInspect>, IpcError> {
-    plugin::inspect_specs(&app_handle, &specs, dsh).await.map_err(IpcError::from)
+    plugin::inspect_specs(&app_handle, &specs, dsh).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -120,7 +120,7 @@ pub async fn allow_plugin_versions(
     versions: Vec<plugin::IncompatibleVersion>,
 ) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::allow_version_exemptions(&ctx, &app_handle, &versions).await.map_err(IpcError::from)
+    plugin::allow_version_exemptions(&ctx, &app_handle, &versions).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -132,7 +132,7 @@ pub async fn allow_plugin_policy_versions(
     expected_profile: Option<String>,
 ) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::allow_policy_versions(&ctx, &app_handle, &versions, expected_profile.as_deref()).await.map_err(IpcError::from)
+    plugin::allow_policy_versions(&ctx, &app_handle, &versions, expected_profile.as_deref()).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -153,7 +153,7 @@ pub async fn ensure_internal_plugins(
 ) -> Result<(), IpcError> {
     crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::ensure_internal_plugins(&ctx, &app_handle).await.map_err(IpcError::from)
+    plugin::ensure_internal_plugins(&ctx, &app_handle).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -163,7 +163,7 @@ pub async fn cancel_internal_plugins(
     window: Window,
 ) -> Result<(), IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::cancel_internal_plugins(&app_handle, &ctx).await.map_err(IpcError::from)
+    plugin::cancel_internal_plugins(&app_handle, &ctx).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -216,7 +216,7 @@ pub async fn refresh_plugin_updates(
     window: Window,
 ) -> Result<Vec<plugin::DshPlugin>, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
-    plugin::update::refresh(&ctx, &app_handle).await.map_err(IpcError::from)
+    plugin::update::refresh(&ctx, &app_handle).await.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -363,7 +363,7 @@ pub async fn snapshot_plugin(
     })
     .await
     .map_err(|e| IpcError::from(format!("SNAPSHOT_CREATE_TASK: {e}")))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -469,7 +469,7 @@ pub async fn delete_plugin_backup(
     })
     .await
     .map_err(|e| format!("SNAPSHOT_DELETE_TASK: {e}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]

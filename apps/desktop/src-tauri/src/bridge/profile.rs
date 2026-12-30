@@ -37,7 +37,7 @@ pub async fn create_profile(
         .spawn_blocking(move || profile::create(&app_handle, &name))
         .await
         .map_err(|e| format!("PROFILE_CREATE_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 切换当前窗口的档案。只有主窗口的切换会持久化成下次启动档案；额外窗口的
@@ -93,7 +93,7 @@ pub async fn remove_profile(
         .spawn_blocking(move || profile::remove(&app_handle, &id, &current))
         .await
         .map_err(|e| format!("PROFILE_REMOVE_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 重置档案（清空档案目录并按模板重新初始化；会话数据在档案目录之外，保留）
@@ -115,7 +115,7 @@ pub async fn reset_profile(
         .spawn_blocking(move || profile::reset(&app_handle, &id))
         .await
         .map_err(|e| format!("PROFILE_RESET_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 克隆档案（全量复制源档案目录，自动递增命名或指定名称）。
@@ -138,7 +138,7 @@ pub async fn clone_profile(
         })
         .await
         .map_err(|e| format!("PROFILE_CLONE_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 分析源档案的可迁移插件与档案级数据（只读，判定基准 = 当前核心版本）
@@ -153,7 +153,7 @@ pub async fn analyze_profile_migration(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     profile::migrate::analyze(&ctx, &app_handle, &source_id)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
@@ -172,7 +172,7 @@ pub async fn migrate_profile_data(
     mutation.spawn_blocking(move || profile::migrate::apply(&ctx, &handle, &source_id, &items))
     .await
     .map_err(|e| format!("PROFILE_MIGRATION_TASK: {e}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]

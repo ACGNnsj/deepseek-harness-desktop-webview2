@@ -233,7 +233,7 @@ pub async fn get_task_manager_processes(
     })
     .await
     .map_err(|error| format!("TASK_MANAGER_READ: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -274,7 +274,7 @@ pub async fn end_task_manager_process(
     })
     .await
     .map_err(|error| format!("TASK_MANAGER_END: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ pub async fn launch_harness(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     workflow::launch(&ctx, app_handle)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 停止 Harness 服务
@@ -32,7 +32,7 @@ pub async fn shutdown_harness(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     workflow::stop(&ctx, app_handle)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 重启 Harness 服务
@@ -46,7 +46,7 @@ pub async fn restart_harness(
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     workflow::restart(&ctx, app_handle)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 隔离解析失败的补丁层：当前档案层 + home 层（错误页「隔离损坏的补丁文件」入口）。
@@ -87,7 +87,7 @@ pub async fn strip_unresolved_patch_entries(
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     crate::service::plugin::strip_active_unresolved_entries(&ctx, &app_handle)
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 获取当前 Harness 服务状态

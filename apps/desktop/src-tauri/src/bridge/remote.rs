@@ -186,7 +186,7 @@ pub async fn remote(
     let host = crate::service::workflow::auth::authenticated_host(&ctx, port).await?;
     remote_request_authenticated(port, method, path, payload, Some(host.cookie_header()))
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]

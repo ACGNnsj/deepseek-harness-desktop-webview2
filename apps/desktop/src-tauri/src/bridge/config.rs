@@ -270,7 +270,7 @@ pub async fn get_launch_on_login(app_handle: AppHandle) -> Result<bool, IpcError
     tauri::async_runtime::spawn_blocking(move || crate::desktop::autostart::is_enabled(&app_handle))
         .await
         .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 启用或移除桌面应用的系统登录启动项，并复查系统中的最终状态。
@@ -282,7 +282,7 @@ pub async fn set_launch_on_login(app_handle: AppHandle, enabled: bool) -> Result
     })
     .await
     .map_err(|e| format!("AUTOSTART_TASK: {e}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 命令行集成状态（shim 文件与 PATH 注册情况）
@@ -312,7 +312,7 @@ pub async fn get_toolchain_status(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_STATUS_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 在 CLI 同步锁内提交工具链设置：先暂存新设置并应用 shim/PATH，成功后再广播；
@@ -391,7 +391,7 @@ pub async fn set_tool_takeover(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
@@ -415,7 +415,7 @@ pub async fn set_toolchain_mode(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -438,7 +438,7 @@ pub async fn set_package_manager(
     })
     .await
     .map_err(|error| format!("PACKAGE_MANAGER_UPDATE_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 fn validate_toolchain_override_path(
@@ -529,7 +529,7 @@ pub async fn set_toolchain_override(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
@@ -539,7 +539,7 @@ pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>
     tauri::async_runtime::spawn_blocking(move || cli::cleanup_persistent_path(&app_handle))
         .await
         .map_err(|error| format!("TOOLCHAIN_CLEANUP_FAILED: {error}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 /// 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
@@ -557,7 +557,7 @@ pub async fn revoke_toolchain(
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_REVOKE_FAILED: {error}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 保存界面语言偏好。

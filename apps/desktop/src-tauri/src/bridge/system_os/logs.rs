@@ -191,7 +191,7 @@ pub async fn read_service_logs(
     tauri::async_runtime::spawn_blocking(move || read_service_log_tail(&log_path, max_bytes))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -207,7 +207,7 @@ pub async fn clear_service_logs(
     tauri::async_runtime::spawn_blocking(move || clear_service_log_files(&log_path, &clear_app))
     .await
     .map_err(|e| e.to_string())?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 /// 拼装「复制日志」的环境信息段（纯函数，便于单测锁定报障格式）。

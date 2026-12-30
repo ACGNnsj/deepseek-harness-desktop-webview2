@@ -34,7 +34,7 @@ pub async fn export_recovery_backup(
         })
         .await
         .map_err(|e| format!("RECOVERY_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -70,7 +70,7 @@ pub async fn backup_profile(
         ),
         Err(e) => log::error!("[backup] 创建失败: {e}"),
     }
-    result.map_err(IpcError::from)
+    result.map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -103,7 +103,7 @@ pub async fn restore_profile(
         })
         .await
         .map_err(|e| format!("RESTORE_TASK: {e}"))?
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[tauri::command]
@@ -121,7 +121,7 @@ pub async fn list_backups(
     tauri::async_runtime::spawn_blocking(move || backup::list_backups(&app_handle, &profile))
     .await
     .map_err(|e| format!("BACKUP_LIST_TASK: {e}"))?
-    .map_err(IpcError::from)
+    .map_err(IpcError::from_legacy)
 }
 
 pub(crate) async fn delete_backup_inner<R: tauri::Runtime>(
@@ -155,7 +155,7 @@ pub async fn delete_backup(
 ) -> Result<(), IpcError> {
     delete_backup_inner(app_handle, window, profile_id, timestamp)
         .await
-        .map_err(IpcError::from)
+        .map_err(IpcError::from_legacy)
 }
 
 #[cfg(test)]
