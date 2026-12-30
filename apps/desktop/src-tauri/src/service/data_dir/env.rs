@@ -41,7 +41,9 @@ pub(super) fn read_user_home() -> Result<Option<String>, String> {
 #[cfg(windows)]
 pub(super) fn restore_process_env(persisted: Result<Option<String>, String>) {
     match persisted {
-        Ok(Some(value)) => unsafe { std::env::set_var(DATA_DIR_ENV, crate::service::cli::expand_env(&value)) },
+        Ok(Some(value)) => crate::config::set_dsh_home_override(Some(PathBuf::from(
+            crate::service::cli::expand_env(&value),
+        ))),
         Ok(None) => {}
         Err(error) => log::warn!("DATA_DIR_ENV_READ: {error}"),
     }
@@ -272,7 +274,7 @@ mod tests {
             "default" => None,
             _ => Some(inherited.into()),
         };
-        assert_eq!(std::env::var_os(DATA_DIR_ENV), expected, "mode: {mode}");
+        assert_eq!(crate::config::effective_dsh_home_env(), expected, "mode: {mode}");
     }
 
     #[test]
