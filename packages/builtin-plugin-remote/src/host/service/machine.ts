@@ -1,34 +1,26 @@
 import type { Buffer } from 'node:buffer'
-import type { ClientRequest } from 'node:http'
 import type { MachineProfile, MachineSaveRow, MachineSecretWrite, MachineView, RemoteInstallResult, RemoteLink, RemoteMachineStatus, RemoteProgress, RemoteSession, RemoteStreamHandle, RemoteTestResult } from '../types/index'
 import type { WorkspaceAllowlist } from '../utils/allowlist'
-import type { SshHostBlock } from '../utils/ssh-config'
 import type { BootstrapHooks } from './bootstrap.types'
 import type { MachineState, ReconnectState } from './machine.types'
-import type { RemoteTransportCapabilities } from './transport.types'
-import { request } from 'node:http'
 import { defineService } from 'dsh-tauri'
 import { join } from 'pathe'
-import { DEFAULT_REMOTE_PORT, DEFAULT_SSH_PORT } from '../../shared/constants'
 import { messageOf } from '../../shared/error'
-import { DEFAULT_MACHINE_TRANSPORT, REMOTE_ROOT } from '../config/constants'
-import { harnessHome, homeDirPath, hostConfig, machineProfiles, machineRuntimeDeps, machineStates, machineTable, sshDirPath } from '../config/runtime'
+import { REMOTE_ROOT } from '../config/constants'
+import { homeDirPath, hostConfig, machineProfiles, machineRuntimeDeps, machineStates, machineTable, sshDirPath } from '../config/runtime'
 import { MachineId, RemoteError } from '../types/index'
 import { carryWorkspaceAllowlist } from '../utils/allowlist'
 import { readListenerState } from '../utils/instance'
 import { syncBundledPlugins } from '../utils/plugins-sync'
-import { discoverableHosts, loadSshConfigBlocks, lookupSshConfig, resolveSshAuth } from '../utils/ssh-config'
+import { loadSshConfigBlocks, resolveSshAuth } from '../utils/ssh-config'
 import { bootstrap } from './bootstrap'
-import { assertRemoteDshVersion, checkMissingCommand, credentialsCopyCommand, describeExecFailure, ensurePnpmCommand, firstLineOf, missingComponentsOf, planRemoteInstall, readEnvCredentials, remoteWebTokenCommand, safeProfileName, skippedVerificationSummary } from './bootstrap.utils'
+import { assertRemoteDshVersion, checkMissingCommand, describeExecFailure, ensurePnpmCommand, firstLineOf, missingComponentsOf, planRemoteInstall, remoteWebTokenCommand, safeProfileName, skippedVerificationSummary } from './bootstrap.utils'
 import { events } from './events'
 import { gateway } from './gateway'
 import { knownHosts } from './known-hosts'
 import { fingerprintHostKey } from './known-hosts.utils'
+import { applyStartDefaults, buildProfile, copyCredentials, describeSshFailure, discoveredProfiles, isGatewayPortExhausted, manualProfiles, outboundEntryId, requireCapabilities, requireProfile, transportCapabilities, tunnelRefused, unsupportedCapabilityMessage } from './machine.profiles'
 import { state } from './state'
-
-const TUNNEL_PROBE_TIMEOUT_MS = 2_000
-
-const GATEWAY_PORTS_EXHAUSTED = 'ERR_GATEWAY_PORTS_EXHAUSTED'
 
 export const machine = defineService({
   enabled(): boolean {
@@ -290,103 +282,6 @@ export const machine = defineService({
 
 // --- internal ---
 
-function manualProfiles(): Map<MachineId, MachineProfile> {
-  return new Map(machineTable.machines)
-}
-
-function buildProfile(machineId: MachineId, row: MachineSaveRow, secrets: MachineSecretWrite | undefined, existing: MachineProfile | undefined): MachineProfile {
-  const next: MachineProfile = {
-    id: machineId,
-    name: row.name,
-    host: row.host,
-    port: row.port,
-    user: row.user,
-    remotePort: row.remotePort,
-  }
-  if (existing !== undefined) {
-    if (existing.password !== undefined)
-      next.password = existing.password
-    if (existing.passphrase !== undefined)
-      next.passphrase = existing.passphrase
-  }
-  if (row.startCommand !== undefined && row.startCommand !== '')
-    next.startCommand = row.startCommand
-  if (row.profileName !== undefined && row.profileName !== '')
-    next.profileName = row.profileName
-  if (row.color !== undefined && row.color !== '')
-    next.color = row.color
-  if (row.tintBorder === true)
-    next.tintBorder = true
-  if (secrets !== undefined) {
-    if (secrets.password !== undefined && secrets.password !== '')
-      next.password = secrets.password
-    if (secrets.passphrase !== undefined && secrets.passphrase !== '')
-      next.passphrase = secrets.passphrase
-  }
-  return next
-}
-
-function defaultStartCommandFor(remotePort: number): string | undefined {
-  const template = hostConfig().startCommand
-  if (template === undefined || template === '')
-    return undefined
-  return template.replaceAll('{port}', String(remotePort))
-}
-
-function applyStartDefaults(profiles: Map<MachineId, MachineProfile>): Map<MachineId, MachineProfile> {
-  const next = new Map<MachineId, MachineProfile>()
-  for (const [id, profile] of profiles) {
-    const startCommand = profile.startCommand ?? defaultStartCommandFor(profile.remotePort)
-    next.set(id, { ...profile, ...startCommand === undefined ? {} : { startCommand } })
-  }
-  return next
-}
-
-function discoveredProfiles(blocks: SshHostBlock[], manual: Map<MachineId, MachineProfile>): Map<MachineId, MachineProfile> {
-  const discovered = new Map<MachineId, MachineProfile>()
-  const remotePort = hostConfig().remotePort ?? DEFAULT_REMOTE_PORT
-  const startCommand = defaultStartCommandFor(remotePort)
-  for (const alias of discoverableHosts(blocks)) {
-    const id = MachineId(alias)
-    if (manual.has(id))
-      continue
-    const settings = lookupSshConfig(blocks, alias)
-    discovered.set(id, {
-      id,
-      name: alias,
-      host: alias,
-      port: settings.port ?? DEFAULT_SSH_PORT,
-      user: settings.user ?? '',
-      remotePort,
-      ...startCommand === undefined ? {} : { startCommand },
-    })
-  }
-  return discovered
-}
-
-function requireProfile(machineId: MachineId): MachineProfile {
-  const profile = machineProfiles.get(machineId)
-  if (profile === undefined)
-    throw new RemoteError('machine-not-found', machineId, `no SSH machine profile "${machineId}"`)
-  return profile
-}
-
-function transportCapabilities(profile: MachineProfile): RemoteTransportCapabilities {
-  return machineRuntimeDeps().transport.resolve(profile).capabilities
-}
-
-function unsupportedCapabilityMessage(profile: MachineProfile, capability: keyof RemoteTransportCapabilities): string {
-  return `transport "${profile.transport ?? DEFAULT_MACHINE_TRANSPORT}" cannot ${capability} on this machine`
-}
-
-function requireCapabilities(machineId: MachineId, profile: MachineProfile, required: readonly (keyof RemoteTransportCapabilities)[]): void {
-  const capabilities = transportCapabilities(profile)
-  for (const capability of required) {
-    if (!capabilities[capability])
-      throw new RemoteError('machine-transport-unsupported', machineId, unsupportedCapabilityMessage(profile, capability))
-  }
-}
-
 function ensureState(machineId: MachineId): MachineState {
   let target = machineStates.get(machineId)
   if (target === undefined) {
@@ -609,10 +504,6 @@ async function performConnect(machineId: MachineId, profile: MachineProfile, sig
   }
 }
 
-function outboundEntryId(machineId: MachineId): string {
-  return `remote-outbound:${machineId}`
-}
-
 async function cancelAttempt(entryId: string, tunnel: RemoteStreamHandle): Promise<void> {
   await Promise.all([
     gateway.stop(entryId).catch(() => undefined),
@@ -637,31 +528,6 @@ async function gatewayFailure(machineId: MachineId, tunnel: RemoteStreamHandle, 
 }
 
 /** 直连隧道口：只有本机回环上的 ECONNREFUSED 才等于「隧道口不再监听」；转发腿上的复位与超时都算隧道仍在。 */
-function tunnelRefused(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const request = probeRequest(port)
-    const timer = setTimeout(() => {
-      request.destroy()
-      resolve(false)
-    }, TUNNEL_PROBE_TIMEOUT_MS)
-    const settle = (refused: boolean): void => {
-      clearTimeout(timer)
-      resolve(refused)
-    }
-    request.on('response', (response) => {
-      response.resume()
-      settle(false)
-    })
-    request.on('error', (error) => {
-      settle(codeOf(error) === 'ECONNREFUSED')
-    })
-    request.end()
-  })
-}
-
-function probeRequest(port: number): ClientRequest {
-  return request({ host: '127.0.0.1', port, method: 'HEAD', path: '/', agent: false, headers: { connection: 'close' } })
-}
 
 function recordGatewayIncident(machineId: MachineId, reason: string): void {
   const target = machineStates.get(machineId)
@@ -670,16 +536,6 @@ function recordGatewayIncident(machineId: MachineId, reason: string): void {
   target.lastError = redacted(machineId, reason)
   events.append(machineId, 'reconnect', target.lastError)
   emit(machineId)
-}
-
-function codeOf(error: unknown): string | undefined {
-  return (error as NodeJS.ErrnoException | null)?.code
-}
-
-/** 网关端口耗尽的判据：内核只在「候选全被登记表占用」或「每个候选都撞上 EADDRINUSE」时抛出，无人重试能改变这一点。 */
-function isGatewayPortExhausted(error: unknown): boolean {
-  const code = codeOf(error)
-  return code === 'EADDRINUSE' || code === GATEWAY_PORTS_EXHAUSTED
 }
 
 function terminalConnectFailure(error: unknown, target: MachineState): boolean {
@@ -988,20 +844,6 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
   }
 }
 
-async function copyCredentials(session: RemoteSession): Promise<boolean> {
-  const credentials = readEnvCredentials(join(harnessHome(), '.env'))
-  const apiKey = credentials.apiKey
-  if (apiKey === undefined)
-    return false
-  const result = await session.exec(credentialsCopyCommand({
-    apiKey,
-    ...credentials.baseUrl === undefined ? {} : { baseUrl: credentials.baseUrl },
-  }))
-  if (result.code !== 0)
-    throw new Error(`writing remote credentials failed: ${describeExecFailure(result.code, result.stderr)}`)
-  return result.stdout.includes('copied')
-}
-
 function emit(machineId: MachineId): void {
   machineRuntimeDeps().emitStatus(machineId, machine.status(machineId))
 }
@@ -1051,8 +893,4 @@ function settlingEventSink(machineId: MachineId, onSettle: () => void): NonNulla
       onSettle()
     events.append(machineId, stage, line, options)
   }
-}
-
-function describeSshFailure(error: unknown): string {
-  return messageOf(error) || 'SSH connection failed'
 }
