@@ -82,7 +82,7 @@ pub(crate) fn known_latest(
     id: &str,
 ) -> Option<String> {
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
-    cached_latest(&cache(&ensure_services(app_handle).plugin).lock().unwrap(), id, &proxy_url)
+    cached_latest(&cache(&ensure_services(app_handle).plugin).lock().unwrap_or_else(|e| e.into_inner()), id, &proxy_url)
 }
 
 fn cached_latest(cache: &HashMap<String, CacheEntry>, id: &str, proxy_url: &str) -> Option<String> {
@@ -553,7 +553,7 @@ pub fn apply_cache(ctx: &ProfileCtx, app_handle: &AppHandle, plugins: &mut [DshP
     let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
     let services = ensure_services(app_handle);
-    let cache = cache(&services.plugin).lock().unwrap();
+    let cache = cache(&services.plugin).lock().unwrap_or_else(|e| e.into_inner());
     let now = Instant::now();
     for p in plugins.iter_mut() {
         let spec = specs.get(&p.id).cloned().unwrap_or_default();
@@ -572,10 +572,17 @@ pub fn apply_cache(ctx: &ProfileCtx, app_handle: &AppHandle, plugins: &mut [DshP
 /// 对已缓存且未过期的条目复用缓存；其余条目并行发请求；判定失败统一按「无更新」
 /// 处理，因此即使 registry/GitHub 不可达，插件管理流程也照常可用。
 pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
-    let mut plugins = super::watch::list(ctx, app_handle);
-    let specs = read_specs(ctx, app_handle);
-    let locked = read_locked_commits(&profile_dir(app_handle, ctx.profile()), &specs);
-    let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
+    let ctx_clone = ctx.clone();
+    let app_clone = app_handle.clone();
+    let (mut plugins, specs, locked, proxy_url) = tokio::task::spawn_blocking(move || {
+        let plugins = super::watch::list(&ctx_clone, &app_clone);
+        let specs = read_specs(&ctx_clone, &app_clone);
+        let locked = read_locked_commits(&profile_dir(&app_clone, ctx_clone.profile()), &specs);
+        let proxy_url = crate::config::get_store_dat_setting(&app_clone).proxy_url;
+        (plugins, specs, locked, proxy_url)
+    })
+    .await
+    .map_err(|e| format!("UPDATES_SCAN_JOIN: {e}"))?;
     let client = crate::config::proxy::http_client_for_proxy(
         app_handle,
         &proxy_url,
@@ -600,7 +607,7 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
     let mut tasks: Vec<Task> = Vec::new();
     {
         let services = ensure_services(app_handle);
-    let cache = cache(&services.plugin).lock().unwrap();
+    let cache = cache(&services.plugin).lock().unwrap_or_else(|e| e.into_inner());
         for (idx, p) in plugins.iter_mut().enumerate() {
             let spec = specs.get(&p.id).cloned().unwrap_or_default();
             let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url);
@@ -635,7 +642,11 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
     .await;
 
     let services = ensure_services(app_handle);
-    let mut cache = cache(&services.plugin).lock().unwrap();
+    let mut cache = cache(&services.plugin)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let written_at = Instant::now();
+    cache.retain(|_, entry| written_at.duration_since(entry.at) < UPDATES_TTL);
     for (idx, key, info) in results {
         if let Some(p) = plugins.get_mut(idx) {
             p.update_available = info.update_available;
@@ -645,7 +656,7 @@ pub async fn refresh(ctx: &ProfileCtx, app_handle: &AppHandle) -> Result<Vec<Dsh
             key,
             CacheEntry {
                 info,
-                at: Instant::now(),
+                at: written_at,
             },
         );
     }

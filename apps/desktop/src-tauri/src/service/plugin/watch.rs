@@ -267,7 +267,7 @@ pub fn force_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
     let (fp, meta) = fingerprint_with_meta(&dir);
     let profile = ctx.profile().to_owned();
     let services = ensure_services(app_handle);
-    let mut states = services.plugin.watch_states.lock().unwrap();
+    let mut states = services.plugin.watch_states.lock().unwrap_or_else(|e| e.into_inner());
     let state = states.entry(profile).or_default();
     state.pending_fp = None;
     state.last_fp = fp;
@@ -362,7 +362,7 @@ pub fn check_and_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
     let services = ensure_services(app_handle);
 
     let cached_meta = {
-        let states = services.plugin.watch_states.lock().unwrap();
+        let states = services.plugin.watch_states.lock().unwrap_or_else(|e| e.into_inner());
         states.get(&profile).and_then(|state| {
             (state.last_fp.is_some() && state.pending_fp.is_none())
                 .then(|| state.meta_snapshot.clone())
@@ -376,7 +376,7 @@ pub fn check_and_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
     }
 
     let (fp, meta) = fingerprint_with_meta(&dir);
-    let mut states = services.plugin.watch_states.lock().unwrap();
+    let mut states = services.plugin.watch_states.lock().unwrap_or_else(|e| e.into_inner());
     let state = states.entry(profile).or_default();
     state.meta_snapshot = meta;
 
@@ -394,6 +394,7 @@ pub fn check_and_emit(ctx: &ProfileCtx, app_handle: &AppHandle) {
     }
     state.last_emit = Some(Instant::now());
     state.last_fp = state.pending_fp.take();
+    drop(states);
     emit(ctx, app_handle);
 }
 
