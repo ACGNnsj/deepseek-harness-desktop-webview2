@@ -13,6 +13,7 @@ export interface AnchoredPositionOptions {
   getAnchorRect?: () => DOMRect | null
   layoutKey?: string | number
   minWidthFromAnchor?: boolean
+  trackFrame?: boolean
 }
 
 interface PanelRect {
@@ -40,6 +41,7 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
     getAnchorRect,
     minWidthFromAnchor = false,
     frameClearance = true,
+    trackFrame = false,
   } = options
   const [position, setPosition] = useState<CSSProperties | null>(null)
 
@@ -112,19 +114,22 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
     observer?.observe(panel)
 
     let frame = 0
-    const track = (): void => {
-      if (!active)
-        return
-      const rect = readRect()
-      if (rect?.x !== lastRect?.x || rect?.y !== lastRect?.y || rect?.width !== lastRect?.width || rect?.height !== lastRect?.height)
-        place(rect)
+    if (trackFrame) {
+      const track = (): void => {
+        if (!active)
+          return
+        const rect = readRect()
+        if (rect?.x !== lastRect?.x || rect?.y !== lastRect?.y || rect?.width !== lastRect?.width || rect?.height !== lastRect?.height)
+          place(rect)
+        frame = win.requestAnimationFrame(track)
+      }
       frame = win.requestAnimationFrame(track)
     }
-    frame = win.requestAnimationFrame(track)
 
     return () => {
       active = false
-      win.cancelAnimationFrame(frame)
+      if (frame !== 0)
+        win.cancelAnimationFrame(frame)
       observer?.disconnect()
       win.removeEventListener('scroll', update, true)
       win.removeEventListener('resize', update)
@@ -133,7 +138,7 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
       for (const [name, value, priority] of previous)
         panel.style.setProperty(name, value, priority)
     }
-  }, [open, anchorRef, panelRef, side, align, gap, margin, getAnchorRect, minWidthFromAnchor, frameClearance, options.layoutKey])
+  }, [open, anchorRef, panelRef, side, align, gap, margin, getAnchorRect, minWidthFromAnchor, frameClearance, trackFrame, options.layoutKey])
 
   return position
 }

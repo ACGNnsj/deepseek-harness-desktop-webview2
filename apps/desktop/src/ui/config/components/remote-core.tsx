@@ -4,7 +4,7 @@ import { ArrowRotateRight, ChevronRight, Copy, CircleArrowDown as DownloadIcon }
 import { Button, Checkbox, Chip, Description, Label, Spinner } from '@heroui/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { getCoreCurrent, getCoreProfiles, getCoreTasksEvents, getCoreVersions, postCoreInstall } from '@/apis/remote'
@@ -22,8 +22,21 @@ type CoreProfile = NonNullable<GetApiTauriRemoteCoreProfilesResponse['items']>[n
 const DOWNLOAD_POLL_INTERVAL_MS = 1500
 const DOWNLOAD_POLL_LIMIT = 1200
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted)
+    return Promise.resolve()
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 interface RemoteDownload {
@@ -68,30 +81,67 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
 
   const [download, setDownload] = useState<RemoteDownload>()
   const [progress, setProgress] = useState<string>()
+  const pollAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    return () => {
+      pollAbortRef.current?.abort()
+      pollAbortRef.current = null
+    }
+  }, [machineId])
 
   const installMutation = useMutation({
     mutationFn: async (input: { machineId: string, tag: string, version: string }) => {
-      const response = await postCoreInstall({ machineId: input.machineId, tag: input.tag })
-      if (response.taskId === undefined)
-        throw new Error(response.error ?? t('core.download_failed'))
-      const taskId = response.taskId
-      for (let attempt = 0; attempt < DOWNLOAD_POLL_LIMIT; attempt++) {
-        const events = await getCoreTasksEvents({ taskId })
-        if (events.error !== undefined)
-          throw new Error(events.error)
-        const items = events.items ?? []
-        setProgress(items.at(-1)?.line)
-        const finished = items.find(item => item.terminal !== undefined)
-        if (finished !== undefined) {
-          if (finished.terminal === 'failed')
-            throw new Error(finished.reason ?? finished.line)
-          return input.version
+      pollAbortRef.current?.abort()
+      const controller = new AbortController()
+      pollAbortRef.current = controller
+      const { signal } = controller
+      try {
+        const response = await postCoreInstall({ machineId: input.machineId, tag: input.tag })
+        if (signal.aborted)
+          return undefined
+        if (response.taskId === undefined)
+          throw new Error(response.error ?? t('core.download_failed'))
+        const taskId = response.taskId
+        for (let attempt = 0; attempt < DOWNLOAD_POLL_LIMIT; attempt++) {
+          if (signal.aborted)
+            return undefined
+          const events = await getCoreTasksEvents({ taskId })
+          if (signal.aborted)
+            return undefined
+          if (events.error !== undefined)
+            throw new Error(events.error)
+          const items = events.items ?? []
+          setProgress(items.at(-1)?.line)
+          const finished = items.find(item => item.terminal !== undefined)
+          if (finished !== undefined) {
+            if (finished.terminal === 'failed')
+              throw new Error(finished.reason ?? finished.line)
+            return input.version
+          }
+          await sleep(DOWNLOAD_POLL_INTERVAL_MS, signal)
         }
-        await sleep(DOWNLOAD_POLL_INTERVAL_MS)
+        if (signal.aborted)
+          return undefined
+        throw new Error(t('core.download_failed'))
       }
-      throw new Error(t('core.download_failed'))
+      catch (err) {
+        if (signal.aborted)
+          return undefined
+        throw err
+      }
+      finally {
+        if (pollAbortRef.current === controller)
+          pollAbortRef.current = null
+      }
     },
     onSuccess: (version, input) => {
+      if (version === undefined) {
+        setDownload(current => current?.machineId === input.machineId ? undefined : current)
+        if (pollAbortRef.current === null)
+          setProgress(undefined)
+        return
+      }
       toast(t('core.downloaded_toast', { version }))
       setDownload(current => current?.machineId === input.machineId ? undefined : current)
       setProgress(undefined)

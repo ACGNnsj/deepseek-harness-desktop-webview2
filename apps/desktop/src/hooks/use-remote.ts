@@ -48,6 +48,8 @@ function initialMachineId(): string | null {
   return null
 }
 
+const MAX_REMOTE_EVENT_LINES = 500
+
 export function useRemote() {
   const queryClient = useQueryClient()
   const [targets, setTargets] = useState<SwitcherTargets>({ activeId: null, pendingId: null, activeTunnelUrl: '' })
@@ -106,7 +108,11 @@ export function useRemote() {
       const previous = queryClient.getQueryData<{ seq: number, line: string }[]>(key) ?? []
       const sinceSeq = previous.reduce((next, item) => Math.max(next, item.seq + 1), 0)
       const items = eventEntriesOf(await getMachinesEvents({ machineId: trackedId!, sinceSeq }))
-      return [...previous, ...items.filter(item => item.seq >= sinceSeq)]
+      const nextItems = items.filter(item => item.seq >= sinceSeq)
+      if (nextItems.length === 0)
+        return previous
+      const merged = [...previous, ...nextItems]
+      return merged.length > MAX_REMOTE_EVENT_LINES ? merged.slice(-MAX_REMOTE_EVENT_LINES) : merged
     },
     refetchInterval: 2000,
     refetchIntervalInBackground: false,
@@ -320,6 +326,8 @@ export function reconcileSwitcher(prev: SwitcherTargets, machines: readonly Remo
     activeTunnelUrl = pending.tunnelBaseUrl
     pendingId = null
   }
+  if (activeId === prev.activeId && pendingId === prev.pendingId && activeTunnelUrl === prev.activeTunnelUrl)
+    return prev
   return { activeId, pendingId, activeTunnelUrl }
 }
 
