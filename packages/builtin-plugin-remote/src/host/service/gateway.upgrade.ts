@@ -6,7 +6,7 @@ import { request as httpRequest } from 'node:http'
 import { ensureSourceSession } from '../config/runtime'
 import { verifySession } from '../utils/auth'
 import { decideSourceAccess } from '../utils/source'
-import { contentLengthOf, cookieHeaderOf, CROSS_SITE_REASON, DENIED_REASON, emit, entries, mintedCookies, SESSION_COOKIE, SHORT_TIMEOUT_MS, sourceOf, timeoutReasonOf } from './gateway.context'
+import { contentLengthOf, cookieHeaderOf, CROSS_SITE_REASON, DENIED_REASON, emit, mintedCookies, SESSION_COOKIE, SHORT_TIMEOUT_MS, sourceOf, timeoutReasonOf } from './gateway.context'
 import { ensureMintedCookie, mintCookie } from './gateway.mint'
 import { forwardHeadersOf, isCrossSiteRequest, mergeCookieHeader, parseCookieHeader, responseHeadersOf, upstreamPortOf } from './gateway.utils'
 
