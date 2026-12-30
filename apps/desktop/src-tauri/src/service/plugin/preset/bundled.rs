@@ -323,10 +323,3 @@ pub(super) fn remove_legacy_candidates(
     }
 }
 
-/// 内置插件的安装依赖形式：`link:<绝对路径>`（正斜杠、去尾部斜杠）。
-///
-/// 用 `link:` 而非 `file:`：pnpm 会把 `file:D:/...`（Windows 盘符冒号）当相对
-/// 路径拼到 cwd 下（报 `scandir <cwd>\D:\... ENOENT`），而 `link:` 正确按绝对
-/// 路径解析并建立目录联接（junction，改源码重启服务即热更新）。pnpm 按传入
-/// 形式把 `link:` 依赖写入 profile 的 package.json；安装（`install.rs`）与启动
-/// 自愈（`internal.rs`）共用这一规范形比对路径是否正确。

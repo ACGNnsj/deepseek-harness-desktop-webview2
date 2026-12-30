@@ -108,6 +108,13 @@ fn package_json_description(raw: &str) -> Option<String> {
 }
 
 
+/// 内置插件的安装依赖形式：`link:<绝对路径>`（正斜杠、去尾部斜杠）。
+///
+/// 用 `link:` 而非 `file:`：pnpm 会把 `file:D:/...`（Windows 盘符冒号）当相对
+/// 路径拼到 cwd 下（报 `scandir <cwd>\D:\... ENOENT`），而 `link:` 正确按绝对
+/// 路径解析并建立目录联接（junction，改源码重启服务即热更新）。pnpm 按传入
+/// 形式把 `link:` 依赖写入 profile 的 package.json；安装（`install.rs`）与启动
+/// 自愈（`internal.rs`）共用这一规范形比对路径是否正确。
 ///
 /// 生成前用 `dunce::simplified` 归一化 Windows 扩展长度路径前缀（`\\?\`
 /// verbatim）：`resource_dir()` 在部分 Windows 环境返回 verbatim 形式，直接
