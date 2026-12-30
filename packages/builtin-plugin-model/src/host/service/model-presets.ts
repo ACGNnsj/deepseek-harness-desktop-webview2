@@ -1,6 +1,7 @@
 import type { ModelCapabilityPreset, PresetRow, PresetSource, PresetTable } from '../../shared/model-presets'
 import type { PresetResolveResult, PresetTablePayload } from './model-presets.types'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { defineService } from 'dsh-tauri'
 import { buildPresetTable, PRESET_CACHE_TTL_MS, PRESET_CATALOG_VERSION, PRESET_REASONING_EFFORTS, PRESET_SOURCE_URL } from '../../shared/model-presets'
@@ -81,6 +82,8 @@ function serveCachedLive(cached: CachedLive): LiveState {
   return { table: cached.payload.presets, fetchedAt: cached.payload.fetchedAt, stale: cached.stale }
 }
 
+let litellmInFlight: Promise<LiveState> | undefined
+
 async function litellmPresets(force: boolean): Promise<LiveState> {
   const cached = litellmCached
   if (!force && cached !== undefined && !cached.stale && isFresh(cached.payload.fetchedAt))
@@ -90,27 +93,42 @@ async function litellmPresets(force: boolean): Promise<LiveState> {
       return { ...serveCachedLive(cached), error: litellmFailure.error }
     return { stale: false, error: litellmFailure.error }
   }
-  const disk = await readDiskPayload()
-  if (!force && disk !== undefined && isFresh(disk.fetchedAt)) {
-    litellmCached = { payload: disk, stale: false }
-    return serveCachedLive(litellmCached)
-  }
-  try {
-    const presets = await download()
-    const payload: PresetTablePayload = { version: PRESET_CATALOG_VERSION, source: 'litellm', fetchedAt: new Date().toISOString(), presets }
-    litellmCached = { payload, stale: false }
-    litellmFailure = undefined
-    await writeDiskPayload(payload)
-    return serveCachedLive(litellmCached)
-  }
-  catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    litellmFailure = { at: Date.now(), error: message }
-    if (disk !== undefined) {
-      litellmCached = { payload: disk, stale: true }
-      return { ...serveCachedLive(litellmCached), error: message }
+  if (litellmInFlight !== undefined)
+    return litellmInFlight
+
+  const task = (async (): Promise<LiveState> => {
+    const disk = await readDiskPayload()
+    if (!force && disk !== undefined && isFresh(disk.fetchedAt)) {
+      litellmCached = { payload: disk, stale: false }
+      return serveCachedLive(litellmCached)
     }
-    return { stale: false, error: message }
+    try {
+      const presets = await download()
+      const payload: PresetTablePayload = { version: PRESET_CATALOG_VERSION, source: 'litellm', fetchedAt: new Date().toISOString(), presets }
+      litellmCached = { payload, stale: false }
+      litellmFailure = undefined
+      await writeDiskPayload(payload)
+      return serveCachedLive(litellmCached)
+    }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      litellmFailure = { at: Date.now(), error: message }
+      const fallback = disk ?? cached?.payload
+      if (fallback !== undefined) {
+        litellmCached = { payload: fallback, stale: true }
+        return { ...serveCachedLive(litellmCached), error: message }
+      }
+      return { stale: false, error: message }
+    }
+  })()
+
+  litellmInFlight = task
+  try {
+    return await task
+  }
+  finally {
+    if (litellmInFlight === task)
+      litellmInFlight = undefined
   }
 }
 
@@ -248,12 +266,15 @@ async function readDiskPayload(): Promise<PresetTablePayload | undefined> {
 }
 
 async function writeDiskPayload(payload: PresetTablePayload): Promise<void> {
+  const path = resolvePresetCachePath()
+  const temp = `${path}.${randomUUID()}.tmp`
   try {
-    const path = resolvePresetCachePath()
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, JSON.stringify(payload), 'utf8')
+    await writeFile(temp, JSON.stringify(payload), 'utf8')
+    await rename(temp, path)
   }
   catch {
+    await unlink(temp).catch(() => undefined)
   }
 }
 

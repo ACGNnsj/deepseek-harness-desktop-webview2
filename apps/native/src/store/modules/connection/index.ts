@@ -333,8 +333,16 @@ export const connection = defineStore({
           replacement.name = next.name
         this.history = this.history.map(item => (item.id === id ? replacement : item))
       }
-      if (current)
+      if (current) {
         this.current = next
+        if (next.url !== current.url || next.id !== id) {
+          this.loading = true
+          this.loadError = null
+          this.swipeHintVisible = false
+          this.forgettingOrigin = null
+          this.viewGeneration++
+        }
+      }
       if (next.id !== id) {
         this.guidedHosts = this.guidedHosts.map(origin => (origin === id ? next.id : origin))
         delete this.health[id]

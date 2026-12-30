@@ -8,7 +8,7 @@ import { APPROVE_ACTION_ID, REJECT_ACTION_ID, REPLY_ACTION_ID } from '../constan
 import { locale } from '../locales'
 import { answerQuestionBatch, approveInteraction, pendingDetail, pendingIdentity, pendingNotificationKind, readPendingInteraction, rejectInteraction } from '../service/approval'
 import { allowPendingNotification, allowTurnNotification, boundText, notificationTag } from '../service/decision'
-import { closeNativeNotifications, showNativeNotification } from '../service/native'
+import { closeNativeNotifications, disposeNativeNotifications, showNativeNotification } from '../service/native'
 import { advanceQuestionWizard, canDriveQuestions, questionWizardStep, syncQuestionWizard } from '../service/question-wizard'
 import { createSoundPlayer } from '../service/sound'
 import { readTurnEnd } from '../service/turn-end'
@@ -143,6 +143,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       dismissSession(current)
   }
 
+  controller.add(disposeNativeNotifications)
   if (typeof document !== 'undefined')
     controller.listen('visibilitychange', dismissViewed)
 
@@ -166,7 +167,11 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       if (!accepted || controller.isDisposed())
         return
       delivered.set(tag, sessionId)
-      sound.play(settings.sound, settings.customSound)
+      const viewedNow = typeof document !== 'undefined'
+        && document.visibilityState !== 'hidden'
+        && adapter.sessionList()?.current === sessionId
+      if (!viewedNow)
+        sound.play(settings.sound, settings.customSound)
       dismissViewed()
     })
   }
@@ -383,6 +388,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     for (const sessionId of [...seenRunning.keys()]) {
       if (entries.has(sessionId))
         continue
+      dismissSession(sessionId)
       observationTokens.delete(sessionId)
       seenRunning.delete(sessionId)
       seenPending.delete(sessionId)

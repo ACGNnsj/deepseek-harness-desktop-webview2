@@ -1,7 +1,7 @@
 import { Button } from 'heroui-native/button'
 import { Dialog } from 'heroui-native/dialog'
 import { Input } from 'heroui-native/input'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If, Then } from 'react-if-lite'
 import { Text, View } from 'react-native'
@@ -18,6 +18,14 @@ export function AddressDialog({ isOpen, initialValue = '', title, onClose, onSub
   const { t } = useTranslation()
   const [value, setValue] = useState(initialValue)
   const [invalid, setInvalid] = useState(false)
+
+  // keep:effect Reset dialog input when opened or target changes.
+  useEffect(() => {
+    if (isOpen) {
+      setValue(initialValue)
+      setInvalid(false)
+    }
+  }, [isOpen, initialValue])
   const { address, invalid: parsedInvalid } = parseAddressInput(value)
   const canSubmit = address !== null
   function submit() {

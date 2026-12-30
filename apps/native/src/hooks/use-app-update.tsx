@@ -11,11 +11,17 @@ export function useAppUpdate(): void {
   const { toast } = useToast()
   const state = useStore(appUpdate)
   const notifiedVersionRef = useRef<string | null>(null)
+  const lastCheckedAtRef = useRef(0)
 
-  // keep:effect 前台更新检查发起外部网络请求。
+  // keep:effect 前台更新检查发起外部网络请求（带冷却防触发 GitHub API 限流）。
   useEffect(() => {
-    if (appState === 'active')
-      void appUpdate.check()
+    if (appState !== 'active')
+      return
+    const now = Date.now()
+    if (now - lastCheckedAtRef.current < 30 * 60 * 1000)
+      return
+    lastCheckedAtRef.current = now
+    void appUpdate.check()
   }, [appState])
 
   useEffect(() => {

@@ -10,11 +10,20 @@ export interface TurnEndFact {
   readonly turn: number
 }
 
-/** sessionId → 最近一次回合结束事实（内存态，不落盘）。 */
+const FACT_LIMIT = 256
+
+/** sessionId → 最近一次回合结束事实（内存态，不落盘，有界 LRU）。 */
 const facts = new Map<string, TurnEndFact>()
 
 export function recordTurnEnd(sessionId: string, fact: TurnEndFact): void {
+  facts.delete(sessionId)
   facts.set(sessionId, fact)
+  while (facts.size > FACT_LIMIT) {
+    const oldest = facts.keys().next().value
+    if (oldest === undefined)
+      break
+    facts.delete(oldest)
+  }
 }
 
 export function turnEndFact(sessionId: string): TurnEndFact | undefined {

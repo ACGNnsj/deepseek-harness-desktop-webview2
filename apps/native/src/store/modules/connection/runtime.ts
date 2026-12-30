@@ -153,9 +153,11 @@ export async function refreshHealth(): Promise<void> {
       const current = address.id === connection.current?.id
       if (probe.address) {
         connection.setHealth(address.id, 'available')
-        if (current && connection.notice === connection.diagnostic)
-          connection.setNotice(null)
-        connection.setDiagnostic(null)
+        if (current) {
+          if (connection.notice === connection.diagnostic)
+            connection.setNotice(null)
+          connection.setDiagnostic(null)
+        }
         return
       }
       const reason = probe.reason === 'ok' ? 'network' : probe.reason

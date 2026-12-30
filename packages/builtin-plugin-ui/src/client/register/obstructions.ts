@@ -37,10 +37,10 @@ export const registerSettingsObstructions = defineRegister<ClientContext>((contr
           widthValue: element.style.getPropertyValue('width'),
         })
       }
-      element.style.setProperty('display', 'none', 'important')
-      element.style.setProperty('width', '0', 'important')
+      setImportantProperty(element.style, 'display', 'none')
+      setImportantProperty(element.style, 'width', '0')
     }
-    documentRoot.style.setProperty(SIDEBAR_WIDTH_PROPERTY, '0', 'important')
+    setImportantProperty(documentRoot.style, SIDEBAR_WIDTH_PROPERTY, '0')
   }
 
   const restore = (): void => {
@@ -80,9 +80,19 @@ export const registerSettingsObstructions = defineRegister<ClientContext>((contr
     conceal()
   }
 
+  let frame: number | undefined
+  const scheduleReconcile = (): void => {
+    if (frame !== undefined || controller.isDisposed())
+      return
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      reconcile()
+    })
+  }
+
   controller.observe(
     documentRoot,
-    reconcile,
+    scheduleReconcile,
     {
       attributeFilter: ['data-dsh-better-sidebar', 'data-slot'],
       attributes: true,
@@ -90,7 +100,13 @@ export const registerSettingsObstructions = defineRegister<ClientContext>((contr
       subtree: true,
     },
   )
-  controller.add(restore)
+  controller.add(() => {
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame)
+      frame = undefined
+    }
+    restore()
+  })
   reconcile()
 })
 
@@ -103,6 +119,11 @@ function getObstructionTargets(root: ParentNode): HTMLElement[] {
     .flatMap(selector => [...root.querySelectorAll<HTMLElement>(selector)])
 
   return uniq(compact([...anchors, ...overlays]))
+}
+
+function setImportantProperty(style: CSSStyleDeclaration, property: string, value: string): void {
+  if (style.getPropertyValue(property) !== value || style.getPropertyPriority(property) !== 'important')
+    style.setProperty(property, value, 'important')
 }
 
 function restoreProperty(style: CSSStyleDeclaration, property: string, value: string, priority: string): void {

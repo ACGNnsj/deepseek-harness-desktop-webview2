@@ -138,6 +138,8 @@ function createTooltip(): Tooltip {
       bubble.style.display = 'none'
   }
   const show = (anchor: HTMLElement, text: string) => {
+    if (!anchor.isConnected)
+      return
     bubble ??= document.createElement('div')
     bubble.setAttribute('role', 'tooltip')
     bubble.style.cssText = TOOLTIP_STYLE
@@ -167,17 +169,20 @@ function createTooltip(): Tooltip {
 }
 
 function conceal(element: Element | null | undefined): void {
-  if (element instanceof HTMLElement)
+  if (element instanceof HTMLElement && (element.style.getPropertyValue('display') !== 'none' || element.style.getPropertyPriority('display') !== 'important'))
     element.style.setProperty('display', 'none', 'important')
 }
 
 function guardLastTab(): void {
   const single = isFullSidebarDocument() && document.querySelectorAll(TAB_SELECTOR).length <= 1
   document.querySelectorAll<HTMLElement>(TAB_CLOSE_SELECTOR).forEach((close) => {
-    if (single)
-      close.style.setProperty('display', 'none', 'important')
-    else
+    if (single) {
+      if (close.style.getPropertyValue('display') !== 'none' || close.style.getPropertyPriority('display') !== 'important')
+        close.style.setProperty('display', 'none', 'important')
+    }
+    else if (close.style.getPropertyValue('display') !== '') {
       close.style.removeProperty('display')
+    }
   })
 }
 
@@ -308,8 +313,18 @@ function blockLastTabMenu(event: MouseEvent): void {
 
 export const sidebarFullwindowFeature = defineRegister((controller) => {
   const tooltip = createTooltip()
-  controller.add(() => tooltip.dispose())
+  let frame: number | undefined
+  controller.add(() => {
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame)
+      frame = undefined
+    }
+    tooltip.dispose()
+    document.querySelector<HTMLButtonElement>(`[${OPEN_WINDOW_ATTRIBUTE}]`)?.remove()
+  })
   const inject = () => {
+    if (controller.isDisposed())
+      return
     try {
       place(tooltip)
       guardLastTab()
@@ -318,8 +333,16 @@ export const sidebarFullwindowFeature = defineRegister((controller) => {
       reportPluginError(error)
     }
   }
+  const scheduleInject = () => {
+    if (frame !== undefined || controller.isDisposed())
+      return
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      inject()
+    })
+  }
   document.addEventListener('contextmenu', blockLastTabMenu, true)
   controller.add(() => document.removeEventListener('contextmenu', blockLastTabMenu, true))
-  controller.observe(document.body, inject)
+  controller.observe(document.body, scheduleInject)
   inject()
 })
