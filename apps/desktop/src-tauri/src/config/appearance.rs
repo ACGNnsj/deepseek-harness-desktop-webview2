@@ -57,7 +57,7 @@ impl Appearance {
         self.transparency && self.opacity < 100
     }
 
-    #[cfg(any(windows, target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", test))]
     pub fn native_blur_enabled(&self) -> bool {
         self.transparency && self.blur
     }

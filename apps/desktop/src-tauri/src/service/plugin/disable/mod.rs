@@ -262,6 +262,7 @@ impl PatchDisableState {
         self.is_disabled(profile, id, pkg_name.as_deref())
     }
 }
+#[cfg(test)]
 pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
     let state = PatchDisableState::load(profile);
     state.is_disabled_for(profile, id)

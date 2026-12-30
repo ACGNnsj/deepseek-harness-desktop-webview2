@@ -69,7 +69,7 @@ fn path_within_normalized(path: &str, normalized_dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('\\'))
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub fn path_within(path: &str, dir: &str) -> bool {
     path_within_normalized(path, &normalize_win_path(dir))
 }

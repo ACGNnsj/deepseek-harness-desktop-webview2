@@ -530,6 +530,7 @@ fn emit_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value
         .expect("Failed to emit event");
 }
 
+#[cfg(test)]
 fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Setting {
     replacement.active_profile.clone_from(&current.active_profile);
     replacement.active_core.clone_from(&current.active_core);
@@ -557,6 +558,7 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
 
 /// 兼容旧调用方的整对象写入，但始终保留锁内读到的最新缩放、关窗动作与本地
 /// 插件热重载等持久字段，避免长流程用陈旧 `Setting` 覆盖精确更新路径刚写入的值（丢更新）。
+#[cfg(test)]
 pub fn set_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>, mut setting: Setting) {
     let value = {
         let services = ensure_services(app_handle);

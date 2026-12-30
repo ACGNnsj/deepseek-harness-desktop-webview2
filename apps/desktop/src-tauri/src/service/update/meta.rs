@@ -201,6 +201,7 @@ fn stable_tag_version(tag: &str) -> Option<&str> {
         .map(|_| version)
 }
 
+#[cfg(test)]
 fn is_stable_tag(tag: &str) -> bool {
     stable_tag_version(tag).is_some()
 }

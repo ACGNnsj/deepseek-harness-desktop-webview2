@@ -355,6 +355,7 @@ mod tests {
         drop(guard);
     }
 
+    #[tokio::test]
     async fn cancel_signals_operation_waiting_before_process_registration() {
         let app_services = AppServices::default();
         let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;

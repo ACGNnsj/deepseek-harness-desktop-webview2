@@ -87,6 +87,7 @@ pub(super) fn read_marker(path: &Path) -> Option<HarnessMarker> {
 }
 
 static MARKER_LOCK: Mutex<()> = Mutex::new(());
+#[cfg(any(unix, test))]
 pub(super) fn write_marker(path: &Path, marker: &HarnessMarker) -> io::Result<()> {
     let _guard = MARKER_LOCK
         .lock()
