@@ -1,3 +1,4 @@
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 #[cfg(target_os = "linux")]
 pub(crate) mod x11_owner {
@@ -110,7 +111,7 @@ fn visible_clipboard_text(text: Option<String>, state: &ClipboardState) -> Optio
 
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_text(app_handle: crate::AppHandle) -> Result<Option<String>, String> {
+pub async fn read_clipboard_text(app_handle: crate::AppHandle) -> Result<Option<String>, IpcError> {
     tokio::task::spawn_blocking(move || {
         let services = ensure_services(&app_handle);
         let state = services
@@ -129,6 +130,7 @@ pub async fn read_clipboard_text(app_handle: crate::AppHandle) -> Result<Option<
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
+    .map_err(IpcError::from)
 }
 
 #[derive(serde::Serialize, specta::Type)]
@@ -145,16 +147,17 @@ pub struct ClipboardImageState(pub bool);
 #[cfg(windows)]
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, String> {
+pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, IpcError> {
     tokio::task::spawn_blocking(read_clipboard_file_paths_blocking)
         .await
         .map_err(|error| format!("CLIPBOARD_PATHS_TASK: {error}"))?
+        .map_err(IpcError::from)
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, String> {
+pub async fn read_clipboard_file_paths() -> Result<Vec<ClipboardFilePath>, IpcError> {
     Ok(Vec::new())
 }
 
@@ -249,7 +252,7 @@ fn write_text<R: tauri::Runtime>(app: &crate::AppHandle<R>, text: String) -> Res
 pub async fn write_clipboard_text(
     app_handle: crate::AppHandle,
     text: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     tokio::task::spawn_blocking(move || {
         let services = ensure_services(&app_handle);
         let _state = services
@@ -261,6 +264,7 @@ pub async fn write_clipboard_text(
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
+    .map_err(IpcError::from)
 }
 
 pub(crate) async fn write_protected_clipboard_text<R: tauri::Runtime>(
@@ -375,13 +379,13 @@ fn native_image_state(has_dib: bool, has_png: bool) -> bool {
 #[cfg(windows)]
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_native_image_state(app_handle: tauri::AppHandle) -> Result<bool, String> {
+pub async fn read_clipboard_native_image_state(app_handle: tauri::AppHandle) -> Result<bool, IpcError> {
     // 首次探测时顺带懒启动系统剪贴板变更监听：之后由事件推送状态，
     // 前端不再依赖 focus/copy 的陈旧布尔缓存（子 WebView/剪贴板工具里复制的文本会让它过期）。
     ensure_clipboard_change_listener(app_handle);
     tokio::task::spawn_blocking(native_image_state_blocking)
         .await
-        .map_err(|error| format!("CLIPBOARD_IMAGE_STATE_TASK: {error}"))
+        .map_err(|error| IpcError::from(format!("CLIPBOARD_IMAGE_STATE_TASK: {error}")))
 }
 
 #[cfg(windows)]
@@ -479,7 +483,7 @@ fn clipboard_listener_thread(app: tauri::AppHandle) {
 #[cfg(not(windows))]
 #[tauri::command]
 #[specta::specta]
-pub async fn read_clipboard_native_image_state() -> Result<bool, String> {
+pub async fn read_clipboard_native_image_state() -> Result<bool, IpcError> {
     Ok(false)
 }
 

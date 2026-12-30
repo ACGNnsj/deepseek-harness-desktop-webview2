@@ -1,5 +1,6 @@
 //! Harness 健康检查、输出进度、所有权复核与运行时诊断信息。
 
+use crate::bridge::error::IpcError;
 use crate::config;
 use crate::service::core;
 use crate::AppHandle;
@@ -10,10 +11,12 @@ use crate::AppHandle;
 pub async fn proxy_health_check(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<crate::service::workflow::HealthCheck, String> {
+) -> Result<crate::service::workflow::HealthCheck, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    crate::service::workflow::proxy_health_check(&ctx, ctx.port(&app_handle)).await
+    crate::service::workflow::proxy_health_check(&ctx, ctx.port(&app_handle))
+        .await
+        .map_err(IpcError::from)
 }
 
 /// Harness 子进程已写出的 stdout 行数；前端用它判断启动是否仍在推进。
@@ -33,10 +36,10 @@ pub fn harness_output_progress(app_handle: AppHandle, window: crate::Window) -> 
 pub fn harness_ownership(
     app_handle: AppHandle,
     window: crate::Window,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    crate::service::workflow::recheck_ownership(&ctx)
+    crate::service::workflow::recheck_ownership(&ctx).map_err(IpcError::from)
 }
 
 /// 运行时/版本/诊断信息（侧边栏展示）
@@ -45,7 +48,7 @@ pub fn harness_ownership(
 pub async fn get_runtime_info(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<config::RuntimeInfo, String> {
+) -> Result<config::RuntimeInfo, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let port = ctx.port(&app_handle);

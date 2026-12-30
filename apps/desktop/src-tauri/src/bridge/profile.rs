@@ -4,6 +4,7 @@
 //! 档案，以及删除（默认档案与使用中的档案不可删除）与重置（清空档案数据、
 //! 保留会话）。
 
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use crate::config;
 use crate::service::profile;
@@ -16,12 +17,12 @@ use crate::AppHandle;
 pub async fn get_profiles(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<Vec<profile::Profile>, String> {
+) -> Result<Vec<profile::Profile>, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     tauri::async_runtime::spawn_blocking(move || profile::list(&app_handle, ctx.profile()))
     .await
-    .map_err(|e| format!("PROFILE_LIST_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("PROFILE_LIST_TASK: {e}")))
 }
 
 /// 新建档案（初始化 $DSH_HOME/profiles/<id>，web 模板）
@@ -30,12 +31,13 @@ pub async fn get_profiles(
 pub async fn create_profile(
     app_handle: AppHandle,
     name: String,
-) -> Result<profile::Profile, String> {
+) -> Result<profile::Profile, IpcError> {
     let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     mutation
         .spawn_blocking(move || profile::create(&app_handle, &name))
         .await
         .map_err(|e| format!("PROFILE_CREATE_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 /// 切换当前窗口的档案。只有主窗口的切换会持久化成下次启动档案；额外窗口的
@@ -46,7 +48,7 @@ pub async fn set_active_profile(
     app_handle: AppHandle,
     window: crate::Window,
     id: String,
-) -> Result<profile::Profile, String> {
+) -> Result<profile::Profile, IpcError> {
     let services = ensure_services(&app_handle);
     let _transition =
         crate::service::workflow::acquire_core_transition(&services.workflow).await?;
@@ -75,7 +77,7 @@ pub async fn remove_profile(
     window: crate::Window,
     app_handle: AppHandle,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::service::fs_guard::validate_id(&id)?;
     if id == profile::DEFAULT_PROFILE {
         return Err("PROFILE_DEFAULT_NOT_REMOVABLE: the default profile cannot be removed".into());
@@ -91,6 +93,7 @@ pub async fn remove_profile(
         .spawn_blocking(move || profile::remove(&app_handle, &id, &current))
         .await
         .map_err(|e| format!("PROFILE_REMOVE_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 /// 重置档案（清空档案目录并按模板重新初始化；会话数据在档案目录之外，保留）
@@ -100,7 +103,7 @@ pub async fn reset_profile(
     app_handle: AppHandle,
     window: crate::Window,
     id: String,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     crate::service::fs_guard::validate_id(&id)?;
     let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     if crate::service::workflow::instances::attached_elsewhere(&id, window.label()) {
@@ -112,6 +115,7 @@ pub async fn reset_profile(
         .spawn_blocking(move || profile::reset(&app_handle, &id))
         .await
         .map_err(|e| format!("PROFILE_RESET_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 /// 克隆档案（全量复制源档案目录，自动递增命名或指定名称）。
@@ -125,7 +129,7 @@ pub async fn clone_profile(
     app_handle: AppHandle,
     source_id: String,
     name: Option<String>,
-) -> Result<profile::Profile, String> {
+) -> Result<profile::Profile, IpcError> {
     let mutation = profile::mutation::acquire(&ensure_services(&app_handle), ).await?;
     let profiles_root = config::get_dsh_data_path(&app_handle).join("profiles");
     mutation
@@ -134,6 +138,7 @@ pub async fn clone_profile(
         })
         .await
         .map_err(|e| format!("PROFILE_CLONE_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 /// 分析源档案的可迁移插件与档案级数据（只读，判定基准 = 当前核心版本）
@@ -143,10 +148,12 @@ pub async fn analyze_profile_migration(
     window: crate::Window,
     app_handle: AppHandle,
     source_id: String,
-) -> Result<MigrationAnalysis, String> {
+) -> Result<MigrationAnalysis, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    profile::migrate::analyze(&ctx, &app_handle, &source_id).await
+    profile::migrate::analyze(&ctx, &app_handle, &source_id)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// 把源档案选中的数据并入当前档案（逐项独立，结果里逐项报告）
@@ -157,7 +164,7 @@ pub async fn migrate_profile_data(
     app_handle: AppHandle,
     source_id: String,
     items: Vec<MigrationDataKind>,
-) -> Result<MigrateReport, String> {
+) -> Result<MigrateReport, IpcError> {
     let handle = app_handle.clone();
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
@@ -165,6 +172,7 @@ pub async fn migrate_profile_data(
     mutation.spawn_blocking(move || profile::migrate::apply(&ctx, &handle, &source_id, &items))
     .await
     .map_err(|e| format!("PROFILE_MIGRATION_TASK: {e}"))?
+    .map_err(IpcError::from)
 }
 
 #[cfg(test)]

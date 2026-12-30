@@ -5,6 +5,7 @@
 //! - 命令先取核心切换锁、停 Harness、持插件操作锁，再进 `spawn_blocking`；
 //! - 进度通过 `deps-root://progress` 事件推送，前端订阅渲染。
 
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ use crate::service::deps_root;
 /// （macOS 会派发到主线程），可以直接在异步命令里 `.await`。
 #[tauri::command]
 #[specta::specta]
-pub async fn pick_dependencies_root(app_handle: AppHandle) -> Result<Option<String>, String> {
+pub async fn pick_dependencies_root(app_handle: AppHandle) -> Result<Option<String>, IpcError> {
     let start = crate::config::dependencies::deps_root(&app_handle);
     let picked = rfd::AsyncFileDialog::new()
         .set_title("选择核心目录")
@@ -33,11 +34,11 @@ pub async fn pick_dependencies_root(app_handle: AppHandle) -> Result<Option<Stri
 #[specta::specta]
 pub async fn get_dependencies_root_status(
     app_handle: AppHandle,
-) -> Result<deps_root::DependenciesRootStatus, String> {
+) -> Result<deps_root::DependenciesRootStatus, IpcError> {
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || deps_root::status(&app))
         .await
-        .map_err(|error| format!("DEPS_ROOT_TASK: {error}"))
+        .map_err(|error| IpcError::from(format!("DEPS_ROOT_TASK: {error}")))
 }
 
 /// 迁移预检：目标合法性、体积、磁盘空间（遍历目标与源，脱离异步运行时）。
@@ -46,11 +47,12 @@ pub async fn get_dependencies_root_status(
 pub async fn preview_dependencies_root_migration(
     app_handle: AppHandle,
     path: String,
-) -> Result<deps_root::DependenciesRootPreview, String> {
+) -> Result<deps_root::DependenciesRootPreview, IpcError> {
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || deps_root::preview(&app, Path::new(&path)))
         .await
         .map_err(|error| format!("DEPS_ROOT_TASK: {error}"))?
+        .map_err(IpcError::from)
 }
 
 /// 把依赖根迁到 `path`（绝对路径；目标必须为空或不存在）。
@@ -63,7 +65,7 @@ pub async fn migrate_dependencies_root(
     window: crate::Window,
     app_handle: AppHandle,
     path: String,
-) -> Result<deps_root::DependenciesMigrationOutcome, String> {
+) -> Result<deps_root::DependenciesMigrationOutcome, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),

@@ -1,5 +1,6 @@
 //! Harness 服务进程启停、补丁层修复与运行时就绪判断。
 
+use crate::bridge::error::IpcError;
 use crate::config;
 use crate::service::core;
 use crate::service::download::{self, Installable};
@@ -12,10 +13,12 @@ use crate::AppHandle;
 pub async fn launch_harness(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    workflow::launch(&ctx, app_handle).await
+    workflow::launch(&ctx, app_handle)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// 停止 Harness 服务
@@ -24,10 +27,12 @@ pub async fn launch_harness(
 pub async fn shutdown_harness(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    workflow::stop(&ctx, app_handle).await
+    workflow::stop(&ctx, app_handle)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// 重启 Harness 服务
@@ -36,10 +41,12 @@ pub async fn shutdown_harness(
 pub async fn restart_harness(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
-    workflow::restart(&ctx, app_handle).await
+    workflow::restart(&ctx, app_handle)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// 隔离解析失败的补丁层：当前档案层 + home 层（错误页「隔离损坏的补丁文件」入口）。
@@ -52,12 +59,12 @@ pub async fn restart_harness(
 pub async fn quarantine_broken_patch_layers(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<crate::service::plugin::PatchQuarantineReport, String> {
+) -> Result<crate::service::plugin::PatchQuarantineReport, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     let report = crate::service::plugin::quarantine_active_patch_layers(&ctx, &app_handle);
     if report.has_failures() {
-        return Err(crate::service::plugin::quarantine_failure_message(&report));
+        return Err(crate::service::plugin::quarantine_failure_message(&report).into());
     }
     Ok(report)
 }
@@ -76,10 +83,11 @@ pub async fn quarantine_broken_patch_layers(
 pub async fn strip_unresolved_patch_entries(
     window: crate::Window,
     app_handle: AppHandle,
-) -> Result<crate::service::plugin::PatchEntryStripReport, String> {
+) -> Result<crate::service::plugin::PatchEntryStripReport, IpcError> {
     let ctx =
         crate::service::workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
     crate::service::plugin::strip_active_unresolved_entries(&ctx, &app_handle)
+        .map_err(IpcError::from)
 }
 
 /// 获取当前 Harness 服务状态
@@ -102,7 +110,7 @@ pub fn get_dsh_status(
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
 #[specta::specta]
-pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, String> {
+pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, IpcError> {
     core::recover_interrupted_pkg_commits(&app_handle).await;
     tauri::async_runtime::spawn_blocking(move || {
         download::Dsh.check_installed(&app_handle)
@@ -111,5 +119,5 @@ pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, String> {
             && config::git_runtime_ready(&app_handle)
     })
     .await
-    .map_err(|e| format!("RUNTIME_READY_TASK: {e}"))
+    .map_err(|e| IpcError::from(format!("RUNTIME_READY_TASK: {e}")))
 }

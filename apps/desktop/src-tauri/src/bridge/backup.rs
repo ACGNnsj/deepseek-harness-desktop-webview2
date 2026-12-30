@@ -1,5 +1,6 @@
 //! 备份 / 还原 Tauri 命令。
 
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use crate::{AppHandle, Window};
 use crate::service::{backup, workflow::instances};
@@ -20,7 +21,7 @@ pub async fn export_recovery_backup(
     app_handle: AppHandle,
     window: Window,
     include_credentials: bool,
-) -> Result<backup::BackupInfo, String> {
+) -> Result<backup::BackupInfo, IpcError> {
     let ctx = instances::ProfileCtx::for_window(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
         ).await?;
@@ -33,6 +34,7 @@ pub async fn export_recovery_backup(
         })
         .await
         .map_err(|e| format!("RECOVERY_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -42,7 +44,7 @@ pub async fn backup_profile(
     window: Window,
     profile_id: Option<String>,
     include_credentials: bool,
-) -> Result<backup::BackupInfo, String> {
+) -> Result<backup::BackupInfo, IpcError> {
     let current_profile = instances::window_profile(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
         ).await?;
@@ -68,7 +70,7 @@ pub async fn backup_profile(
         ),
         Err(e) => log::error!("[backup] 创建失败: {e}"),
     }
-    result
+    result.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -79,7 +81,7 @@ pub async fn restore_profile(
     profile_id: Option<String>,
     timestamp: String,
     as_new: bool,
-) -> Result<(), String> {
+) -> Result<(), IpcError> {
     let current_profile = instances::window_profile(&app_handle, window.label());
     let mutation = crate::service::profile::mutation::acquire(&ensure_services(&app_handle),
         ).await?;
@@ -101,6 +103,7 @@ pub async fn restore_profile(
         })
         .await
         .map_err(|e| format!("RESTORE_TASK: {e}"))?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -109,7 +112,7 @@ pub async fn list_backups(
     app_handle: AppHandle,
     window: Window,
     profile_id: Option<String>,
-) -> Result<Vec<backup::BackupInfo>, String> {
+) -> Result<Vec<backup::BackupInfo>, IpcError> {
     let profile = target_profile(
         &app_handle,
         instances::window_profile(&app_handle, window.label()),
@@ -118,6 +121,7 @@ pub async fn list_backups(
     tauri::async_runtime::spawn_blocking(move || backup::list_backups(&app_handle, &profile))
     .await
     .map_err(|e| format!("BACKUP_LIST_TASK: {e}"))?
+    .map_err(IpcError::from)
 }
 
 pub(crate) async fn delete_backup_inner<R: tauri::Runtime>(
@@ -148,8 +152,10 @@ pub async fn delete_backup(
     window: Window,
     profile_id: Option<String>,
     timestamp: String,
-) -> Result<(), String> {
-    delete_backup_inner(app_handle, window, profile_id, timestamp).await
+) -> Result<(), IpcError> {
+    delete_backup_inner(app_handle, window, profile_id, timestamp)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[cfg(test)]

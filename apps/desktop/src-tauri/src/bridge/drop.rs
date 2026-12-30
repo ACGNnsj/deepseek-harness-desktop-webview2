@@ -1,3 +1,4 @@
+use super::error::IpcError;
 use crate::app_services::{ensure_services};
 use std::collections::HashMap;
 use std::io::Read;
@@ -321,9 +322,9 @@ fn has_cloud_recall_attributes(file: &std::fs::File) -> bool {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn show_drop_error(window: crate::Window, message: String) -> Result<(), String> {
+pub async fn show_drop_error(window: crate::Window, message: String) -> Result<(), IpcError> {
     if message.is_empty() || message.len() > 4096 {
-        return Err("DROP_ERROR_INVALID_MESSAGE".to_string());
+        return Err("DROP_ERROR_INVALID_MESSAGE".into());
     }
     rfd::AsyncMessageDialog::new()
         .set_parent(&window)
