@@ -24,16 +24,6 @@ pub use dsh_plugin_recovery::{
     is_package_name,
 };
 pub(crate) use dsh_plugin_recovery::{detect_at, patch_entry_targets};
-#[cfg(test)]
-pub(crate) use dsh_plugin_recovery::{
-    refs_text,
-    extract::{
-        classify_reason, extract_duplicate_loader_entry, extract_plugin_refs, extract_slot_conflict,
-        version_refusals,
-    },
-    ownership::{resolve_recovery_plugins, version_targets},
-    uninstall::{remove_plugin_dir, remove_plugin_from_manifest, strip_cordis_patch_for},
-};
 
 /// 定位启动失败的问题插件：给定日志行，返回恢复信息（未定位到则 plugins 为空）。
 pub fn detect(

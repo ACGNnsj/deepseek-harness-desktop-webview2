@@ -51,9 +51,6 @@ pub struct HttpClientCacheKey {
 
 const HTTP_CLIENT_CACHE_LIMIT: usize = 16;
 
-pub fn http_client_builder<R: Runtime>(app: &AppHandle<R>) -> Result<ClientBuilder, String> {
-    client_builder(&super::get_store_dat_setting(app).proxy_url)
-}
 
 /// 返回按 `(proxy_url, no_proxy, config)` 缓存的共享 `reqwest::Client`，
 /// 复用底层连接池、HTTP/2 多路复用、TLS 会话与系统根证书加载结果。
@@ -271,6 +268,7 @@ pub fn node_path_supports_system_ca(
 }
 
 /// 给 NODE_OPTIONS 追加系统信任库开关；已经带有时原样返回。
+#[cfg(test)]
 pub fn node_options_with_system_ca(existing: &str) -> String {
     if existing
         .split_whitespace()
@@ -301,6 +299,7 @@ fn parse_node_version(version: &str) -> Option<(u32, u32)> {
 ///
 /// 与 [`node_supports_system_ca`] 一样，这里只管“会不会炸”：开关被接受并不保证它在本平台
 /// 有效果（见该函数的说明）。
+#[cfg(test)]
 pub fn node_system_ca_options(
     caches: &RuntimeCaches,
     node: &Path,

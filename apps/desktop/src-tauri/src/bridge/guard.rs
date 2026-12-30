@@ -60,9 +60,6 @@ pub fn resolve_allowed_path(app_handle: &AppHandle, path: &Path) -> Option<PathB
     allowed.then_some(real)
 }
 
-pub fn is_allowed_path(app_handle: &AppHandle, path: &Path) -> bool {
-    resolve_allowed_path(app_handle, path).is_some()
-}
 
 #[cfg(test)]
 mod tests {

@@ -91,6 +91,7 @@ impl BrowserGuestEntry {
     }
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn browser_guest_error(status: i32) -> Option<BrowserGuestError> {
     let (code, description) = match status {
         1 => (-200, "ERR_CERT_COMMON_NAME_INVALID"),

@@ -209,6 +209,7 @@ fn windows_supports_backdrop_material() -> bool {
     })
 }
 
+#[cfg(windows)]
 fn shell_window_material_for(transparent: bool, blur: bool, material_supported: bool) -> bool {
     transparent && blur && material_supported
 }

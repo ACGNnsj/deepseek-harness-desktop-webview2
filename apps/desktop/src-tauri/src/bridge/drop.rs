@@ -124,6 +124,7 @@ impl DropGrantStore {
             .retain(|_, (expires_at, _, _)| *expires_at > now);
     }
 
+    #[cfg(test)]
     fn grant_at(&mut self, webview_label: &str, paths: &[PathBuf], now: Instant) {
         let prepared = prepare_grants(paths);
         self.insert_grants(webview_label, prepared, now);

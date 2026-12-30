@@ -100,5 +100,5 @@ mod links;
 mod tests;
 
 pub(crate) use coordinator::*;
-pub(crate) use install::*;
-pub(crate) use links::*;
+use install::*;
+use links::*;

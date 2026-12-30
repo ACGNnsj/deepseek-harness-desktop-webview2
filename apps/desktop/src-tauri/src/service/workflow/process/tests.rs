@@ -1,6 +1,7 @@
 use super::*;
 
 /// 测试内默认档案的显式句柄；带档案的测试直接构造 `ProfileCtx::for_profile`。
+#[cfg(windows)]
 fn test_ctx() -> ProfileCtx {
     ProfileCtx::for_profile(crate::service::profile::DEFAULT_PROFILE)
 }

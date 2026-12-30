@@ -13,13 +13,6 @@ mod tests {
         format!("dsh-{}-{build}", test_core_version())
     }
 
-    fn test_next_core_version() -> String {
-        let mut version = semver::Version::parse(&test_core_version()).expect("baseline is semver");
-        version.patch += 1;
-        version.pre = semver::Prerelease::EMPTY;
-        version.build = semver::BuildMetadata::EMPTY;
-        version.to_string()
-    }
 
     fn write_core_archive(root: &Path) {
         let package = format!(
@@ -409,7 +402,6 @@ mod tests {
     fn prune_stale_slots_must_not_take_core_transition_lock() {
         let source = include_str!("cleanup.rs");
         let start = source.find("pub async fn prune_stale_slots").unwrap();
-        let rest = &source[start..];
         let body = &source[start..];
         assert!( !body.contains("acquire_core_transition"), "prune 不进 transition 临界区：慢删除不占锁，启动/切换不等 15 秒" );
         assert!(body.contains("has_owned_process"), "prune 仍保留有进程时整轮跳过" );

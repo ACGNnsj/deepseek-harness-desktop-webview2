@@ -242,6 +242,7 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
 /// 单实例所有权交接回调，由 `desktop::builder` 在启动时注入。
 /// `service` 层不直接引用 `desktop`，避免反向依赖；未注入时跳过交接。
 #[cfg(all(windows, any(not(debug_assertions), test)))]
+#[cfg_attr(debug_assertions, allow(dead_code))]
 #[derive(Clone, Copy)]
 pub(crate) struct SingleInstanceHooks {
     pub release: fn(),

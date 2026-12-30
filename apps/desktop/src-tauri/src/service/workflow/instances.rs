@@ -169,15 +169,6 @@ pub(super) fn instance_of(profile: &str) -> Arc<Instance> {
         .clone()
 }
 
-pub fn profiles() -> Vec<String> {
-    registry()
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .instances
-        .keys()
-        .cloned()
-        .collect()
-}
 
 pub fn window_profile<R: tauri::Runtime>(app: &crate::AppHandle<R>, label: &str) -> String {
     let profile = registry()
@@ -244,6 +235,7 @@ pub fn attached_elsewhere(profile: &str, label: &str) -> bool {
     other_window(profile, label, |_| true)
 }
 
+#[cfg(test)]
 pub fn attached_elsewhere_except(profile: &str, label: &str, ignored_prefix: &str) -> bool {
     other_window(profile, label, |window| !window.starts_with(ignored_prefix))
 }
