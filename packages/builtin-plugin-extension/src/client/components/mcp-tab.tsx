@@ -4,7 +4,7 @@ import type { McpRow } from '../types'
 import type { McpEditorMode, McpEditorState, McpImportItem, McpTabProps } from './mcp-tab.types'
 import { Action, ArrowRotateRight, Button, Card, Icon, Modal, Select, Tag, Text, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { compact, invoke } from 'dsh-tauri/client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { deleteMcp, getImportScan, getMcp, getMcpAuthorize, postImportApply, postMcp, postMcpAuthorize, postMcpCheck, postMcpToggle } from '../apis'
 import { MCP_RESTART_INITIAL_DELAY_MS, MCP_RESTART_POLL_INTERVAL_MS, MCP_RESTART_TIMEOUT_MS } from '../constants'
 import { useTimers } from '../hooks/use-timers'
@@ -43,6 +43,8 @@ export function McpTab({ t }: McpTabProps): ReactElement {
   const [globalError, setGlobalError] = useState('')
   const [requiresAuth, setRequiresAuth] = useState<Record<string, boolean>>({})
   const [authorizing, setAuthorizing] = useState<string | null>(null)
+  const importSeqRef = useRef(0)
+  const authAttemptRef = useRef(0)
   const { mounted, later } = useTimers()
 
   useEffect(() => {
@@ -58,18 +60,27 @@ export function McpTab({ t }: McpTabProps): ReactElement {
           setServers(body.servers)
           setGlobalError(body.globalError ?? '')
           setRequiresAuth({})
-          for (const row of body.servers.filter(row => row.transport !== 'stdio')) {
-            void postMcpCheck({ id: row.id, scope: rowScope(row) }).then(
-              (result) => {
+          const checkTargets = body.servers.filter(row => row.transport !== 'stdio')
+          let nextIndex = 0
+          const concurrency = Math.min(4, checkTargets.length)
+          const runWorker = async (): Promise<void> => {
+            while (nextIndex < checkTargets.length) {
+              if (!current)
+                break
+              const row = checkTargets[nextIndex++]
+              try {
+                const result = await postMcpCheck({ id: row.id, scope: rowScope(row) })
                 if (current)
                   setRequiresAuth(previous => ({ ...previous, [rowKey(row)]: !('error' in result) && result.requiresAuth === true }))
-              },
-              () => {
+              }
+              catch {
                 if (current)
                   setRequiresAuth(previous => ({ ...previous, [rowKey(row)]: false }))
-              },
-            )
+              }
+            }
           }
+          for (let i = 0; i < concurrency; i++)
+            void runWorker()
         }
       },
       (error: Error) => {
@@ -85,10 +96,13 @@ export function McpTab({ t }: McpTabProps): ReactElement {
   }, [reload, t])
 
   const openImport = async (): Promise<void> => {
+    const seq = ++importSeqRef.current
     setImportOpen(true)
     setImportItems(null)
     try {
       const body = await getImportScan()
+      if (!mounted.current || importSeqRef.current !== seq)
+        return
       if ('error' in body)
         throw new Error(body.error)
       const existing = new Set(body.existing)
@@ -99,6 +113,8 @@ export function McpTab({ t }: McpTabProps): ReactElement {
       })))
     }
     catch (error) {
+      if (!mounted.current || importSeqRef.current !== seq)
+        return
       setImportItems([])
       setToast({ text: failText(t, error), ok: false, seq: Date.now() })
     }
@@ -153,6 +169,7 @@ export function McpTab({ t }: McpTabProps): ReactElement {
   }
 
   const authorize = async (row: McpRow): Promise<void> => {
+    const attemptToken = ++authAttemptRef.current
     setAuthorizing(rowKey(row))
     const desktop = 'dshDesktop' in window
     const browser = desktop ? null : window.open('about:blank', '_blank')
@@ -162,7 +179,7 @@ export function McpTab({ t }: McpTabProps): ReactElement {
       if (!desktop && browser === null)
         throw new Error(t('authorizationBrowserBlocked'))
       const result = await postMcpAuthorize({ id: row.id, scope: rowScope(row) })
-      if (!mounted.current) {
+      if (!mounted.current || authAttemptRef.current !== attemptToken) {
         browser?.close()
         return
       }
@@ -177,13 +194,13 @@ export function McpTab({ t }: McpTabProps): ReactElement {
         browser.location.href = url.href
       const deadline = Date.now() + 300_000
       const poll = async (): Promise<void> => {
-        if (!mounted.current)
+        if (!mounted.current || authAttemptRef.current !== attemptToken)
           return
         try {
           if (Date.now() >= deadline)
             throw new Error(t('authorizationTimeout'))
           const status = await getMcpAuthorize({ query: { attemptId: result.attemptId } })
-          if (!mounted.current)
+          if (!mounted.current || authAttemptRef.current !== attemptToken)
             return
           if (!('status' in status))
             throw new Error(status.error)
@@ -198,18 +215,18 @@ export function McpTab({ t }: McpTabProps): ReactElement {
           later(() => void poll(), 1_500)
         }
         catch (error) {
-          if (!mounted.current)
+          if (!mounted.current || authAttemptRef.current !== attemptToken)
             return
           setAuthorizing(null)
           setToast({ text: failText(t, error), ok: false, seq: Date.now() })
         }
       }
-      if (mounted.current)
+      if (mounted.current && authAttemptRef.current === attemptToken)
         later(() => void poll(), 1_500)
     }
     catch (error) {
       browser?.close()
-      if (mounted.current) {
+      if (mounted.current && authAttemptRef.current === attemptToken) {
         setAuthorizing(null)
         setToast({ text: failText(t, error), ok: false, seq: Date.now() })
       }

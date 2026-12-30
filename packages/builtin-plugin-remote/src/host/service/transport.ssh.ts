@@ -239,6 +239,7 @@ class Ssh2Session implements RemoteSession {
   exec(command: string, options?: RemoteExecOptions): Promise<RemoteExecResult> {
     return new Promise<RemoteExecResult>((resolve, reject) => {
       let settled = false
+      let activeStream: { close: () => unknown, destroy: () => unknown } | undefined
       const timer = options?.timeoutMs === undefined
         ? undefined
         : setTimeout(() => {
@@ -246,7 +247,13 @@ class Ssh2Session implements RemoteSession {
             if (settled)
               return
             settled = true
-            this.client.end()
+            if (activeStream !== undefined) {
+              activeStream.close()
+              activeStream.destroy()
+            }
+            else {
+              this.client.end()
+            }
             reject(new Error(`remote command timed out after ${options.timeoutMs} ms`))
           }, options.timeoutMs)
       this.client.exec(loginShell(command), (error, stream) => {
@@ -260,6 +267,12 @@ class Ssh2Session implements RemoteSession {
           }
           return
         }
+        if (settled) {
+          stream.close()
+          stream.destroy()
+          return
+        }
+        activeStream = stream
         let stdout = ''
         let stderr = ''
         if (options?.stdinData !== undefined && options.stdinData.length > 0) {

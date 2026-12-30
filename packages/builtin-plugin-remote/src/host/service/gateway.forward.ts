@@ -37,12 +37,29 @@ function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: S
       agent: false,
     })
     entry.requests.add(upstream)
+    let settled = false
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
       upstream.destroy()
     }, isWriteClass(request.method) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS)
+    const onDownstreamClose = (): void => {
+      if (settled || response.writableEnded)
+        return
+      settled = true
+      clearTimeout(timer)
+      entry.requests.delete(upstream)
+      upstream.destroy()
+      resolve()
+    }
+    response.on('close', onDownstreamClose)
     upstream.on('response', (upstreamResponse) => {
+      response.off('close', onDownstreamClose)
+      if (settled) {
+        upstreamResponse.destroy()
+        return
+      }
+      settled = true
       clearTimeout(timer)
       entry.requests.delete(upstream)
       void respondUpstream(entry, request, response, upstreamResponse, headers, attempt, source)
@@ -52,6 +69,10 @@ function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: S
         .finally(resolve)
     })
     upstream.on('error', (error) => {
+      response.off('close', onDownstreamClose)
+      if (settled)
+        return
+      settled = true
       clearTimeout(timer)
       entry.requests.delete(upstream)
       const reason = timedOut

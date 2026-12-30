@@ -20,6 +20,8 @@ async function readCoreFormat(): Promise<boolean | null> {
  * 版本更新模块：后台静默检查 + 手动更新安装。
  * 安装进度与启动等待复用 harness 模块的能力，本模块只负责"有没有新版本"的决策。
  */
+let checkRevision = 0
+
 export const harnessUpdater = defineStore({
   state: () => ({
     /** 发现的新版本信息（null 表示暂无/已被忽略） */
@@ -32,13 +34,19 @@ export const harnessUpdater = defineStore({
   actions: {
     /** 后台静默检查是否有新版 Harness（后端失败原因见 DSH_UPDATE_CHECK_FAILED 日志） */
     async checkForUpdate() {
+      const revision = ++checkRevision
       try {
         const info = await unwrapIpc(commands.checkDshUpdate())
+        if (revision !== checkRevision)
+          return
         // 同一版本不重复写回：引用变化会让界面层重复弹提示，而定时复查每轮都会
         // 拿到内容相同的新对象。null 必须写回，否则会留下已经过期的更新入口。
         if (info === null || info.version !== this.updateInfo?.version) {
+          const format = info === null ? null : await readCoreFormat()
+          if (revision !== checkRevision)
+            return
           this.updateInfo = info
-          this.updateFormat = info === null ? null : await readCoreFormat()
+          this.updateFormat = format
         }
       }
       catch (err) {

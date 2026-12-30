@@ -30,7 +30,7 @@ vi.mock('./repos.utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./repos.utils')>()
   return { ...actual, detectSkillRoots: fixture.detectSkillRoots }
 })
-vi.mock('./tar', () => ({ tar: { save: fixture.tarSave } }))
+vi.mock('./tar', () => ({ tar: { save: fixture.tarSave, saveAsync: fixture.tarSave } }))
 vi.mock('../config/constants', () => ({
   get SKILLS_DATA_DIR() { return fixture.root },
   SKILL_FILE_NAME: 'SKILL.md',

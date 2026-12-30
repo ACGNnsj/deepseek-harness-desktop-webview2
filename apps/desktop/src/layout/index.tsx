@@ -121,9 +121,16 @@ export function App() {
   }
   useIntervalFn(checkCoreUpdate, CORE_UPDATE_POLL_INTERVAL)
 
+  const lastToastedVersionRef = useRef<string | null>(null)
   useWatch([updateInfo, updating], () => {
-    if (!updateInfo || updating)
+    if (!updateInfo) {
+      if (!updating)
+        lastToastedVersionRef.current = null
       return
+    }
+    if (updating || lastToastedVersionRef.current === updateInfo.version)
+      return
+    lastToastedVersionRef.current = updateInfo.version
     store.harnessUpdater.showToast(() => store.harnessUpdater.handleUpdate())
   }, { immediate: true })
 

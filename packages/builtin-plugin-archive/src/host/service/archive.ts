@@ -60,19 +60,27 @@ async function permanentlyDelete(rawIds: readonly string[]): Promise<{ ok: true 
   }
 
   let removed = 0
+  const deletedIds: string[] = []
+  let deleteError: Error | undefined
   for (const sessionId of ids) {
     try {
       if (session.removeDir(sessionId))
         removed += 1
+      deletedIds.push(sessionId)
     }
     catch (error) {
-      throw new Error(`删除会话数据失败：${sessionId}（${error instanceof Error ? error.message : String(error)}）`)
+      deleteError = new Error(`删除会话数据失败：${sessionId}（${error instanceof Error ? error.message : String(error)}）`)
+      break
     }
   }
 
-  await ledger.forget(ids)
-  notifyRemoved(host, ids)
-  void archiveHooks.callHook('archive:deleted', ids)
+  if (deletedIds.length > 0) {
+    await ledger.forget(deletedIds)
+    notifyRemoved(host, deletedIds)
+    void archiveHooks.callHook('archive:deleted', deletedIds)
+  }
+  if (deleteError !== undefined)
+    throw deleteError
   host.logger?.info?.(`[${PLUGIN_ID}] permanently deleted ${ids.length} archived session(s) (data removed: ${removed})`)
   return { ok: true as const }
 }
