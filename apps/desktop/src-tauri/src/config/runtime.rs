@@ -711,6 +711,70 @@ pub fn get_dsh_data_path<R: Runtime>(_app_handle: &AppHandle<R>) -> PathBuf {
     dsh_data_path_from_env()
 }
 
+/// 进程内 `DSH_HOME` 覆写状态。
+///
+/// 迁移、回滚或启动恢复时写入此内存态而非在多线程运行期调用 `std::env::set_var` /
+/// `remove_var`（POSIX 多线程环境下修改进程环境属于 UB）；所有需要 `DSH_HOME` 的
+/// 路径解析与子进程（Harness、plugin、shim、AppImage 自重启）均通过这里读取最新值。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DshHomeOverride {
+    Inherited,
+    Set(PathBuf),
+    Cleared,
+}
+
+static DSH_HOME_OVERRIDE: std::sync::RwLock<DshHomeOverride> =
+    std::sync::RwLock::new(DshHomeOverride::Inherited);
+
+pub(crate) fn set_dsh_home_override(path: Option<PathBuf>) {
+    let next = match path {
+        Some(path) if !path.as_os_str().is_empty() => DshHomeOverride::Set(path),
+        _ => DshHomeOverride::Cleared,
+    };
+    *DSH_HOME_OVERRIDE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+}
+
+pub(crate) fn current_dsh_home_override() -> Option<Option<PathBuf>> {
+    match &*DSH_HOME_OVERRIDE
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
+        DshHomeOverride::Inherited => None,
+        DshHomeOverride::Set(path) => Some(Some(path.clone())),
+        DshHomeOverride::Cleared => Some(None),
+    }
+}
+
+fn resolve_dsh_home_env(
+    overridden: Option<Option<PathBuf>>,
+    inherited: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    match overridden {
+        Some(Some(path)) => Some(path.into_os_string()),
+        Some(None) => None,
+        None => inherited.filter(|home| !home.is_empty()),
+    }
+}
+
+pub(crate) fn effective_dsh_home_env() -> Option<std::ffi::OsString> {
+    resolve_dsh_home_env(current_dsh_home_override(), std::env::var_os("DSH_HOME"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn apply_dsh_home_env(command: &mut std::process::Command) {
+    match current_dsh_home_override() {
+        Some(Some(path)) => {
+            command.env("DSH_HOME", path);
+        }
+        Some(None) => {
+            command.env_remove("DSH_HOME");
+        }
+        None => {}
+    }
+}
+
 pub(crate) fn dsh_data_path_from_env() -> PathBuf {
     let dir_name = if cfg!(debug_assertions) {
         if let Some(home) = std::env::var_os("DSH_DEV_HOME")
@@ -720,9 +784,7 @@ pub(crate) fn dsh_data_path_from_env() -> PathBuf {
         }
         DSH_HOME_DEV_DIR_NAME
     } else {
-        if let Some(home) = std::env::var_os("DSH_HOME")
-            && !home.is_empty()
-        {
+        if let Some(home) = effective_dsh_home_env() {
             return PathBuf::from(home);
         }
         DSH_HOME_DIR_NAME
@@ -1376,5 +1438,26 @@ mod tests {
         });
         assert_eq!(v.as_deref(), Some("24.10.0"));
         assert!(!disk_cache.exists());
+    }
+
+    #[test]
+    fn dsh_home_override_precedence() {
+        let inherited = Some(std::ffi::OsString::from("/inherited/dsh"));
+        assert_eq!(
+            resolve_dsh_home_env(None, inherited.clone()),
+            inherited
+        );
+        assert_eq!(
+            resolve_dsh_home_env(None, Some(std::ffi::OsString::new())),
+            None
+        );
+        assert_eq!(
+            resolve_dsh_home_env(Some(Some(PathBuf::from("/migrated/dsh"))), inherited.clone()),
+            Some(std::ffi::OsString::from("/migrated/dsh"))
+        );
+        assert_eq!(
+            resolve_dsh_home_env(Some(None), inherited),
+            None
+        );
     }
 }

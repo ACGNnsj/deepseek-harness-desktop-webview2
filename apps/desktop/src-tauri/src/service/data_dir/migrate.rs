@@ -173,8 +173,8 @@ pub(super) fn run(
         }
         return Err(error);
     }
-    // 本进程立刻生效：后续 get_dsh_data_path / shim 生成 / 拉起的 Harness 都读新值
-    unsafe { std::env::set_var(env::DATA_DIR_ENV, &text); }
+    // 更新进程内覆写态：后续 get_dsh_data_path / shim 生成 / 拉起的 Harness 均读新值
+    crate::config::set_dsh_home_override(Some(target.to_path_buf()));
     refresh_shims(app_handle, target);
     ensure_services(app_handle).caches.invalidate_all();
 
@@ -260,13 +260,13 @@ pub(super) fn rollback(
         if back_to_default {
             let cleared = env::clear_user_home();
             if cleared.is_ok() {
-                unsafe { std::env::remove_var(env::DATA_DIR_ENV); }
+                crate::config::set_dsh_home_override(None);
             }
             cleared
         } else {
             let written = env::write_user_home(text);
             if written.is_ok() {
-                unsafe { std::env::set_var(env::DATA_DIR_ENV, text); }
+                crate::config::set_dsh_home_override(Some(PathBuf::from(text)));
             }
             written
         }

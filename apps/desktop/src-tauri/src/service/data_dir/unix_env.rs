@@ -16,7 +16,7 @@
 //! 三个机制都只用纯文本 + 系统自带命令，不引入新依赖；Windows 上本模块整块不编译。
 //!
 //! 与 PATH 注入的区别：PATH 块可以「写进 rc 文件、下次开终端生效」，数据目录不行——
-//! 迁移刚结束就要能拉起 Harness，因此除写文件外还要立刻 `std::env::set_var`，
+//! 迁移刚结束就要能拉起 Harness，因此除写文件外还要立刻更新进程内覆写态，
 //! 并在应用启动时从磁盘回读（见 [`restore_process_env`]）。
 
 use std::path::PathBuf;
@@ -320,15 +320,15 @@ pub(crate) fn clear_value() -> Result<(), String> {
 /// 让本进程立刻看到新值：后续 `config::get_dsh_data_path`、shim 生成与拉起的
 /// Harness 都读它，不必等重启。
 fn apply_to_process(value: Option<&str>) {
-    match value {
-        Some(text) => unsafe { std::env::set_var(DATA_DIR_ENV, text) },
-        None => unsafe { std::env::remove_var(DATA_DIR_ENV) },
-    }
+    crate::config::set_dsh_home_override(value.map(PathBuf::from));
 }
 
 /// 从磁盘回读持久化的值（GUI 应用由 launchd / 显示管理器启动，进程环境里可能
 /// 什么都没有）。
 pub(crate) fn read_value() -> Option<String> {
+    if let Some(overridden) = crate::config::current_dsh_home_override() {
+        return overridden.map(|path| path.to_string_lossy().into_owned());
+    }
     if let Some(value) = std::env::var(DATA_DIR_ENV)
         .ok()
         .map(|text| text.trim().to_string())
@@ -344,11 +344,11 @@ pub(crate) fn read_value() -> Option<String> {
     read_platform_extra()
 }
 
-/// 应用启动时把持久化的值注入本进程。
+/// 应用启动时把持久化的值注入本进程覆写态。
 ///
 /// 必须在任何 `config::get_dsh_data_path` 调用之前执行：macOS / Linux 上 GUI 应用
 /// 拿不到登录 shell 的环境，迁移过的数据目录只能靠这一步回到进程里。
-/// 只补环境、不改文件：`DSH_HOME` 已经设过（终端启动、用户手工 export）时以环境为准。
+/// 只补覆写态、不改文件：`DSH_HOME` 已经设过（终端启动、用户手工 export）时以环境为准。
 pub(crate) fn restore_process_env() {
     if std::env::var(DATA_DIR_ENV)
         .map(|text| !text.trim().is_empty())
@@ -360,7 +360,7 @@ pub(crate) fn restore_process_env() {
         return;
     };
     log::info!("restored {DATA_DIR_ENV} from the persisted configuration: {value}");
-    unsafe { std::env::set_var(DATA_DIR_ENV, value); }
+    crate::config::set_dsh_home_override(Some(PathBuf::from(value)));
 }
 
 /// macOS：`/bin/launchctl setenv` 立刻写入当前用户的 launchd 会话，并写一份

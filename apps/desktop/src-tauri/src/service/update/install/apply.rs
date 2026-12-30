@@ -450,7 +450,9 @@ pub(in crate::service::update) fn open_installer_now(
     #[cfg(target_os = "linux")]
     if let Some(running) = installer.running_appimage {
         replace_running_appimage(&running, installer.staged)?;
-        std::process::Command::new(&running)
+        let mut command = std::process::Command::new(&running);
+        crate::config::apply_dsh_home_env(&mut command);
+        command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
