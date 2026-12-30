@@ -460,37 +460,37 @@ function pruneNonRuntimeFiles(root: string): number {
       guardInto(entryFiles, entryDirs, relativeTarget(dir, `./${target}`) ?? join(dir, target))
     }
   }
-  let guardedFiles = entryFiles
-  let guardedDirs = entryDirs
+  const guardedFiles = new Set(entryFiles)
+  const guardedDirs = new Set(entryDirs)
+  const runtimeFiles: Array<{ file: string, rel: string }> = []
+  for (const dir of index.dirs) {
+    for (const file of collectFiles(dir)) {
+      if (RUNTIME_FILE_PATTERN.test(file)) {
+        runtimeFiles.push({ file, rel: relative(root, file) })
+      }
+    }
+  }
+  const scannedSurvivors = new Set<string>()
   // 收敛到不动点：守护集只能由「自身会存活」的文件贡献。否则被裁目录内的文件会互相
-  // 引用而自我豁免（yaml 的 browser 构建整棵保留）。
+  // 引用而自我豁免（yaml 的 browser 构建整棵保留）。守护集单调增长，已扫描的存活文件无需重读。
   for (;;) {
-    const survivors: string[] = []
-    for (const dir of index.dirs) {
-      for (const file of collectFiles(dir)) {
-        if (!RUNTIME_FILE_PATTERN.test(file)) {
-          continue
-        }
-        const rel = relative(root, file)
-        if (guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel)) {
-          survivors.push(file)
+    const prevFilesSize = guardedFiles.size
+    const prevDirsSize = guardedDirs.size
+    for (const { file, rel } of runtimeFiles) {
+      if (scannedSurvivors.has(file)) {
+        continue
+      }
+      if (guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel)) {
+        scannedSurvivors.add(file)
+        for (const specifier of relativeSpecifiers(readFileSync(file, 'utf8'))) {
+          const target = relativeTarget(dirname(file), specifier)
+          if (target !== null) {
+            guardInto(guardedFiles, guardedDirs, target)
+          }
         }
       }
     }
-    const nextFiles = new Set(entryFiles)
-    const nextDirs = new Set(entryDirs)
-    for (const file of survivors) {
-      for (const specifier of relativeSpecifiers(readFileSync(file, 'utf8'))) {
-        const target = relativeTarget(dirname(file), specifier)
-        if (target !== null) {
-          guardInto(nextFiles, nextDirs, target)
-        }
-      }
-    }
-    const stable = nextFiles.size === guardedFiles.size && nextDirs.size === guardedDirs.size
-    guardedFiles = nextFiles
-    guardedDirs = nextDirs
-    if (stable) {
+    if (guardedFiles.size === prevFilesSize && guardedDirs.size === prevDirsSize) {
       break
     }
   }

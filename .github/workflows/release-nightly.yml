@@ -50,6 +50,7 @@ jobs:
   prepare:
     name: Prepare Nightly
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -158,7 +159,6 @@ jobs:
           printf '%s\n' "$NIGHTLY_DESCRIPTION" > draft_notes.md
           gh release create "$NIGHTLY_TAG" --draft --target "$NIGHTLY_SHA" \
             --title "$title" --prerelease --notes-file draft_notes.md
-          gh release edit "$NIGHTLY_TAG" --title "$title" --notes-file draft_notes.md
 
   # 同工作流内联矩阵（见 release.yml 注释），避免 reusable workflow 队列取消导致 finalize 被跳过。
   build-macos:
@@ -242,12 +242,13 @@ jobs:
     needs: [prepare, build-macos, build-windows, build-linux]
     # 允许 macOS 队列超时被取消（cancelled），但不允许真实构建失败（failure）静默发布残缺 nightly。
     if: >-
-      always() && needs.prepare.result == 'success' &&
+      always() && !cancelled() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
       (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') &&
       needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:

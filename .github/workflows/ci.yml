@@ -18,7 +18,7 @@ permissions:
 concurrency:
   # 无关标签事件不写任何检查结果、与真实运行同组会互相取消，故给其分配
   # run_id 独占的并发组；贴 ci:full-matrix 时用正常组，取消在跑的轻量运行正合预期。
-  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && github.run_id || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'ci:full-matrix') && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -436,7 +436,7 @@ jobs:
 
       # export_ts_bindings 测试在 nextest 期间已重写 generated.ts；与入库版本比对即漂移门禁。
       - name: IPC bindings drift check
-        if: ${{ always() && matrix.runner == 'ubuntu-24.04' }}
+        if: ${{ !cancelled() && matrix.runner == 'ubuntu-24.04' && env.DSH_RUST_SCOPE == 'true' }}
         run: git diff --exit-code -- apps/desktop/src/ipc/generated.ts
 
   ci-gate:

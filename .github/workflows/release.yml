@@ -49,6 +49,7 @@ jobs:
        github.event.pull_request.head.repo.full_name == github.repository &&
        startsWith(github.event.pull_request.head.ref, 'release/'))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
@@ -246,7 +247,7 @@ jobs:
       contents: write
     needs: [prepare, build-macos, build-windows, build-linux]
     if: >-
-      always() && needs.prepare.result == 'success' &&
+      always() && !cancelled() && needs.prepare.result == 'success' &&
       ((github.event_name != 'workflow_dispatch' &&
         (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') &&
         needs.build-windows.result == 'success' &&
@@ -256,6 +257,7 @@ jobs:
         (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
         (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Warn about missing platforms
         if: >-
@@ -276,12 +278,23 @@ jobs:
           path: release-assets
           merge-multiple: false
       - name: Verify downloaded assets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           find release-assets -type f -print
           [ -n "$(find release-assets -type f -print -quit)" ] || {
             echo '::error::No release assets were downloaded'
             exit 1
           }
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            find release-assets -type f -name '*aarch64*.dmg' -print -quit | grep -q . || {
+              echo '::warning::No macOS ARM64 dmg among release assets (runner queue cancelled or build failed); publishing available platforms'
+            }
+            find release-assets -type f -name '*x64*.dmg' -print -quit | grep -q . || {
+              echo '::error::No macOS Intel dmg among release assets; macos-x86_64 build did not produce an artifact'
+              exit 1
+            }
+          fi
 
       - name: Upload assets and publish release
         env:

@@ -172,9 +172,11 @@ def _to_offset(loads, vaddr):
 
 
 def parse_elf(path):
-    data = Path(path).read_bytes()
-    if data[:4] != ELF_MAGIC:
-        return None
+    with open(path, 'rb') as handle:
+        header = handle.read(4)
+        if header != ELF_MAGIC:
+            return None
+        data = header + handle.read()
     if len(data) < 52:
         raise ValueError('file is truncated')
     elf_class, encoding = data[4], data[5]
