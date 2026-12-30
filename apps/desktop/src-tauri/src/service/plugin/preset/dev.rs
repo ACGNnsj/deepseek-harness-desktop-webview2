@@ -26,7 +26,7 @@ pub(super) struct DevPluginCandidate {
 }
 
 #[cfg(debug_assertions)]
-pub(super) fn dev_plugins_root() -> PathBuf {
+pub(in crate::service::plugin) fn dev_plugins_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")

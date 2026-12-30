@@ -8,7 +8,7 @@ use super::*;
 ///
 /// 版本豁免授权（`allow-version`，见 [`super::allow_version_exemptions`]）同样走
 /// 这个形状：dsh 在转发给 pnpm 之前先拦下该动词，`--profile` 的拼装完全一致。
-pub(super) fn single_plugin_args(
+pub(in crate::service::plugin::install) fn single_plugin_args(
     profile: &str,
     action: &str,
     sub_args: &[String],

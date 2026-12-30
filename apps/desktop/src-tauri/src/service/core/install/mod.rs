@@ -225,13 +225,13 @@ pub fn install_dir(app: &AppHandle, core_asar: bool, version: &str) -> std::path
 }
 
 
-mod npm;
+mod npm_install;
 mod pkg;
 #[cfg(test)]
 mod tests;
 
-pub use npm::{install_into, resolve_target};
-pub(crate) use npm::install_into_with_registry;
-use npm::*;
-pub(crate) use pkg::{publish_pkg_directory_payload, recover_interrupted_pkg_commits};
+pub use npm_install::{install_into, resolve_target};
+pub(crate) use npm_install::install_into_with_registry;
+use npm_install::*;
+pub(crate) use pkg::recover_interrupted_pkg_commits;
 use pkg::*;
