@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Check, FolderOpen, Icon, Input, LogoGithub, PathValue, Pill, Plus, Switch, Tag, Text, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, FolderOpen, Icon, Input, LogoGithub, PathValue, Pill, Plus, Switch, Tag, Text, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
