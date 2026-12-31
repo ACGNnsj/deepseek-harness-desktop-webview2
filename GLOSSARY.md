@@ -65,3 +65,17 @@ _Avoid_: attempt epoch, cancel token
 **Outbound Tunnel**:
 The local loopback stream and **Remote Gateway** outbound entry pairing a **Remote Machine**'s remote **Harness Core** port to a local URL for desktop windows.
 _Avoid_: forward leg, ssh proxy
+
+### Setting Transaction
+
+**Setting Transaction**:
+A two-phase commit boundary that stages only the **Staged Diff** of a desktop setting mutation, applies paired external resources (such as CLI shims and user PATH entries), rolls back the setting diff before restoring resources on failure, and emits `setting_updated` only after both phases succeed.
+_Avoid_: staged save dance, manual rollback block
+
+**Staged Diff**:
+The minimal field-level delta between a transaction's initial setting snapshot and its attempted target state, applied or restored against the latest store value so concurrent writes to unrelated settings are never overwritten.
+_Avoid_: partial snapshot, patch blob
+
+**CLI Sync Scope**:
+The zero-sized lock proof passed into `cli::with_cli_sync` closures whose methods serialize **Setting Transaction** commits, shim/PATH synchronization, and full CLI revocation under `CLI_SYNC_LOCK` without exposing unlocked or re-entrant `*_locked` helpers.
+_Avoid_: sync lock guard, locked helper
