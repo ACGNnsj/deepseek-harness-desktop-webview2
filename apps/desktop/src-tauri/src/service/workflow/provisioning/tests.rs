@@ -44,15 +44,15 @@ impl FakeHost {
                 active_version: Some(version.into()),
                 installed_version: Some(version.into()),
                 managed_version: Some(version.into()),
-                record_commit: Some("commit-old".into()),
-                record_tag: Some(format!("dsh-{version}-commit-old")),
+                record_commit: Some("oldcommit".into()),
+                record_tag: Some(format!("dsh-{version}-oldcommit")),
                 active_slot_is_managed_npm: false,
                 active_slot_is_pkg_ready: false,
             },
             redirection_guard_err: None,
             install_lock: tokio::sync::Mutex::new(()),
             core_transition_busy: false,
-            latest_pkg: Ok(pkg_release(version, "commit-old", Some("sha256"))),
+            latest_pkg: Ok(pkg_release(version, "oldcommit", Some("sha256"))),
             pkg_tags: Ok(Vec::new()),
             pkg_release_tags: HashMap::new(),
             latest_npm: Ok(Some(version.into())),
@@ -380,9 +380,9 @@ async fn install_dependencies_core_asar_handles_local_core_stale_record_and_miss
     // Local active at 0.3.1 with stale managed record -> same version 0.3.1 is NOT re-downloaded
     let mut host = FakeHost::ready_core_asar("0.3.1");
     host.state.local_active = true;
-    host.state.record_commit = Some("old-commit".into());
-    host.state.record_tag = Some("dsh-0.3.1-old".into());
-    host.latest_pkg = Ok(pkg_release("0.3.1", "new-commit", Some("d")));
+    host.state.record_commit = Some("oldcommit".into());
+    host.state.record_tag = Some("dsh-0.3.1-oldcommit".into());
+    host.latest_pkg = Ok(pkg_release("0.3.1", "newcommit", Some("d")));
     assert!(!install_dependencies(&host).await.unwrap());
     assert!(host.executed_plans().is_empty());
     assert!(host.healed_identities.lock().unwrap().is_empty());
@@ -398,7 +398,7 @@ async fn install_dependencies_core_asar_handles_local_core_stale_record_and_miss
 
     // Rate-limited (missing digest) -> keeps local install, does not execute
     let mut rate_limited = FakeHost::ready_core_asar("0.3.1");
-    rate_limited.latest_pkg = Ok(pkg_release("0.3.2", "new-commit", None));
+    rate_limited.latest_pkg = Ok(pkg_release("0.3.2", "newcommit", None));
     assert!(!install_dependencies(&rate_limited).await.unwrap());
     assert!(rate_limited.executed_plans().is_empty());
 }
@@ -492,4 +492,14 @@ async fn install_dependencies_npm_directory_preserves_higher_version_and_updates
         host.executed_plans().as_slice(),
         [CoreInstallPlan::DirectoryCore(Some(v))] if v == "0.3.3"
     ));
+}
+
+#[tokio::test]
+async fn install_dependencies_pkg_directory_uses_managed_version_when_local_core_is_active() {
+    let mut host = FakeHost::pkg_directory(Some("0.3.1"), true, true);
+    host.state.local_active = true;
+    host.state.managed_version = Some("0.3.2".into());
+    host.latest_pkg = Ok(pkg_release("0.3.2", "c32", Some("d")));
+    assert!(!install_dependencies(&host).await.unwrap());
+    assert!(host.executed_plans().is_empty());
 }

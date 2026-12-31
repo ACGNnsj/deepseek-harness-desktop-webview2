@@ -65,6 +65,16 @@ impl LocalStateSnapshot {
             DeliveryMode::CoreAsar | DeliveryMode::PkgDirectory
         )
     }
+
+    fn update_baseline_version(&self) -> Option<&str> {
+        if self.local_active {
+            self.managed_version
+                .as_deref()
+                .or(self.installed_version.as_deref())
+        } else {
+            self.installed_version.as_deref()
+        }
+    }
 }
 
 /// 需要在 `core_transition` 互斥锁下执行的幂等收尾动作。
@@ -112,6 +122,18 @@ enum UpdatePrompt {
     PreviewActive,
     NotNewer,
     Available,
+}
+
+struct PlannedInstall {
+    plan: CoreInstallPlan,
+    need_install: bool,
+    optional_pkg_repair: bool,
+}
+
+struct PkgDirectoryPlan {
+    target_version: Option<String>,
+    need_install: bool,
+    high_version: Option<String>,
 }
 
 fn version_order(candidate: Option<&str>, baseline: Option<&str>) -> Option<Ordering> {
@@ -180,12 +202,6 @@ fn can_defer_pkg_repair_failure(optional_pkg_repair: bool, failure: &InstallFail
         && (!failure.service_was_running || failure.service_restored)
 }
 
-struct PkgDirectoryPlan {
-    target_version: Option<String>,
-    need_install: bool,
-    high_version: Option<String>,
-}
-
 fn compute_pkg_directory_target(
     state: &LocalStateSnapshot,
     latest_version: Option<&str>,
@@ -216,7 +232,7 @@ fn compute_pkg_directory_target(
         return (Some(latest.to_string()), true);
     }
     let Some(latest) = latest else {
-        return (None, !state.dsh_files_ok);
+        return (None, false);
     };
     if let Some(newer) = preserve_installed_version(
         state.installed_version.as_deref(),
@@ -224,7 +240,6 @@ fn compute_pkg_directory_target(
         Some(latest),
     ) {
         let needs_repair = state.active_slot_is_managed_npm
-            && state.dsh_files_ok
             && !state.active_slot_is_pkg_ready
             && installed_version_has_pkg_release;
         return if needs_repair {
@@ -233,9 +248,8 @@ fn compute_pkg_directory_target(
             (None, false)
         };
     }
-    let needs_repair =
-        state.active_slot_is_managed_npm && state.dsh_files_ok && !state.active_slot_is_pkg_ready;
-    let needs_update = !state.dsh_files_ok || state.installed_version.as_deref() != Some(latest);
+    let needs_repair = state.active_slot_is_managed_npm && !state.active_slot_is_pkg_ready;
+    let needs_update = state.update_baseline_version() != Some(latest);
     if needs_update || needs_repair {
         (Some(latest.to_string()), true)
     } else {
@@ -269,7 +283,8 @@ async fn plan_pkg_directory<H: ProvisioningHost>(
         None
     };
     let release_lookup = repair_release_version.as_deref().or_else(|| {
-        (state.active_slot_is_managed_npm
+        (latest_fetched
+            && state.active_slot_is_managed_npm
             && state.dsh_files_ok
             && !state.active_slot_is_pkg_ready
             && state.installed_version.is_some()
@@ -311,6 +326,170 @@ async fn plan_pkg_directory<H: ProvisioningHost>(
         target_version,
         need_install,
         high_version,
+    }
+}
+
+async fn plan_core_asar_install<H: ProvisioningHost>(
+    host: &H,
+    state: &LocalStateSnapshot,
+) -> PlannedInstall {
+    let latest = host.fetch_latest_pkg().await;
+    let latest_version = latest
+        .as_ref()
+        .ok()
+        .and_then(|info| download::parse_version_from_tag(&info.tag));
+    let preserve_installed = preserve_installed_version(
+        state.installed_version.as_deref(),
+        state.managed_version.as_deref(),
+        latest_version.as_deref(),
+    );
+    if let Some(preserved) = preserve_installed {
+        log::info!("Keeping installed dsh version: {preserved}");
+        return PlannedInstall {
+            plan: CoreInstallPlan::AuxiliaryOnly,
+            need_install: false,
+            optional_pkg_repair: false,
+        };
+    }
+
+    let need_install = match &latest {
+        Ok(latest_info) if state.dsh_files_ok => {
+            check_core_asar_update_needed(host, state, latest_info).await
+        }
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("Failed to check latest dsh release info, keeping local install: {e}");
+            !state.dsh_files_ok
+        }
+    };
+    let plan = if need_install {
+        CoreInstallPlan::CoreAsar(latest.ok())
+    } else {
+        CoreInstallPlan::AuxiliaryOnly
+    };
+    PlannedInstall {
+        plan,
+        need_install,
+        optional_pkg_repair: false,
+    }
+}
+
+async fn check_core_asar_update_needed<H: ProvisioningHost>(
+    host: &H,
+    state: &LocalStateSnapshot,
+    latest: &download::LatestDshPkg,
+) -> bool {
+    let legacy_tags = if state.record_tag.is_none() && !state.local_active {
+        host.fetch_pkg_tags().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    match resolve_installed_update(
+        state.local_active,
+        state.record_commit.as_deref(),
+        state.record_tag.as_deref(),
+        state.update_baseline_version(),
+        latest,
+        &legacy_tags,
+    ) {
+        download::UpdateCheck::UpToDate | download::UpdateCheck::HealUpToDate => {
+            if !state.local_active
+                && (state.record_tag.as_deref() != Some(latest.tag.as_str())
+                    || state.record_commit.as_deref() != Some(latest.commit.as_str()))
+            {
+                log::info!(
+                    "Installed Harness files already at latest release, healing stale record: {} ({})",
+                    latest.tag,
+                    latest.commit
+                );
+                host.heal_pkg_identity(latest.commit.clone(), latest.tag.clone());
+            }
+            false
+        }
+        download::UpdateCheck::UpdateAvailable => {
+            if latest.digest.is_none() {
+                log::warn!(
+                    "New dsh release {} found but trusted digest unavailable (API rate-limited), keeping local install",
+                    latest.tag
+                );
+                false
+            } else {
+                true
+            }
+        }
+    }
+}
+
+async fn plan_pkg_directory_install<H: ProvisioningHost>(
+    host: &H,
+    state: &LocalStateSnapshot,
+) -> Result<PlannedInstall, String> {
+    let pkg_plan = plan_pkg_directory(host, state).await;
+    if pkg_plan.need_install && pkg_plan.target_version.is_none() {
+        let version = pkg_plan
+            .high_version
+            .as_deref()
+            .or(state.managed_version.as_deref())
+            .unwrap_or("<unknown>");
+        return Err(format!(
+            "CORE_REPAIR_UNAVAILABLE: installed directory core {version} is damaged or incomplete and no published deepseek-harness-pkg 0.3 release can repair it; refusing to mark installed or downgrade automatically"
+        ));
+    }
+    let optional_pkg_repair = state.all_runtime_files_ready()
+        && pkg_plan.need_install
+        && pkg_plan.target_version.is_some()
+        && state.active_slot_is_managed_npm
+        && !state.active_slot_is_pkg_ready;
+    let plan = if pkg_plan.need_install {
+        CoreInstallPlan::DirectoryCore(pkg_plan.target_version)
+    } else {
+        CoreInstallPlan::AuxiliaryOnly
+    };
+    Ok(PlannedInstall {
+        plan,
+        need_install: pkg_plan.need_install,
+        optional_pkg_repair,
+    })
+}
+
+async fn plan_npm_directory_install<H: ProvisioningHost>(
+    host: &H,
+    state: &LocalStateSnapshot,
+) -> PlannedInstall {
+    let latest = host.fetch_latest_npm().await;
+    let latest_version = latest.as_ref().ok().cloned().flatten();
+    let update_version = state.update_baseline_version();
+    if version_order(update_version, latest_version.as_deref()) == Some(Ordering::Greater) {
+        log::info!(
+            "Keeping installed dsh version above the latest npm release: {}",
+            update_version.unwrap_or_default()
+        );
+        return PlannedInstall {
+            plan: CoreInstallPlan::AuxiliaryOnly,
+            need_install: false,
+            optional_pkg_repair: false,
+        };
+    }
+
+    let need_install = match (&latest, &latest_version) {
+        (Err(error), _) if state.dsh_files_ok => {
+            log::warn!("Failed to check the latest dsh version, keeping local install: {error}");
+            false
+        }
+        (Err(_), _) => true,
+        (_, Some(version)) if state.dsh_files_ok => update_version != Some(version.as_str()),
+        (_, Some(_)) => true,
+        _ => !state.dsh_files_ok,
+    };
+    let plan = if need_install {
+        CoreInstallPlan::DirectoryCore(latest_version)
+    } else {
+        CoreInstallPlan::AuxiliaryOnly
+    };
+    PlannedInstall {
+        plan,
+        need_install,
+        optional_pkg_repair: false,
     }
 }
 
@@ -451,170 +630,13 @@ pub async fn install_dependencies<H: ProvisioningHost>(host: &H) -> Result<bool,
         return Ok(false);
     }
 
-    let (core_plan, dsh_need_install, optional_pkg_repair) = match state.delivery_mode {
-        DeliveryMode::CoreAsar => {
-            let latest = host.fetch_latest_pkg().await;
-            let latest_version = latest
-                .as_ref()
-                .ok()
-                .and_then(|info| download::parse_version_from_tag(&info.tag));
-            let preserve_installed = preserve_installed_version(
-                state.installed_version.as_deref(),
-                state.managed_version.as_deref(),
-                latest_version.as_deref(),
-            );
-            let dsh_latest = if preserve_installed.is_some() {
-                log::info!(
-                    "Keeping installed dsh version: {}",
-                    preserve_installed
-                        .as_deref()
-                        .or(state.installed_version.as_deref())
-                        .unwrap_or_default()
-                );
-                None
-            } else {
-                Some(latest)
-            };
-            let need = match dsh_latest.as_ref() {
-                None => false,
-                Some(Ok(latest)) if state.dsh_files_ok => {
-                    let legacy_tags = if state.record_tag.is_none() && !state.local_active {
-                        host.fetch_pkg_tags().await.unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    let update_version = if state.local_active {
-                        state
-                            .managed_version
-                            .as_deref()
-                            .or(state.installed_version.as_deref())
-                    } else {
-                        state.installed_version.as_deref()
-                    };
-                    match resolve_installed_update(
-                        state.local_active,
-                        state.record_commit.as_deref(),
-                        state.record_tag.as_deref(),
-                        update_version,
-                        latest,
-                        &legacy_tags,
-                    ) {
-                        download::UpdateCheck::UpToDate | download::UpdateCheck::HealUpToDate => {
-                            if !state.local_active
-                                && (state.record_tag.as_deref() != Some(latest.tag.as_str())
-                                    || state.record_commit.as_deref()
-                                        != Some(latest.commit.as_str()))
-                            {
-                                log::info!(
-                                    "Installed Harness files already at latest release, healing stale record: {} ({})",
-                                    latest.tag,
-                                    latest.commit
-                                );
-                                host.heal_pkg_identity(latest.commit.clone(), latest.tag.clone());
-                            }
-                            false
-                        }
-                        download::UpdateCheck::UpdateAvailable => {
-                            if latest.digest.is_none() {
-                                log::warn!(
-                                    "New dsh release {} found but trusted digest unavailable (API rate-limited), keeping local install",
-                                    latest.tag
-                                );
-                                false
-                            } else {
-                                true
-                            }
-                        }
-                    }
-                }
-                Some(Ok(_)) => true,
-                Some(Err(e)) => {
-                    log::warn!(
-                        "Failed to check latest dsh release info, keeping local install: {}",
-                        e
-                    );
-                    !state.dsh_files_ok
-                }
-            };
-            let plan = if need {
-                CoreInstallPlan::CoreAsar(dsh_latest.and_then(Result::ok))
-            } else {
-                CoreInstallPlan::AuxiliaryOnly
-            };
-            (plan, need, false)
-        }
-        DeliveryMode::PkgDirectory => {
-            let pkg_plan = plan_pkg_directory(host, &state).await;
-            if pkg_plan.need_install && pkg_plan.target_version.is_none() {
-                let version = pkg_plan
-                    .high_version
-                    .as_deref()
-                    .or(state.managed_version.as_deref())
-                    .unwrap_or("<unknown>");
-                return Err(format!(
-                    "CORE_REPAIR_UNAVAILABLE: installed directory core {version} is damaged or incomplete and no published deepseek-harness-pkg 0.3 release can repair it; refusing to mark installed or downgrade automatically"
-                ));
-            }
-            let optional_repair = state.all_runtime_files_ready()
-                && pkg_plan.need_install
-                && pkg_plan.target_version.is_some()
-                && state.active_slot_is_managed_npm
-                && !state.active_slot_is_pkg_ready;
-            let plan = if pkg_plan.need_install {
-                CoreInstallPlan::DirectoryCore(pkg_plan.target_version)
-            } else {
-                CoreInstallPlan::AuxiliaryOnly
-            };
-            (plan, pkg_plan.need_install, optional_repair)
-        }
-        DeliveryMode::NpmDirectory => {
-            let latest = host.fetch_latest_npm().await;
-            let latest_version = latest.as_ref().ok().cloned().flatten();
-            let update_version = if state.local_active {
-                state
-                    .managed_version
-                    .as_deref()
-                    .or(state.installed_version.as_deref())
-            } else {
-                state.installed_version.as_deref()
-            };
-            let preserve_installed =
-                version_order(update_version, latest_version.as_deref()) == Some(Ordering::Greater);
-            if preserve_installed {
-                log::info!(
-                    "Keeping installed dsh version above the latest npm release: {}",
-                    update_version.unwrap_or_default()
-                );
-            }
-            let target = (!preserve_installed).then_some(latest_version).flatten();
-            let need = if preserve_installed {
-                false
-            } else {
-                match (&latest, &target) {
-                    (Err(error), _) if state.dsh_files_ok => {
-                        log::warn!(
-                            "Failed to check the latest dsh version, keeping local install: {error}"
-                        );
-                        false
-                    }
-                    (Err(_), _) => true,
-                    (_, Some(version)) if state.dsh_files_ok => {
-                        update_version != Some(version.as_str())
-                    }
-                    (_, Some(_)) => true,
-                    _ => !state.dsh_files_ok,
-                }
-            };
-            let plan = if need {
-                CoreInstallPlan::DirectoryCore(target)
-            } else {
-                CoreInstallPlan::AuxiliaryOnly
-            };
-            (plan, need, false)
-        }
+    let planned = match state.delivery_mode {
+        DeliveryMode::CoreAsar => plan_core_asar_install(host, &state).await,
+        DeliveryMode::PkgDirectory => plan_pkg_directory_install(host, &state).await?,
+        DeliveryMode::NpmDirectory => plan_npm_directory_install(host, &state).await,
     };
 
-    if !dsh_need_install && state.npm_ok && state.pnpm_ok && state.git_ok {
+    if !planned.need_install && state.npm_ok && state.pnpm_ok && state.git_ok {
         log::info!("Dependencies already installed and up to date, skipping installation");
         if !state.store_installed {
             host.mark_store_installed();
@@ -625,10 +647,11 @@ pub async fn install_dependencies<H: ProvisioningHost>(host: &H) -> Result<bool,
 
     log::info!("Dependencies missing or outdated, starting installation process");
     host.set_and_emit_status(Status::Installing);
-    let updated = match host.execute_install(core_plan).await {
+    let updated = match host.execute_install(planned.plan).await {
         Ok(updated) => updated,
         Err(failure) => {
-            let deferred_repair = can_defer_pkg_repair_failure(optional_pkg_repair, &failure);
+            let deferred_repair =
+                can_defer_pkg_repair_failure(planned.optional_pkg_repair, &failure);
             if failure.service_restored {
                 host.set_and_emit_status(Status::Running);
             } else {
