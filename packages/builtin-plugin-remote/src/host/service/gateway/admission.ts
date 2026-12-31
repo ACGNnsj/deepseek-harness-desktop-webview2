@@ -31,7 +31,7 @@ export function prepareHttpForwardHeaders(entry: GatewayEntry, request: Incoming
 
 export async function admitHttpRequest(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, response: ServerResponse): Promise<HttpAdmission> {
   const url = new URL(request.url ?? '/', 'http://gateway.invalid')
-  const manifest = url.pathname === '/manifest.webmanifest' && (request.method === 'GET' || request.method === 'HEAD')
+  const manifest = isManifestRequest(url, request.method)
   if (isCrossSiteRequest(entry.kind, request.headers, entry.publicHost?.(), manifest)) {
     writeDenied(request, response, CROSS_SITE_REASON)
     state.emit(entry, 'source', `已拦下跨站来源请求：${request.method ?? 'GET'} ${request.url ?? '/'}`)
@@ -53,21 +53,10 @@ export async function admitHttpRequest(state: GatewayState, entry: GatewayEntry,
     writeDenied(request, response, DENIED_REASON)
     return { kind: 'handled' }
   }
-
-  const pairing = url.pathname === '/' && url.searchParams.get('pair') === '1'
-  if (entry.kind !== 'outbound' && isAuthConfigured(policy) && pairing && request.method === 'GET' && !url.searchParams.has(AUTH_QUERY)) {
-    response.setHeader('set-cookie', `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`)
-    writeAuthChallenge(request, response, undefined, 401, 0)
+  if (handlePairingPrompt(entry, policy, url, request, response))
     return { kind: 'handled' }
-  }
 
-  const exchange = entry.kind !== 'outbound'
-    && isAuthConfigured(policy)
-    && (source !== 'loopback' || isSessionOrDeviceTokenPrefix(url.searchParams.get(AUTH_QUERY) ?? undefined) || pairing)
-    && url.pathname === '/'
-    && ((request.method === 'GET' && url.searchParams.has(AUTH_QUERY)) || isLoginSubmission(request))
-
-  if (decision === 'authenticate' || exchange) {
+  if (decision === 'authenticate' || shouldExchangeSession(entry, policy, source, url, request)) {
     if (policy === undefined || !await admitAuthenticated(state, entry, request, response, source, policy))
       return { kind: 'handled' }
   }
@@ -93,6 +82,39 @@ export function admitUpgradeRequest(state: GatewayState, entry: GatewayEntry, re
     }
   }
   return { kind: 'admit', source, session }
+}
+
+function isManifestRequest(url: URL, method: string | undefined): boolean {
+  return url.pathname === '/manifest.webmanifest' && (method === 'GET' || method === 'HEAD')
+}
+
+function isPairingRoot(url: URL): boolean {
+  return url.pathname === '/' && url.searchParams.get('pair') === '1'
+}
+
+function handlePairingPrompt(entry: GatewayEntry, policy: RemoteAuthPolicy | undefined, url: URL, request: IncomingMessage, response: ServerResponse): boolean {
+  if (entry.kind === 'outbound' || !isAuthConfigured(policy) || !isPairingRoot(url))
+    return false
+  if (request.method !== 'GET' || url.searchParams.has(AUTH_QUERY))
+    return false
+  response.setHeader('set-cookie', `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`)
+  writeAuthChallenge(request, response, undefined, 401, 0)
+  return true
+}
+
+function shouldExchangeSession(entry: GatewayEntry, policy: RemoteAuthPolicy | undefined, source: RemoteSourceClass, url: URL, request: IncomingMessage): boolean {
+  if (entry.kind === 'outbound' || !isAuthConfigured(policy) || url.pathname !== '/')
+    return false
+  const nonLoopbackOrExplicit = source !== 'loopback' || isSessionOrDeviceTokenPrefix(url.searchParams.get(AUTH_QUERY) ?? undefined) || isPairingRoot(url)
+  return nonLoopbackOrExplicit && ((request.method === 'GET' && url.searchParams.has(AUTH_QUERY)) || isLoginSubmission(request))
+}
+
+function matchesAuthCredential(policy: RemoteAuthPolicy, candidate: string | undefined): boolean {
+  if (tokenMatches(candidate, policy.linkToken))
+    return true
+  if (candidate === undefined)
+    return false
+  return policy.consumePairingCode?.(candidate) ?? tokenMatches(candidate, policy.pairingCode ?? null)
 }
 
 function handleDeviceSessionEndpoint(state: GatewayState, request: IncomingMessage, response: ServerResponse, policy: RemoteAuthPolicy | undefined): void {
@@ -122,7 +144,7 @@ async function admitAuthenticated(state: GatewayState, entry: GatewayEntry, requ
   const bucket = rateLimitKeyOf(source, request.socket.remoteAddress, tunnelClientIpOf(request.headers))
   const url = new URL(request.url ?? '/', 'http://gateway.invalid')
   const provided = request.method === 'GET' && url.pathname === '/' ? url.searchParams.get(AUTH_QUERY) ?? undefined : undefined
-  const pairing = url.pathname === '/' && url.searchParams.get('pair') === '1'
+  const pairing = isPairingRoot(url)
   const authenticated = !pairing && verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, now)
 
   if (verifyDeviceSession(provided, policy.sessionSecret, now) || (authenticated && isSessionOrDeviceTokenPrefix(provided))) {
@@ -139,28 +161,54 @@ async function admitAuthenticated(state: GatewayState, entry: GatewayEntry, requ
     return false
   }
   if (request.method === 'GET' && url.pathname === '/' && url.searchParams.has(AUTH_QUERY)) {
-    if (tokenMatches(provided, policy.linkToken) || (provided !== undefined && (policy.consumePairingCode?.(provided) ?? tokenMatches(provided, policy.pairingCode ?? null)))) {
-      state.authFailures.delete(bucket)
-      writeSessionRedirect(response, policy, url.pathname, now, entry.kind === 'tunnel')
-      return false
-    }
-    failAuth(state, bucket, now, request, response, '链接已失效，请输入新的配对码。')
+    handleQueryTokenAuth(state, entry, bucket, now, url, provided, policy, request, response)
     return false
   }
   if (isLoginSubmission(request)) {
-    const submitted = parseFormField(await readFormBody(request), LOGIN_FIELD)
-    const latest = entry.auth?.()
-    const completedAt = state.now()
-    if (submitted !== undefined && isAuthConfigured(latest) && (tokenMatches(submitted, latest.linkToken) || (latest.consumePairingCode?.(submitted) ?? tokenMatches(submitted, latest.pairingCode ?? null)))) {
-      state.authFailures.delete(bucket)
-      writeSessionRedirect(response, latest, pairing ? '/' : `${url.pathname}${url.search}`, completedAt, entry.kind === 'tunnel')
-      return false
-    }
-    failAuth(state, bucket, completedAt, request, response, '配对码不正确或已失效。')
+    await handleFormLoginAuth(state, entry, bucket, url, pairing, request, response)
     return false
   }
   writeAuthChallenge(request, response, undefined, 401, 0)
   return false
+}
+
+function handleQueryTokenAuth(
+  state: GatewayState,
+  entry: GatewayEntry,
+  bucket: string,
+  now: number,
+  url: URL,
+  provided: string | undefined,
+  policy: RemoteAuthPolicy,
+  request: IncomingMessage,
+  response: ServerResponse,
+): void {
+  if (matchesAuthCredential(policy, provided)) {
+    state.authFailures.delete(bucket)
+    writeSessionRedirect(response, policy, url.pathname, now, entry.kind === 'tunnel')
+    return
+  }
+  failAuth(state, bucket, now, request, response, '链接已失效，请输入新的配对码。')
+}
+
+async function handleFormLoginAuth(
+  state: GatewayState,
+  entry: GatewayEntry,
+  bucket: string,
+  url: URL,
+  pairing: boolean,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const submitted = parseFormField(await readFormBody(request), LOGIN_FIELD)
+  const latest = entry.auth?.()
+  const completedAt = state.now()
+  if (submitted !== undefined && isAuthConfigured(latest) && matchesAuthCredential(latest, submitted)) {
+    state.authFailures.delete(bucket)
+    writeSessionRedirect(response, latest, pairing ? '/' : `${url.pathname}${url.search}`, completedAt, entry.kind === 'tunnel')
+    return
+  }
+  failAuth(state, bucket, completedAt, request, response, '配对码不正确或已失效。')
 }
 
 function isLoginSubmission(request: IncomingMessage): boolean {

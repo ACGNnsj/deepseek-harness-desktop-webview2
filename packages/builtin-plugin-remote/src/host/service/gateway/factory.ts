@@ -11,17 +11,9 @@ import { handleUpgrade } from './upgrade'
 
 export type { GatewayDeps } from './state'
 
-export type RemoteGateway = {
-  start: (options: RemoteGatewayStartOptions) => Promise<RemoteGatewayEntryStatus>
-  stop: (id: string) => Promise<void>
-  revoke: () => void
-  status: (id: string) => RemoteGatewayEntryStatus | undefined
-  list: () => RemoteGatewayEntryStatus[]
-  subscribe: (listener: (event: RemoteGatewayEvent) => void) => () => void
-  dispose: () => Promise<void>
-}
+export type RemoteGateway = ReturnType<typeof createGateway>
 
-export function createGateway(deps?: GatewayDeps): RemoteGateway {
+export function createGateway(deps?: GatewayDeps) {
   const state = createGatewayState(deps)
 
   return {
