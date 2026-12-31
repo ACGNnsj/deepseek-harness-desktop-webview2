@@ -1,6 +1,7 @@
 pub mod activation;
 pub mod autostart;
 pub mod builder;
+pub mod cleanup;
 pub mod deep_link;
 #[cfg(windows)]
 pub(crate) mod hidden_console;

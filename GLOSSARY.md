@@ -79,3 +79,13 @@ _Avoid_: partial snapshot, patch blob
 **CLI Sync Scope**:
 The zero-sized lock proof passed into `cli::with_cli_sync` closures whose methods serialize **Setting Transaction** commits, shim/PATH synchronization, and full CLI revocation under `CLI_SYNC_LOCK` without exposing unlocked or re-entrant `*_locked` helpers.
 _Avoid_: sync lock guard, locked helper
+
+### Desktop Cleanup
+
+**Desktop Cleanup**:
+The desktop-layer orchestration (`desktop::cleanup`) that pairs inactive **Harness Core** slot reclamation with idle WebView browser-guest cache removal behind a two-method `preview()` / `execute()` interface.
+_Avoid_: core cleanup command, guest purge helper
+
+**Cleanup Scope Guard**:
+The pre-deletion count check in **Desktop Cleanup** that acquires the core-transition lock, re-scans inactive core slots and idle guest directories, and aborts with `CLEANUP_SCOPE_CHANGED` before deleting anything if the candidate counts drift from the user-confirmed preview.
+_Avoid_: scope check, count assert
