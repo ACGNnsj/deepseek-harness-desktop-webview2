@@ -142,6 +142,7 @@ overrides:
   react-aria-components: 1.22.1
   react-stately: 3.51.0
   terser: 5.51.3
+  'ws@>=7.0.0 <7.5.14': '^7.5.14'
 
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': patches/@tauri-apps__plugin-http@2.10.0.patch
