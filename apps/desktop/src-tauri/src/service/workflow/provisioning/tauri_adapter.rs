@@ -17,20 +17,20 @@ use super::{
     CoreInstallPlan, CoreTransitionAction, DeliveryMode, LocalStateSnapshot, ProvisioningHost,
 };
 
-pub struct TauriProvisioningHost<'a> {
-    app_handle: &'a AppHandle,
-    ctx: Option<&'a ProfileCtx>,
+pub struct TauriProvisioningHost {
+    app_handle: AppHandle,
+    ctx: Option<ProfileCtx>,
 }
 
-impl<'a> TauriProvisioningHost<'a> {
-    pub fn for_app(app_handle: &'a AppHandle) -> Self {
+impl TauriProvisioningHost {
+    pub fn for_app(app_handle: AppHandle) -> Self {
         Self {
             app_handle,
             ctx: None,
         }
     }
 
-    pub fn for_profile(app_handle: &'a AppHandle, ctx: &'a ProfileCtx) -> Self {
+    pub fn for_profile(app_handle: AppHandle, ctx: ProfileCtx) -> Self {
         Self {
             app_handle,
             ctx: Some(ctx),
@@ -110,25 +110,23 @@ fn capture_local_state(app_handle: &AppHandle) -> LocalStateSnapshot {
     }
 }
 
-impl ProvisioningHost for TauriProvisioningHost<'_> {
+impl ProvisioningHost for TauriProvisioningHost {
     type InstallGuard<'a>
         = tokio::sync::MutexGuard<'a, ()>
     where
         Self: 'a;
 
     fn escape_inherited_redirection_guard(&self) -> Result<(), String> {
-        workflow::escape_inherited_redirection_guard(self.app_handle)
+        workflow::escape_inherited_redirection_guard(&self.app_handle)
     }
 
     fn try_lock_install(&self) -> Option<Self::InstallGuard<'_>> {
-        let services = ensure_services(self.app_handle);
-        // `services` is a `tauri::State<'_, AppServices>` whose reference lives as long as
-        // `self.app_handle`, so `inner()` preserves the borrow lifetime cleanly.
+        let services = ensure_services(&self.app_handle);
         services.inner().desktop.install_lock.try_lock().ok()
     }
 
     async fn recover_interrupted_pkg_commits(&self) {
-        core::recover_interrupted_pkg_commits(self.app_handle).await;
+        core::recover_interrupted_pkg_commits(&self.app_handle).await;
     }
 
     async fn inspect_local_state(&self) -> Result<LocalStateSnapshot, String> {
@@ -139,41 +137,41 @@ impl ProvisioningHost for TauriProvisioningHost<'_> {
     }
 
     async fn fetch_latest_pkg(&self) -> Result<download::LatestDshPkg, String> {
-        download::fetch_latest_dsh_pkg_info(self.app_handle).await
+        download::fetch_latest_dsh_pkg_info(&self.app_handle).await
     }
 
     async fn fetch_pkg_tags(&self) -> Result<Vec<(String, String)>, String> {
-        download::fetch_dsh_pkg_tags(self.app_handle).await
+        download::fetch_dsh_pkg_tags(&self.app_handle).await
     }
 
     async fn pkg_release_tag_for_version(&self, version: &str) -> Result<Option<String>, String> {
-        core::pkg_release_tag_for_version(self.app_handle, version).await
+        core::pkg_release_tag_for_version(&self.app_handle, version).await
     }
 
     async fn fetch_latest_npm(&self) -> Result<Option<String>, String> {
-        npm::fetch_latest(self.app_handle).await
+        npm::fetch_latest(&self.app_handle).await
     }
 
     fn try_with_core_transition(&self, action: CoreTransitionAction) -> bool {
         let Ok(_transition) =
-            workflow::try_acquire_core_transition(&ensure_services(self.app_handle).workflow)
+            workflow::try_acquire_core_transition(&ensure_services(&self.app_handle).workflow)
         else {
             return false;
         };
         match action {
             CoreTransitionAction::RecordMappings => {
-                download::record_mappings(self.app_handle);
+                download::record_mappings(&self.app_handle);
             }
             CoreTransitionAction::HealInstalledAndSyncCli => {
-                config::update_store_dat_setting(self.app_handle, |setting| {
+                config::update_store_dat_setting(&self.app_handle, |setting| {
                     setting.installed = true;
                 });
-                if let Err(e) = cli::sync_from_settings(self.app_handle) {
+                if let Err(e) = cli::sync_from_settings(&self.app_handle) {
                     log::warn!("cli link sync failed: {e}");
                 }
             }
             CoreTransitionAction::SyncCliLink => {
-                if let Err(e) = cli::sync_from_settings(self.app_handle) {
+                if let Err(e) = cli::sync_from_settings(&self.app_handle) {
                     log::warn!("cli link sync failed: {e}");
                 }
             }
@@ -182,24 +180,24 @@ impl ProvisioningHost for TauriProvisioningHost<'_> {
     }
 
     fn heal_pkg_identity(&self, commit: String, tag: String) {
-        config::set_dsh_pkg_identity(self.app_handle, commit, tag);
+        config::set_dsh_pkg_identity(&self.app_handle, commit, tag);
     }
 
     fn mark_store_installed(&self) {
-        config::update_store_dat_setting(self.app_handle, |setting| setting.installed = true);
+        config::update_store_dat_setting(&self.app_handle, |setting| setting.installed = true);
     }
 
     fn set_and_emit_status(&self, status: Status) {
-        if let Some(ctx) = self.ctx {
+        if let Some(ctx) = &self.ctx {
             workflow::status::set_status(ctx, status);
-            workflow::status::emit_status(ctx, self.app_handle);
+            workflow::status::emit_status(ctx, &self.app_handle);
         }
     }
 
     async fn execute_install(&self, plan: CoreInstallPlan) -> Result<bool, InstallFailure> {
-        let ctx = self
-            .ctx
-            .ok_or_else(|| InstallFailure::from("PROFILE_CTX_MISSING: install requires window profile".to_string()))?;
-        workflow::install(ctx, self.app_handle, plan).await
+        let ctx = self.ctx.as_ref().ok_or_else(|| {
+            InstallFailure::from("PROFILE_CTX_MISSING: install requires window profile".to_string())
+        })?;
+        workflow::install(ctx, &self.app_handle, plan).await
     }
 }

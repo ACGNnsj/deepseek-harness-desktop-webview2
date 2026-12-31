@@ -11,7 +11,7 @@ use crate::service::workflow::provisioning;
 pub async fn check_dsh_update(
     app_handle: AppHandle,
 ) -> Result<Option<npm::UpdateInfo>, IpcError> {
-    let host = provisioning::TauriProvisioningHost::for_app(&app_handle);
+    let host = provisioning::TauriProvisioningHost::for_app(app_handle);
     provisioning::check_dsh_update(&host)
         .await
         .map_err(IpcError::from)
@@ -21,6 +21,6 @@ pub async fn check_dsh_update(
 #[tauri::command]
 #[specta::specta]
 pub async fn pkg_directory_repair_pending(app_handle: AppHandle) -> bool {
-    let host = provisioning::TauriProvisioningHost::for_app(&app_handle);
+    let host = provisioning::TauriProvisioningHost::for_app(app_handle);
     provisioning::pkg_directory_repair_pending(&host).await
 }

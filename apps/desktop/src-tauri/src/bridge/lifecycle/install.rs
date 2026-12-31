@@ -19,7 +19,7 @@ pub async fn install_dependencies(
     app_handle: AppHandle,
 ) -> Result<bool, IpcError> {
     let ctx = ProfileCtx::for_window(&app_handle, window.label());
-    let host = provisioning::TauriProvisioningHost::for_profile(&app_handle, &ctx);
+    let host = provisioning::TauriProvisioningHost::for_profile(app_handle, ctx);
     provisioning::install_dependencies(&host)
         .await
         .map_err(IpcError::from)

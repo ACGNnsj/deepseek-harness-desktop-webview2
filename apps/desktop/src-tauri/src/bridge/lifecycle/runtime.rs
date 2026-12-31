@@ -105,7 +105,7 @@ pub fn get_dsh_status(
 #[tauri::command]
 #[specta::specta]
 pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, IpcError> {
-    let host = provisioning::TauriProvisioningHost::for_app(&app_handle);
+    let host = provisioning::TauriProvisioningHost::for_app(app_handle);
     provisioning::runtime_ready(&host)
         .await
         .map_err(IpcError::from)
