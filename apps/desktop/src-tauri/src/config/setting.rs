@@ -318,7 +318,7 @@ pub fn normalize_backup_retention(retention_count: u32) -> u32 {
     }
 }
 
-fn normalize_setting(setting: &mut Setting) {
+pub(super) fn normalize_setting(setting: &mut Setting) {
     setting.proxy_url = super::proxy::normalize_proxy_url(&setting.proxy_url).unwrap_or_default();
     setting.appearance.normalize();
     setting.zoom_factor = normalize_zoom_factor(setting.zoom_factor);
@@ -597,7 +597,7 @@ where
 }
 
 /// 写入设置但不发送 `setting_updated` 事件：供「先应用资源，成功后再广播」的事务流程使用。
-pub fn try_stage_store_dat_setting<R: Runtime, F>(
+fn try_stage_store_dat_setting<R: Runtime, F>(
     app_handle: &AppHandle<R>,
     update: F,
 ) -> Result<(Setting, serde_json::Value), String>
@@ -621,11 +621,11 @@ where
 }
 
 /// 广播已经落盘的设置值（配合 [`try_stage_store_dat_setting`]）。
-pub fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+pub(super) fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
     emit_setting(app_handle, value);
 }
 
-fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Value, attempted: &serde_json::Value) {
+pub(super) fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Value, attempted: &serde_json::Value) {
     if old == attempted {
         return;
     }
@@ -665,7 +665,7 @@ fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Valu
     }
 }
 
-fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value, target: &serde_json::Value) {
+pub(super) fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value, target: &serde_json::Value) {
     if base == target {
         return;
     }
@@ -703,7 +703,7 @@ fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value
 
 /// 只把 old -> attempted 之间变化的字段应用到当前设置，保留并发入口已保存的
 /// 其他字段；用于事务暂存阶段，避免用旧快照整份覆盖设置。
-pub fn stage_changed_setting_fields<R: Runtime>(
+pub(super) fn stage_changed_setting_fields<R: Runtime>(
     app_handle: &AppHandle<R>,
     old: &Setting,
     attempted: &Setting,
@@ -725,7 +725,7 @@ pub fn stage_changed_setting_fields<R: Runtime>(
 
 /// 只回滚本事务尝试修改的字段：读取当前设置，把 old -> attempted 之间变化的
 /// 字段恢复为 old，其他字段（包括并发入口刚保存的设置）原样保留。
-pub fn rollback_changed_setting_fields<R: Runtime>(
+pub(super) fn rollback_changed_setting_fields<R: Runtime>(
     app_handle: &AppHandle<R>,
     old: &Setting,
     attempted: &Setting,
