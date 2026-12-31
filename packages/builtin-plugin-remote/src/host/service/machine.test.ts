@@ -108,7 +108,7 @@ function makeHarness(overrides: Partial<MachineAdapters> & {
       restart: vi.fn(async () => '0.37.0'),
     },
     stateStore: {
-      load: vi.fn(async () => {}),
+      load: vi.fn(async () => ({ enabled: table.enabled, machines: {} })),
       save: vi.fn(async () => {}),
       remove: vi.fn(async () => {}),
       setEnabled: vi.fn(async (enabled: boolean) => {
@@ -117,7 +117,7 @@ function makeHarness(overrides: Partial<MachineAdapters> & {
     },
     table: () => table,
     sshConfigBlocks: vi.fn(async () => []),
-    resolveSshAuth: async profile => profile,
+    resolveSshAuth: async profile => ({ host: profile.host, port: profile.port, username: profile.user, keys: [], proxyJump: [] }),
     harnessHome: () => '/tmp/nonexistent-harness-home',
     tunnelRefused: vi.fn(async () => true),
     copyCredentials: vi.fn(async () => false),
@@ -137,23 +137,31 @@ afterEach(() => {
 
 describe('remote machine', () => {
   it('isolates profiles and runtime state across createMachine instances and handles test()', async () => {
-    const id = MachineId('box-a')
+    const idA = MachineId('box-a')
+    const idB = MachineId('box-b')
     const h1 = makeHarness()
     const h2 = makeHarness({ capabilities: { exec: false, stream: false } })
 
-    h1.machine.refreshProfiles(new Map([[id, makeProfile(id)]]))
-    h2.machine.refreshProfiles(new Map([[id, makeProfile(id)]]))
+    h1.machine.refreshProfiles(new Map([[idA, makeProfile(idA)]]))
+    expect(h1.machine.profile(idA).host).toBe('dev.example')
+    expect(() => h2.machine.profile(idA)).toThrow('no SSH machine profile')
 
-    expect(h1.machine.profile(id).host).toBe('dev.example')
-    expect(h1.machine.status(id).state).toBe('disconnected')
+    h2.machine.refreshProfiles(new Map([[idB, makeProfile(idB)]]))
+    expect(h1.machine.status(idA).state).toBe('disconnected')
 
-    const ok = await h1.machine.test(id)
+    const ok = await h1.machine.test(idA)
     expect(ok).toEqual({ ok: true, banner: 'Linux 6.8 x86_64' })
-    expect(h1.machine.status(id).state).toBe('disconnected')
+    expect(h1.machine.status(idA).state).toBe('disconnected')
 
-    const unsupported = await h2.machine.test(id)
+    const unsupported = await h2.machine.test(idB)
     expect(unsupported.ok).toBe(false)
-    expect(unsupported.message).toContain('cannot exec')
+    if (!unsupported.ok)
+      expect(unsupported.message).toContain('cannot exec')
+
+    // Re-enabling after setEnabled(false) preserves registered profiles
+    await h1.machine.setEnabled(false)
+    await h1.machine.setEnabled(true)
+    expect(h1.machine.profile(idA).host).toBe('dev.example')
 
     await h1.machine.dispose()
     await h2.machine.dispose()

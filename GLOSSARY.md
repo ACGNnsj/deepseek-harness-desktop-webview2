@@ -59,7 +59,7 @@ The connection and launch configuration for a **Remote Machine** (host, credenti
 _Avoid_: ssh config entry, machine row
 
 **Machine Generation**:
-A monotonically increasing counter per **Remote Machine** incremented on disconnect or teardown to invalidate stale in-flight connect, install, restart, and reconnect attempts.
+A monotonically increasing counter per **Remote Machine** incremented on disconnect or teardown so stale in-flight connect, install, restart, and reconnect callbacks cannot overwrite newer state or open orphaned tunnels.
 _Avoid_: attempt epoch, cancel token
 
 **Outbound Tunnel**:

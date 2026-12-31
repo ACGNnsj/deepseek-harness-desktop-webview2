@@ -1,7 +1,7 @@
 import type { Buffer } from 'node:buffer'
 import type { Config } from '../../config/schema'
 import type { MachineProfile, RemoteMachineStatus, RemoteSession, RemoteStreamHandle } from '../../types/index'
-import type { SshHostBlock } from '../../utils/ssh-config'
+import type { ResolvedSshAuth, SshHostBlock } from '../../utils/ssh-config'
 import type { BootstrapHooks } from '../bootstrap.types'
 import type { MachineDeps, MachineState } from '../machine.types'
 import type { RemoteTransportCapabilities } from '../transport.types'
@@ -29,7 +29,7 @@ export interface MachineAdapters {
   stateStore?: Pick<typeof state, 'load' | 'save' | 'remove' | 'setEnabled'>
   table?: () => { enabled: boolean, machines: Map<MachineId, MachineProfile> }
   sshConfigBlocks?: () => Promise<SshHostBlock[]>
-  resolveSshAuth?: (profile: MachineProfile) => Promise<MachineProfile>
+  resolveSshAuth?: (profile: MachineProfile) => Promise<ResolvedSshAuth>
   harnessHome?: () => string
   tunnelRefused?: (port: number) => Promise<boolean>
   copyCredentials?: (session: RemoteSession, harnessHomeDir: string) => Promise<boolean>
@@ -254,7 +254,6 @@ export function createMachineContext(input?: MachineAdapters): MachineContext {
       target.generation += 1
       stopReconnect(target)
     }
-    profiles.clear()
     states.clear()
   }
 
