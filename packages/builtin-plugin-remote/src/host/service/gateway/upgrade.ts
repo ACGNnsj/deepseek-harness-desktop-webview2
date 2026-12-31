@@ -1,47 +1,29 @@
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { ForwardAttempt, GatewayEntry } from './gateway.context'
+import type { ForwardAttempt, GatewayEntry, GatewayState } from './state'
 import { Buffer } from 'node:buffer'
 import { request as httpRequest } from 'node:http'
-import { ensureSourceSession } from '../config/runtime'
-import { verifySession } from '../utils/auth'
-import { decideSourceAccess } from '../utils/source'
-import { contentLengthOf, cookieHeaderOf, CROSS_SITE_REASON, DENIED_REASON, emit, mintedCookies, SESSION_COOKIE, SHORT_TIMEOUT_MS, sourceOf, timeoutReasonOf } from './gateway.context'
-import { ensureMintedCookie, mintCookie } from './gateway.mint'
-import { forwardHeadersOf, isCrossSiteRequest, mergeCookieHeader, parseCookieHeader, responseHeadersOf, upstreamPortOf } from './gateway.utils'
+import { mergeCookieHeader, responseHeadersOf, upstreamPortOf } from '../gateway.utils'
+import { admitUpgradeRequest, prepareForwardHeaders } from './admission'
+import { contentLengthOf, cookieHeaderOf, timeoutReasonOf } from './state'
 
-export function handleUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-  return dispatchUpgrade(entry, request, socket, head).catch(() => {
+export function handleUpgrade(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+  return dispatchUpgrade(state, entry, request, socket, head).catch(() => {
     rejectUpgrade(socket, 500, '网关升级处理失败。')
   })
 }
-async function dispatchUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-  if (isCrossSiteRequest(entry.kind, request.headers, entry.publicHost?.())) {
-    emit(entry, 'source', '已拦下跨站来源的 WebSocket 握手')
-    rejectUpgrade(socket, 403, CROSS_SITE_REASON)
+
+async function dispatchUpgrade(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+  const admission = admitUpgradeRequest(state, entry, request)
+  if (admission.kind === 'reject') {
+    rejectUpgrade(socket, admission.status, admission.message)
     return
   }
-  const session = ensureSourceSession()
-  const source = sourceOf(entry, request, session)
-  const policy = entry.auth?.()
-  const decision = decideSourceAccess(source, policy)
-  const admitted = decision === 'allow'
-    || (decision === 'authenticate' && policy !== undefined && verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, Date.now()))
-  if (!admitted) {
-    rejectUpgrade(socket, decision === 'deny' ? 403 : 401, decision === 'deny' ? DENIED_REASON : '需要认证后才能访问。')
-    return
-  }
-  const inject = entry.kind !== 'outbound'
-  const headers = forwardHeadersOf(request.headers, {
-    authority: entry.authority,
-    upgrade: true,
-    ...inject ? { source, session } : { source: 'public', session: 'outbound' },
-    ...entry.kind === 'outbound' ? { identity: true } : {},
-  })
+  const headers = prepareForwardHeaders(entry, request, admission.source, admission.session, true)
   const release = guardUpgradeSocket(socket)
   let cookie: string | undefined
   try {
-    cookie = await ensureMintedCookie(entry)
+    cookie = await state.minter.ensure(entry)
   }
   finally {
     release()
@@ -50,11 +32,11 @@ async function dispatchUpgrade(entry: GatewayEntry, request: IncomingMessage, so
     return
   if (cookie !== undefined)
     headers.cookie = mergeCookieHeader(cookieHeaderOf(headers.cookie), [cookie])
-  openUpgrade(entry, request, socket, head, headers, { retryable: true, credential: cookie !== undefined })
+  openUpgrade(state, entry, request, socket, head, headers, { retryable: true, cookie })
 }
 
 /**
- * 铸造窗口的活性守卫：冷缓存下 `ensureMintedCookie` 会 await 到远端 token，期间客户端可能已经断开，
+ * 铸造窗口的活性守卫：冷缓存下 `minter.ensure` 会 await 到远端 token，期间客户端可能已经断开，
  * 而 `openUpgrade` 的 end/close 监听要到铸造之后才注册——两个事件都已错过，之后仍会向上游完成 101
  * 却再没有代码销毁下游 socket，半开 fd 与 §10 的活跃连接数一起泄漏。守卫必须早于 await 注册，
  * 断开时直接销毁 socket，`socket.destroyed` 即铸造之后判定是否还要向上游拨号的依据。
@@ -107,7 +89,7 @@ function upgradeHeadLines(entry: GatewayEntry, status: number, statusMessage: st
   return `${lines.join('\r\n')}\r\n\r\n`
 }
 
-function openUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer, headers: OutgoingHttpHeaders, attempt: ForwardAttempt): void {
+function openUpgrade(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer, headers: OutgoingHttpHeaders, attempt: ForwardAttempt): void {
   const upstream = httpRequest({
     host: entry.upstream.hostname,
     port: upstreamPortOf(entry.upstream),
@@ -140,7 +122,7 @@ function openUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Dupl
     socket.destroy()
     upstream.destroy()
   }
-  timer = setTimeout(timeout, SHORT_TIMEOUT_MS)
+  timer = setTimeout(timeout, state.timeouts.shortMs)
   socket.on('close', endUpgrade)
   socket.on('end', endUpgrade)
   upstream.on('upgrade', (upstreamResponse, upstreamSocket, upstreamHead) => {
@@ -164,18 +146,17 @@ function openUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Dupl
   upstream.on('response', (upstreamResponse) => {
     if (!settle())
       return
-    if (upstreamResponse.statusCode === 401 && attempt.retryable && attempt.credential && entry.tokenProvider !== undefined) {
+    if (upstreamResponse.statusCode === 401 && attempt.retryable && attempt.cookie !== undefined && entry.tokenProvider !== undefined) {
       upstreamResponse.resume()
-      mintedCookies.delete(entry.authority)
       const release = guardUpgradeSocket(socket)
-      void mintCookie(entry).then((cookie) => {
+      void state.minter.remint(entry, attempt.cookie).then((cookie) => {
         if (cookie === undefined) {
           rejectUpgrade(socket, 401, '需要认证后才能访问。')
           return
         }
         if (socket.destroyed)
           return
-        openUpgrade(entry, request, socket, head, { ...headers, cookie: mergeCookieHeader(cookieHeaderOf(headers.cookie), [cookie]) }, { retryable: false, credential: true })
+        openUpgrade(state, entry, request, socket, head, { ...headers, cookie: mergeCookieHeader(cookieHeaderOf(headers.cookie), [cookie]) }, { retryable: false, cookie })
       }).catch(() => {
         rejectUpgrade(socket, 502, 'DSH 原生 cookie 重铸失败。')
       }).finally(release)

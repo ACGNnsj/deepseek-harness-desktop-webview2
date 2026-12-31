@@ -29,3 +29,21 @@ _Avoid_: pkg heal, legacy upgrade
 **Core Provisioning**:
 The orchestration that assesses local readiness, checks for updates or **Directory Repair**, performs **Record Healing**, and executes installation of **Harness Core** and **Auxiliary Dependency** runtimes.
 _Avoid_: dependency installer, lifecycle helper
+
+### Remote Gateway
+
+**Remote Gateway**:
+The local HTTP and WebSocket reverse proxy that enforces source admission, session authentication, and credential injection between remote or local clients and an upstream **Harness Core**.
+_Avoid_: proxy service, gateway context
+
+**Gateway Entry**:
+A single listening endpoint managed by **Remote Gateway** (`inbound`, `tunnel`, or `outbound`) bound to a local port and targeting one upstream origin.
+_Avoid_: listener record, proxy slot
+
+**Minted Cookie**:
+An upstream **Harness Core** session cookie obtained on demand via a token provider and cached per **Gateway Entry** authority so authenticated remote requests can be forwarded seamlessly.
+_Avoid_: cached token, upstream auth header
+
+**Device Session**:
+A signed short-lived credential issued by **Remote Gateway** to an already-authenticated client for re-establishing browser or mobile sessions without re-entering a pairing code.
+_Avoid_: mobile token, auth ticket
