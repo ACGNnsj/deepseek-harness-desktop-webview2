@@ -285,7 +285,7 @@ pub(super) fn lock_dependency_entry(profile: &Path, id: &str) -> Option<String> 
 /// importer 中该依赖的 `specifier` 与解析出的精确版本。
 pub(super) fn lock_dependency(profile: &Path, id: &str) -> Option<(String, String)> {
     let text = std::fs::read_to_string(profile.join("pnpm-lock.yaml")).ok()?;
-    let lockfile: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    let lockfile: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).ok()?;
     let dependency = lockfile
         .get("importers")?
         .get(".")?
@@ -293,12 +293,12 @@ pub(super) fn lock_dependency(profile: &Path, id: &str) -> Option<(String, Strin
         .get(id)?;
     let specifier = dependency
         .get("specifier")
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(serde_yaml_ng::Value::as_str)
         .unwrap_or_default()
         .to_string();
     let version = dependency
         .get("version")
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(serde_yaml_ng::Value::as_str)
         .unwrap_or_default()
         .to_string();
     Some((specifier, version))

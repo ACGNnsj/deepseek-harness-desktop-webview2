@@ -118,7 +118,7 @@ fn effective_spec(profile: &Path, id: &str, spec: &str) -> String {
 fn catalog_spec(profile: &Path, id: &str, spec: &str) -> Option<String> {
     let name = spec.strip_prefix("catalog:")?;
     let text = std::fs::read_to_string(profile.join("pnpm-workspace.yaml")).ok()?;
-    let workspace: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    let workspace: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).ok()?;
     let entries = if name.is_empty() {
         workspace.get("catalog")?
     } else {
@@ -162,8 +162,8 @@ fn read_locked_commits(profile: &Path, specs: &HashMap<String, String>) -> HashM
     });
     let re = &*CODELOAD_RE;
     let mut has_project_dependencies = false;
-    for document in serde_yaml::Deserializer::from_str(&text) {
-        let Ok(lockfile) = serde_yaml::Value::deserialize(document) else {
+    for document in serde_yaml_ng::Deserializer::from_str(&text) {
+        let Ok(lockfile) = serde_yaml_ng::Value::deserialize(document) else {
             return HashMap::new();
         };
         let Some(current_importer) = lockfile.get("importers").and_then(|value| value.get("."))
@@ -172,7 +172,7 @@ fn read_locked_commits(profile: &Path, specs: &HashMap<String, String>) -> HashM
         };
         let Some(dependencies) = current_importer
             .get("dependencies")
-            .and_then(serde_yaml::Value::as_mapping)
+            .and_then(serde_yaml_ng::Value::as_mapping)
         else {
             continue;
         };
@@ -185,7 +185,7 @@ fn read_locked_commits(profile: &Path, specs: &HashMap<String, String>) -> HashM
             };
             let Some(version) = dependency
                 .get("version")
-                .and_then(serde_yaml::Value::as_str)
+                .and_then(serde_yaml_ng::Value::as_str)
             else {
                 continue;
             };

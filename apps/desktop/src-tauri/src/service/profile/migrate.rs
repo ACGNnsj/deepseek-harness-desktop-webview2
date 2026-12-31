@@ -14,7 +14,7 @@ use std::path::Path;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use serde_yaml::Value;
+use serde_yaml_ng::Value;
 use crate::AppHandle;
 
 use crate::config;

@@ -1,14 +1,14 @@
-//! 补丁层 YAML 的整份读写。serde_yaml 把 `!!js` 解析成 `tag:yaml.org,2002:js`，
+//! 补丁层 YAML 的整份读写。serde_yaml_ng 把 `!!js` 解析成 `tag:yaml.org,2002:js`，
 //! 既不当核心类型也不留成 `Value::Tagged`，直接降成普通字符串，回写后 loader 只会
 //! 拿到字面量。解析时把 `!!` 句柄映射到私有前缀，只给 `!!js` 节点保留标签，写回时还原。
 
-use serde_yaml::Value;
+use serde_yaml_ng::Value;
 
 const SECONDARY_HANDLE: &str = "%TAG !! !dsh-secondary-\n";
 const JS_TAG: &str = "!dsh-secondary-js";
 
-pub fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml::Error> {
-    let plain = serde_yaml::from_str(raw)?;
+pub fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml_ng::Error> {
+    let plain = serde_yaml_ng::from_str(raw)?;
     if !raw.contains("!!") {
         return Ok(plain);
     }
@@ -27,11 +27,11 @@ pub fn parse_patch_layer(raw: &str) -> Result<Value, serde_yaml::Error> {
     } else {
         format!("{SECONDARY_HANDLE}---\n{body}")
     };
-    Ok(keep_js_tags(plain, serde_yaml::from_str(&remapped)?))
+    Ok(keep_js_tags(plain, serde_yaml_ng::from_str(&remapped)?))
 }
 
-pub fn render_patch_layer(value: &Value) -> Result<String, serde_yaml::Error> {
-    serde_yaml::to_string(value).map(|rendered| rendered.replace(JS_TAG, "!!js"))
+pub fn render_patch_layer(value: &Value) -> Result<String, serde_yaml_ng::Error> {
+    serde_yaml_ng::to_string(value).map(|rendered| rendered.replace(JS_TAG, "!!js"))
 }
 
 fn keep_js_tags(plain: Value, tagged: Value) -> Value {
@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn layers_without_secondary_tags_parse_like_serde_yaml() {
+    fn layers_without_secondary_tags_parse_like_serde_yaml_ng() {
         for raw in [
             "# comment only\n",
             "[]\n",
@@ -118,7 +118,7 @@ mod tests {
         ] {
             assert_eq!(
                 parse_patch_layer(raw).unwrap(),
-                serde_yaml::from_str::<Value>(raw).unwrap(),
+                serde_yaml_ng::from_str::<Value>(raw).unwrap(),
                 "{raw:?}"
             );
         }

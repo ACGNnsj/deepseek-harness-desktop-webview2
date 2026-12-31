@@ -103,7 +103,7 @@ pub(super) fn ensure_profile_market_index(dir: &Path) -> Result<bool, String> {
             out
         } else {
             let mut next = entries.clone();
-            let entry: Value = serde_yaml::from_str(&entry_yaml)
+            let entry: Value = serde_yaml_ng::from_str(&entry_yaml)
                 .map_err(|e| format!("PROFILE_PATCH_RENDER_FAILED: {e}"))?;
             if let Value::Sequence(mut rows) = entry {
                 next.append(&mut rows);

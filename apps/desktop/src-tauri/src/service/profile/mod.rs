@@ -3,7 +3,7 @@ use crate::service::fs_guard;
 use crate::AppHandle;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_yaml::{Mapping, Value};
+use serde_yaml_ng::{Mapping, Value};
 use std::fs;
 use std::path::Path;
 pub mod migrate;

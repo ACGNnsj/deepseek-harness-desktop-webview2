@@ -63,36 +63,36 @@ mod imp {
             Ok(d) => d,
             Err(_) => return Ok(()),
         };
-        let serde_yaml::Value::Sequence(seq) = doc else {
+        let serde_yaml_ng::Value::Sequence(seq) = doc else {
             return Ok(());
         };
         if !seq.iter().any(block_is_ours) {
             return Ok(());
         }
 
-        let retained: Vec<serde_yaml::Value> =
+        let retained: Vec<serde_yaml_ng::Value> =
             seq.into_iter().filter(|el| !block_is_ours(el)).collect();
-        let out = render_patch_layer(&serde_yaml::Value::Sequence(retained))
+        let out = render_patch_layer(&serde_yaml_ng::Value::Sequence(retained))
             .map_err(|e| format!("PATCH_RENDER_FAILED: {e}"))?;
         write_file(&patch_path, &out).map_err(|e| format!("PATCH_PRUNE_FAILED: {e}"))
     }
 
     /// 把 `cordis.patch.yml` 文本解析为顶层数组 `Value`；空/纯注释视为空数组。
-    fn parse_patch_list(content: &str) -> Result<serde_yaml::Value, String> {
+    fn parse_patch_list(content: &str) -> Result<serde_yaml_ng::Value, String> {
         if content.trim().is_empty() {
-            return Ok(serde_yaml::Value::Sequence(Vec::new()));
+            return Ok(serde_yaml_ng::Value::Sequence(Vec::new()));
         }
         let doc = parse_patch_layer(content).map_err(|e| format!("PATCH_PARSE_FAILED: {e}"))?;
         match &doc {
-            serde_yaml::Value::Sequence(_) => Ok(doc),
-            serde_yaml::Value::Null => Ok(serde_yaml::Value::Sequence(Vec::new())),
+            serde_yaml_ng::Value::Sequence(_) => Ok(doc),
+            serde_yaml_ng::Value::Null => Ok(serde_yaml_ng::Value::Sequence(Vec::new())),
             _ => Err("PATCH_NOT_ARRAY: cordis.patch.yml must be a top-level array".to_string()),
         }
     }
 
     /// 顶层数组元素是否为该插件的 `- insert:` 挂载块（按注入标记字符串判定）。
-    fn block_is_ours(el: &serde_yaml::Value) -> bool {
-        serde_yaml::to_string(el)
+    fn block_is_ours(el: &serde_yaml_ng::Value) -> bool {
+        serde_yaml_ng::to_string(el)
             .map(|s| s.contains(PATCH_MARKER))
             .unwrap_or(false)
     }

@@ -47,7 +47,7 @@ export interface QuarantinedPatchLayer {
   original: string
   /** 备份路径（`<原名>.broken-<UTC 时间戳>`）：修好语法后改回原名即可恢复 */
   backup: string
-  /** 解析错误（serde_yaml 文本，含行列号） */
+  /** 解析错误（serde_yaml_ng 文本，含行列号） */
   error: string
 }
 

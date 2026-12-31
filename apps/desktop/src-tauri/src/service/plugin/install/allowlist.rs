@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use crate::AppHandle;
 
-use serde_yaml::{Mapping, Value};
+use serde_yaml_ng::{Mapping, Value};
 
 use super::profile_dir;
 use crate::service::profile::parse_workspace_document;
@@ -164,7 +164,7 @@ fn profile_workspace_path(app_handle: &AppHandle, profile: &str) -> PathBuf {
 /// 把新的构建放行键合并写回 profile 的 `pnpm-workspace.yaml`，同时写入
 /// `allowBuilds`（map，pnpm 11）与 `onlyBuiltDependencies`（list，pnpm 10）。
 ///
-/// 用 YAML 库（serde_yaml）整体改写而非字符串拼接，避免格式错乱：
+/// 用 YAML 库（serde_yaml_ng）整体改写而非字符串拼接，避免格式错乱：
 /// - 键（git depPath 含 `@`/`/`/`:`/`#`）由库自动按需加引号，不再手工拼；
 /// - 已存在的同名键会被就地覆盖，不会残留占位值。
 ///
@@ -208,7 +208,7 @@ pub(super) fn add_allow_build_keys(
 
 /// 把新的构建放行键合并进 `pnpm-workspace.yaml` 文本并返回新文本。
 ///
-/// 用 YAML 库（serde_yaml）整体改写而非字符串拼接，避免格式错乱：
+/// 用 YAML 库（serde_yaml_ng）整体改写而非字符串拼接，避免格式错乱：
 /// - `allowBuilds`（pnpm 11）写为 map：键（git depPath 含 `@`/`/`/`:`/`#`）由库
 ///   自动按需加引号，已存在的同名键会被就地覆盖为 `true`，不残留占位值、不产生重复键；
 /// - `onlyBuiltDependencies`（pnpm 10）写为 list：追加唯一的包名，不清空已有条目。
@@ -220,7 +220,7 @@ pub(super) fn add_allow_build_keys(
 fn apply_allow_build_keys(content: &str, keys: &[String]) -> Result<String, String> {
     // 先尝试严格解析。旧的损坏文件（重复映射键）严格解析会失败：
     // 把 `allowBuilds` 内同名键去重（保留最后写入的值）后再解析，自愈损坏状态。
-    // 「多文档」（`---` 分隔，issue #526）同样让 serde_yaml 与 pnpm 都拒绝——交给
+    // 「多文档」（`---` 分隔，issue #526）同样让 serde_yaml_ng 与 pnpm 都拒绝——交给
     // `parse_workspace_document` 归一化成单文档并标记需要回写。
     let (mut doc, repaired): (Value, bool) = match parse_workspace_document(content) {
         Ok((value, normalized)) => (value, normalized),
@@ -322,7 +322,7 @@ fn apply_allow_build_keys(content: &str, keys: &[String]) -> Result<String, Stri
     // 有键新增，或损坏文件已被自愈归一化——两种都要落回解析后的完整文档，
     // 否则会把损坏的原始文本原样返回。
 
-    serde_yaml::to_string(&doc).map_err(|e| format!("PREINSTALL_WORKSPACE_RENDER: {e}"))
+    serde_yaml_ng::to_string(&doc).map_err(|e| format!("PREINSTALL_WORKSPACE_RENDER: {e}"))
 }
 
 /// 把损坏的 `allowBuilds` 映射（同一键出现多次）去重为合法 YAML。
@@ -530,10 +530,10 @@ onlyBuiltDependencies:
     // ---- 归并写回 pnpm-workspace.yaml（issue #49 回归）----
 
     /// 从渲染结果里解析出单一 `allowBuilds` 映射，便于断言。
-    fn allow_builds_map(yaml: &str) -> serde_yaml::Mapping {
-        let doc: serde_yaml::Value = serde_yaml::from_str(yaml).expect("output must be valid YAML");
+    fn allow_builds_map(yaml: &str) -> serde_yaml_ng::Mapping {
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).expect("output must be valid YAML");
         doc.get("allowBuilds")
-            .and_then(serde_yaml::Value::as_mapping)
+            .and_then(serde_yaml_ng::Value::as_mapping)
             .expect("allowBuilds must be a mapping")
             .clone()
     }
@@ -544,9 +544,9 @@ onlyBuiltDependencies:
         // 无 allowBuilds 时首次写入
         let out = apply_allow_build_keys(base, &["node-pty".to_string()]).unwrap();
         let map = allow_builds_map(&out);
-        assert_eq!(map.get("node-pty"), Some(&serde_yaml::Value::Bool(true)));
+        assert_eq!(map.get("node-pty"), Some(&serde_yaml_ng::Value::Bool(true)));
         // 顶级基础设置被保留
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
         assert!(doc.get("packages").is_some());
         assert!(doc.get("nodeLinker").is_some());
     }
@@ -590,7 +590,7 @@ onlyBuiltDependencies:
             map.get("@modusensus/dsh-mneme-extra@https://example.com/other.tgz"),
             Some(&Value::String("set this to true or false".to_string()))
         );
-        let doc: Value = serde_yaml::from_str(&out).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&out).unwrap();
         assert_eq!(
             doc["onlyBuiltDependencies"],
             Value::Sequence(vec![Value::String("@modusensus/dsh-mneme".to_string())])
@@ -604,20 +604,20 @@ onlyBuiltDependencies:
         // 两者须同时写回，用户 pnpm 10 / 捆绑版 pnpm 11 都能读到放行项。
         let base = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n";
         let out = apply_allow_build_keys(base, &["dsh-better-sidebar".to_string()]).unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
         // pnpm 11：allowBuilds 为 map 形式
         assert_eq!(
             doc["allowBuilds"]["dsh-better-sidebar"],
-            serde_yaml::Value::Bool(true)
+            serde_yaml_ng::Value::Bool(true)
         );
         // pnpm 10：onlyBuiltDependencies 为 list 形式
         let only = doc
             .get("onlyBuiltDependencies")
-            .and_then(serde_yaml::Value::as_sequence)
+            .and_then(serde_yaml_ng::Value::as_sequence)
             .expect("onlyBuiltDependencies must be a sequence");
         assert_eq!(
             only,
-            &vec![serde_yaml::Value::String("dsh-better-sidebar".to_string())]
+            &vec![serde_yaml_ng::Value::String("dsh-better-sidebar".to_string())]
         );
         // 基础设置被保留
         assert!(doc.get("packages").is_some());
@@ -635,20 +635,20 @@ onlyBuiltDependencies:
             "dsh-better-sidebar@git+ssh://git@github.com/omdsh-dev/DSH-better-sidebar.git#6c89"
                 .to_string();
         let out = apply_allow_build_keys(base, std::slice::from_ref(&dep)).unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
         // pnpm 11：allowBuilds 保留完整 depPath
         assert_eq!(
-            doc["allowBuilds"][&serde_yaml::Value::String(dep)],
-            serde_yaml::Value::Bool(true)
+            doc["allowBuilds"][&serde_yaml_ng::Value::String(dep)],
+            serde_yaml_ng::Value::Bool(true)
         );
         // pnpm 10：onlyBuiltDependencies 只含纯包名
         let only = doc
             .get("onlyBuiltDependencies")
-            .and_then(serde_yaml::Value::as_sequence)
+            .and_then(serde_yaml_ng::Value::as_sequence)
             .expect("onlyBuiltDependencies must be a sequence");
         assert_eq!(
             only,
-            &vec![serde_yaml::Value::String("dsh-better-sidebar".to_string())]
+            &vec![serde_yaml_ng::Value::String("dsh-better-sidebar".to_string())]
         );
     }
 
@@ -657,10 +657,10 @@ onlyBuiltDependencies:
         // onlyBuiltDependencies 已含旧条目时，只追加新键、不清空原有条目。
         let base = "packages:\n  - .\nallowBuilds:\n  esbuild: true\nonlyBuiltDependencies:\n  - esbuild\n";
         let out = apply_allow_build_keys(base, &["dsh-better-sidebar".to_string()]).unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
         let only = doc
             .get("onlyBuiltDependencies")
-            .and_then(serde_yaml::Value::as_sequence)
+            .and_then(serde_yaml_ng::Value::as_sequence)
             .expect("onlyBuiltDependencies must be a sequence");
         let names: Vec<&str> = only.iter().filter_map(|v| v.as_str()).collect();
         assert_eq!(names, vec!["esbuild", "dsh-better-sidebar"]);
@@ -675,17 +675,17 @@ onlyBuiltDependencies:
         let out = apply_allow_build_keys("", std::slice::from_ref(&dep)).unwrap();
         let map = allow_builds_map(&out);
         assert_eq!(
-            map.get(serde_yaml::Value::String(dep)),
-            Some(&serde_yaml::Value::Bool(true))
+            map.get(serde_yaml_ng::Value::String(dep)),
+            Some(&serde_yaml_ng::Value::Bool(true))
         );
         // 库负责正确加引号，键原样（含 @ / : / #）可回读
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).unwrap();
         assert_eq!(
-            doc["allowBuilds"][&serde_yaml::Value::String(
+            doc["allowBuilds"][&serde_yaml_ng::Value::String(
                 "dsh-better-sidebar@git+ssh://git@github.com/omdsh-dev/DSH-better-sidebar.git#6c89"
                     .to_string()
             )],
-            serde_yaml::Value::Bool(true)
+            serde_yaml_ng::Value::Bool(true)
         );
     }
 
@@ -699,7 +699,7 @@ onlyBuiltDependencies:
         let out = apply_allow_build_keys(corrupted, &["node-pty".to_string()]).unwrap();
         let map = allow_builds_map(&out);
         // 恰好只有一个 node-pty 键，值是 true（覆盖了占位值）
-        assert_eq!(map.get("node-pty"), Some(&serde_yaml::Value::Bool(true)));
+        assert_eq!(map.get("node-pty"), Some(&serde_yaml_ng::Value::Bool(true)));
         // 序列化后全局不允许再出现“重复键”的等价行（node-pty 只出现一次）
         let node_pty_keys = out
             .lines()
@@ -728,7 +728,7 @@ onlyBuiltDependencies:
         let out = apply_allow_build_keys(&normalized, &["node-pty".to_string()]).unwrap();
         assert_eq!(
             allow_builds_map(&out).get("node-pty"),
-            Some(&serde_yaml::Value::Bool(true))
+            Some(&serde_yaml_ng::Value::Bool(true))
         );
     }
 
@@ -739,19 +739,19 @@ onlyBuiltDependencies:
         let multi = "packages:\n  - .\nnodeLinker: hoisted\n---\nautoInstallPeers: false\n";
         let out = apply_allow_build_keys(multi, &["node-pty".to_string()]).unwrap();
 
-        // 输出必须是单文档：pnpm 与 serde_yaml 都只接受单文档流。
+        // 输出必须是单文档：pnpm 与 serde_yaml_ng 都只接受单文档流。
         assert_eq!(out.matches("\n---").count(), 0, "{out}");
-        let doc: serde_yaml::Value = serde_yaml::from_str(&out).expect("output must be single-doc");
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&out).expect("output must be single-doc");
         assert!(doc.get("packages").is_some());
         assert!(doc.get("nodeLinker").is_some());
         assert_eq!(
             doc.get("autoInstallPeers")
-                .and_then(serde_yaml::Value::as_bool),
+                .and_then(serde_yaml_ng::Value::as_bool),
             Some(false)
         );
         assert_eq!(
             allow_builds_map(&out).get("node-pty"),
-            Some(&serde_yaml::Value::Bool(true))
+            Some(&serde_yaml_ng::Value::Bool(true))
         );
     }
 
@@ -762,6 +762,6 @@ onlyBuiltDependencies:
         let multi = "packages:\n  - .\n---\nnodeLinker: hoisted\n";
         let out = apply_allow_build_keys(multi, &[]).unwrap();
         assert_eq!(out.matches("\n---").count(), 0, "{out}");
-        assert!(serde_yaml::from_str::<serde_yaml::Value>(&out).is_ok());
+        assert!(serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&out).is_ok());
     }
 }

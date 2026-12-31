@@ -508,7 +508,7 @@ mod tests {
             Some(path.clone())
         );
         let layer = std::fs::read_to_string(&path).unwrap();
-        let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&layer).unwrap();
+        let entries: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(&layer).unwrap();
         let url = tauri::Url::parse(entries[0]["config"]["base"].as_str().unwrap()).unwrap();
         assert_eq!(url.to_file_path().unwrap(), local);
         assert_eq!(entries[0]["config"]["root"].as_sequence().unwrap().len(), 1);
@@ -683,7 +683,7 @@ mod tests {
         ];
         let yaml = render_layer(&roots).expect("render");
 
-        let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&yaml).expect("parse");
+        let entries: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(&yaml).expect("parse");
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
         assert_eq!(entry["id"].as_str(), Some(HMR_ENTRY_ID));
@@ -754,7 +754,7 @@ mod tests {
         let source = reserved_dir("reserved");
         let yaml = render_layer(std::slice::from_ref(&source)).expect("render");
         dump_layer("dsh-hmr-layer-hash-out.yml", &yaml);
-        let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&yaml).expect("parse");
+        let entries: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(&yaml).expect("parse");
         let config = &entries[0]["config"];
         let base = config["base"].as_str().expect("base");
         assert!(base.contains("my%23plugin"), "{base}");
@@ -781,7 +781,7 @@ mod tests {
         let yaml = render_layer(&roots).expect("render");
         dump_layer("dsh-hmr-layer-out.yml", &yaml);
 
-        let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&yaml).expect("parse");
+        let entries: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(&yaml).expect("parse");
         let config = &entries[0]["config"];
         // `file://` 之后 Windows 还多一层根斜杠（`file:///C:/x`），Unix 剥完即是绝对路径。
         let raw = config["base"]
@@ -815,7 +815,7 @@ mod tests {
             PathBuf::from("C:\\other\\plugin"),
         ];
         let yaml = render_layer(&roots).expect("render");
-        let entries: Vec<serde_yaml::Value> = serde_yaml::from_str(&yaml).expect("parse");
+        let entries: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(&yaml).expect("parse");
         let config = &entries[0]["config"];
         assert_eq!(config["base"].as_str(), Some("file:///D:/plugins/mine"));
         assert_eq!(config["root"][0].as_str(), Some("."));
