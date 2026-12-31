@@ -15,7 +15,7 @@ use crate::service::deps_root;
 
 /// 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
 ///
-/// 与 `pick_data_dir` 同款：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自带线程
+/// 与 `pick_data_dir` 同款：直接走 `rfd`，`AsyncFileDialog` 自带线程
 /// （macOS 会派发到主线程），可以直接在异步命令里 `.await`。
 #[tauri::command]
 #[specta::specta]
