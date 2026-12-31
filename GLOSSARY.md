@@ -45,5 +45,5 @@ An upstream **Harness Core** session cookie obtained on demand via a token provi
 _Avoid_: cached token, upstream auth header
 
 **Device Session**:
-A signed short-lived credential issued by **Remote Gateway** to an already-authenticated client for re-establishing browser or mobile sessions without re-entering a pairing code.
+A signed credential valid for 90 days by default, issued by **Remote Gateway** to an already-authenticated client for re-establishing browser or mobile sessions without re-entering a pairing code.
 _Avoid_: mobile token, auth ticket

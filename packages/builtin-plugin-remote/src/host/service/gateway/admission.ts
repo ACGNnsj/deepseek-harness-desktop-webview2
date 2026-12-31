@@ -7,13 +7,13 @@ import { decideSourceAccess, isAuthConfigured, rateLimitKeyOf } from '../../util
 import { deniedHtml, forwardHeadersOf, isCrossSiteRequest, isNavigationRequest, isUpgradeOf, loginPageHtml, parseCookieHeader, parseFormField, tunnelClientIpOf } from '../gateway.utils'
 import { AUTH_QUERY, BANNED_REASON, cookieHeaderOf, CROSS_SITE_REASON, DENIED_REASON, FORM_BODY_LIMIT, headerText, LOGIN_FIELD, MAX_AUTH_FAILURE_BUCKETS, SESSION_COOKIE, sourceOf, writeJson } from './state'
 
-export type HttpAdmission =
-  | { kind: 'handled' }
-  | { kind: 'forward', source: RemoteSourceClass, session: string, mint: boolean }
+export type HttpAdmission
+  = | { kind: 'handled' }
+    | { kind: 'forward', source: RemoteSourceClass, session: string, mint: boolean }
 
-export type UpgradeAdmission =
-  | { kind: 'reject', status: number, message: string }
-  | { kind: 'admit', source: RemoteSourceClass, session: string }
+export type UpgradeAdmission
+  = | { kind: 'reject', status: number, message: string }
+    | { kind: 'admit', source: RemoteSourceClass, session: string }
 
 export function prepareForwardHeaders(entry: GatewayEntry, request: IncomingMessage, source: RemoteSourceClass, session: string, upgrade: boolean): OutgoingHttpHeaders {
   const inject = entry.kind !== 'outbound'

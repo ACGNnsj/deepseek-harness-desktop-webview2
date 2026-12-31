@@ -1,16 +1,15 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { RemoteAuthPolicy, RemoteGatewayEvent } from '../types/index'
-import type { RemoteGateway } from './gateway'
+import type { RemoteGateway } from './gateway/factory'
 import { Buffer } from 'node:buffer'
 import { createServer, request as httpRequest } from 'node:http'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('./gateway.auth', () => ({ gatewayAuthHtml: async () => '<!doctype html><html><body>__MESSAGE__</body></html>' }))
 
-const { createGateway } = await import('./gateway')
+const { createGateway } = await import('./gateway/factory')
 
 interface TestUpstream {
   server: Server
@@ -78,7 +77,7 @@ function sendHttp(
       port,
       path,
       method: options.method ?? 'GET',
-      headers: options.headers,
+      headers: { 'sec-fetch-site': 'same-origin', ...options.headers },
       agent: false,
     }, (res) => {
       const chunks: Buffer[] = []
@@ -108,14 +107,14 @@ function authPolicy(overrides: Partial<RemoteAuthPolicy> = {}): RemoteAuthPolicy
   return {
     enabled: true,
     scope: 'all',
-    linkToken: 'link-token-secret',
+    linkToken: 'test-link-fixture-value',
     pairingCode: '123456',
     sessionSecret: 'a'.repeat(64),
     ...overrides,
   }
 }
 
-describe('Remote Gateway', () => {
+describe('remote gateway', () => {
   it('manages entry lifecycle, port fallback, events, and isolated instances', async () => {
     const upstream = await startUpstream((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/plain' })
@@ -328,7 +327,7 @@ describe('Remote Gateway', () => {
         host: '127.0.0.1',
         port: tunnelEntry.port,
         path: '/ws',
-        headers: { connection: 'Upgrade', upgrade: 'websocket' },
+        headers: { 'connection': 'Upgrade', 'upgrade': 'websocket', 'sec-fetch-site': 'same-origin' },
         agent: false,
       })
       req.on('response', (res) => {
@@ -349,7 +348,7 @@ describe('Remote Gateway', () => {
         host: '127.0.0.1',
         port: tunnelEntry.port,
         path: '/ws',
-        headers: { connection: 'Upgrade', upgrade: 'websocket', cookie: sessionCookie },
+        headers: { 'connection': 'Upgrade', 'upgrade': 'websocket', 'sec-fetch-site': 'same-origin', 'cookie': sessionCookie },
         agent: false,
       })
       req.on('upgrade', (_res, socket) => resolve(socket))
