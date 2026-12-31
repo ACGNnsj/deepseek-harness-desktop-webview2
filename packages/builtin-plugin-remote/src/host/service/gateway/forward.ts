@@ -1,30 +1,24 @@
 import type { Buffer } from 'node:buffer'
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { Readable, Transform, Writable } from 'node:stream'
-import type { RemoteSourceClass } from '../types/index'
-import type { ForwardAttempt, GatewayEntry } from './gateway.context'
+import type { RemoteSourceClass } from '../../types/index'
+import type { ForwardAttempt, GatewayEntry, GatewayState } from './state'
 import { request as httpRequest } from 'node:http'
 import { pipeline } from 'node:stream'
-import { messageOf } from '../../shared/error'
-import { appendVary, codeOf, COMPRESS_MIN_BYTES, contentLengthOf, cookieHeaderOf, emit, headerText, isWriteClass, LONG_TIMEOUT_MS, mintedCookies, SHORT_TIMEOUT_MS, timeoutReasonOf, UPSTREAM_ABORT_REASON, writeGatewayError, writeJson } from './gateway.context'
-import { ensureMintedCookie, mintCookie } from './gateway.mint'
-import { createCompressor, createDecompressor, forwardHeadersOf, isReplayable, isUpgradeOf, mergeCookieHeader, responseHeadersOf, responsePlanOf, supportsZstd, upstreamPortOf } from './gateway.utils'
+import { messageOf } from '../../../shared/error'
+import { createCompressor, createDecompressor, isReplayable, mergeCookieHeader, responseHeadersOf, responsePlanOf, supportsZstd, upstreamPortOf } from '../gateway.utils'
+import { prepareHttpForwardHeaders } from './admission'
+import { appendVary, codeOf, COMPRESS_MIN_BYTES, contentLengthOf, cookieHeaderOf, headerText, isWriteClass, timeoutReasonOf, UPSTREAM_ABORT_REASON, writeGatewayError, writeJson } from './state'
 
-export async function forward(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, source: RemoteSourceClass, session: string, mint = true): Promise<void> {
-  const inject = entry.kind !== 'outbound'
-  const headers = forwardHeadersOf(request.headers, {
-    authority: entry.authority,
-    upgrade: isUpgradeOf(request.headers),
-    ...inject ? { source, session } : { source: 'public', session: 'outbound' },
-    ...entry.kind === 'outbound' ? { identity: true } : {},
-  })
-  const cookie = mint ? await ensureMintedCookie(entry) : undefined
+export async function forward(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, source: RemoteSourceClass, session: string, mint = true): Promise<void> {
+  const headers = prepareHttpForwardHeaders(entry, request, source, session)
+  const cookie = mint ? await state.minter.ensure(entry) : undefined
   if (cookie !== undefined)
     headers.cookie = mergeCookieHeader(cookieHeaderOf(headers.cookie), [cookie])
-  await sendUpstream(entry, request, response, headers, { retryable: true, credential: cookie !== undefined }, source)
+  await sendUpstream(state, entry, request, response, headers, { retryable: true, cookie }, source)
 }
 
-function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, headers: OutgoingHttpHeaders, attempt: ForwardAttempt, source: RemoteSourceClass): Promise<void> {
+function sendUpstream(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, headers: OutgoingHttpHeaders, attempt: ForwardAttempt, source: RemoteSourceClass): Promise<void> {
   if (request.socket.destroyed || response.destroyed)
     return Promise.resolve()
   return new Promise((resolve) => {
@@ -42,7 +36,7 @@ function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: S
     const timer = setTimeout(() => {
       timedOut = true
       upstream.destroy()
-    }, isWriteClass(request.method) ? LONG_TIMEOUT_MS : SHORT_TIMEOUT_MS)
+    }, isWriteClass(request.method) ? state.timeouts.longMs : state.timeouts.shortMs)
     const onDownstreamClose = (): void => {
       if (settled || response.writableEnded)
         return
@@ -62,9 +56,9 @@ function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: S
       settled = true
       clearTimeout(timer)
       entry.requests.delete(upstream)
-      void respondUpstream(entry, request, response, upstreamResponse, headers, attempt, source)
+      void respondUpstream(state, entry, request, response, upstreamResponse, headers, attempt, source)
         .catch((error) => {
-          writeGatewayError(entry, response, 500, `网关响应处理失败：${messageOf(error)}`)
+          writeGatewayError(state, entry, response, 500, `网关响应处理失败：${messageOf(error)}`)
         })
         .finally(resolve)
     })
@@ -78,30 +72,29 @@ function sendUpstream(entry: GatewayEntry, request: IncomingMessage, response: S
       const reason = timedOut
         ? timeoutReasonOf(entry)
         : `上游不可达：${entry.upstream.origin}（${codeOf(error) ?? messageOf(error)}）`
-      writeGatewayError(entry, response, timedOut ? 504 : 502, reason)
+      writeGatewayError(state, entry, response, timedOut ? 504 : 502, reason)
       resolve()
     })
     request.pipe(upstream)
   })
 }
 
-async function respondUpstream(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, upstreamResponse: IncomingMessage, headers: OutgoingHttpHeaders, attempt: ForwardAttempt, source: RemoteSourceClass): Promise<void> {
-  if (upstreamResponse.statusCode === 401 && attempt.retryable && attempt.credential && entry.tokenProvider !== undefined && isReplayable(request.headers)) {
+async function respondUpstream(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, upstreamResponse: IncomingMessage, headers: OutgoingHttpHeaders, attempt: ForwardAttempt, source: RemoteSourceClass): Promise<void> {
+  if (upstreamResponse.statusCode === 401 && attempt.retryable && attempt.cookie !== undefined && entry.tokenProvider !== undefined && isReplayable(request.headers)) {
     upstreamResponse.pause()
-    mintedCookies.delete(entry.authority)
-    const cookie = await mintCookie(entry)
+    const cookie = await state.minter.remint(entry, attempt.cookie)
     if (cookie !== undefined) {
       upstreamResponse.destroy()
       const retried = { ...headers, cookie: mergeCookieHeader(cookieHeaderOf(headers.cookie), [cookie]) }
-      await sendUpstream(entry, request, response, retried, { retryable: false, credential: true }, source)
+      await sendUpstream(state, entry, request, response, retried, { retryable: false, cookie }, source)
       return
     }
     upstreamResponse.resume()
   }
-  writeUpstreamBody(entry, request, response, upstreamResponse, source)
+  writeUpstreamBody(state, entry, request, response, upstreamResponse, source)
 }
 
-function writeUpstreamBody(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, upstreamResponse: IncomingMessage, source: RemoteSourceClass): void {
+function writeUpstreamBody(state: GatewayState, entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, upstreamResponse: IncomingMessage, source: RemoteSourceClass): void {
   const plan = responsePlanOf({
     acceptEncoding: headerText(request.headers['accept-encoding']),
     contentType: headerText(upstreamResponse.headers['content-type']),
@@ -121,25 +114,25 @@ function writeUpstreamBody(entry: GatewayEntry, request: IncomingMessage, respon
     appendVary(headers)
   if (coding === undefined) {
     if (decompressor === undefined) {
-      pipeThrough(entry, upstreamResponse, response, status, headers, undefined)
+      pipeThrough(state, entry, upstreamResponse, response, status, headers, undefined)
       return
     }
     delete headers['content-encoding']
     delete headers['content-length']
-    pipeThrough(entry, upstreamResponse, response, status, headers, decompressor)
+    pipeThrough(state, entry, upstreamResponse, response, status, headers, decompressor)
     return
   }
   delete headers['content-length']
   delete headers['content-encoding']
   headers['content-encoding'] = coding
   if (!plan.buffered) {
-    pipeThrough(entry, upstreamResponse, response, status, headers, decompressor, createCompressor(coding, plan.streaming))
+    pipeThrough(state, entry, upstreamResponse, response, status, headers, decompressor, createCompressor(coding, plan.streaming))
     return
   }
-  pipeBuffered(entry, upstreamResponse, response, status, headers, coding)
+  pipeBuffered(state, entry, upstreamResponse, response, status, headers, coding)
 }
 
-function pipeThrough(entry: GatewayEntry, upstreamResponse: IncomingMessage, response: ServerResponse, status: number, headers: OutgoingHttpHeaders, decompressor?: Transform, compressor?: Transform): void {
+function pipeThrough(state: GatewayState, entry: GatewayEntry, upstreamResponse: IncomingMessage, response: ServerResponse, status: number, headers: OutgoingHttpHeaders, decompressor?: Transform, compressor?: Transform): void {
   response.writeHead(status, headers)
   const stages: (Readable | Writable)[] = [upstreamResponse]
   if (decompressor !== undefined)
@@ -149,11 +142,11 @@ function pipeThrough(entry: GatewayEntry, upstreamResponse: IncomingMessage, res
   stages.push(response)
   pipeline(stages, (error) => {
     if (error != null && (!upstreamResponse.complete || codeOf(error) !== 'ERR_STREAM_PREMATURE_CLOSE'))
-      emit(entry, 'compression', `响应流中断：${messageOf(error)}（${entry.upstream.origin}）`)
+      state.emit(entry, 'compression', `响应流中断：${messageOf(error)}（${entry.upstream.origin}）`)
   })
 }
 
-function pipeBuffered(entry: GatewayEntry, upstreamResponse: IncomingMessage, response: ServerResponse, status: number, headers: OutgoingHttpHeaders, coding: 'zstd' | 'gzip'): void {
+function pipeBuffered(state: GatewayState, entry: GatewayEntry, upstreamResponse: IncomingMessage, response: ServerResponse, status: number, headers: OutgoingHttpHeaders, coding: 'zstd' | 'gzip'): void {
   const chunks: Buffer[] = []
   let total = 0
   let decided = false
@@ -197,12 +190,12 @@ function pipeBuffered(entry: GatewayEntry, upstreamResponse: IncomingMessage, re
       decided = true
       upstreamResponse.off('data', onData)
       upstreamResponse.destroy()
-      emit(entry, 'compression', `上游响应流错误，已终止该响应：${entry.upstream.origin}（${reason}）`)
+      state.emit(entry, 'compression', `上游响应流错误，已终止该响应：${entry.upstream.origin}（${reason}）`)
       if (!response.headersSent)
         writeJson(response, 502, `${UPSTREAM_ABORT_REASON}（${entry.upstream.origin}）`, 0)
       return
     }
-    emit(entry, 'compression', `上游响应流错误，已中止压缩响应：${reason}`)
+    state.emit(entry, 'compression', `上游响应流错误，已中止压缩响应：${reason}`)
     compressor?.destroy()
     response.destroy()
   }
