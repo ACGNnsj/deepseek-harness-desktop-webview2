@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { remoteSlotClaimShell } from '../utils/instance'
 import { FALLBACK_DSH_TAG, GithubHttpError, parseVersionFromTag } from '../utils/version'
-import { assertRemoteDshVersion, buildCoreVersionInstallScript, buildInstallScript, planRemoteInstall, planRemoteVersionInstall, readRemoteDshVersion, remoteWebTokenCommand, startCommandFor } from './bootstrap.utils'
+import { buildCoreVersionInstallScript, buildInstallScript, planRemoteInstall, planRemoteVersionInstall } from './bootstrap.plan'
+import { assertRemoteDshVersion, readRemoteDshVersion, remoteWebTokenCommand, startCommandFor } from './bootstrap.probe'
 
 const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v ln >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0 && process.platform !== 'win32'
 

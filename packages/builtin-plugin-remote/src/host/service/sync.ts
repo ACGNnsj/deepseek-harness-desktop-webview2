@@ -4,7 +4,7 @@ import type { SyncDeps } from './sync.types'
 import { defineService } from 'dsh-tauri'
 import { syncRuntimeDeps } from '../config/runtime'
 import { carryWorkspaceAllowlist, parseBuildAllowKeys } from '../utils/allowlist'
-import { assertRemoteDshVersion, dshEntryProbeCommand, firstLineOf } from './bootstrap.utils'
+import { assertRemoteDshVersion, dshEntryProbeCommand, firstLineOf } from './bootstrap.probe'
 import { machine } from './machine'
 import { buildPreview, dedupeBy, describeFailure, failureLogOf, installSpecOf, pluginAddCommand, skillExtractCommand } from './sync.utils'
 

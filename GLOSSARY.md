@@ -47,3 +47,21 @@ _Avoid_: cached token, upstream auth header
 **Device Session**:
 A signed credential valid for 90 days by default, issued by **Remote Gateway** to an already-authenticated client for re-establishing browser or mobile sessions without re-entering a pairing code.
 _Avoid_: mobile token, auth ticket
+
+### Remote Machine
+
+**Remote Machine**:
+A managed remote host accessed over SSH (or another configured transport) that runs an upstream **Harness Core** instance and is controlled through a single lifecycle state machine.
+_Avoid_: ssh target, machine slot
+
+**Machine Profile**:
+The connection and launch configuration for a **Remote Machine** (host, credentials, remote port, profile name, and optional custom start command), either manually saved or discovered from `~/.ssh/config`.
+_Avoid_: ssh config entry, machine row
+
+**Machine Generation**:
+A monotonically increasing counter per **Remote Machine** incremented on disconnect or teardown so stale in-flight connect, install, restart, and reconnect callbacks cannot overwrite newer state or open orphaned tunnels.
+_Avoid_: attempt epoch, cancel token
+
+**Outbound Tunnel**:
+The local loopback stream and **Remote Gateway** outbound entry pairing a **Remote Machine**'s remote **Harness Core** port to a local URL for desktop windows.
+_Avoid_: forward leg, ssh proxy
