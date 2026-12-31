@@ -102,7 +102,7 @@ pub(super) fn dedupe_profile_bundles(manifest: &mut serde_json::Value) -> bool {
 /// profile patch；当前 bundle 又会再次提供同一 id。只移除顶层 `insert` 中与
 /// bundle id 相同的条目，保留 win-terminal-inspector 等用户插件。
 pub(super) fn remove_duplicate_bundle_entries_from_patch(
-    patch: &mut serde_yaml::Value,
+    patch: &mut serde_yaml_ng::Value,
     bundle_ids: &HashSet<&str>,
 ) -> bool {
     let mut modified = false;
@@ -112,25 +112,25 @@ pub(super) fn remove_duplicate_bundle_entries_from_patch(
 
 /// 递归清理 patch 中的 insert，兼容旧版本写入的 group 嵌套结构。
 fn remove_duplicate_inserted_entries(
-    value: &mut serde_yaml::Value,
+    value: &mut serde_yaml_ng::Value,
     bundle_ids: &HashSet<&str>,
     modified: &mut bool,
 ) {
     match value {
-        serde_yaml::Value::Sequence(items) => {
+        serde_yaml_ng::Value::Sequence(items) => {
             for item in items {
                 remove_duplicate_inserted_entries(item, bundle_ids, modified);
             }
         }
-        serde_yaml::Value::Mapping(mapping) => {
+        serde_yaml_ng::Value::Mapping(mapping) => {
             if let Some(insert) = mapping
-                .get_mut(serde_yaml::Value::String("insert".to_string()))
-                .and_then(serde_yaml::Value::as_sequence_mut)
+                .get_mut(serde_yaml_ng::Value::String("insert".to_string()))
+                .and_then(serde_yaml_ng::Value::as_sequence_mut)
             {
                 let before = insert.len();
                 insert.retain(|item| {
                     item.get("id")
-                        .and_then(serde_yaml::Value::as_str)
+                        .and_then(serde_yaml_ng::Value::as_str)
                         .is_none_or(|id| !bundle_ids.contains(id))
                 });
                 *modified |= insert.len() != before;

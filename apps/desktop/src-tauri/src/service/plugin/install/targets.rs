@@ -283,14 +283,14 @@ pub(super) fn locked_release_age_exemptions(
         return None;
     }
     let content = std::fs::read_to_string(profile.join("pnpm-lock.yaml")).ok()?;
-    let lockfile: serde_yaml::Value = serde_yaml::from_str(&content).ok()?;
+    let lockfile: serde_yaml_ng::Value = serde_yaml_ng::from_str(&content).ok()?;
     let packages = lockfile.get("packages")?.as_mapping()?;
     let mut entries = Vec::with_capacity(blocked.len());
     for item in blocked {
         let entry = format!("{}@{}", item.name, item.version);
         if !packages
             .keys()
-            .filter_map(serde_yaml::Value::as_str)
+            .filter_map(serde_yaml_ng::Value::as_str)
             .any(|key| {
                 key.strip_prefix(&entry).is_some_and(|suffix| {
                     suffix.is_empty() || (suffix.starts_with('(') && suffix.ends_with(')'))

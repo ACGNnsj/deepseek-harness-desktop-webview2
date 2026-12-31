@@ -153,8 +153,8 @@ pub(super) mod tests {
     #[test]
     fn disable_initializes_empty_patch_documents() {
         let profile = build_profile("empty-documents", "n");
-        let expected: serde_yaml::Value =
-            serde_yaml::from_str("- id: dsh-better-sidebar\n  disabled: true\n").unwrap();
+        let expected: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str("- id: dsh-better-sidebar\n  disabled: true\n").unwrap();
         for original in [
             "",
             " \n",
@@ -166,7 +166,7 @@ pub(super) mod tests {
         ] {
             write_patch(&profile, original);
             disable_plugin_at(&profile, "dsh-better-sidebar").unwrap();
-            let actual: serde_yaml::Value = serde_yaml::from_str(&read_patch(&profile)).unwrap();
+            let actual: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read_patch(&profile)).unwrap();
             assert_eq!(actual, expected, "unexpected patch for {original:?}");
         }
         fs::remove_dir_all(&profile).unwrap();
@@ -238,8 +238,8 @@ pub(super) mod tests {
         assert!(has_patch_disable(&profile, "dsh-better-sidebar"));
         enable_plugin_at(&profile, "dsh-better-sidebar").unwrap();
 
-        let doc: serde_yaml::Value = serde_yaml::from_str(&read_patch(&profile)).unwrap();
-        let expected: serde_yaml::Value = serde_yaml::from_str(&before).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read_patch(&profile)).unwrap();
+        let expected: serde_yaml_ng::Value = serde_yaml_ng::from_str(&before).unwrap();
         assert_eq!(doc, expected);
 
         let _ = fs::remove_dir_all(&profile);
@@ -489,8 +489,8 @@ pub(super) mod tests {
         assert!(strip_patch_disable(&profile, "dsh-better-sidebar").unwrap());
         let patch = profile.join(PATCH_FILE);
         let content = fs::read_to_string(&patch).unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
-        let expected: serde_yaml::Value = serde_yaml::from_str(
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&content).unwrap();
+        let expected: serde_yaml_ng::Value = serde_yaml_ng::from_str(
             "- dsh-better-sidebar\n- [dsh-better-sidebar]\n- id: other\n  config: {id: dsh-better-sidebar}\n  disabled: true\n- id: dsh-better-sidebar\n  disabled: false\n- dsh-better-sidebar: alias\n",
         )
         .unwrap();
@@ -539,7 +539,7 @@ pub(super) mod tests {
         assert!(!add_patch_disable(&profile, "dshmarket").unwrap());
 
         enable_plugin_at(&profile, "dshmarket").unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&read_patch(&profile)).unwrap();
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read_patch(&profile)).unwrap();
         assert!(doc.as_sequence().unwrap().is_empty());
         assert!(!has_patch_disable(&profile, "dshmarket"));
 

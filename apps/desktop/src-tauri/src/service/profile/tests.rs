@@ -214,7 +214,7 @@ pub(super) mod tests {
     }
 
     /// issue #526：手工/工具拼接出的 `---` 多文档文件必须被归一化成单文档，
-    /// 否则 pnpm 与 serde_yaml 都读不了，插件安装在启动阶段直接失败。
+    /// 否则 pnpm 与 serde_yaml_ng 都读不了，插件安装在启动阶段直接失败。
     #[test]
     fn parse_workspace_document_merges_multiple_documents() {
         let multi = "packages:\n  - .\nnodeLinker: hoisted\n---\nautoInstallPeers: false\n";
@@ -270,7 +270,7 @@ pub(super) mod tests {
         std::fs::write(&path, "packages:\n  - .\nnodeLinker: hoisted\nminimumReleaseAgeExclude:\n  - foo@^1.0.0\n  - '@scope/pkg@2.0.0'\n  - foo@1.2.3\n  - foo@1.2.3 || 1.3.0\n  - '@scope/pkg@2.1.0'\n  - '@scope/*@3.0.0'\n  - '@scope/other@3.1.0'\n  - zod@4.4.3\n").unwrap();
         release_age_excludes_at(&dir, &["zod@4.4.3".to_string()]).unwrap();
         let first = std::fs::read_to_string(&path).unwrap();
-        let document: Value = serde_yaml::from_str(&first).unwrap();
+        let document: Value = serde_yaml_ng::from_str(&first).unwrap();
         let entries: Vec<&str> = document["minimumReleaseAgeExclude"]
             .as_sequence()
             .unwrap()
@@ -294,7 +294,7 @@ pub(super) mod tests {
         )
         .unwrap();
         let merged = std::fs::read_to_string(&path).unwrap();
-        let document: Value = serde_yaml::from_str(&merged).unwrap();
+        let document: Value = serde_yaml_ng::from_str(&merged).unwrap();
         assert_eq!(
             document["minimumReleaseAgeExclude"][0].as_str(),
             Some("foo@^1.0.0 || 1.2.3 || 1.3.0 || 1.4.0")
@@ -306,7 +306,7 @@ pub(super) mod tests {
 
     #[test]
     fn release_age_excluded_reads_exact_or_branches_not_ranges_or_other_packages() {
-        let sequence: Value = serde_yaml::from_str(
+        let sequence: Value = serde_yaml_ng::from_str(
             "- foo@^1.0.0 || 1.2.3 || 1.3.0\n- '@scope/pkg@2.0.0 || 2.1.0'\n- '@scope/*@3.0.0'\n",
         )
         .unwrap();

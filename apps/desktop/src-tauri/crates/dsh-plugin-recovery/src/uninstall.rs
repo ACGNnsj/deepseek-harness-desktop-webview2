@@ -139,13 +139,13 @@ pub fn strip_cordis_patch_for(profile: &Path, id: &str) -> Result<(), String> {
     let Some(entries) = doc.as_sequence() else {
         return Ok(());
     };
-    let kept: Vec<serde_yaml::Value> = entries
+    let kept: Vec<serde_yaml_ng::Value> = entries
         .iter()
         .filter(|e| !patch_entry_targets(e, id))
         .cloned()
         .collect();
     let removed_entry = kept.len() != entries.len();
-    let mut kept = serde_yaml::Value::Sequence(kept);
+    let mut kept = serde_yaml_ng::Value::Sequence(kept);
     // 顶层条目只按「整条是否针对目标插件」过滤，覆盖不到写在 `insert` 列表里的
     // 引用：插件被卸载后这些条目仍会被 loader import，抛 ERR_MODULE_NOT_FOUND 让
     // 整棵插件树加载失败。这里再把 insert 里的目标条目摘掉，同一条目的其它插件原样保留。
@@ -165,20 +165,20 @@ pub fn strip_cordis_patch_for(profile: &Path, id: &str) -> Result<(), String> {
 ///
 /// 与 `internal::manifest::remove_duplicate_bundle_entries_from_patch` 同形：只看
 /// `insert` 项自身的 `id`，不碰同一条目里的其它配置与其它插件。
-fn remove_inserted_targets(value: &mut serde_yaml::Value, id: &str) -> bool {
+fn remove_inserted_targets(value: &mut serde_yaml_ng::Value, id: &str) -> bool {
     match value {
-        serde_yaml::Value::Sequence(items) => {
+        serde_yaml_ng::Value::Sequence(items) => {
             let mut modified = false;
             for item in items.iter_mut() {
                 modified |= remove_inserted_targets(item, id);
             }
             modified
         }
-        serde_yaml::Value::Mapping(mapping) => {
+        serde_yaml_ng::Value::Mapping(mapping) => {
             let mut modified = false;
             if let Some(insert) = mapping
-                .get_mut(serde_yaml::Value::String("insert".to_string()))
-                .and_then(serde_yaml::Value::as_sequence_mut)
+                .get_mut(serde_yaml_ng::Value::String("insert".to_string()))
+                .and_then(serde_yaml_ng::Value::as_sequence_mut)
             {
                 let before = insert.len();
                 insert.retain(|item| !inserted_item_targets(item, id));
@@ -199,7 +199,7 @@ fn remove_inserted_targets(value: &mut serde_yaml::Value, id: &str) -> bool {
 /// 只看字段值：insert 项里键名是 `id`/`name`/`config` 这类字段名，把键名当插件引用
 /// 会让一条恰好含同名字段的其它插件条目被误删。子路径按 npm 包名边界判定，
 /// `dsh-old/tool` 属于 `dsh-old`，`dsh-old-extra/tool` 不是。
-fn inserted_item_targets(item: &serde_yaml::Value, id: &str) -> bool {
+fn inserted_item_targets(item: &serde_yaml_ng::Value, id: &str) -> bool {
     item.as_mapping().is_some_and(|map| {
         map.values()
             .any(|value| value.as_str().is_some_and(|text| refers_to_package(text, id)))
@@ -215,12 +215,12 @@ fn refers_to_package(text: &str, id: &str) -> bool {
 }
 
 /// 一个 patch 条目是否「针对」目标插件：顶层 id 字段或任意字段值等于该包名。
-pub fn patch_entry_targets(entry: &serde_yaml::Value, id: &str) -> bool {
+pub fn patch_entry_targets(entry: &serde_yaml_ng::Value, id: &str) -> bool {
     match entry {
-        serde_yaml::Value::Mapping(map) => map
+        serde_yaml_ng::Value::Mapping(map) => map
             .iter()
             .any(|(k, v)| k.as_str() == Some(id) || v.as_str() == Some(id)),
-        serde_yaml::Value::String(s) => s == id,
+        serde_yaml_ng::Value::String(s) => s == id,
         _ => false,
     }
 }
@@ -296,7 +296,7 @@ mod tests {
             ("null", false),
             ("42", false),
         ] {
-            let entry = serde_yaml::from_str(yaml).unwrap();
+            let entry = serde_yaml_ng::from_str(yaml).unwrap();
             assert_eq!(patch_entry_targets(&entry, "target"), expected, "{yaml}");
         }
     }
@@ -464,13 +464,13 @@ mod tests {
 
     #[test]
     fn patch_strip_targets_plugin_only() {
-        let patch = serde_yaml::to_string(&serde_yaml::Value::Sequence(vec![
-            serde_yaml::from_str::<serde_yaml::Value>("id: dsh-better-sidebar\nfoo: 1").unwrap(),
-            serde_yaml::from_str::<serde_yaml::Value>("id: dsh-web-ui-all\nbar: 2").unwrap(),
+        let patch = serde_yaml_ng::to_string(&serde_yaml_ng::Value::Sequence(vec![
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>("id: dsh-better-sidebar\nfoo: 1").unwrap(),
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>("id: dsh-web-ui-all\nbar: 2").unwrap(),
         ]))
         .unwrap();
-        let doc: serde_yaml::Value = serde_yaml::from_str(&patch).unwrap();
-        let kept: Vec<serde_yaml::Value> = doc
+        let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&patch).unwrap();
+        let kept: Vec<serde_yaml_ng::Value> = doc
             .as_sequence()
             .unwrap()
             .iter()
@@ -478,7 +478,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(kept.len(), 1);
-        let kept_doc = serde_yaml::to_string(&serde_yaml::Value::Sequence(kept)).unwrap();
+        let kept_doc = serde_yaml_ng::to_string(&serde_yaml_ng::Value::Sequence(kept)).unwrap();
         assert!(kept_doc.contains("dsh-web-ui-all"));
         assert!(!kept_doc.contains("dsh-better-sidebar"));
     }

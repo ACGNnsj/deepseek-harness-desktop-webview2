@@ -2,8 +2,8 @@ use super::*;
 
 /// 解析 `pnpm-workspace.yaml` 文本，并把「多文档」形态归一化成单个映射文档。
 ///
-/// pnpm（js-yaml `load`）与 serde_yaml 都只接受**单文档** YAML：pnpm 报
-/// `expected a single document in the stream, but found more`，serde_yaml 报
+/// pnpm（js-yaml `load`）与 serde_yaml_ng 都只接受**单文档** YAML：pnpm 报
+/// `expected a single document in the stream, but found more`，serde_yaml_ng 报
 /// `deserializing from YAML containing more than one document is not supported`。
 /// 手工编辑或工具拼接留下的 `---` 分隔符会让 `dsh plugin` 与档案策略注入同时失败，
 /// 而失败阶段是「Plugin installation」，报错又不含路径，很难定位到是哪个文件
@@ -14,12 +14,12 @@ use super::*;
 /// 文件会自愈成 pnpm 也能读的单文档。非映射文档（list/scalar）无法安全合并，保留
 /// 原始解析错误交给调用方诊断。
 pub(crate) fn parse_workspace_document(content: &str) -> Result<(Value, bool), String> {
-    match serde_yaml::from_str::<Value>(content) {
+    match serde_yaml_ng::from_str::<Value>(content) {
         Ok(value) => Ok((value, false)),
         Err(single_err) => {
             // 单文档解析失败：区分「多文档」（可自愈）与「真语法错误」（保持报错）。
             let mut documents = Vec::new();
-            for document in serde_yaml::Deserializer::from_str(content) {
+            for document in serde_yaml_ng::Deserializer::from_str(content) {
                 match Value::deserialize(document) {
                     Ok(value) => documents.push(value),
                     // 任一份文档本身不合法 → 原始错误更准确，不带病归一化。
@@ -192,7 +192,7 @@ pub(crate) fn release_age_excludes_at(dir: &Path, entries: &[String]) -> Result<
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("PROFILE_WORKSPACE_MKDIR: {e}"))?;
         }
-        let rendered = serde_yaml::to_string(&document)
+        let rendered = serde_yaml_ng::to_string(&document)
             .map_err(|e| format!("PROFILE_WORKSPACE_RENDER: {e}"))?;
         fs::write(&path, rendered).map_err(|e| format!("PROFILE_WORKSPACE_WRITE: {e}"))?;
         log::info!(

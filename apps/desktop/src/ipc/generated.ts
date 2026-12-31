@@ -2230,7 +2230,7 @@ original: string;
  */
 backup: string; 
 /**
- * 解析错误（serde_yaml 文本，含行列号）。
+ * 解析错误（serde_yaml_ng 文本，含行列号）。
  */
 error: string }
 export type RemoteShellState = { machineId: string; trustedOrigin: string }

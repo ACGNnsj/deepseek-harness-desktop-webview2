@@ -332,7 +332,7 @@ pub(super) fn read_modules_yaml_at(profile_dir: &Path) -> Option<String> {
 /// store」、`build_plugin_envs` 从不打 store 固定日志）。JSON 是 YAML 的子集，
 /// 统一按 YAML 解析即可覆盖两种形态；转义也交给解析器，不再手工替换 `\\`。
 pub(super) fn parse_store_dir_from_modules_yaml(content: &str) -> Option<String> {
-    let value: serde_yaml::Value = serde_yaml::from_str(content).ok()?;
+    let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(content).ok()?;
     let raw = value.get("storeDir")?.as_str()?.trim();
     if raw.is_empty() {
         return None;

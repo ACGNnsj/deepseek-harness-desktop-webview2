@@ -21,20 +21,20 @@ use crate::service::plugin::{parse_patch_layer, process, render_patch_layer, wat
 const PATCH_FILE: &str = "cordis.patch.yml";
 /// 插件开关在覆盖项里的字段名（官方插件页/dshmarket 同款）。
 const DISABLED_KEY: &str = "disabled";
-fn load_patch_doc(profile: &Path) -> Option<serde_yaml::Value> {
+fn load_patch_doc(profile: &Path) -> Option<serde_yaml_ng::Value> {
     let content = fs::read_to_string(profile.join(PATCH_FILE)).ok()?;
-    serde_yaml::from_str::<serde_yaml::Value>(&content).ok()
+    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content).ok()
 }
 #[derive(Default)]
 struct DisabledOverrides {
     ids: HashSet<String>,
     names: HashSet<String>,
 }
-fn collect_disabled_overrides(doc: &serde_yaml::Value) -> DisabledOverrides {
+fn collect_disabled_overrides(doc: &serde_yaml_ng::Value) -> DisabledOverrides {
     let Some(entries) = doc.as_sequence() else {
         return DisabledOverrides::default();
     };
-    let disabled_key = serde_yaml::Value::String(DISABLED_KEY.to_string());
+    let disabled_key = serde_yaml_ng::Value::String(DISABLED_KEY.to_string());
     let mut id_states: HashMap<String, bool> = HashMap::new();
     let mut name_states: HashMap<String, bool> = HashMap::new();
     for entry in entries {
@@ -73,14 +73,14 @@ pub(crate) fn load_patch_disabled(profile: &Path) -> HashSet<String> {
         .unwrap_or_default()
 }
 /// 覆盖项是否带「禁用」语义：兼容布尔 `true`、非零数字、字符串 true/1/yes/on。
-fn patch_entry_disabled(map: &serde_yaml::Mapping) -> bool {
-    let Some(value) = map.get(serde_yaml::Value::String(DISABLED_KEY.to_string())) else {
+fn patch_entry_disabled(map: &serde_yaml_ng::Mapping) -> bool {
+    let Some(value) = map.get(serde_yaml_ng::Value::String(DISABLED_KEY.to_string())) else {
         return false;
     };
     match value {
-        serde_yaml::Value::Bool(b) => *b,
-        serde_yaml::Value::Number(n) => n.as_i64() != Some(0),
-        serde_yaml::Value::String(s) => {
+        serde_yaml_ng::Value::Bool(b) => *b,
+        serde_yaml_ng::Value::Number(n) => n.as_i64() != Some(0),
+        serde_yaml_ng::Value::String(s) => {
             s.eq_ignore_ascii_case("true")
                 || s == "1"
                 || s.eq_ignore_ascii_case("yes")
@@ -131,7 +131,7 @@ fn bundle_patch_file(profile: &Path, id: &str) -> Option<PathBuf> {
         });
     (!escapes).then(|| package_dir.join(relative))
 }
-fn push_entry_id(map: &serde_yaml::Mapping, names: &[String], ids: &mut Vec<String>) {
+fn push_entry_id(map: &serde_yaml_ng::Mapping, names: &[String], ids: &mut Vec<String>) {
     let Some(id) = map.get("id").and_then(|value| value.as_str()) else {
         return;
     };
@@ -143,7 +143,7 @@ fn push_entry_id(map: &serde_yaml::Mapping, names: &[String], ids: &mut Vec<Stri
     }
 }
 /// 从一层补丁文档里收集目标插件的 loader entry id：顶层覆盖项与 `insert` 列表。
-fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<String>) {
+fn collect_entry_ids(doc: &serde_yaml_ng::Value, names: &[String], ids: &mut Vec<String>) {
     let Some(entries) = doc.as_sequence() else {
         return;
     };
@@ -152,7 +152,7 @@ fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<St
             continue;
         };
         push_entry_id(map, names, ids);
-        let Some(serde_yaml::Value::Sequence(inserted)) = map.get("insert") else {
+        let Some(serde_yaml_ng::Value::Sequence(inserted)) = map.get("insert") else {
             continue;
         };
         for item in inserted {
@@ -167,7 +167,7 @@ fn entry_ids_from_path(path: &Path, names: &[String]) -> Vec<String> {
     let Some(content) = fs::read_to_string(path).ok() else {
         return ids;
     };
-    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
+    let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content) else {
         return ids;
     };
     collect_entry_ids(&doc, names, &mut ids);
@@ -201,7 +201,7 @@ fn plugin_entry_ids(profile: &Path, id: &str) -> Vec<String> {
 pub(crate) struct PatchDisableState {
     disabled_ids: HashSet<String>,
     disabled_names: HashSet<String>,
-    profile_doc: Option<serde_yaml::Value>,
+    profile_doc: Option<serde_yaml_ng::Value>,
 }
 impl PatchDisableState {
     pub(crate) fn load(profile: &Path) -> Self {
@@ -233,7 +233,7 @@ impl PatchDisableState {
         let mut entry_ids = Vec::new();
         if let Some(path) = bundle_patch_file(profile, id)
             && let Ok(content) = fs::read_to_string(path)
-            && let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content)
+            && let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content)
         {
             collect_entry_ids(&doc, &names, &mut entry_ids);
         }
@@ -294,8 +294,8 @@ fn set_patch_disable(
         "" => Vec::new(),
         raw => {
             match parse_patch_layer(raw).map_err(|e| format!("DISABLE_PATCH_PARSE_FAILED: {e}"))? {
-                serde_yaml::Value::Sequence(seq) => seq,
-                serde_yaml::Value::Null => Vec::new(),
+                serde_yaml_ng::Value::Sequence(seq) => seq,
+                serde_yaml_ng::Value::Null => Vec::new(),
                 _ => {
                     return Err(
                         "DISABLE_PATCH_UNSUPPORTED_SHAPE: cordis.patch.yml top level is not a list"
@@ -305,24 +305,24 @@ fn set_patch_disable(
             }
         }
     };
-    let disabled_key = || serde_yaml::Value::String(DISABLED_KEY.to_string());
+    let disabled_key = || serde_yaml_ng::Value::String(DISABLED_KEY.to_string());
     let disable_entry = |entry_id: &str| {
-        let mut map = serde_yaml::Mapping::new();
+        let mut map = serde_yaml_ng::Mapping::new();
         map.insert(
-            serde_yaml::Value::String("id".to_string()),
-            serde_yaml::Value::String(entry_id.to_string()),
+            serde_yaml_ng::Value::String("id".to_string()),
+            serde_yaml_ng::Value::String(entry_id.to_string()),
         );
-        map.insert(disabled_key(), serde_yaml::Value::Bool(true));
-        serde_yaml::Value::Mapping(map)
+        map.insert(disabled_key(), serde_yaml_ng::Value::Bool(true));
+        serde_yaml_ng::Value::Mapping(map)
     };
     let mut changed = false;
     if entry_ids.is_empty() {
-        let mut hit: Option<&mut serde_yaml::Mapping> = None;
+        let mut hit: Option<&mut serde_yaml_ng::Mapping> = None;
         for entry in entries.iter_mut().rev() {
             if !names.iter().any(|name| patch_entry_targets(entry, name)) {
                 continue;
             }
-            if let serde_yaml::Value::Mapping(map) = entry {
+            if let serde_yaml_ng::Value::Mapping(map) = entry {
                 hit = Some(map);
                 break;
             }
@@ -330,7 +330,7 @@ fn set_patch_disable(
         match hit {
             Some(map) => {
                 if !patch_entry_disabled(map) {
-                    map.insert(disabled_key(), serde_yaml::Value::Bool(true));
+                    map.insert(disabled_key(), serde_yaml_ng::Value::Bool(true));
                     changed = true;
                 }
             }
@@ -354,7 +354,7 @@ fn set_patch_disable(
             match hit {
                 Some(map) => {
                     if !patch_entry_disabled(map) {
-                        map.insert(disabled_key(), serde_yaml::Value::Bool(true));
+                        map.insert(disabled_key(), serde_yaml_ng::Value::Bool(true));
                         changed = true;
                     }
                 }
@@ -368,7 +368,7 @@ fn set_patch_disable(
     if !changed {
         return Ok(false);
     }
-    let rendered = render_patch_layer(&serde_yaml::Value::Sequence(entries))
+    let rendered = render_patch_layer(&serde_yaml_ng::Value::Sequence(entries))
         .map_err(|e| format!("DISABLE_PATCH_RENDER_FAILED: {e}"))?;
     super::atomic_write::write_patch_layer_atomically(&path, &rendered)
         .map_err(|e| format!("DISABLE_PATCH_WRITE_FAILED: {e}"))?;
@@ -395,7 +395,7 @@ pub(crate) fn strip_patch_disable(profile: &Path, id: &str) -> Result<bool, Stri
     let names = plugin_target_names(profile, id);
     let entry_ids = plugin_entry_ids(profile, id);
     let mut changed = false;
-    let mut kept: Vec<serde_yaml::Value> = Vec::with_capacity(entries.len());
+    let mut kept: Vec<serde_yaml_ng::Value> = Vec::with_capacity(entries.len());
     for entry in entries.drain(..) {
         let Some(mut map) = entry.as_mapping().cloned() else {
             kept.push(entry);
@@ -410,16 +410,16 @@ pub(crate) fn strip_patch_disable(profile: &Path, id: &str) -> Result<bool, Stri
             continue;
         }
         changed = true;
-        map.remove(serde_yaml::Value::String(DISABLED_KEY.to_string()));
+        map.remove(serde_yaml_ng::Value::String(DISABLED_KEY.to_string()));
         let keeps_other_config = map.iter().any(|(k, _)| k.as_str() != Some("id"));
         if keeps_other_config {
-            kept.push(serde_yaml::Value::Mapping(map));
+            kept.push(serde_yaml_ng::Value::Mapping(map));
         }
     }
     if !changed {
         return Ok(false);
     }
-    let rendered = render_patch_layer(&serde_yaml::Value::Sequence(kept))
+    let rendered = render_patch_layer(&serde_yaml_ng::Value::Sequence(kept))
         .map_err(|e| format!("ENABLE_PATCH_RENDER_FAILED: {e}"))?;
     super::atomic_write::write_patch_layer_atomically(&path, &rendered)
         .map_err(|e| format!("ENABLE_PATCH_WRITE_FAILED: {e}"))?;
@@ -442,7 +442,7 @@ fn strip_patch_disable_ids(profile: &Path, entry_ids: &[String]) -> Result<bool,
         return Ok(false);
     };
     let mut changed = false;
-    let mut kept: Vec<serde_yaml::Value> = Vec::with_capacity(entries.len());
+    let mut kept: Vec<serde_yaml_ng::Value> = Vec::with_capacity(entries.len());
     for entry in entries.drain(..) {
         let Some(mut map) = entry.as_mapping().cloned() else {
             kept.push(entry);
@@ -456,16 +456,16 @@ fn strip_patch_disable_ids(profile: &Path, entry_ids: &[String]) -> Result<bool,
             continue;
         }
         changed = true;
-        map.remove(serde_yaml::Value::String(DISABLED_KEY.to_string()));
+        map.remove(serde_yaml_ng::Value::String(DISABLED_KEY.to_string()));
         let keeps_other_config = map.iter().any(|(k, _)| k.as_str() != Some("id"));
         if keeps_other_config {
-            kept.push(serde_yaml::Value::Mapping(map));
+            kept.push(serde_yaml_ng::Value::Mapping(map));
         }
     }
     if !changed {
         return Ok(false);
     }
-    let rendered = render_patch_layer(&serde_yaml::Value::Sequence(kept))
+    let rendered = render_patch_layer(&serde_yaml_ng::Value::Sequence(kept))
         .map_err(|e| format!("DISABLE_PATCH_RENDER_FAILED: {e}"))?;
     super::atomic_write::write_patch_layer_atomically(&path, &rendered)
         .map_err(|e| format!("DISABLE_PATCH_WRITE_FAILED: {e}"))?;

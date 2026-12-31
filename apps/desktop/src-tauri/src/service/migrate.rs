@@ -85,14 +85,14 @@ fn purge_if_stale_modules_metadata(node_modules: &Path, dsh_home: &Path) {
     let Ok(content) = fs::read_to_string(&modules_yaml) else {
         return;
     };
-    let Ok(doc): Result<serde_yaml::Value, _> = serde_yaml::from_str(&content) else {
+    let Ok(doc): Result<serde_yaml_ng::Value, _> = serde_yaml_ng::from_str(&content) else {
         return;
     };
     let stale = doc.as_mapping().is_some_and(|mapping| {
         ["virtualStoreDir", "storeDir"].iter().any(|key| {
             mapping
-                .get(serde_yaml::Value::String((*key).into()))
-                .and_then(serde_yaml::Value::as_str)
+                .get(serde_yaml_ng::Value::String((*key).into()))
+                .and_then(serde_yaml_ng::Value::as_str)
                 .is_some_and(|value| {
                     let p = Path::new(value);
                     p.is_absolute() && !p.starts_with(dsh_home) && !p.exists()

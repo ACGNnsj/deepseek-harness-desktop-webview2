@@ -36,7 +36,7 @@ pub struct QuarantinedPatchLayer {
     pub original: String,
     /// 备份路径（`<原名>.broken-<UTC 时间戳>`）。
     pub backup: String,
-    /// 解析错误（serde_yaml 文本，含行列号）。
+    /// 解析错误（serde_yaml_ng 文本，含行列号）。
     pub error: String,
 }
 
@@ -109,7 +109,7 @@ fn parse_error(path: &Path) -> Option<String> {
         }
         Err(_) => return None,
     };
-    serde_yaml::from_str::<serde_yaml::Value>(&raw)
+    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw)
         .err()
         .map(|error| error.to_string())
 }

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::AppHandle;
-use serde_yaml::{Mapping, Value};
+use serde_yaml_ng::{Mapping, Value};
 
 use super::atomic_write::write_patch_layer_atomically;
 use super::installed::ProfilePackageJson;
@@ -386,7 +386,7 @@ fn has_effective_id(map: &Mapping) -> bool {
     }
 }
 
-/// 取映射字段；用迭代而不是 `Mapping::get`，避开 serde_yaml 的索引泛型差异。
+/// 取映射字段；用迭代而不是 `Mapping::get`，避开 serde_yaml_ng 的索引泛型差异。
 fn map_get<'a>(map: &'a Mapping, key: &str) -> Option<&'a Value> {
     map.iter()
         .find(|(field, _)| field.as_str() == Some(key))
@@ -459,7 +459,7 @@ mod tests {
             ("[missing-plugin]", None),
             ("null", None),
         ] {
-            let item = serde_yaml::from_str(yaml).unwrap();
+            let item = serde_yaml_ng::from_str(yaml).unwrap();
             assert_eq!(
                 dangling_package(&profile, Some(&anchor), &item, &RuntimeCaches::default()),
                 expected,
@@ -974,7 +974,7 @@ mod tests {
     #[test]
     fn effective_id_matches_upstream_truthiness() {
         let with_id = |yaml: &str| {
-            let doc: Value = serde_yaml::from_str(yaml).unwrap();
+            let doc: Value = serde_yaml_ng::from_str(yaml).unwrap();
             has_effective_id(doc.as_mapping().unwrap())
         };
         assert!(with_id("id: group"));
