@@ -68,6 +68,7 @@ tauri-plugin-notifications = { version = "0.5.0-rc.14", default-features = false
 tauri-plugin-autostart = "2"
 tauri-plugin-http = { version = "2.6", default-features = false, features = [
   "rustls-tls",
+  "rustls-tls-native-roots",
   "http2",
   "charset",
   "system-proxy"
