@@ -68,6 +68,7 @@ tauri-plugin-notifications = { version = "0.5.0-rc.14", default-features = false
 tauri-plugin-autostart = "2"
 tauri-plugin-http = { version = "2.6", default-features = false, features = [
   "rustls-tls",
+  "rustls-tls-native-roots",
   "http2",
   "charset",
   "system-proxy"
@@ -93,9 +94,10 @@ tracing-log = "0.2"
 time = { version = "0.3", features = [ "formatting" ] }
 # 与 tauri-plugin-http 统一走 rustls（读系统根证书，兼容企业/代理自签根），不再默认
 # 拉入 native-tls/openssl；其余显式特性保持原先默认特性的行为不变。
-reqwest = { version = "0.12", default-features = false, features = [
-  "rustls-tls-native-roots",
+reqwest = { version = "0.13", default-features = false, features = [
+  "rustls",
   "json",
+  "query",
   "stream",
   "socks",
   "http2",
