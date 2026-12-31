@@ -59,7 +59,7 @@ pub async fn get_data_dir_status(app_handle: AppHandle) -> Result<data_dir::Data
 
 /// 弹出系统选目录对话框，返回用户选中的目录（取消返回 `None`）。
 ///
-/// 选目录走 `rfd`：仓库未引入 `tauri-plugin-dialog`，`AsyncFileDialog` 自己起线程
+/// 选目录直接走 `rfd`：`AsyncFileDialog` 自己起线程
 /// （macOS 后端会把对话框派发到主线程），因此可以直接在异步命令里 `.await`。
 /// Linux 上用 xdg-desktop-portal 后端；没有 portal 的会话（纯 X11、无 DBus）会
 /// 失败，前端据此提示用户手填路径。

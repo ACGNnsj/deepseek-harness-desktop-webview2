@@ -99,15 +99,6 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/schemastery@3.21.0'
   - '@overlastic/core@0.9.1'
   - '@overlastic/react@0.9.1'
-  - '@shikijs/core@4.7.0'
-  - '@shikijs/engine-javascript@4.7.0'
-  - '@shikijs/engine-oniguruma@4.7.0'
-  - '@shikijs/langs@4.7.0'
-  - '@shikijs/primitive@4.7.0'
-  - '@shikijs/themes@4.7.0'
-  - '@shikijs/types@4.7.0'
-  - shiki@4.7.0
-  - vite@8.4.5
 
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
@@ -125,7 +116,6 @@ trustPolicyExclude:
   - '@expo/router-server@57.0.14'
   - '@expo/ui@57.0.26'
   - babel-preset-expo@57.0.16
-  - dsh-taiwind@0.3.6
   - expo-dev-launcher@57.0.21
   - expo-dev-menu@57.0.20
   - expo-modules-autolinking@57.0.16
@@ -191,7 +181,7 @@ catalogs:
     babel-plugin-react-compiler: ^1.0.0
     postcss: ^8.5.35
     tailwindcss: 4.3.5
-    tsx: ^4.23.16
+    tsx: ^4.23.18
     vite: ^8.4.6
   cli:
     publint: ^0.3.25
@@ -298,7 +288,7 @@ catalogs:
     '@tauri-apps/cli': ^2.13.1
     '@tauri-apps/plugin-http': 2.10.0
   testing:
-    '@shikijs/langs': 4.8.2
+    '@shikijs/langs': 4.8.3
     '@testing-library/dom': ^10.4.2
     '@testing-library/react': ^16.3.3
     '@vitest/coverage-v8': ^5.1.2
@@ -307,7 +297,7 @@ catalogs:
     immer: 11.2.26
     jsdom: ^31.3.0
     playwright: ^1.66.1
-    shiki: 4.8.2
+    shiki: 4.8.3
     simple-icons: 16.42.0
     vitest: ^5.1.2
     yaml: ^2.9.1
@@ -324,7 +314,7 @@ catalogs:
     '@css-render/plugin-bem': ^0.15.14
     css-render: ^0.15.14
     dompurify: ^3.5.2
-    marked: ^18.4.4
+    marked: ^18.4.5
   utils:
     date-fns: ^4.4.0
     hookable: ^6.1.2
@@ -332,7 +322,7 @@ catalogs:
     ofetch: ^1.5.1
     pathe: ^2.0.3
     qrcode: ^1.5.4
-    schemastery: ^3.18.0
+    schemastery: ^3.18.1
     smol-toml: ^1.9.1
     ssh2: ^1.17.0
     unstorage: ^1.17.6

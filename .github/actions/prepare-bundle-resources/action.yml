@@ -41,8 +41,8 @@ runs:
         if [ "$PLATFORM" = "windows" ] && [ "$BUNDLE_GIT" = "true" ]; then
           with_git=true
         fi
-        git_flag=""
-        [ "$with_git" = "true" ] && git_flag="--with-git"
+        git_args=()
+        [ "$with_git" = "true" ] && git_args=(--with-git)
 
         workdir="$(mktemp -d)"
         trap 'rm -rf "$workdir"' EXIT
@@ -125,7 +125,7 @@ runs:
           cp -a "$from/." "$to/"
         }
 
-        assets="$(node scripts/bundle-metadata.mjs --assets --platform "$PLATFORM" --arch "$ARCH" $git_flag)"
+        assets="$(node scripts/bundle-metadata.mjs --assets --platform "$PLATFORM" --arch "$ARCH" "${git_args[@]}")"
         while IFS='|' read -r key name url sha; do
           [ -n "${key:-}" ] || continue
           case "$key" in
@@ -136,9 +136,8 @@ runs:
           esac
         done <<< "$assets"
         fetch "$dsh_url" "${workdir}/${dsh_name}"
-        dsh_digest="$(gh api "repos/dsh-tauri/deepseek-harness-pkg/releases/tags/${DSH_TAG}" \
-          --jq ".assets[] | select(.name == \"${dsh_name}\") | .digest" 2>/dev/null \
-          | sed 's/^sha256://' | head -n 1)"
+        dsh_digest="$(gh api "repos/dsh-tauri/deepseek-harness-pkg/releases/tags/${DSH_TAG}" 2>/dev/null \
+          | node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); const a = (r.assets || []).find(x => x.name === process.argv[1]); if (a && a.digest) console.log(a.digest.replace(/^sha256:/, ''));" "$dsh_name")"
         verify "${workdir}/${dsh_name}" "$dsh_digest" "dsh core ${dsh_name}"
         extract "${workdir}/${dsh_name}" "${workdir}/dsh"
         flatten "${workdir}/dsh"
@@ -161,7 +160,7 @@ runs:
           install_tree "${workdir}/git" "apps/desktop/src-tauri/resources/git"
         fi
 
-        node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" $git_flag
+        node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" "${git_args[@]}"
 
     - name: Verify bundled entries
       shell: bash
