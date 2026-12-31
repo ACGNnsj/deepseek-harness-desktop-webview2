@@ -125,7 +125,7 @@ runs:
           cp -a "$from/." "$to/"
         }
 
-        assets="$(node scripts/bundle-metadata.mjs --assets --platform "$PLATFORM" --arch "$ARCH" "${git_args[@]}")"
+        assets="$(node scripts/bundle-metadata.mjs --assets --platform "$PLATFORM" --arch "$ARCH" ${git_args[@]+"${git_args[@]}"})"
         while IFS='|' read -r key name url sha; do
           [ -n "${key:-}" ] || continue
           case "$key" in
@@ -160,7 +160,7 @@ runs:
           install_tree "${workdir}/git" "apps/desktop/src-tauri/resources/git"
         fi
 
-        node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" "${git_args[@]}"
+        node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" ${git_args[@]+"${git_args[@]}"}
 
     - name: Verify bundled entries
       shell: bash
