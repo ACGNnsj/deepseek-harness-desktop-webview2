@@ -1,11 +1,8 @@
 //! Harness 服务进程启停、补丁层修复与运行时就绪判断。
 
-use crate::bridge::error::IpcError;
-use crate::config;
-use crate::service::core;
-use crate::service::download::{self, Installable};
-use crate::service::workflow;
 use crate::AppHandle;
+use crate::bridge::error::IpcError;
+use crate::service::workflow::{self, provisioning};
 
 /// 启动 Harness 服务
 #[tauri::command]
@@ -111,13 +108,8 @@ pub fn get_dsh_status(
 #[tauri::command]
 #[specta::specta]
 pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, IpcError> {
-    core::recover_interrupted_pkg_commits(&app_handle).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        download::Dsh.check_installed(&app_handle)
-            && download::Npm.check_installed(&app_handle)
-            && download::Pnpm.check_installed(&app_handle)
-            && config::git_runtime_ready(&app_handle)
-    })
-    .await
-    .map_err(|e| IpcError::from(format!("RUNTIME_READY_TASK: {e}")))
+    let host = provisioning::TauriProvisioningHost::for_app(app_handle);
+    provisioning::runtime_ready(&host)
+        .await
+        .map_err(IpcError::from)
 }

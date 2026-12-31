@@ -9,11 +9,13 @@
 //!   Windows RedirectionGuard(448) 逃逸重拉
 //! - [`daemon`]：Linux 下 Harness 独立会话与启动认领（脱离桌面壳 stdio 生命周期）
 //! - [`install`]：安装环境（Harness 发行版 + pnpm + npm CLI + MinGit）
+//! - [`provisioning`]：Core Provisioning 编排（就绪检查、更新检查、Record Healing、Directory Repair 与安装触发）
 //! - [`health`]：健康检查（Rust 代理，避免 WebView CORS 问题）
 //! - [`status`] / [`utils`] / [`win_inspector`] / [`win_spawn`]：既有子模块
 
 pub mod instances;
 pub use instances::{operation_window, shell_window};
+pub mod provisioning;
 pub mod status;
 pub mod utils;
 pub(crate) mod win_inspector;
@@ -34,8 +36,6 @@ pub use health::{harness_output_progress, proxy_health_check, recheck_ownership,
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
 pub(crate) use install::InstallFailure;
-#[cfg(test)]
-pub(crate) use install::dsh_task_outdated;
 pub use launch::{launch, restart, start};
 pub(crate) use launch::start_with_transition;
 pub(crate) use launch::escape_inherited_redirection_guard;

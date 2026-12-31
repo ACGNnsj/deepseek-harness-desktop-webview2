@@ -64,57 +64,6 @@ impl RunningCoreSnapshot {
     }
 }
 
-pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
-    app_handle: &crate::AppHandle<R>,
-    core_asar: bool,
-    dsh_latest: Option<&download::LatestDshPkg>,
-    dsh_version: Option<&str>,
-) -> bool {
-    let local_active =
-        crate::service::core::active_source(app_handle) == crate::service::core::CoreSource::Local;
-    // 本地核心生效时安装只会覆盖托管目录：判定必须以托管安装为准，否则会拿
-    // 活动的本地版本反复判定过期，每轮都重新下载同一个托管核心。
-    let installed_version = if local_active {
-        crate::service::core::app_core_version(
-            &ensure_services(app_handle).caches,
-            &config::get_dsh_install_path(app_handle),
-            config::get_dsh_pkg_tag(app_handle).as_deref(),
-        )
-        .or_else(|| config::get_dsh_version(app_handle))
-        .or_else(|| crate::service::core::installed_core_version(app_handle))
-    } else {
-        crate::service::core::installed_core_version(app_handle)
-    };
-    if core_asar {
-        dsh_latest.is_some_and(|info| {
-            let latest_version = download::parse_version_from_tag(&info.tag);
-            let version_differs = match (installed_version.as_deref(), latest_version.as_deref()) {
-                (Some(a), Some(b)) => a != b,
-                _ => false,
-            };
-            version_differs
-                || (!local_active
-                    && !download::record_matches_latest_release(
-                        config::get_dsh_pkg_commit(app_handle).as_deref(),
-                        config::get_dsh_pkg_tag(app_handle).as_deref(),
-                        info,
-                    ))
-        })
-    } else {
-        dsh_version.is_some_and(|target| {
-            installed_version.as_deref() != Some(target)
-                || (crate::service::core::directory_core_uses_pkg()
-                    && crate::service::core::active_is_managed_npm_directory(app_handle)
-                    && !crate::service::core::is_pkg_directory_slot(
-                        &config::dependencies::active_root(
-                            app_handle,
-                            config::dependencies::DEP_DSH,
-                        ),
-                    ))
-        })
-    }
-}
-
 /// 安装环境（打包的 Harness 发行版 + pnpm + 私有 npm CLI；Windows 缺失
 /// 系统 Git 时再自动安装免安装 MinGit）。
 ///
@@ -123,9 +72,13 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
 pub async fn install(
     ctx: &super::instances::ProfileCtx,
     app_handle: &crate::AppHandle,
-    mut dsh_latest: Option<download::LatestDshPkg>,
-    dsh_version: Option<String>,
+    plan: super::provisioning::CoreInstallPlan,
 ) -> Result<bool, InstallFailure> {
+    let (mut dsh_latest, dsh_version, dsh_targeted) = match plan {
+        super::provisioning::CoreInstallPlan::AuxiliaryOnly => (None, None, false),
+        super::provisioning::CoreInstallPlan::CoreAsar(latest) => (latest, None, true),
+        super::provisioning::CoreInstallPlan::DirectoryCore(version) => (None, version, true),
+    };
     let services = ensure_services(app_handle);
     let _transition =
         super::process::acquire_core_transition_for_install(&services.workflow).await?;
@@ -178,7 +131,7 @@ pub async fn install(
     // 若先下载 latest、再因 API 限流从 Atom/HTML 解析 tag，latest 在两次请求间
     // 发生切换就会把另一份资产拿来匹配摘要，最终触发 INTEGRITY_CHECK_FAILED。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    if core_asar && dsh_latest.is_none() && dsh_missing {
+    if core_asar && dsh_targeted && dsh_latest.is_none() && dsh_missing {
         for attempt in 0..3 {
             // 安装目标跟随最新稳定发行版（推荐版本策略已废弃）：否则「提示有稳定版更新」
             // 与「安装后仍是旧推荐版」会互相打脸。
@@ -222,13 +175,7 @@ pub async fn install(
         // 同一 git commit（record_commit 不变），只比 commit 会把 rc.8 之于
         // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
         // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
-        let outdated = kind == download::InstallKind::Dsh
-            && dsh_task_outdated(
-                app_handle,
-                core_asar,
-                dsh_latest.as_ref(),
-                dsh_version.as_deref(),
-            );
+        let outdated = kind == download::InstallKind::Dsh && dsh_targeted;
         if task.check_installed(app_handle) && !outdated {
             log::debug!(
                 "Task {} already installed and up to date, skipping",
