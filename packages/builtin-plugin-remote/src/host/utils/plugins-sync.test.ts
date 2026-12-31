@@ -8,7 +8,7 @@ import { dirname, join, relative } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { remotePidfile } from '../config/constants'
-import { startCommandFor } from '../service/bootstrap.utils'
+import { startCommandFor } from '../service/bootstrap.probe'
 import { MachineId } from '../types/index'
 import { bundleContentHash, findBundledPluginsTree, planPluginSync, pluginSyncApplyCommand, pluginSyncMarkerCommand, WIRE_SCRIPT, wiringStateOf } from './plugins-sync'
 

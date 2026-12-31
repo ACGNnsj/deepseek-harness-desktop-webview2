@@ -2,7 +2,7 @@ import type { MachineProfile, RemoteSession } from '../types/index'
 import type { BootstrapHooks, BootstrapInstallOptions, RemoteInstallPlan } from './bootstrap.types'
 import { defineService } from 'dsh-tauri'
 import { hostConfig } from '../config/runtime'
-import { ensureRemoteInstance, restartRemoteInstance, runInstallScript } from './bootstrap.utils'
+import { ensureRemoteInstance, restartRemoteInstance, runInstallScript } from './bootstrap.instance'
 
 export const bootstrap = defineService({
   async provision(

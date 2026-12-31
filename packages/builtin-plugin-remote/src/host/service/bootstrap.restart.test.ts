@@ -1,7 +1,7 @@
 import type { Config } from '../config/schema'
 import type { MachineProfile, RemoteExecResult, RemoteSession } from '../types/index'
 import { describe, expect, it, vi } from 'vitest'
-import { buildRestartScript, restartRemoteInstance } from './bootstrap.utils'
+import { buildRestartScript, restartRemoteInstance } from './bootstrap.instance'
 
 const PORT = 41990
 

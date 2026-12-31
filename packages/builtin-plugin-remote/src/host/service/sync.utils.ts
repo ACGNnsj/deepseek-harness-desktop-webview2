@@ -1,7 +1,7 @@
 import type { SyncPluginItem, SyncPreview, SyncSkillItem, SyncSkillRoot } from '../types/index'
 import { DEFAULT_REMOTE_PROFILE } from '../config/constants'
 import { shQuote } from '../utils/shell'
-import { layoutBinDir, layoutNodeBinary } from './bootstrap.utils'
+import { layoutBinDir, layoutNodeBinary } from './bootstrap.probe'
 
 const FAILURE_TAIL_LINES = 5
 const FAILURE_CAUSE_LINES = 2

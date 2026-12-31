@@ -1,4 +1,4 @@
-import type { MachineDeps, MachineState } from '../service/machine.types'
+import type { MachineDeps } from '../service/machine.types'
 import type { SyncDeps } from '../service/sync.types'
 import type { TunnelDeps } from '../service/tunnel.types'
 import type { MachineId, MachineProfile, RemoteHostContext, RemoteMachineEvent } from '../types/index'
@@ -31,10 +31,6 @@ export function getCurrentHostInstance(): RemoteHostContext {
     throw new TypeError('getCurrentHostInstance: 宿主实例尚未绑定，apply.ts 需先调用 setCurrentHostInstance(ctx)')
   return hostInstance
 }
-
-export const machineProfiles = new Map<MachineId, MachineProfile>()
-
-export const machineStates = new Map<MachineId, MachineState>()
 
 export const machineTable: { enabled: boolean, machines: Map<MachineId, MachineProfile> } = {
   enabled: false,
@@ -310,10 +306,6 @@ export function clearHostRuntime(): void {
   runtimeGeneration += 1
   for (const abort of coreInstallAborts.values())
     abort.abort()
-  // 使在途 attempt 失效：未完成的 performConnect/performInstall 恢复执行时会比对 generation，
-  // 若不等则不再对外拨号（否则它们的续跑会读到下一个 runtime 的 deps，把连接打到别人的 transport 上）。
-  for (const target of machineStates.values())
-    target.generation += 1
   config = undefined
   homeDir = homedir()
   sshDir = ''
@@ -326,8 +318,6 @@ export function clearHostRuntime(): void {
   migrated = false
   migrationWarning = undefined
   sourceSession = ''
-  machineProfiles.clear()
-  machineStates.clear()
   machineTable.enabled = false
   machineTable.machines.clear()
   coreInstallAborts.clear()
