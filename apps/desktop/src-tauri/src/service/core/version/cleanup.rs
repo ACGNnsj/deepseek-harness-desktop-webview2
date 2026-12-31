@@ -252,34 +252,6 @@ pub(super) async fn delete_core_slots<R: tauri::Runtime>(
     outcome
 }
 
-/// 一键清理预览：旧核心槽位与 WebView（browser guest）缓存的可回收量。
-#[derive(Clone, Debug, Default, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CleanupPreview {
-    /// 非激活旧核心槽位数量（含与当前格式不一致的历史槽位）。
-    pub old_slot_count: usize,
-    pub old_slot_bytes: u64,
-    /// 无活跃 lease 的 browser guest 数据目录数量。
-    pub guest_dir_count: usize,
-    pub guest_bytes: u64,
-    pub total_bytes: u64,
-    /// 正在使用、跳过清理的 guest 目录数量。
-    pub in_use_guest_dirs: usize,
-}
-
-/// 一键清理执行结果。
-#[derive(Clone, Debug, Default, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CleanupReport {
-    pub removed_slots: usize,
-    pub freed_slot_bytes: u64,
-    pub failed_slots: usize,
-    pub removed_guest_dirs: usize,
-    pub freed_guest_bytes: u64,
-    pub failed_guest_dirs: usize,
-    pub skipped_in_use_guest_dirs: usize,
-}
-
 /// 扫描一键清理候选中的旧核心槽位（含体积），与 guest 目录扫描分离以保持依赖单向。
 /// 槽位同步遍历（每个旧槽位可达数万文件）放进阻塞线程池，不占 Tokio worker。
 /// 槽位在扫描时统计体积并随候选返回：预览回执与执行删除共用同一份数字。
