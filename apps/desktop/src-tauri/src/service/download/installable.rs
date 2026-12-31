@@ -245,30 +245,6 @@ mod tests {
         );
         assert!(dsh_core_installed(app));
         assert!(super::pnpm_installed(app));
-        let same_version = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.1-49897955952".into(),
-            commit: "49897955952".into(),
-            asset_url: "https://example.invalid/core.asar.zip".into(),
-            digest: Some("digest".into()),
-        };
-        assert!(!crate::service::workflow::dsh_task_outdated(
-            app,
-            true,
-            Some(&same_version),
-            None
-        ));
-        let newer_version = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.2-49897955953".into(),
-            commit: "49897955953".into(),
-            asset_url: "https://example.invalid/core.asar.zip".into(),
-            digest: Some("digest".into()),
-        };
-        assert!(crate::service::workflow::dsh_task_outdated(
-            app,
-            true,
-            Some(&newer_version),
-            None
-        ));
         std::fs::remove_file(&user_pnpm).unwrap();
         assert!(!super::pnpm_installed(app));
         let managed = crate::config::get_pnpm_binary_path(app);

@@ -1,11 +1,8 @@
 //! Harness 服务进程启停、补丁层修复与运行时就绪判断。
 
-use crate::bridge::error::IpcError;
-use crate::config;
-use crate::service::core;
-use crate::service::download::{self, Installable};
-use crate::service::workflow;
 use crate::AppHandle;
+use crate::bridge::error::IpcError;
+use crate::service::workflow::{self, provisioning};
 
 /// 启动 Harness 服务
 #[tauri::command]
@@ -104,20 +101,12 @@ pub fn get_dsh_status(
 /// 运行时文件是否已全部在盘（Dsh / pnpm / npm；Windows 还要求 Git 可用，
 /// 纯本地检查、无网络）。
 ///
-/// 判定条件与 `install_dependencies` 的「启动自愈」捷径完全一致：桌面端自更新
-/// （MSI 强杀进程）后 store 可能被复位或损坏显示「未安装」，但运行时文件其实
-/// 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
-/// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
+/// 判定条件与 `install_dependencies` 的 Record Healing 捷径完全一致。
 #[tauri::command]
 #[specta::specta]
 pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, IpcError> {
-    core::recover_interrupted_pkg_commits(&app_handle).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        download::Dsh.check_installed(&app_handle)
-            && download::Npm.check_installed(&app_handle)
-            && download::Pnpm.check_installed(&app_handle)
-            && config::git_runtime_ready(&app_handle)
-    })
-    .await
-    .map_err(|e| IpcError::from(format!("RUNTIME_READY_TASK: {e}")))
+    let host = provisioning::TauriProvisioningHost::for_app(&app_handle);
+    provisioning::runtime_ready(&host)
+        .await
+        .map_err(IpcError::from)
 }
