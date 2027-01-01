@@ -11,7 +11,8 @@ import { useTypedListen } from '@/hooks/use-listen'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
 import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
-import { initialCheckedSet, LogPanel, PluginCard, refusedVersions } from './preinstall-parts'
+import { LogPanel, PluginCard } from './preinstall-parts'
+import { initialCheckedSet, refusedVersions } from './preinstall-utils'
 
 /**
  * 预装插件引导页：首次安装（或老版本升级）后展示推荐插件列表，

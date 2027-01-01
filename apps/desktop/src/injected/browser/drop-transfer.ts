@@ -186,4 +186,3 @@ export async function compactPastedImage(file: File): Promise<File | null> {
     return null
   return new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.jpg`, { type: 'image/jpeg' })
 }
-
