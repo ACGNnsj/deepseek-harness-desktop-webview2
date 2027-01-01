@@ -13,18 +13,13 @@ mod writer_lock;
 mod tests;
 
 pub(crate) use runner::{PNPM_CHILD_ENV_VARS, run_plugin_process};
-pub(in crate::service::plugin) use stream::drain_captured;
-pub(crate) use writer_lock::{
-    PluginWriterLock, acquire_plugin_writer_lock, clear_orphan_plugin_writer_lock,
-    plugin_writer_lock_path,
-};
+pub(crate) use writer_lock::{acquire_plugin_writer_lock, clear_orphan_plugin_writer_lock};
 
 use crate::app_services::PluginServices;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 /// 进程输出行事件载荷
 #[derive(Clone, Serialize, specta::Type)]

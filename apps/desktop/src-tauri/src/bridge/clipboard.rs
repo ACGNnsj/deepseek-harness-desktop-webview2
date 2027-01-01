@@ -1,7 +1,5 @@
 use super::error::IpcError;
 
-#[cfg(windows)]
-pub use crate::desktop::clipboard::ClipboardPasteImage;
 pub use crate::desktop::clipboard::{ClipboardFilePath, ClipboardImageState};
 
 #[tauri::command]

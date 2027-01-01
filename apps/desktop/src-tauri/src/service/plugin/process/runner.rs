@@ -1,9 +1,5 @@
 use super::stream::{drain_captured, spawn_line_emitter, wait_emitters_done};
-use super::{
-    OPERATION_CANCELLED_PREFIX, PidGuard, ProcessOwner, acquire_process_lock,
-    mark_process_cleanup_failed, new_process_owner, register_install_cancel,
-    release_process_cleanup,
-};
+use super::{OPERATION_CANCELLED_PREFIX, PidGuard, ProcessOwner, acquire_process_lock};
 use crate::Window;
 use crate::app_services::ensure_services;
 use std::collections::HashMap;

@@ -1,11 +1,8 @@
 //! 工具链解析的纯逻辑核心：注入路径与探测结果，便于覆盖选择顺序与边界测试。
 
-use super::{
-    CandidateCheck, ProbeOutcome, ToolInfo, ToolSource, ToolchainProbe, ToolchainStatus,
-    path_is_in_dir, skip_dir,
-};
+use super::{CandidateCheck, ToolInfo, ToolSource, ToolchainProbe, ToolchainStatus};
 use crate::config::{ToolTakeoverSetting, ToolchainOverrideSetting};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const MODE_ALWAYS_BUNDLED: &str = "always_bundled";
@@ -36,7 +33,7 @@ mod tests;
 pub use detect::detect_user_toolchain;
 pub(crate) use detect::node_file_name;
 use detect::{
-    ProbeFailure, bundled_mode, detect_user_node, detect_user_npm, detect_user_pnpm,
+    bundled_mode, detect_user_node, detect_user_npm, detect_user_pnpm,
     probe_override_node, probe_override_npm, probe_override_pnpm, push_candidate,
 };
 

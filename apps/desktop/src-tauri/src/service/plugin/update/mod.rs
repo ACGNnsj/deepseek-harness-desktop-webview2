@@ -23,7 +23,6 @@
 use crate::app_services::ensure_services;
 use crate::service::workflow::instances::ProfileCtx;
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -35,7 +34,6 @@ mod spec;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use remote::fetch_json;
 pub(crate) use spec::encode_registry_name;
 
 use remote::compute_update;

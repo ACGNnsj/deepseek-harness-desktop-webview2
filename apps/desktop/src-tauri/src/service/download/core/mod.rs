@@ -4,7 +4,6 @@
 use crate::app_services::{DownloadServices, ensure_services};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use std::time::Duration;
 
 use crate::service::download::ProgressTracker;

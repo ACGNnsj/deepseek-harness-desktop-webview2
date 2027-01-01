@@ -1,5 +1,4 @@
 use super::*;
-use super::remote::*;
 use super::spec::*;
 
 #[test]
