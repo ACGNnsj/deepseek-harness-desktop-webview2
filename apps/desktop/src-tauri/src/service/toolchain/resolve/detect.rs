@@ -1,5 +1,5 @@
 use super::super::{CandidateCheck, ProbeOutcome, ToolchainProbe, path_is_in_dir, skip_dir};
-use super::{MODE_ALWAYS_BUNDLED, MODE_DSH_ONLY_BUNDLED};
+use super::{MODE_ALWAYS_BUNDLED, MODE_DSH_ONLY_BUNDLED, ToolchainInputs};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -273,8 +273,8 @@ pub(super) fn detect_user_pnpm(
 }
 
 pub(super) struct ProbeFailure {
-    reason: String,
-    stderr: Option<String>,
+    pub(super) reason: String,
+    pub(super) stderr: Option<String>,
 }
 
 pub(super) fn probe_override_node(
