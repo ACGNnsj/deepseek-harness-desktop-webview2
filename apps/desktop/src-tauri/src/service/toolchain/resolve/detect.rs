@@ -3,7 +3,7 @@ use super::{MODE_ALWAYS_BUNDLED, MODE_DSH_ONLY_BUNDLED, ToolchainInputs};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-fn push_candidate(
+pub(super) fn push_candidate(
     list: &mut Vec<CandidateCheck>,
     path: &Path,
     outcome: &ProbeOutcome,

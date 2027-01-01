@@ -37,7 +37,7 @@ pub use detect::detect_user_toolchain;
 pub(crate) use detect::node_file_name;
 use detect::{
     ProbeFailure, bundled_mode, detect_user_node, detect_user_npm, detect_user_pnpm,
-    probe_override_node, probe_override_npm, probe_override_pnpm,
+    probe_override_node, probe_override_npm, probe_override_pnpm, push_candidate,
 };
 
 
