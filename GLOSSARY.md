@@ -30,6 +30,14 @@ _Avoid_: pkg heal, legacy upgrade
 The orchestration that assesses local readiness, checks for updates or **Directory Repair**, performs **Record Healing**, and executes installation of **Harness Core** and **Auxiliary Dependency** runtimes.
 _Avoid_: dependency installer, lifecycle helper
 
+**Toolchain Resolution**:
+The pure-logic runtime selection pipeline (`service::toolchain::resolve`) that separates user/override binary detection (`detect`) from mode-aware priority resolution (`resolve_with_probe`) across Node, npm, and pnpm without shell side effects.
+_Avoid_: node finder, binary resolver
+
+**Staged Install**:
+The slot-locked, atomic archive extraction and publish pipeline (`service::download::core::staging`) that extracts into a unique sibling staging directory, swaps the destination via retryable rename with an `.install-backup` fallback, and auto-recovers interrupted commits without network access.
+_Avoid_: temp extract swap, download unpacker
+
 ### Remote Gateway
 
 **Remote Gateway**:
