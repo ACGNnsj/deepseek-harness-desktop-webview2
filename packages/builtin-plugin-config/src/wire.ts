@@ -16,7 +16,7 @@ export interface ParsedSignedTicket {
 const SIGNED_TICKET_PATTERN = /^(v1|d1)\.(0|[1-9]\d{0,15})\.([1-9]\d{0,15})\.([a-f0-9]{64})$/u
 
 /** 解析签名会话 / 设备会话票据的结构与时间窗不变量（不含 HMAC 验签）。 */
-export function parseSignedTicket(value: string | undefined): ParsedSignedTicket | null {
+export function parseSignedTicket(value?: string): ParsedSignedTicket | null {
   if (typeof value !== 'string')
     return null
   const match = SIGNED_TICKET_PATTERN.exec(value)
@@ -41,7 +41,7 @@ export function isDeviceSessionToken(value: unknown): value is string {
 }
 
 /** 快速判断字符串是否带有会话或设备会话票据前缀（`v1.` / `d1.`）。 */
-export function isSessionOrDeviceTokenPrefix(value: string | undefined): boolean {
+export function isSessionOrDeviceTokenPrefix(value?: string): boolean {
   return value !== undefined && (value.startsWith(`${DEVICE_SESSION_VERSION}.`) || value.startsWith(`${SESSION_VERSION}.`))
 }
 
@@ -83,7 +83,7 @@ export function formatNotificationTag(sessionId: string, kind: NotificationTagKi
 }
 
 /** 解析通知 tag，提取类型、会话 ID 与序号。 */
-export function parseNotificationTag(tag: string | undefined): ParsedNotificationTag | null {
+export function parseNotificationTag(tag?: string): ParsedNotificationTag | null {
   if (!tag)
     return null
   const match = NOTIFICATION_TAG_PARSE_PATTERN.exec(tag)

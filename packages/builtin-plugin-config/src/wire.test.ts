@@ -35,7 +35,7 @@ describe('wire contract — signed tickets', () => {
   })
 
   it('rejects malformed or inverted-window tickets', () => {
-    expect(parseSignedTicket(undefined)).toBeNull()
+    expect(parseSignedTicket()).toBeNull()
     expect(parseSignedTicket('')).toBeNull()
     expect(parseSignedTicket(`v2.100.200.${VALID_MAC}`)).toBeNull()
     expect(parseSignedTicket(`d1.200.200.${VALID_MAC}`)).toBeNull()
@@ -58,7 +58,7 @@ describe('wire contract — signed tickets', () => {
     expect(isSessionOrDeviceTokenPrefix(deviceToken)).toBe(true)
     expect(isSessionOrDeviceTokenPrefix(sessionToken)).toBe(true)
     expect(isSessionOrDeviceTokenPrefix('x1.100.200')).toBe(false)
-    expect(isSessionOrDeviceTokenPrefix(undefined)).toBe(false)
+    expect(isSessionOrDeviceTokenPrefix()).toBe(false)
   })
 })
 
@@ -96,7 +96,7 @@ describe('wire contract — notification tags, events & hash', () => {
   })
 
   it('rejects non-matching notification tags', () => {
-    expect(parseNotificationTag(undefined)).toBeNull()
+    expect(parseNotificationTag()).toBeNull()
     expect(parseNotificationTag('')).toBeNull()
     expect(parseNotificationTag('mobile-123-1')).toBeNull()
     expect(parseNotificationTag('dsh-notification-session-abc')).toBeNull()

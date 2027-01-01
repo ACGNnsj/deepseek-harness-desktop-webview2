@@ -1,4 +1,5 @@
-import { NATIVE_NOTIFICATION_EVENT, notificationIdHash } from '@dsh/wire'
+import type { NATIVE_NOTIFICATION_EVENT } from '@dsh/wire'
+import { notificationIdHash } from '@dsh/wire'
 
 export interface NativeNotificationMessage {
   type: typeof NATIVE_NOTIFICATION_EVENT
