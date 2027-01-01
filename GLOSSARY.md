@@ -109,6 +109,7 @@ _Avoid_: remote ipc handler, remote proxy bridge
 **Remote Shell Capability**:
 A dynamically registered Tauri capability scoped to a single webview and exact loopback tunnel origin (`http://127.0.0.1:<port>/*`) that replaces `allow-shell-commands` and local directory reveal permissions with `allow-remote-shell-commands`, and restores exact-origin local shell permissions when navigating back to the local **Harness Core**.
 _Avoid_: dynamic cap json, remote permission patch
+
 ### Clipboard & Drop Host
 
 **Protected Clipboard**:
@@ -128,3 +129,13 @@ _Avoid_: startup id, launch counter
 **Readiness Commit**:
 The final atomic transition (`commitReadiness` in `store/modules/harness/boot-commit.ts`) after readiness polling succeeds that re-verifies backend process ownership, adopts the final `service_url`, clears startup diagnostics, resets recovery/reload gates, and invalidates cached runtime queries.
 _Avoid_: ready finalizer, boot finish helper
+
+### Plugin Lifecycle & Update
+
+**Plugin Writer Lock**:
+The cross-process file lock (`<profile>/package.json.lock` managed by `service::plugin::process::writer_lock`) that serializes profile manifest writes, detects exited owner PIDs, and atomically takes over orphaned locks before running `dsh plugin` subprocesses.
+_Avoid_: package lock file, plugin mutex file
+
+**Plugin Snapshot**:
+An atomic, self-contained `.tgz` backup (`$DSH_HOME/.plugin-backups/<id>.tgz` managed by `service::plugin::snapshot`) embedding a verified `manifest.json` (`entryCount` / `archiveSize` / `spec`) and real package tree so third-party plugins can be staged, integrity-checked, and rolled back safely across upgrades or recovery.
+_Avoid_: plugin backup zip, tgz cache
