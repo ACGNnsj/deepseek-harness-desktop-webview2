@@ -1,4 +1,5 @@
 import type { NotificationKind, NotificationSettings, TurnCompleteMode } from '../types'
+import { formatNotificationTag } from 'dsh-tauri-config/wire'
 
 /** 通知门控所处的位置：宿主窗口在不在后台，以及用户正在看哪个会话。 */
 export interface FocusGateInput {
@@ -65,8 +66,7 @@ export function allowPendingNotification(
 
 /** 通知 tag：同时是点击/按钮回调的查找键，序号保证同会话多条互不覆盖。 */
 export function notificationTag(sessionId: string, kind: NotificationKind, sequence: number): string {
-  const prefix = kind === 'turn' ? 'dsh-notification' : 'dsh-notification-pending'
-  return `${prefix}-${sessionId}-${sequence}`
+  return formatNotificationTag(sessionId, kind === 'turn' ? 'turn' : 'pending', sequence)
 }
 
 /** 截断正文，避免超长标题/命令撑爆系统通知。 */

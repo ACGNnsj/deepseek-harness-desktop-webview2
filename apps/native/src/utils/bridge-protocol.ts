@@ -1,4 +1,5 @@
 import type { BridgeManifest } from '@/apis/index.types'
+import { isDeviceSessionToken } from '@dsh/wire'
 
 export interface BridgeAddress {
   id: string
@@ -112,12 +113,7 @@ export function rebuildAddress(address: BridgeAddress, raw: string): BridgeAddre
 }
 
 export function isDeviceSession(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^d1\.(?:0|[1-9]\d{0,15})\.[1-9]\d{0,15}\.[a-f0-9]{64}$/u.test(value))
-    return false
-  const [, issuedRaw, expiresRaw] = value.split('.')
-  const issuedAt = Number(issuedRaw)
-  const expiresAt = Number(expiresRaw)
-  return Number.isSafeInteger(issuedAt) && Number.isSafeInteger(expiresAt) && expiresAt > issuedAt
+  return isDeviceSessionToken(value)
 }
 
 export function buildConnectUrl(address: BridgeAddress): string {

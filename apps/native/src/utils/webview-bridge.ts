@@ -1,5 +1,12 @@
 import type { Edge } from 'react-native-safe-area-context'
 import type { NativeNotificationMessage } from './notification-policy'
+import {
+  NATIVE_NOTIFICATION_EVENT,
+  NOTIFICATION_CLICKED_EVENT,
+  NOTIFICATION_TAG_PARSE_PATTERN,
+  NOTIFICATION_TAG_PREFIX,
+  TURN_NOTIFICATION_TAG_PATTERN,
+} from '@dsh/wire'
 import { FOCUS_RETRY_INTERVAL_MS, FOCUS_TIMEOUT_MS } from '@/config/constants'
 import { isDeviceSession, isRecord, isTrustedOrigin } from './bridge-protocol'
 
@@ -35,7 +42,7 @@ export function parseNativeMessage(raw: string, nativeUrl: string, expectedOrigi
         return null
       return { type: 'dsh://focus-result', requestId: payload.requestId, handled: payload.handled }
     }
-    if (payload.type !== 'dsh://native-notification')
+    if (payload.type !== NATIVE_NOTIFICATION_EVENT)
       return null
     if (typeof payload.title !== 'string' || typeof payload.body !== 'string')
       return null
@@ -48,7 +55,7 @@ export function parseNativeMessage(raw: string, nativeUrl: string, expectedOrigi
     if (payload.silent !== undefined && typeof payload.silent !== 'boolean')
       return null
     return {
-      type: 'dsh://native-notification',
+      type: NATIVE_NOTIFICATION_EVENT,
       title: payload.title,
       body: payload.body,
       tag: String(payload.tag ?? ''),
@@ -65,10 +72,17 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   const safeAreaStyle = nativeSafeAreaEdges.length
     ? `:root { ${nativeSafeAreaEdges.map(edge => `--dsh-mobile-safe-area-inset-${edge}: 0px;`).join(' ')} } `
     : ''
+  const nativeNotificationEventLiteral = JSON.stringify(NATIVE_NOTIFICATION_EVENT)
+  const notificationClickedEventLiteral = JSON.stringify(NOTIFICATION_CLICKED_EVENT)
+  const notificationTagPrefixLiteral = JSON.stringify(`${NOTIFICATION_TAG_PREFIX}-`)
+  const turnTagPatternSourceLiteral = JSON.stringify(TURN_NOTIFICATION_TAG_PATTERN.source)
+  const tagParsePatternSourceLiteral = JSON.stringify(NOTIFICATION_TAG_PARSE_PATTERN.source)
   return `
 (function () {
   var expectedOrigin = ${JSON.stringify(origin)};
   var nonce = ${JSON.stringify(nonce)};
+  var turnTagPattern = new RegExp(${turnTagPatternSourceLiteral});
+  var tagParsePattern = new RegExp(${tagParsePatternSourceLiteral});
   if (window.top !== window || location.origin !== expectedOrigin) return;
   function suppressTapHighlight() {
     var style = document.getElementById('dsh-bridge-tap-highlight');
@@ -121,14 +135,14 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   }
   function forwardNotification(payload) {
     // Why: rejected native payloads must not consume an otherwise valid completion fallback.
-    if (payload.type !== 'dsh://native-notification' || typeof payload.title !== 'string' || !payload.title.trim()
+    if (payload.type !== ${nativeNotificationEventLiteral} || typeof payload.title !== 'string' || !payload.title.trim()
       || payload.title.length > 256 || typeof payload.body !== 'string' || payload.body.length > 4096
       || (payload.tag !== undefined && (typeof payload.tag !== 'string' || payload.tag.length > 256))
       || (payload.sessionId !== undefined && (typeof payload.sessionId !== 'string' || payload.sessionId.length > 256))
       || (payload.silent !== undefined && typeof payload.silent !== 'boolean')) return;
     var tag = payload.tag || '';
     var sessionId = payload.sessionId || sessionIdFromTag(tag);
-    var completed = /^dsh-notification-(?!pending-).+-\\d+$/.test(tag) && sessionRunning.has(sessionId);
+    var completed = turnTagPattern.test(tag) && sessionRunning.has(sessionId);
     if (completed && completionSent.has(sessionId)) return;
     if (send(payload) && completed) {
       cancelCompletion(sessionId);
@@ -136,8 +150,8 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
     }
   }
   function sessionIdFromTag(tag) {
-    var match = /^dsh-notification-(?:pending-)?(.+)-\\d+$/.exec(tag || '');
-    return match ? match[1] : '';
+    var match = tagParsePattern.exec(tag || '');
+    return match ? match[2] : '';
   }
   function DshNotification(title, options) {
     options = options || {};
@@ -150,7 +164,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
     instances.set(this.tag, this);
     if (instances.size > 128) instances.delete(instances.keys().next().value);
     forwardNotification({
-      type: 'dsh://native-notification', title: this.title, body: this.body,
+      type: ${nativeNotificationEventLiteral}, title: this.title, body: this.body,
       tag: this.tag, sessionId: options.sessionId || sessionIdFromTag(this.tag),
       silent: options.silent === true
     });
@@ -166,7 +180,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   function receiveNotification(event) {
     if (event.origin !== expectedOrigin || event.source !== window) return;
     var data = event.data;
-    if (data && data.type === 'dsh://native-notification') forwardNotification(data);
+    if (data && data.type === ${nativeNotificationEventLiteral}) forwardNotification(data);
   }
   window.addEventListener('message', receiveNotification);
   function focusResult(data, handled) {
@@ -248,7 +262,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
         document.dispatchEvent(new Event('visibilitychange'));
       }
     }
-    if (data.type === 'dsh://notification-clicked') {
+    if (data.type === ${notificationClickedEventLiteral}) {
       var instance = instances.get(data.tag);
       if (instance) {
         instances.delete(data.tag);
@@ -306,7 +320,7 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
           if (!active || !hidden || !current || latestList.ids.indexOf(sessionId) === -1
             || current.running !== false || current.pending || completionSent.has(sessionId)) return;
           var title = String(current.summary.displayTitle || current.summary.title || '').trim().slice(0, 256) || 'DSH 会话';
-          new DshNotification(title, { body: '轮次已完成', sessionId: sessionId, tag: 'dsh-notification-' + sessionId + '-' + (++sequence) });
+          new DshNotification(title, { body: '轮次已完成', sessionId: sessionId, tag: ${notificationTagPrefixLiteral} + sessionId + '-' + (++sequence) });
         }, 250));
       }
     });

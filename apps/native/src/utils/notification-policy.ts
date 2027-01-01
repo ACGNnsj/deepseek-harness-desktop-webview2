@@ -1,5 +1,7 @@
+import { NATIVE_NOTIFICATION_EVENT, notificationIdHash } from '@dsh/wire'
+
 export interface NativeNotificationMessage {
-  type: 'dsh://native-notification'
+  type: typeof NATIVE_NOTIFICATION_EVENT
   title: string
   body: string
   sessionId: string
@@ -18,10 +20,7 @@ export interface NotificationAdapter {
 export function notificationIdFor(tag: string): string | undefined {
   if (!tag)
     return undefined
-  let hash = 0
-  for (let index = 0; index < tag.length; index++)
-    hash = (Math.imul(hash, 31) + tag.charCodeAt(index)) | 0
-  return String(Math.abs(hash) % 0x7FFFFFFF || 1)
+  return String(notificationIdHash(tag))
 }
 
 export function createNotificationDispatcher(adapter: NotificationAdapter) {
