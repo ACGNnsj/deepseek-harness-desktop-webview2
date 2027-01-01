@@ -345,7 +345,7 @@ describe('remote core contract', () => {
       availability: 'unreadable',
       path: entryPath,
       error: expect.stringContaining('REMOTE_DSH_PACKAGE_INVALID'),
-      slots: [],
+      slots: [{ kind: 'unreadable', slotKey: 'dsh', path: entryPath }],
     })
   })
 

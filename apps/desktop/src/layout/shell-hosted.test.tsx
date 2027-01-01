@@ -2,11 +2,21 @@
 import { invoke } from '@tauri-apps/api/core'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import i18next from 'i18next'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { useListen } from '@/hooks/use-listen'
 import { harness } from '@/store/modules/harness/store'
 import { recovery } from '@/store/modules/recovery'
 import { Shell } from './shell'
 
+vi.mock('i18next', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('i18next')>()
+  return {
+    default: {
+      t: (key: string) => key,
+      createInstance: (...args: Parameters<typeof actual.default.createInstance>) => actual.default.createInstance(...args),
+    },
+  }
+})
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }))
@@ -39,13 +49,21 @@ vi.mock('@/hooks/use-listen', () => ({ useListen: vi.fn(), useTypedListen: vi.fn
 vi.mock('@/hooks/use-native-notifications', () => ({ useNativeNotifications: () => ({ handleAction: vi.fn(), handleClick: vi.fn() }) }))
 vi.mock('@/hooks/use-notification-action', () => ({ useNotificationAction: vi.fn() }))
 vi.mock('@/hooks/use-notification-clicked', () => ({ useNotificationClicked: vi.fn() }))
-vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
+const openDialog = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('@overlastic/react', () => ({ useOverlay: () => openDialog }))
 vi.mock('@/ui/dialog/config', () => ({ ConfigDialog: () => null }))
 vi.mock('./startup/preinstall', () => ({ PreinstallSetup: () => null }))
 vi.mock('./navbar/full-sidebar-navbar', () => ({ FullSidebarNavbar: () => null }))
 vi.mock('./navbar/navbar', () => ({ Navbar: () => <nav aria-label="Desktop" /> }))
 vi.mock('@/components/panel', () => ({ Panel: { Progress: () => null } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+
+beforeAll(async () => {
+  await Promise.all([
+    import('@/ui/plugin/recovery'),
+    import('./startup/setup'),
+  ])
+})
 
 beforeEach(() => {
   recovery.reset()
@@ -85,6 +103,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// useHostedDocumentReady 把 DOM 变更检测合批到下一帧 rAF，断言前要等一帧让回调落地。
+async function flushFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        resolve()
+      })
+    })
+  })
+}
+
+it('opens plugin recovery only for an explicit desktop plugins request', () => {
+  vi.mocked(useListen).mockClear()
+  render(<Shell />)
+  const listener = vi.mocked(useListen).mock.calls.find(([event]) => event === 'dsh://desktop-settings:open')![1]
+  for (const payload of [null, { tab: 'unknown' }, { tab: 'plugins' }]) {
+    listener({ event: 'dsh://desktop-settings:open', id: 1, payload })
+    expect(openDialog).toHaveBeenLastCalledWith({ tab: payload?.tab === 'plugins' ? 'plugins' : undefined })
+  }
+})
+
 it('shows a recoverable error when hosting a ready service fails in the bootstrap document', async () => {
   const failure = 'HARNESS_AUTH_UNAVAILABLE: authentication request failed'
   const diagnostics = {
@@ -109,7 +148,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
     ['host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' }],
   ])
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_startup_diagnostics')).toHaveLength(1)
-  expect(view.getByTestId('dsh-setup-error').textContent).toContain(failure)
+  expect((await view.findByTestId('dsh-setup-error', undefined, { timeout: 5000 })).textContent).toContain(failure)
   expect(view.getByTestId('dsh-setup-diagnostics').textContent).toContain('0.4.0-rc.1')
   expect(view.getByTestId('dsh-setup-exit-code').textContent).toContain('1')
   expect(view.getByTestId('dsh-setup-service-log').textContent).toContain('/tmp/dsh/logs/tauri/dsh-web.log')
@@ -126,7 +165,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
       case 'runtime_ready': return true
       case 'get_profiles': return [{ id: 'test', active: true }]
       case 'get_preinstall_pending': return false
-      case 'proxy_health_check': return 'healthy'
+      case 'proxy_health_check': return { status: 'healthy', boot_html: '', service_url: 'http://127.0.0.1:3080' }
       case 'ensure_internal_plugins':
       case 'launch_harness':
       case 'harness_ownership':
@@ -180,12 +219,12 @@ it.each([true, false])('only offers removal for a version refusal resolved to a 
   expect(view.queryByTestId('dsh-hosted-loading')).toBeNull()
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   if (!resolved) {
-    expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-test@1.2.3')
+    expect((await view.findByTestId('dsh-setup-error', undefined, { timeout: 5000 })).textContent).toContain('dsh-test@1.2.3')
     expect(view.queryByRole('button', { name: 'recovery.remove_one' })).toBeNull()
     return
   }
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(view.getByText('dsh-test')).toBeTruthy()
+  expect(await view.findByText('dsh-test', undefined, { timeout: 5000 })).toBeTruthy()
   expect(view.getByText('recovery.reason.version_incompatible.title')).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.upgrade' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.restart' })).toBeTruthy()
@@ -204,6 +243,7 @@ it.each(['pending', 'accepted'])('keeps the bootstrap loading until the DSH docu
   await act(async () => {})
   expect(invoke).toHaveBeenCalledExactlyOnceWith('host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' })
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+  expect(view.getByTestId('dsh-hosted-loading')).toBeTruthy()
   expect(harness.webviewLoaded).toBe(false)
   expect(harness.webviewAlive).toBe(false)
 })
@@ -267,6 +307,24 @@ it('reloads the hosted document itself on F5 without touching the core service',
   expect(invoke).not.toHaveBeenCalled()
 })
 
+it('renavigates within the same generation only when the service origin changes', async () => {
+  const hosted = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'host_harness_document')
+  render(<Shell />)
+  await act(async () => {})
+  expect(hosted()).toEqual([['host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' }]])
+  await act(async () => {
+    harness.webviewSrc = 'http://127.0.0.1:3081?t=2&dshDesktop=1'
+  })
+  expect(hosted()).toHaveLength(1)
+  await act(async () => {
+    harness.webviewSrc = 'http://127.0.0.1:3082?t=1&dshDesktop=1'
+  })
+  expect(hosted()).toEqual([
+    ['host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' }],
+    ['host_harness_document', { url: 'http://127.0.0.1:3082?t=1&dshDesktop=1' }],
+  ])
+})
+
 it('does not repeat accepted hosted navigation when service health fluctuates', async () => {
   render(<Shell />)
   await act(async () => {})
@@ -292,15 +350,18 @@ it('keeps service metadata covered until a visible populated DSH frame mounts', 
   await act(async () => {
     document.body.append(frame)
   })
+  await flushFrame()
   expect(view.getByText('status.loading_plugins')).toBeTruthy()
   await act(async () => {
     frame.style.visibility = 'hidden'
     frame.append(document.createElement('section'))
   })
+  await flushFrame()
   expect(view.getByText('status.loading_plugins')).toBeTruthy()
   await act(async () => {
     frame.style.visibility = 'visible'
   })
+  await flushFrame()
   expect(view.queryByText('status.loading_plugins')).toBeNull()
   expect(harness.webviewLoaded).toBe(true)
   expect(harness.webviewAlive).toBe(true)
@@ -318,6 +379,38 @@ it('keeps service metadata covered until a visible populated DSH frame mounts', 
   })
   expect(view.queryByText('status.loading_plugins')).toBeNull()
 })
+it('falls to a retryable error page when the hosted document never becomes ready', async () => {
+  vi.useFakeTimers()
+  try {
+    const reload = vi.fn()
+    vi.stubGlobal('__DSH_BOOT__', { entries: [] })
+    vi.stubGlobal('location', Object.assign(new URL('http://127.0.0.1:3081/'), { reload }))
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'read_service_logs')
+        return ''
+      return undefined
+    })
+    const view = render(<Shell />)
+    await act(async () => {})
+    expect(view.getByTestId('dsh-hosted-loading')).toBeTruthy()
+    expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000)
+    })
+    vi.useRealTimers()
+    expect((await view.findByTestId('dsh-setup-error')).textContent).toContain('errors.hosted_document_timeout')
+    expect(harness.status).toBe('error')
+    expect(harness.serviceRunning).toBe(true)
+    await act(async () => {
+      fireEvent.click(view.getByTestId('dsh-setup-retry'))
+    })
+    expect(reload).toHaveBeenCalledOnce()
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
 it('falls to the plugin error page when the hosted document shows the boot failure card', async () => {
   vi.stubGlobal('__DSH_BOOT__', { entries: [] })
   vi.stubGlobal('location', new URL('http://127.0.0.1:3081/'))
@@ -342,9 +435,9 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   await act(async () => {
     document.body.append(boot)
   })
-  await act(async () => {})
+  await flushFrame()
   expect(harness.status).toBe('error')
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
-  expect(view.getByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
+  expect(await view.findByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
   expect(view.getByRole('button', { name: 'recovery.remove_one' })).toBeTruthy()
 })
