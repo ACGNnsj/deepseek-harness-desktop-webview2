@@ -8,6 +8,7 @@ pub(crate) mod hidden_console;
 #[cfg(unix)]
 pub mod login_path;
 pub mod payload;
+pub mod remote;
 pub mod session_key;
 #[cfg(all(windows, any(not(debug_assertions), test)))]
 pub(crate) mod single_instance;

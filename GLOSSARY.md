@@ -99,3 +99,13 @@ _Avoid_: shared protocol helper, cross-app constants
 **Notification Tag**:
 The structured identifier (`dsh-notification[-pending]-<sessionId>-<sequence>`) formatted and parsed through **Wire Contract** to correlate desktop and mobile notifications with their owning session, kind, and click/dismiss callbacks.
 _Avoid_: toast tag, notify key
+
+### Remote Host Bridge
+
+**Remote Host Bridge**:
+The desktop-layer orchestration module (`desktop::remote`) that fronts whitelisted loopback RPC forwarding to the local remote plugin, ticket-gated remote/local Harness navigation, and profile-isolated remote window lifecycle management behind thin `bridge/remote.rs` IPC commands.
+_Avoid_: remote ipc handler, remote proxy bridge
+
+**Remote Shell Capability**:
+A dynamically registered Tauri capability scoped to a single webview and exact loopback tunnel origin (`http://127.0.0.1:<port>/*`) that replaces `allow-shell-commands` and local directory reveal permissions with `allow-remote-shell-commands`, and restores exact-origin local shell permissions when navigating back to the local **Harness Core**.
+_Avoid_: dynamic cap json, remote permission patch
