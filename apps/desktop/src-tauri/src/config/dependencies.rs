@@ -264,7 +264,10 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
 pub fn record_dsh_system<R: Runtime>(app: &AppHandle<R>) {
     let managed = active_root(app, DEP_DSH);
     let has_managed_entry = super::core_entry_exists(&crate::app_services::ensure_services(app).caches.catalogs, &binary_path_at(app, &managed, DEP_DSH));
-    let _guard = MAPPING_LOCK
+    let services = ensure_services(app);
+    let _guard = services
+        .caches
+        .mapping_lock
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let current = read_mapping(app);
@@ -666,7 +669,7 @@ mod tests {
         bytes.push(b'1');
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(
-            root.join(super::super::runtime::dsh_core_asar_filename()),
+            root.join(super::super::runtime::dsh_core_asar_filename().unwrap()),
             bytes,
         )
         .unwrap();

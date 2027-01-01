@@ -38,7 +38,7 @@ pub fn startup_diagnostics(ctx: &instances::ProfileCtx, app_handle: &AppHandle) 
         active_core: Some(core_info(active_core)),
         fallback_core: fallback_core.map(core_info),
         last_exit: instances::last_process_exit(ctx),
-        service_log_path: crate::config::get_service_log_path(app_handle)
+        service_log_path: crate::config::get_service_log_path(app_handle, Some(ctx.profile()))
             .to_string_lossy()
             .into_owned(),
         desktop_log_path: crate::logger::log_file_path()

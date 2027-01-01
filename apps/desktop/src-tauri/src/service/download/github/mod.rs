@@ -431,6 +431,9 @@ pub(crate) async fn fetch_dsh_pkg_asset<R: tauri::Runtime>(
     core_asar: Option<bool>,
 ) -> Result<LatestDshPkg, String> {
     if !supported_release_tag(tag) {
+        let baseline = config::manifest::minimum_dsh_version(app_handle)
+            .or_else(config::manifest::minimum_dsh_version_bundled)
+            .unwrap_or_else(|| "<unset>".to_string());
         return Err(format!(
             "CORE_APP_UNSUPPORTED: release {tag} is outside the supported {} core series (minimum {baseline})",
             crate::service::core::supported_core_series()

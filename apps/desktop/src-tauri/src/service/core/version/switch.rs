@@ -237,10 +237,10 @@ pub(super) async fn switch_app_version(
         if was_running
             && !workflow::has_owned_process(ctx)
             && config::core_entry_exists(&ensure_services(app_handle).caches.catalogs, &old_entry)
-            && let Err(restart) = workflow::start(
+            && let Err(restart) = Box::pin(workflow::start(
                 ctx,
                 app_handle.clone(),
-            )
+            ))
             .await
         {
             return Err(match rollback {
