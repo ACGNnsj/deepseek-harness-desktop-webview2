@@ -118,11 +118,14 @@ export interface WorkspacePathApplication {
   icon: string | null
 }
 
-export interface SessionRemote {
-  modelCatalog: () => Promise<RemoteResult<LlmModelCatalog>>
-  canOpenWorkspacePath?: () => Promise<RemoteResult<boolean>>
-  openWorkspacePath?: (request: { path: string, action?: 'reveal', application?: string }) => Promise<RemoteResult<unknown>>
-  workspacePathApplications?: (request: { path: string }) => Promise<RemoteResult<WorkspacePathApplication[]>>
+export interface ModelsRemote {
+  catalog: () => Promise<RemoteResult<LlmModelCatalog>>
+}
+
+export interface DesktopFilesRemote {
+  canOpen?: () => Promise<RemoteResult<boolean>>
+  open?: (request: { path: string, action?: 'reveal', application?: string }) => Promise<RemoteResult<unknown>>
+  applications?: (request: { path: string }) => Promise<RemoteResult<WorkspacePathApplication[]>>
 }
 
 export type RemoteEventName = 'settings/document-updated' | 'credentials/reference-updated' | 'credentials/record-updated' | 'llm/adapters-updated' | 'llm/models-updated' | 'auxiliary-model/changed'
@@ -131,6 +134,7 @@ export interface ClientRemote {
   settings: SettingsRemote
   credentials: CredentialsRemote
   llm: LlmRemote
-  session: SessionRemote
+  models: ModelsRemote
+  desktopFiles: DesktopFilesRemote
   $on: (event: RemoteEventName, listener: () => void) => () => void
 }
