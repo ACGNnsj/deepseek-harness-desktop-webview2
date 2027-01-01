@@ -1,6 +1,7 @@
 use super::error::IpcError;
 use crate::AppHandle;
 use serde_json::Value;
+use tauri::Manager;
 
 #[tauri::command]
 #[specta::specta]
