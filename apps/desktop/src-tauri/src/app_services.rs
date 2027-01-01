@@ -20,12 +20,12 @@ use crate::config::DshTheme;
 
 #[derive(Default)]
 pub struct DesktopServices {
-    pub drop_grants: Mutex<crate::bridge::drop::DropGrantStore>,
+    pub drop_grants: Mutex<crate::desktop::drop::DropGrantStore>,
     pub monitor: Mutex<crate::bridge::task_manager::Monitor>,
-    pub clipboard_state: Mutex<crate::bridge::clipboard::ClipboardState>,
+    pub clipboard_state: Mutex<crate::desktop::clipboard::ClipboardState>,
     #[cfg(target_os = "linux")]
     pub clipboard_sender:
-        std::sync::Mutex<Option<std::sync::mpsc::Sender<crate::bridge::clipboard::x11_owner::Request>>>,
+        std::sync::Mutex<Option<std::sync::mpsc::Sender<crate::desktop::clipboard::x11_owner::Request>>>,
     pub install_lock: tokio::sync::Mutex<()>,
     pub pending_oauth: Mutex<Vec<(u64, String)>>,
     #[cfg(target_os = "macos")]

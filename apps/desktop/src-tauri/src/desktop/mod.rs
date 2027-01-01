@@ -2,7 +2,9 @@ pub mod activation;
 pub mod autostart;
 pub mod builder;
 pub mod cleanup;
+pub mod clipboard;
 pub mod deep_link;
+pub mod drop;
 #[cfg(windows)]
 pub(crate) mod hidden_console;
 #[cfg(unix)]
