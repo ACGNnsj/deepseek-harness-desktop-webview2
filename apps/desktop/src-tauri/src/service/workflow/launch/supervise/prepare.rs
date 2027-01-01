@@ -9,12 +9,12 @@ pub(super) struct LaunchEnvInput<'a> {
     pub(super) bin_dir: PathBuf,
     pub(super) git_dir: Option<PathBuf>,
     pub(super) user_pnpm: Option<PathBuf>,
-    active_profile: &'a str,
-    profile_root: &'a Path,
-    pnpm_root: PathBuf,
-    pnpm_binary: PathBuf,
-    core_version: Option<String>,
-    notifications: &'a Arc<OnceLock<crate::AppHandle>>,
+    pub(super) active_profile: &'a str,
+    pub(super) profile_root: &'a Path,
+    pub(super) pnpm_root: PathBuf,
+    pub(super) pnpm_binary: PathBuf,
+    pub(super) core_version: Option<String>,
+    pub(super) notifications: &'a Arc<OnceLock<crate::AppHandle>>,
 }
 
 // 先规范化为绝对路径并用 dunce::canonicalize（std::fs::canonicalize 在 Windows 上
@@ -86,18 +86,18 @@ pub(super) async fn prepare_launch_env(input: LaunchEnvInput<'_>, envs: &mut Has
 
 
 pub(super) struct PreSpawnInput<'a> {
-    active_profile: &'a str,
-    base: &'a Path,
-    profile_root: &'a Path,
+    pub(super) active_profile: &'a str,
+    pub(super) base: &'a Path,
+    pub(super) profile_root: &'a Path,
     pub(super) dsh_home: &'a Path,
-    dsh_binary_path: &'a Path,
+    pub(super) dsh_binary_path: &'a Path,
     pub(super) caches: &'a RuntimeCaches,
     pub(super) plugin: &'a PluginServices,
     pub(super) workflow: &'a WorkflowServices,
     pub(super) node_abs: &'a Path,
     pub(super) setting: &'a config::Setting,
-    resources: &'a Option<PathBuf>,
-    pid_path: &'a Path,
+    pub(super) resources: &'a Option<PathBuf>,
+    pub(super) pid_path: &'a Path,
 }
 
 pub(super) async fn prepare_pre_spawn(

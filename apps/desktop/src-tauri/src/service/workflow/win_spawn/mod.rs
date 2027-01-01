@@ -11,10 +11,10 @@
 //!
 //! 模块声明处已按 `#[cfg(windows)]` 门控，仅在 Windows 构建中编译。
 
-use std::collections::HashMap;
-
 #![allow(unused_imports)]
 
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
