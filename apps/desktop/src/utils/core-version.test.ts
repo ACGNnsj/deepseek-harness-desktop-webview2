@@ -4,7 +4,7 @@ import { readManifest } from '../../../../scripts/bundle-metadata.mjs'
 import { compareVersions, isCoreUnsupported } from './core-version'
 
 describe('核心版本兼容范围', () => {
-  const minimum = new semver.SemVer(readManifest().engines.dsh.minimum)
+  const minimum = new semver.SemVer((readManifest() as { engines: { dsh: { minimum: string } } }).engines.dsh.minimum)
   const series = `${minimum.major}.${minimum.minor}`
   const stable = `${series}.${minimum.patch}`
   const next = `${series}.${minimum.patch + 1}`

@@ -18,7 +18,7 @@ const series = `${baseline.major}.${baseline.minor}`
 const nextPatch = `${series}.${baseline.patch + 1}`
 const previousSeries = `${baseline.major}.${baseline.minor - 1}.0`
 const belowMinimum = `${series}.${baseline.patch}-0`
-const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
+const stable = `${series}.${baseline.patch}`
 const nextMajor = `${baseline.major + 1}.0.0`
 
 const mocks = vi.hoisted(() => ({
