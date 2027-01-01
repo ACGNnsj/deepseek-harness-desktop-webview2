@@ -1,5 +1,4 @@
 use super::*;
-use std::path::Path;
 use super::spec::*;
 
 #[test]

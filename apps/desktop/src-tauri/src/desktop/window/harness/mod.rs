@@ -5,7 +5,8 @@ mod capability;
 mod restart;
 
 pub(in crate::desktop) use capability::grant_shell_origin_capability;
-pub(super) use capability::{harness_capability, loopback_origin};
+#[cfg(test)]
+pub(super) use capability::harness_capability;
 pub use restart::*;
 
 #[derive(Clone, Default, serde::Serialize, specta::Type)]
