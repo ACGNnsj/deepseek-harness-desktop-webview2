@@ -446,5 +446,3 @@ pub(super) fn write_back_manifest_refs(ctx: &ProfileCtx, app_handle: &AppHandle,
         &profile_dir(app_handle, ctx.profile()).join("package.json"), id, spec,
     );
 }
-
-/// 还原单个插件快照（覆盖式，内部停服务 + 三阶段切换 + 回滚）。

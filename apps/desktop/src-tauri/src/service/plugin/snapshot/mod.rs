@@ -51,6 +51,8 @@ use archive::{
 /// 快照目录名（`$DSH_HOME/.plugin-backups`）。
 const SNAPSHOT_DIR_NAME: &str = ".plugin-backups";
 
+/// 快照信息（序列化 camelCase 给前端）。
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotInfo {
     /// 插件 id（npm 包名）

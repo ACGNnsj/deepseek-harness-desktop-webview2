@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use super::UpdateInfo;
 use super::spec::{
     GitHubTarget, GitReference, encode_registry_name, extract_github_target, github_commit_url,

@@ -393,7 +393,3 @@ impl Drop for PidGuard {
         }
     }
 }
-
-/// Windows 进程句柄包装：原始句柄是 `*mut c_void`（非 Send），
-/// 但 `WaitForSingleObject`/`GetExitCodeProcess` 均为线程安全的系统调用，
-/// 包一层以安全地移入 `spawn_blocking` 等待进程退出。

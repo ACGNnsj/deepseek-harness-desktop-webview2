@@ -39,7 +39,7 @@ pub(crate) use remote::fetch_json;
 pub(crate) use spec::encode_registry_name;
 
 use remote::compute_update;
-use spec::{read_locked_commits, read_specs};
+use spec::{extract_github_target, read_locked_commits, read_specs};
 
 use super::installed::profile_dir;
 use super::watch::DshPlugin;
