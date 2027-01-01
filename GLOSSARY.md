@@ -139,3 +139,13 @@ _Avoid_: package lock file, plugin mutex file
 **Plugin Snapshot**:
 An atomic, self-contained `.tgz` backup (`$DSH_HOME/.plugin-backups/<id>.tgz` managed by `service::plugin::snapshot`) embedding a verified `manifest.json` (`entryCount` / `archiveSize` / `spec`) and real package tree so third-party plugins can be staged, integrity-checked, and rolled back safely across upgrades or recovery.
 _Avoid_: plugin backup zip, tgz cache
+
+### Shell Builder & Harness Window
+
+**Shell Chrome**:
+The window-construction appearance layer (`desktop::builder::appearance`) that configures per-platform transparency, DWM/macOS vibrancy materials, custom window frames, traffic-light geometry, and Windows EXE icon handles uniformly across main and secondary shell windows.
+_Avoid_: window styling helper, chrome config
+
+**Harness Restart Operation**:
+The tracked multi-phase state machine (`desktop::window::harness::restart`, transitioning through `Leaving` -> `Stopping` -> `Loading`) that coordinates shell navigation back to the bootstrap origin, serialized **Harness Core** shutdown, and target document re-attachment without racing concurrent restart calls.
+_Avoid_: restart slot, reload tracker
