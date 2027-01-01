@@ -21,7 +21,7 @@ export interface HarnessProcessExitedPayload {
 
 export interface StartupCoreInfo {
   id: string
-  source: 'local' | 'app'
+  source: string
   version: string
 }
 

@@ -1,3 +1,4 @@
+// @ts-expect-error -- jsdom 31 ships without bundled type declarations
 import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { expectThemeCanvas, readCanvas, recordThemeFrames } from './theme-frames'

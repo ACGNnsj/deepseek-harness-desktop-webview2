@@ -54,7 +54,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "prepublishOnly": "nr build",
+    "prepublishOnly": "pnpm run build",
     "start": "tsx src/index.ts",
     "typecheck": "tsc"
   },
@@ -67,6 +67,7 @@
     "unstorage": "catalog:utils"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-util-text-search": "catalog:dsh",
     "@reause/core": "catalog:runtime",
     "@types/lodash-es": "catalog:types",
     "css-render": "catalog:ui",

@@ -63,7 +63,7 @@ function plugin(overrides: Partial<PreinstallPlugin> = {}): PreinstallPlugin {
     id: 'dsh-better-sidebar',
     name: 'DSH Better Sidebar',
     description: { en: '', cn: '' },
-    repo_url: '',
+    repoUrl: '',
     recommended: true,
     fix: false,
     new: false,
