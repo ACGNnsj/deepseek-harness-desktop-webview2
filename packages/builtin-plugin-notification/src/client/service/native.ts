@@ -1,4 +1,5 @@
 import type { NativeNotificationInput } from '../types'
+import { NOTIFICATION_CLICKED_EVENT, NOTIFICATION_TAG_PREFIX, notificationIdHash } from 'dsh-tauri-config/wire'
 import { getCurrentWindow, invoke, isNativeNotificationAvailable, listen } from 'dsh-tauri/client'
 import { PLUGIN_ID } from '../../shared/constants'
 
@@ -18,7 +19,6 @@ interface Handlers {
   onAction?: (action: string, inputValue: string | null) => void
 }
 
-const CLICKED_EVENT = 'dsh://notification-clicked'
 const ACTION_TYPE_LIMIT = 16
 const HANDLER_LIMIT = 64
 
@@ -43,7 +43,7 @@ function dispatch(payload: ClickedPayload): void {
 }
 
 function ensureSubscription(): void {
-  subscription ??= listen<ClickedPayload>(CLICKED_EVENT, (event: { payload?: ClickedPayload }) => dispatch(event.payload ?? {}))
+  subscription ??= listen<ClickedPayload>(NOTIFICATION_CLICKED_EVENT, (event: { payload?: ClickedPayload }) => dispatch(event.payload ?? {}))
     .catch((error: unknown) => {
       subscription = undefined
       console.warn(`[${PLUGIN_ID}] failed to listen notification events`, error)
@@ -69,19 +69,12 @@ function remember(tag: string, entry: Handlers): void {
   }
 }
 
-function notificationId(tag: string): number {
-  let hash = 0
-  for (const char of tag)
-    hash = (hash * 31 + char.charCodeAt(0)) | 0
-  return (Math.abs(hash) % 0x7FFFFFFF) || 1
-}
-
 export async function closeNativeNotifications(tags: readonly string[]): Promise<boolean> {
   if (tags.length === 0 || !isNativeNotificationAvailable())
     return true
   try {
     await invoke('plugin:notifications|remove_active', {
-      notifications: tags.map(tag => ({ id: notificationId(`${location.origin}:${tag}`) })),
+      notifications: tags.map(tag => ({ id: notificationIdHash(`${location.origin}:${tag}`) })),
     })
     for (const tag of tags)
       handlers.delete(tag)
@@ -102,7 +95,7 @@ async function ensurePermission(): Promise<boolean> {
 async function registerActions(input: NativeNotificationInput): Promise<string | undefined> {
   if (!input.actions || input.actions.length === 0)
     return undefined
-  const id = `dsh-notification-${input.actions.map(action => action.id).join('-')}`
+  const id = `${NOTIFICATION_TAG_PREFIX}-${input.actions.map(action => action.id).join('-')}`
   actionTypes.delete(id)
   actionTypes.set(id, {
     id,
@@ -142,7 +135,7 @@ export async function showNativeNotification(input: NativeNotificationInput): Pr
     const actionTypeId = await registerActions(input)
     const accepted = await invoke<boolean>('plugin:notifications|notify', {
       options: {
-        id: notificationId(`${location.origin}:${input.tag}`),
+        id: notificationIdHash(`${location.origin}:${input.tag}`),
         title: input.title,
         body: input.body,
         silent: input.silent === true ? true : undefined,

@@ -1,5 +1,6 @@
 import type { ProbeResult } from '@/services/probe-bridge'
 import type { BridgeAddress } from '@/utils/bridge-protocol'
+import { NATIVE_NOTIFICATION_EVENT } from '@dsh/wire'
 import * as Network from 'expo-network'
 import { EXTRA_SCAN_PORTS, HEALTH_FAILURE_THRESHOLD, HISTORY_PROBE_TIMEOUT_MS, REMOTE_PROBE_TIMEOUT_MS, SCAN_BUDGET_MS, TRANSITION_PROBE_TIMEOUT_MS } from '@/config/constants'
 import { sendNativeNotification } from '@/hooks/use-notifications'
@@ -174,7 +175,7 @@ export async function refreshHealth(): Promise<void> {
       connection.setNotice(message)
       connection.setDiagnostic(message)
       void sendNativeNotification({
-        type: 'dsh://native-notification',
+        type: NATIVE_NOTIFICATION_EVENT,
         title: i18n.t('app.name'),
         body: message,
         tag: `connection:${address.id}`,

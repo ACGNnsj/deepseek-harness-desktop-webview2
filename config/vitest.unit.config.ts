@@ -5,6 +5,7 @@ const source = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
 const alias = {
   '@': source('../apps/desktop/src'),
+  'dsh-tauri-config/wire': source('../packages/builtin-plugin-config/src/wire.ts'),
   'dsh-tauri/appearance': source('../packages/builtin-plugin-tauri/src/shared/appearance.ts'),
   'dsh-tauri/client/shortcuts': source('../packages/builtin-plugin-tauri/src/client/register/shortcuts.ts'),
   'dsh-tauri/client/tauri': source('../packages/builtin-plugin-tauri/src/client/service/tauri.ts'),

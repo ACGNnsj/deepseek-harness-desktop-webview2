@@ -8,9 +8,9 @@ type TsdownOptions = Record<string, unknown> & { noExternal?: Array<string | Reg
 /** 是否处于 watch/dev 模式（dev:plugins → `tsdown --watch` 常驻）：跳过 minify 加速热重建。 */
 const isWatchMode = process.argv.includes('--watch') || process.argv.includes('-w')
 
-/** defineDshConfig 的入参（client 可扩展 noExternal）。 */
+/** defineDshConfig 的入参（server 与 client 均可扩展 noExternal）。 */
 export interface DshConfigOptions {
-  /** 宿主 entry 的 tsdown 选项（覆盖 common）。 */
+  /** 宿主 entry 的 tsdown 选项（覆盖 common；noExternal 并入默认内联表）。 */
   server?: TsdownOptions
   /** client entry 的 tsdown 选项（覆盖 common；noExternal 并入默认内联表）。 */
   client?: TsdownOptions
@@ -49,6 +49,14 @@ export const dshExternal: Array<string | RegExp> = [
 ]
 
 /**
+ * 构建期私有的内部共享契约包（不发布到 npm，只作 devDependency）：
+ * 无论 server 还是 client entry 都必须内联，避免产物在运行时解析私有包名。
+ */
+const dshInternalInline: Array<string | RegExp> = [
+  /^dsh-tauri-config(?:\/.*)?$/,
+]
+
+/**
  * 需要内联进 client bundle 的依赖（UnJS 工具库 + date-fns + lodash-es + css-render 系列）。
  *
  * client bundle 在 DSH Web ModuleLoader（dsh-client-modules）的 factory 里运行，
@@ -69,6 +77,7 @@ export const dshExternal: Array<string | RegExp> = [
  * 消费者），只有真正直接 import 这两个包的 client bundle 才需要内联。
  */
 const dshClientInline: Array<string | RegExp> = [
+  ...dshInternalInline,
   /^@tauri-apps\/api(?:\/.*)?$/,
   /^(unstorage|hookable|ofetch|date-fns|lodash-es)([/-].*)?$/,
   /^@gravity-ui\/icons([/-].*)?$/,
@@ -78,7 +87,9 @@ const dshClientInline: Array<string | RegExp> = [
 ]
 
 export function defineDshConfig(options: DshConfigOptions = {}) {
+  const { noExternal: serverNoExternal, ...serverOptions } = options.server ?? {}
   const { noExternal: clientNoExternal, ...clientOptions } = options.client ?? {}
+  const serverInline = [...dshInternalInline, ...(serverNoExternal ?? [])]
   const clientInline = [...dshClientInline, ...(clientNoExternal ?? [])]
   const matches = (rules: Array<string | RegExp>, id: string) => rules.some(rule => typeof rule === 'string' ? rule === id : rule.test(id))
   const common: TsdownOptions = {
@@ -91,7 +102,8 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
 
   const server: TsdownOptions = {
     ...common,
-    ...options.server,
+    ...serverOptions,
+    noExternal: serverInline,
     entry: { index: 'src/index.ts' },
     dts: true,
     sourcemap: false,

@@ -89,3 +89,13 @@ _Avoid_: core cleanup command, guest purge helper
 **Cleanup Scope Guard**:
 The pre-deletion count check in **Desktop Cleanup** that acquires the core-transition lock, re-scans inactive core slots and idle guest directories, and aborts with `CLEANUP_SCOPE_CHANGED` before deleting anything if the candidate counts drift from the user-confirmed preview.
 _Avoid_: scope check, count assert
+
+### Wire Contract
+
+**Wire Contract**:
+The shared cross-package protocol module (`packages/builtin-plugin-config/src/wire.ts`, imported as `dsh-tauri-config/wire` in desktop plugins and `@dsh/wire` in `apps/native`) that serves as the single source of truth for signed session/device ticket formats, **Notification Tag** patterns, notification bridge event names, and 31-bit notification ID hashing.
+_Avoid_: shared protocol helper, cross-app constants
+
+**Notification Tag**:
+The structured identifier (`dsh-notification[-pending]-<sessionId>-<sequence>`) formatted and parsed through **Wire Contract** to correlate desktop and mobile notifications with their owning session, kind, and click/dismiss callbacks.
+_Avoid_: toast tag, notify key

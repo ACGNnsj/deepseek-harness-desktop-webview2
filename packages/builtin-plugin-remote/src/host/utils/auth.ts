@@ -1,6 +1,13 @@
 import type { RemoteAuthFailureRecord, RemoteSessionTicket } from '../types/index'
 import { Buffer } from 'node:buffer'
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import {
+  DEVICE_SESSION_VERSION,
+  parseSignedTicket,
+  SESSION_VERSION,
+} from 'dsh-tauri-config/wire'
+
+export { isSessionOrDeviceTokenPrefix } from 'dsh-tauri-config/wire'
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -15,10 +22,6 @@ const SECRET_BYTES = 32
 const LINK_TOKEN_LENGTH = 8
 
 const LINK_TOKEN_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-
-const SESSION_VERSION = 'v1'
-
-const DEVICE_SESSION_VERSION = 'd1'
 
 export function signSession(secret: string, now: number, ttlMs = SESSION_TTL_MS): RemoteSessionTicket {
   return signTicket(SESSION_VERSION, secret, now, now + ttlMs)
@@ -36,28 +39,17 @@ export function verifyDeviceSession(value: string | undefined, secret: string, n
   return verifyTicket(DEVICE_SESSION_VERSION, value, secret, now)
 }
 
-export function isSessionOrDeviceTokenPrefix(value: string | undefined): boolean {
-  return value !== undefined && (value.startsWith(`${DEVICE_SESSION_VERSION}.`) || value.startsWith(`${SESSION_VERSION}.`))
-}
-
 function signTicket(version: string, secret: string, issuedAt: number, expiresAt: number): RemoteSessionTicket {
   return { value: `${version}.${issuedAt}.${expiresAt}.${signatureOf(version, secret, issuedAt, expiresAt)}`, issuedAt, expiresAt }
 }
 
 function verifyTicket(expectedVersion: string, value: string | undefined, secret: string, now: number): boolean {
-  if (value === undefined || secret === '')
+  if (secret === '')
     return false
-  const segments = value.split('.')
-  const version = segments[0]
-  const issuedAt = Number(segments[1])
-  const expiresAt = Number(segments[2])
-  const mac = segments[3]
-  if (segments.length !== 4 || version !== expectedVersion || mac === undefined
-    || !Number.isSafeInteger(issuedAt) || issuedAt < 0 || !Number.isSafeInteger(expiresAt)
-    || expiresAt <= now || expiresAt <= issuedAt) {
+  const ticket = parseSignedTicket(value)
+  if (!ticket || ticket.version !== expectedVersion || ticket.expiresAt <= now)
     return false
-  }
-  return matches(Buffer.from(signatureOf(expectedVersion, secret, issuedAt, expiresAt)), Buffer.from(mac))
+  return matches(Buffer.from(signatureOf(expectedVersion, secret, ticket.issuedAt, ticket.expiresAt)), Buffer.from(ticket.mac))
 }
 
 export function createLinkToken(): string {

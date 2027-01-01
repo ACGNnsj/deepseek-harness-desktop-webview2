@@ -4,6 +4,9 @@
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "@dsh/wire": [
+        "../../packages/builtin-plugin-config/src/wire.ts"
       ]
     },
     "strict": true,

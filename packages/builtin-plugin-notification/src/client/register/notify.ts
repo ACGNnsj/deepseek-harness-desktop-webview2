@@ -2,6 +2,7 @@ import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controlle
 import type { AdapterListProjection, ClientContext } from 'dsh-tauri/client'
 import type { FocusGateInput } from '../service/decision'
 import type { NativeNotificationAction, NotificationKind, PendingInteractionFace, SessionsFace, UiSessionFace } from '../types'
+import { NOTIFICATION_CLICKED_EVENT } from 'dsh-tauri-config/wire'
 import { defineRegister, emit, listen } from 'dsh-tauri/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { APPROVE_ACTION_ID, REJECT_ACTION_ID, REPLY_ACTION_ID } from '../constants'
@@ -98,7 +99,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   void (async () => {
-    const clicked = await listen<{ sessionId?: string, action?: string, sourceOrigin?: string }>('dsh://notification-clicked', ({ payload }) => {
+    const clicked = await listen<{ sessionId?: string, action?: string, sourceOrigin?: string }>(NOTIFICATION_CLICKED_EVENT, ({ payload }) => {
       if (!controller.isDisposed() && payload.sourceOrigin === location.origin && !payload.action && typeof payload.sessionId === 'string' && payload.sessionId !== '')
         focusSession(payload.sessionId)
     })
