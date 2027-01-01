@@ -80,6 +80,10 @@ _Avoid_: partial snapshot, patch blob
 The zero-sized lock proof passed into `cli::with_cli_sync` closures whose methods serialize **Setting Transaction** commits, shim/PATH synchronization, and full CLI revocation under `CLI_SYNC_LOCK` without exposing unlocked or re-entrant `*_locked` helpers.
 _Avoid_: sync lock guard, locked helper
 
+**Bundled Manifest**:
+The embedded `manifest.jsonc` compatibility specification (`config::manifest`) that defines supported **Harness Core** version ranges, builtin plugin version matrices, and toolchain constraints.
+_Avoid_: manifest json, plugin matrix config
+
 ### Desktop Cleanup
 
 **Desktop Cleanup**:
