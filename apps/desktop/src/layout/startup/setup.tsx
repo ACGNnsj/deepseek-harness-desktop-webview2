@@ -1,7 +1,7 @@
 import type { IconComponent } from './loadable'
+import { commands, unwrapIpc } from '@/ipc'
 import type { SetupStatus } from '@/store/modules/harness'
 import { ArrowRightFromSquare, CircleCheck, CircleExclamation, CircleInfo, Copy, Magnifier, Rocket } from '@gravity-ui/icons'
-import { commands, unwrapIpc } from '@/ipc'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If, Then } from 'react-if-lite'

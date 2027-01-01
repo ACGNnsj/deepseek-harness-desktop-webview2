@@ -4,7 +4,7 @@ mod local;
 mod native;
 mod runtime;
 mod source;
-mod version;
+pub(crate) mod version;
 
 pub use install::{format_pending, install_dir, install_into, resolve_target as resolve_install_target};
 pub(crate) use install::{
