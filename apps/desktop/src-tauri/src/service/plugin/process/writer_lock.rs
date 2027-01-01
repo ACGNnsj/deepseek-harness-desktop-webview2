@@ -1,3 +1,5 @@
+use super::plugin_process_has_exited;
+use std::time::{Duration, Instant};
 use std::path::Path;
 
 /// dsh 侧 `dsh-atomic-write` 的跨进程写锁路径（`<profile>/package.json.lock`）。

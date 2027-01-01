@@ -7,14 +7,14 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::super::installed::profile_dir;
+use super::super::recovery::is_actionable_plugin_ref;
+
+pub(super) const SNAPSHOT_DIR_NAME: &str = ".plugin-backups";
 
 /// 归档内嵌清单文件名。
 pub(super) const MANIFEST_NAME: &str = "manifest.json";
 /// 归档内包体所在前缀目录。
 pub(super) const PACKAGE_PREFIX: &str = "package";
-
-/// 快照信息（序列化 camelCase 给前端）。
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
 
 /// 归档内嵌清单（自包含元数据，还原前据此校验完整性）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -279,7 +279,7 @@ pub(super) fn verify_archive_integrity(path: &Path, manifest: &SnapshotManifest)
 /// 解析安装 spec：预设清单命中用 `spec`，否则回落 profile 清单 `dependencies[id]`，
 /// 再不行回落 id 本身（作为还原重装的依赖形式）。
 pub(super) fn resolve_spec(ctx: &ProfileCtx, app_handle: &AppHandle, id: &str) -> String {
-    if let Some(preset) = super::preset::load_presets(app_handle)
+    if let Some(preset) = super::super::preset::load_presets(app_handle)
         .iter()
         .find(|p| p.id == id)
     {

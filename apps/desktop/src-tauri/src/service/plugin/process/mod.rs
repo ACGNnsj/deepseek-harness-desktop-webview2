@@ -22,7 +22,8 @@ pub(crate) use writer_lock::{
 use crate::app_services::PluginServices;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// 进程输出行事件载荷
