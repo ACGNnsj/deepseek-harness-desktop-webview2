@@ -5,7 +5,6 @@ mod capability;
 mod restart;
 
 pub(in crate::desktop) use capability::grant_shell_origin_capability;
-#[cfg(test)]
 pub(super) use capability::harness_capability;
 pub use restart::*;
 
