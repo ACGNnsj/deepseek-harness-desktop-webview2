@@ -44,6 +44,7 @@ pub fn remote_bridge_ping() -> String {
 }
 
 /// 打开（已开则聚焦）当前档案的远端窗口。
+///
 #[tauri::command]
 #[specta::specta]
 pub async fn remote_open_window(

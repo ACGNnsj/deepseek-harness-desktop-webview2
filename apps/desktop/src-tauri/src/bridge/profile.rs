@@ -272,8 +272,8 @@ mod tests {
                 "pub fn quit_app(",
             ),
             (
-                include_str!("remote.rs"),
-                "pub async fn remote_open_window(",
+                include_str!("../desktop/remote/mod.rs"),
+                "pub async fn open_window(",
                 "#[cfg(test)]",
             ),
             (
