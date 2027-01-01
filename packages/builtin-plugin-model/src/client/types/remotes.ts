@@ -46,6 +46,10 @@ export interface LlmCatalogModel {
   id: string
   name: string
   description?: string
+  reasoning?: {
+    efforts: readonly { id: string, name: string, description?: string }[]
+    defaultEffort?: string
+  }
 }
 
 export interface LlmCatalogGroup {
@@ -54,10 +58,37 @@ export interface LlmCatalogGroup {
   models: readonly LlmCatalogModel[]
 }
 
+export type LocalizedText = string | { readonly en: string, readonly [locale: string]: string }
+
+export interface AuxiliarySlotDescriptor {
+  readonly rowId?: string
+  readonly settingsNs: string
+  readonly notice?: 'history' | 'fullAccess' | 'sessionLog'
+  readonly id: string
+  readonly label: LocalizedText
+  readonly defaultModel: 'primary' | 'auxiliary'
+  readonly defaultEffort: 'lowest' | 'inherit'
+}
+
+export interface LlmCatalogSelection {
+  readonly provider: string
+  readonly model: string
+  readonly reasoningEffort?: string
+}
+
+export interface LlmCatalogFailure {
+  readonly id: string
+  readonly name: string
+  readonly message: string
+}
+
 export interface LlmModelCatalog {
-  default: { provider: string, model: string, reasoningEffort?: string }
+  default: LlmCatalogSelection
+  auxiliarySlots?: readonly AuxiliarySlotDescriptor[]
+  auxiliaryAutomatic?: LlmCatalogSelection | 'primary' | null
   routableProviders: readonly string[]
   groups: readonly LlmCatalogGroup[]
+  failures?: readonly LlmCatalogFailure[]
 }
 
 export interface LlmDiscoveredModel extends UILlmDiscoveredModel {
@@ -87,19 +118,23 @@ export interface WorkspacePathApplication {
   icon: string | null
 }
 
-export interface SessionRemote {
-  modelCatalog: () => Promise<RemoteResult<LlmModelCatalog>>
-  canOpenWorkspacePath?: () => Promise<RemoteResult<boolean>>
-  openWorkspacePath?: (request: { path: string, action?: 'reveal', application?: string }) => Promise<RemoteResult<unknown>>
-  workspacePathApplications?: (request: { path: string }) => Promise<RemoteResult<WorkspacePathApplication[]>>
+export interface ModelsRemote {
+  catalog: () => Promise<RemoteResult<LlmModelCatalog>>
 }
 
-export type RemoteEventName = 'settings/document-updated' | 'credentials/reference-updated' | 'credentials/record-updated' | 'llm/adapters-updated'
+export interface DesktopFilesRemote {
+  canOpen?: () => Promise<RemoteResult<boolean>>
+  open?: (request: { path: string, action?: 'reveal', application?: string }) => Promise<RemoteResult<unknown>>
+  applications?: (request: { path: string }) => Promise<RemoteResult<WorkspacePathApplication[]>>
+}
+
+export type RemoteEventName = 'settings/document-updated' | 'credentials/reference-updated' | 'credentials/record-updated' | 'llm/adapters-updated' | 'llm/models-updated' | 'auxiliary-model/changed'
 
 export interface ClientRemote {
   settings: SettingsRemote
   credentials: CredentialsRemote
   llm: LlmRemote
-  session: SessionRemote
+  models: ModelsRemote
+  desktopFiles: DesktopFilesRemote
   $on: (event: RemoteEventName, listener: () => void) => () => void
 }

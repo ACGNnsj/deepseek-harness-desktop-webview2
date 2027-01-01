@@ -1,4 +1,4 @@
-import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReactNode } from 'react'
 import type { SettingsNamespaceView } from '../types/remotes.ts'
 import type { en } from './locales.ts'
@@ -8,11 +8,13 @@ import type { ProviderEditorProps } from './ProviderEditor.tsx'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import type {} from './slot-contract.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Plus, SegmentedControl } from 'dsh-tauri-ui/client'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { openConfigFile } from '../service/model-config'
 import { ModelConfigToolbar, modelExtrasTranslate } from '../ui/model-extras'
+import { auxiliaryActions } from './auxiliary-actions.ts'
+import { AuxiliaryModels } from './AuxiliaryModels.tsx'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
 import { ProviderEditor } from './ProviderEditor.tsx'
 import { deriveKeyRef, protocolChoices, providerUsable } from './store.ts'
@@ -158,6 +160,10 @@ export function ModelsSection(props: ModelsSectionProps): ReactNode {
 
 function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderSlot: ModelsRenderSlot }): ReactNode {
   const { controller, operations, schema, t } = injected
+  const auxiliary = useMemo(() => ({
+    ...auxiliaryActions(controller, operations),
+    reload: () => controller.reloadAuxiliary(),
+  }), [controller, operations])
   const snapshot = injected.useSnapshot(value => value)
   const state = {
     ...snapshot,
@@ -569,6 +575,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
               )
             : null}
       </div>
+      {state.auxiliary !== undefined && (
+        <AuxiliaryModels {...auxiliary} data={state.auxiliary} readOnly={!state.writable} loading={state.status !== 'ready'} t={t} />
+      )}
       {renderSlot('settings.models.footer', {})}
       <Modal
         open={deleteTarget !== undefined}
