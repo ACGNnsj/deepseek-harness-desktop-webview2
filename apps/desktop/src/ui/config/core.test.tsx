@@ -365,7 +365,7 @@ describe('本地核心更新档案安全', () => {
     })
     renderCore()
 
-    expect(await screen.findByText('0.2.2-rc.1')).toBeTruthy()
+    expect(await screen.findByText(minimum)).toBeTruthy()
     expect(screen.queryByTestId('dsh-core-remote-list')).toBeNull()
 
     const select = screen.getByTestId('dsh-config-core-target').closest('[data-slot="select"]')!.querySelector('select')!
@@ -373,7 +373,7 @@ describe('本地核心更新档案安全', () => {
 
     expect(await screen.findByTestId('dsh-core-remote-list')).toBeTruthy()
     expect(await screen.findByText('0.2.4')).toBeTruthy()
-    expect(screen.queryByText('0.2.2-rc.1')).toBeNull()
+    expect(screen.queryByText(minimum)).toBeNull()
   })
 
   it('keeps a remote machine named local apart from the local core scope', async () => {
@@ -403,14 +403,14 @@ describe('本地核心更新档案安全', () => {
     })
     renderCore()
 
-    expect(await screen.findByText('0.2.2-rc.1')).toBeTruthy()
+    expect(await screen.findByText(minimum)).toBeTruthy()
     const select = screen.getByTestId('dsh-config-core-target').closest('[data-slot="select"]')!.querySelector('select')!
     fireEvent.change(select, { target: { value: 'remote:local' } })
 
     expect(await screen.findByTestId('dsh-core-remote-list')).toBeTruthy()
     expect(await screen.findByText('0.2.4')).toBeTruthy()
     expect(mocks.getCoreCurrent).toHaveBeenCalledWith({ machineId: 'local' })
-    expect(screen.queryByText('0.2.2-rc.1')).toBeNull()
+    expect(screen.queryByText(minimum)).toBeNull()
   })
 
   it('falls back to the local core scope when the selected remote machine disappears', async () => {
@@ -442,7 +442,7 @@ describe('本地核心更新档案安全', () => {
     mocks.loadRemoteMachines.mockResolvedValue({ enabled: true, machines: [] })
     await client.invalidateQueries({ queryKey: queryKeys.remoteMachines })
 
-    expect(await screen.findByText('0.2.2-rc.1')).toBeTruthy()
+    expect(await screen.findByText(minimum)).toBeTruthy()
     expect(screen.queryByTestId('dsh-core-remote-list')).toBeNull()
   })
 
@@ -531,10 +531,10 @@ describe('本地核心更新档案安全', () => {
   })
 
   it('更新为受支持的本地版本后手动切回只显示普通确认，取消不切核心', async () => {
-    updateVersion = nextSeries
+    updateVersion = stable
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
-    const updatedLocal = await screen.findByRole('checkbox', { name: nextSeries })
+    const updatedLocal = await screen.findByRole('checkbox', { name: stable })
     fireEvent.click(updatedLocal)
 
     const dialog = await findDialog()

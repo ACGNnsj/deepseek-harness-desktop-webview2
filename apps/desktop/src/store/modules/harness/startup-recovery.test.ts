@@ -27,7 +27,7 @@ const localDiagnostics: StartupDiagnostics = {
 
 let harness: typeof import('./store').harness
 let launchImpl: () => Promise<void>
-let probeImpl: () => Promise<string>
+let probeImpl: () => Promise<{ status: string, boot_html: string, service_url: string }>
 let diagnostics: StartupDiagnostics
 let setActiveCore: (id: string) => Promise<unknown>
 
@@ -54,7 +54,7 @@ beforeEach(async () => {
     } } },
   })
   launchImpl = async () => {}
-  probeImpl = async () => 'healthy'
+  probeImpl = async () => ({ status: 'healthy', boot_html: '', service_url: 'http://127.0.0.1:3080' })
   diagnostics = localDiagnostics
   setActiveCore = async () => undefined
   vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -115,7 +115,7 @@ it('accepts an early exit during the readiness wait instead of staying on the lo
   probeImpl = () => {
     probeCalls++
     if (probeCalls === 1)
-      return new Promise<string>((_, reject) => { rejectFirstProbe = reject })
+      return new Promise<{ status: string, boot_html: string, service_url: string }>((_, reject) => { rejectFirstProbe = reject })
     return Promise.reject(new Error('HARNESS_NOT_OWNED'))
   }
   const startup = harness.initialize()

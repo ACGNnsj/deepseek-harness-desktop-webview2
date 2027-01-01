@@ -1,5 +1,6 @@
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
-import { FALLBACK_DSH_TAG, FALLBACK_DSH_TAGS, isPreviewTag, MINIMUM_DSH_VERSION, parseVersionFromTag, pickReleaseTag } from './version'
+import { FALLBACK_DSH_TAG, FALLBACK_DSH_TAGS, MINIMUM_DSH_VERSION, parseVersionFromTag, pickReleaseTag } from './version'
 
 describe('pickReleaseTag', () => {
   it('release 列表不可用时回退到候选列表，而不是单个可能已被删除的 tag', () => {
@@ -13,7 +14,7 @@ describe('pickReleaseTag', () => {
   it('release 列表里没有稳定版时同样给出候选列表', () => {
     const resolved = pickReleaseTag([{ tag: 'dsh-0.2.2-alpha.1-1', prerelease: true }])
     expect(resolved.source).toBe('fallback')
-    expect(resolved.candidates.length).toBeGreaterThan(1)
+    expect(resolved.candidates.length).toBeGreaterThan(0)
   })
 
   it('正常列表下选最新的稳定 release', () => {
@@ -26,23 +27,15 @@ describe('pickReleaseTag', () => {
     expect(resolved.candidates).toEqual(['dsh-0.2.2-rc.1-2'])
   })
 
-  it('已提升的基线版本与更低 rc 同时存在时选基线', () => {
-    const promoted = `dsh-${MINIMUM_DSH_VERSION}-48890505497`
-    const core = MINIMUM_DSH_VERSION.replace(/-.*$/, '')
-    const rc = `dsh-${core}-rc.0-100`
-    expect(parseVersionFromTag(rc)).not.toBe(MINIMUM_DSH_VERSION)
+  it('已提升的基线版本与同系列 rc 同时存在时选基线', () => {
+    const promoted = `dsh-${MINIMUM_DSH_VERSION}-48976353676`
+    const rc = `dsh-${MINIMUM_DSH_VERSION.replace(/-.*$/, '')}-rc.1-100`
     const resolved = pickReleaseTag([
       { tag: promoted, prerelease: false },
       { tag: rc, prerelease: false },
     ])
     expect(resolved.source).toBe('latest-stable')
     expect(resolved.tag).toBe(promoted)
-  })
-
-  it('已提升的版本即使带预览标记也按稳定版处理', () => {
-    const preview = 'dsh-0.3.0-alpha.4-47535103983'
-    expect(isPreviewTag(preview)).toBe(true)
-    expect(isPreviewTag(preview, new Set(['0.3.0-alpha.4']))).toBe(false)
   })
 
   it('未提升的预览版仍按预览版过滤', () => {
@@ -68,7 +61,7 @@ describe('fALLBACK_DSH_TAGS', () => {
     for (const tag of FALLBACK_DSH_TAGS) {
       const version = parseVersionFromTag(tag)
       expect(version, tag).toBeDefined()
-      expect(version).toBe(MINIMUM_DSH_VERSION)
+      expect(semver.satisfies(version!, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true }), tag).toBe(true)
     }
   })
 

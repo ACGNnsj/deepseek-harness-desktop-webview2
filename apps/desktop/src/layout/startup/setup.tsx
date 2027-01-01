@@ -1,7 +1,7 @@
 import type { IconComponent } from './loadable'
 import type { SetupStatus } from '@/store/modules/harness'
 import { ArrowRightFromSquare, CircleCheck, CircleExclamation, CircleInfo, Copy, Magnifier, Rocket } from '@gravity-ui/icons'
-import { invoke } from '@tauri-apps/api/core'
+import { commands } from '@/ipc'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If, Then } from 'react-if-lite'
@@ -26,7 +26,7 @@ const STATUS_ICONS: Record<SetupStatus, IconComponent> = {
 async function copyLogsHandler(t: (key: string) => string) {
   let logs: string
   try {
-    logs = await invoke<string>('read_run_logs')
+    logs = await commands.readRunLogs()
   }
   catch (err) {
     // 读取失败必须可见：静默 catch 会让「复制日志」看起来毫无反应

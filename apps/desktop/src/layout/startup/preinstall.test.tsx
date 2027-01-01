@@ -32,7 +32,7 @@ const { preinstall, manager } = vi.hoisted(() => ({
 vi.mock('@/store', () => ({ store: { preinstall } }))
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('@reause/core', () => ({ useMount: () => {} }))
-vi.mock('@/hooks/use-listen', () => ({ useListen: () => {} }))
+vi.mock('@/hooks/use-listen', () => ({ useListen: () => {}, useTypedListen: () => {} }))
 vi.mock('@/hooks/use-plugins-manager', () => ({ useDshPluginsManager: () => manager }))
 vi.mock('@/utils/clipboard', () => ({ writeClipboardText: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))

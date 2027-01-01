@@ -490,8 +490,7 @@ mod tests {
             crate::service::core::active_source(app),
             crate::service::core::CoreSource::App
         );
-        tauri::async_runtime::block_on(crate::service::core::set_active(&crate::service::workflow::instances::ProfileCtx::for_profile("default"), app, "local"))
-            .unwrap();
+        crate::service::core::version::switch::record_local_core_active(app);
         assert_eq!(
             crate::service::core::active_source(app),
             crate::service::core::CoreSource::Local
