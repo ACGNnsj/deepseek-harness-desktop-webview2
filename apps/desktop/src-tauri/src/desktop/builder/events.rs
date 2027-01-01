@@ -296,14 +296,7 @@ pub(super) fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri
     let tauri::DragDropEvent::Drop { paths, .. } = event else {
         return;
     };
-    let loopback = webview
-        .url()
-        .map(|url| match url.host_str() {
-            Some("127.0.0.1") | Some("[::1]") | Some("localhost") => true,
-            _ => false,
-        })
-        .unwrap_or(false);
-    if !loopback {
+    if !crate::desktop::drop::is_loopback_webview(webview) {
         return;
     }
     // 签发涉及逐文件 canonicalize/open，announce 的 isDir 探测同样做
@@ -315,7 +308,7 @@ pub(super) fn handle_shell_webview_event(webview: &crate::Webview, event: &tauri
     let announce_webview = webview.clone();
     let grant_app = webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::bridge::drop::grant_dropped_paths(&grant_app, &grant_label, &grant_paths);
+        crate::desktop::drop::grant_dropped_paths(&grant_app, &grant_label, &grant_paths);
         let items: Vec<serde_json::Value> = grant_paths
             .iter()
             .map(|path| {

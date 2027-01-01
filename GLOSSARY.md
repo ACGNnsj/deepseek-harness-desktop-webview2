@@ -109,3 +109,12 @@ _Avoid_: remote ipc handler, remote proxy bridge
 **Remote Shell Capability**:
 A dynamically registered Tauri capability scoped to a single webview and exact loopback tunnel origin (`http://127.0.0.1:<port>/*`) that replaces `allow-shell-commands` and local directory reveal permissions with `allow-remote-shell-commands`, and restores exact-origin local shell permissions when navigating back to the local **Harness Core**.
 _Avoid_: dynamic cap json, remote permission patch
+### Clipboard & Drop Host
+
+**Protected Clipboard**:
+The host clipboard state (`desktop::clipboard::ClipboardState`) that tracks recently written sensitive credentials (such as local login links) and hides them from subsequent `read_clipboard_text` calls while keeping X11 writes alive on a persistent Linux owner thread (`x11_owner`).
+_Avoid_: secret clipboard cache, login link buffer
+
+**Drop Grant**:
+A short-lived, webview-scoped, single-use read authorization (`desktop::drop::DropGrantStore`) issued on `DragDropEvent::Drop` that binds each canonicalized file path to its platform file identity (Unix `(dev, ino)` or Windows `(VolumeSerialNumber, 128-bit FileId)`) and verifies that identity on the opened handle before returning bytes.
+_Avoid_: drop whitelist, drag token
