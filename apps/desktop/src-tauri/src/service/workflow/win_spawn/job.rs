@@ -12,7 +12,7 @@ impl std::fmt::Display for ProcessCleanupFailed {
 impl std::error::Error for ProcessCleanupFailed {}
 
 pub(crate) struct ProcessJob {
-    handle: OwnedHandle,
+    pub(super) handle: OwnedHandle,
 }
 
 impl ProcessJob {

@@ -59,6 +59,8 @@ use cmdline::{build_command_line, build_env_block, creates_own_console};
 #[allow(unused_imports)]
 use cmdline::{IMAGE_SUBSYSTEM_WINDOWS_CUI, PE_SUBSYSTEM_OFFSET, quote_arg};
 use job::{assign_and_resume, create_output_pipe};
+#[cfg(test)]
+use job::terminate_and_wait;
 pub(crate) use job::{ProcessCleanupFailed, ProcessJob, probe_in_job};
 
 /// 以隐藏控制台方式启动 `program`，返回其 stdout / stderr 管道读取端。
