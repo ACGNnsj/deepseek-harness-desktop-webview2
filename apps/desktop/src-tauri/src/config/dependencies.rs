@@ -259,6 +259,7 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
 }
 
 /// 移除不再使用的依赖映射键（例如已废弃的独立 Node 运行时）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn remove<R: Runtime>(app: &AppHandle<R>, key: &str) {
     let services = ensure_services(app);
     let _guard = services

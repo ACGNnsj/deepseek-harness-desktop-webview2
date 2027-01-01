@@ -1,5 +1,5 @@
 use super::*;
-use super::remote::*;
+use std::path::Path;
 use super::spec::*;
 
 #[test]

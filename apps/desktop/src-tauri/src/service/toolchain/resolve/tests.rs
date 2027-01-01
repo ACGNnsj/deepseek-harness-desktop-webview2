@@ -1,3 +1,4 @@
+use super::super::ProbeOutcome;
 use super::*;
 use crate::config::{ToolTakeoverSetting, ToolchainOverrideSetting};
 use crate::service::toolchain::{ProbeOutcome, ToolchainProbe};

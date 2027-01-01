@@ -26,11 +26,8 @@
 use crate::app_services::{ensure_services};
 use crate::service::workflow::instances::ProfileCtx;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use crate::AppHandle;
-
-use crate::config;
-use crate::service::fs_guard;
 
 use super::installed::{is_installed, profile_dir};
 use super::process::acquire_operation_lock;
@@ -47,9 +44,6 @@ use archive::{
     snapshot_dir, snapshot_filename, verify_archive_integrity, write_archive_atomic,
     write_back_manifest_refs,
 };
-
-/// 快照目录名（`$DSH_HOME/.plugin-backups`）。
-const SNAPSHOT_DIR_NAME: &str = ".plugin-backups";
 
 /// 快照信息（序列化 camelCase 给前端）。
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]

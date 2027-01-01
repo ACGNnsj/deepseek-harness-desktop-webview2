@@ -4,7 +4,8 @@ use super::*;
 mod capability;
 mod restart;
 
-pub use capability::*;
+pub(in crate::desktop) use capability::grant_shell_origin_capability;
+pub(super) use capability::{harness_capability, loopback_origin};
 pub use restart::*;
 
 #[derive(Clone, Default, serde::Serialize, specta::Type)]
