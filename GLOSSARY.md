@@ -118,3 +118,13 @@ _Avoid_: secret clipboard cache, login link buffer
 **Drop Grant**:
 A short-lived, webview-scoped, single-use read authorization (`desktop::drop::DropGrantStore`) issued on `DragDropEvent::Drop` that binds each canonicalized file path to its platform file identity (Unix `(dev, ino)` or Windows `(VolumeSerialNumber, 128-bit FileId)`) and verifies that identity on the opened handle before returning bytes.
 _Avoid_: drop whitelist, drag token
+
+### Harness Boot State Machine
+
+**Boot Token**:
+A monotonically incremented generation counter (`runtime.bootToken` in `store/modules/harness`) checked at every asynchronous startup boundary so cancelled or superseded boot/launch sequences never overwrite newer UI state or mount stale webviews.
+_Avoid_: startup id, launch counter
+
+**Readiness Commit**:
+The final atomic transition (`commitReadiness` in `store/modules/harness/boot-commit.ts`) after readiness polling succeeds that re-verifies backend process ownership, adopts the final `service_url`, clears startup diagnostics, resets recovery/reload gates, and invalidates cached runtime queries.
+_Avoid_: ready finalizer, boot finish helper

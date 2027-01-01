@@ -1,20 +1,20 @@
-import type { CleanupPreview, DependenciesRootProgress, HarnessCore } from '@/types'
+import type { CleanupPreview, HarnessCore } from '@/types'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Modal } from '@/components/modal'
 import { queryKeys } from '@/config/query-keys'
-import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
+import { useCoreQueries } from '@/hooks/use-core-queries'
+import { useDepsRootMigration } from '@/hooks/use-deps-root-migration'
 import { useTypedListen } from '@/hooks/use-listen'
 import { commands, events, unwrapIpc } from '@/ipc'
 import { store } from '@/store'
 import { errorCode } from '@/store/modules/plugins/utils'
-import { appendDepsLog, depsProgressPercentage, startCoreDownload } from '@/ui/config/components/core-download-panel.logic'
+import { startCoreDownload } from '@/ui/config/components/core-download-panel.logic'
 import { displayVersion, isUnavailableApp, isUnsupportedLocal } from '@/ui/config/components/core-version-list.logic'
 import { MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
-import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
 
@@ -34,51 +34,32 @@ function reportError(context: string) {
 export function useCoreConfig() {
   const { t } = useTranslation()
   const openDialog = useOverlay(Modal)
-  const queryClient = useQueryClient()
 
-  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
-    queryKey: queryKeys.cores,
-    queryFn: () => commands.getCores(null),
-  })
-  const { data: coreAsar, isPending: asarLoading } = useQuery({
-    queryKey: queryKeys.coreAsar,
-    queryFn: () => commands.getCoreAsar(),
-  })
-  const { data: depsRoot } = useQuery({
-    queryKey: queryKeys.dependenciesRoot,
-    queryFn: () => unwrapIpc(commands.getDependenciesRootStatus()),
-  })
   const {
-    data: cleanupPreview,
-    isFetching: cleanupPreviewFetching,
-    error: cleanupPreviewError,
-    refetch: refetchCleanupPreview,
-  } = useQuery({
-    queryKey: queryKeys.cleanupPreview,
-    queryFn: () => unwrapIpc(commands.getCleanupPreview()),
-    // 全盘体积统计很贵：缓存 5 分钟且不在窗口聚焦时重拉（执行清理后由 onCleanup 失效重拉）。
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  })
-  useInvalidateOnSettingUpdated(queryKeys.cores)
-  useInvalidateOnSettingUpdated(queryKeys.coreAsar)
-  useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
-  // 核心切换/格式切换会改变「哪些槽位算旧」，预览须跟随失效，避免确认框显示过期范围
-  useInvalidateOnSettingUpdated(queryKeys.cleanupPreview)
+    queryClient,
+    cores,
+    coreAsar,
+    asarLoading,
+    loading,
+    error,
+    refetch,
+    localCore,
+    bundledBuild,
+    localCoreActive,
+    depsRoot,
+    depsRootPath,
+    depsRootMovable,
+    cleanupPreview,
+    cleanupPreviewFetching,
+    cleanupPreviewError,
+    refetchCleanupPreview,
+    invalidate,
+  } = useCoreQueries()
 
   const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
   const formatDraftPending = activeCoreAsar !== (coreAsar ?? true)
   const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
-
-  function invalidate() {
-    queryClient.invalidateQueries({ queryKey: queryKeys.cores }).catch((error: unknown) => {
-      console.error('[ConfigCore] failed to invalidate cores query:', error)
-    })
-    queryClient.invalidateQueries({ queryKey: queryKeys.cleanupPreview }).catch((error: unknown) => {
-      console.error('[ConfigCore] failed to invalidate cleanup preview query:', error)
-    })
-  }
 
   const activate = useMutation({
     mutationFn: (id: string) => unwrapIpc(commands.setActiveCore(id)),
@@ -112,62 +93,29 @@ export function useCoreConfig() {
     },
   })
 
-  const cores = coreList ?? []
-  const loading = isLoading
-  const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
   const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || cleanup.isPending
 
   /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
   const [refreshing, toggleRefreshing] = useToggle()
-  /** 依赖根迁移进度（事件推送；迁移结束由 onSuccess/onError 清空） */
-  const [depsProgress, setDepsProgress] = useState<DependenciesRootProgress | null>(null)
-  const [depsLogs, setDepsLogs] = useState<string[]>([])
 
-  const localCore = cores.find(c => c.source === 'local')
-  /** 随包内核随安装包分发、无法重下：这类构建不允许切换核心格式 */
-  const bundledBuild = cores.some(core => core.bundled)
-  const localCoreActive = cores.some(core => core.active && core.source === 'local')
-
-  /** 依赖根：查询未落地时不渲染该行，避免闪一个空路径 */
-  const depsRootPath = depsRoot?.root ?? ''
-  const depsRootMovable = depsRoot?.movable ?? false
-
-  const migrateDepsRoot = useMutation({
-    mutationFn: async (path: string) => {
-      // 阶段 A: 预检目标（体积 / 空间 / 合法性），不合格时不必搬
-      const plan = await unwrapIpc(commands.previewDependenciesRootMigration(path))
-      if (!plan.enoughSpace) {
-        throw new Error(t('core.deps_root_no_space', {
-          needed: formatBytes(plan.totalBytes),
-          free: formatBytes(plan.targetFreeBytes),
-        }))
-      }
-      // 阶段 B: 停服 + 复制校验 + 记录新根 + 旧根改名（后端命令内部完成）
-      return unwrapIpc(commands.migrateDependenciesRoot(path))
-    },
-    onSuccess: () => {
-      setDepsProgress(null)
-      setDepsLogs([])
-      queryClient.invalidateQueries({ queryKey: queryKeys.dependenciesRoot }).catch(reportError('[ConfigCore] invalidate dependencies root failed:'))
-      invalidate()
-      toast(t('core.deps_root_migrated_toast'), { variant: 'success' })
-      store.harness.restart().catch(reportError('[ConfigCore] harness restart failed:'))
-    },
-    onError: (err) => {
-      setDepsProgress(null)
-      setDepsLogs([])
-      console.error('[ConfigCore] migrate dependencies root failed:', err)
-      toast(t('core.deps_root_migrate_failed'), { variant: 'danger', description: String(err) })
-    },
+  const {
+    depsProgress,
+    depsLogs,
+    depsProgressPercentage,
+    migrateDepsRootPending,
+    changeDepsRoot,
+  } = useDepsRootMigration({
+    t,
+    busy,
+    depsRootPath,
+    queryClient,
+    invalidate,
+    openDialog,
+    reportError,
   })
 
-  useTypedListen(events.depsRootProgress, (event) => {
-    const payload = event.payload as unknown as DependenciesRootProgress
-    setDepsProgress(payload)
-    setDepsLogs(prev => appendDepsLog(prev, payload, t))
-  })
   useTypedListen(events.installProgress, (event) => {
     const active = formatSwitchToastRef.current
     if (!active)
@@ -178,38 +126,6 @@ export function useCoreConfig() {
       description: `${Math.round(percentage)}%${detail ? ` · ${detail}` : ''}`,
     })
   })
-
-  /** 选新目录 → 确认 → 迁移；取消或选目录失败都不改任何东西 */
-  async function changeDepsRoot() {
-    if (busy || migrateDepsRoot.isPending)
-      return
-    let picked: string | null = null
-    try {
-      picked = await unwrapIpc(commands.pickDependenciesRoot())
-    }
-    catch (err) {
-      console.error('[ConfigCore] pick dependencies root failed:', err)
-      toast(t('core.deps_root_pick_failed'), { variant: 'danger', description: String(err) })
-      return
-    }
-    if (picked === null)
-      return
-    try {
-      await openDialog({
-        status: 'warning',
-        title: t('core.deps_root_confirm_title'),
-        description: t('core.deps_root_confirm_desc', { source: depsRootPath, target: picked }),
-        confirmText: t('core.deps_root_confirm'),
-      })
-    }
-    catch (e) {
-      silence(e, 'core deps root: dialog cancelled')
-      return
-    }
-    setDepsProgress(null)
-    setDepsLogs([])
-    migrateDepsRoot.mutate(picked)
-  }
 
   /** 包裹行内操作：全局单例守卫 + 该行 busy 标记 */
   async function runBusy(id: string, action: () => Promise<unknown>) {
@@ -485,8 +401,8 @@ export function useCoreConfig() {
     depsRootMovable,
     depsProgress,
     depsLogs,
-    depsProgressPercentage: depsProgressPercentage(depsProgress),
-    migrateDepsRootPending: migrateDepsRoot.isPending,
+    depsProgressPercentage,
+    migrateDepsRootPending,
     onDepsRootChange: () => { void changeDepsRoot().catch(reportError('[ConfigCore] deps root change failed:')) },
     onSelectCore,
     onDownload,
