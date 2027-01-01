@@ -167,7 +167,6 @@ allowBuilds:
 
 catalog:
   '@choochmeque/tauri-plugin-notifications-api': 0.5.0-rc.18
-  '@deepseek-ai/dsh-util-text-search': 0.4.0-rc.1
   '@genapi/core': ^4.1.4
   '@genapi/pipeline': ^4.1.4
   '@genapi/presets': ^4.1.4
@@ -176,7 +175,6 @@ catalog:
   '@tauri-apps/plugin-store': ^2.5.1
   dsh-h3: 0.5.0
   dsh-taiwind: ^0.5.0
-  dsh-unified-provider: ^0.2.0
   fake-indexeddb: ^6.2.9
   h3: 2.1.2
   react-native-lucide: npm:lucide-react-native@1.96.0
@@ -221,7 +219,6 @@ catalogs:
     '@deepseek-ai/dsh-client-ui-slots': 0.4.0-rc.1
     '@deepseek-ai/dsh-client-ui-theme': 0.4.0-rc.1
     '@deepseek-ai/dsh-client-ui-workspace': 0.4.0-rc.1
-    '@deepseek-ai/dsh-credentials': 0.4.0-rc.1
     '@deepseek-ai/dsh-host-webserver': 0.4.0-rc.1
     '@deepseek-ai/dsh-llm': 0.4.0-rc.1
     '@deepseek-ai/dsh-permission-presets': 0.4.0-rc.1

@@ -444,6 +444,7 @@ pub fn active_root<R: Runtime>(app: &AppHandle<R>, key: &str) -> PathBuf {
     .unwrap_or_else(|| managed_root_from(&base, &deps, resources.as_deref(), None, key))
 }
 
+#[cfg(test)]
 pub(crate) fn active_root_from(
     base: &Path,
     deps: &Path,

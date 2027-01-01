@@ -276,7 +276,7 @@ fn local_update_isolation_child() {
     // 入口形状按磁盘事实解析：归档落盘后才能拿到归档内的入口路径。
     let entry = config::get_dsh_binary_path(app.handle());
     assert!(entry.starts_with(&managed));
-    assert_eq!(config::core_entry_exists(&entry), case != "missing-app");
+    assert_eq!(config::core_entry_exists(&crate::app_services::ensure_services(app.handle()).caches.catalogs, &entry), case != "missing-app");
     assert_eq!(
         config::get_dsh_version(app.handle()).as_deref(),
         match case.as_str() {
@@ -310,9 +310,9 @@ fn local_update_isolation_child() {
     let marker = scratch.join("pm-called");
     tauri::async_runtime::block_on(async {
         if case == "transition-reread" {
-            let guard = workflow::acquire_core_transition().await.unwrap();
+            let guard = workflow::acquire_core_transition(&crate::app_services::ensure_services(app.handle()).workflow).await.unwrap();
             let handle = app.handle().clone();
-            let task = tokio::spawn(async move { update_local_core(handle).await });
+            let task = tokio::spawn(async move { let ctx = workflow::instances::ProfileCtx::for_profile("keep-profile"); update_local_core(&ctx, handle).await });
             tokio::time::sleep(Duration::from_millis(40)).await;
             assert!(
                 !task.is_finished(),
@@ -335,7 +335,7 @@ fn local_update_isolation_child() {
             assert!(!marker.exists());
         } else if case == "holds-transition" {
             let handle = app.handle().clone();
-            let task = tokio::spawn(async move { update_local_core(handle).await });
+            let task = tokio::spawn(async move { let ctx = workflow::instances::ProfileCtx::for_profile("keep-profile"); update_local_core(&ctx, handle).await });
             tokio::time::timeout(Duration::from_secs(5), async {
                 while !scratch.join("pm-started").exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -361,7 +361,7 @@ fn local_update_isolation_child() {
             assert!(
                 tokio::time::timeout(
                     Duration::from_millis(40),
-                    workflow::acquire_core_transition()
+                    workflow::acquire_core_transition(&crate::app_services::ensure_services(app.handle()).workflow)
                 )
                 .await
                 .is_err()
@@ -369,13 +369,14 @@ fn local_update_isolation_child() {
             std::fs::write(scratch.join("pm-release"), "release").unwrap();
             assert_eq!(task.await.unwrap().unwrap(), "0.4.1");
             let _guard =
-                tokio::time::timeout(Duration::from_secs(1), workflow::acquire_core_transition())
+                tokio::time::timeout(Duration::from_secs(1), workflow::acquire_core_transition(&crate::app_services::ensure_services(app.handle()).workflow))
                     .await
                     .unwrap()
                     .unwrap();
             assert_eq!(active_source(app.handle()), CoreSource::App);
         } else {
-            let result = update_local_core(app.handle().clone()).await;
+            let ctx = workflow::instances::ProfileCtx::for_profile("keep-profile");
+            let result = update_local_core(&ctx, app.handle().clone()).await;
             if matches!(
                 case.as_str(),
                 "active-local"

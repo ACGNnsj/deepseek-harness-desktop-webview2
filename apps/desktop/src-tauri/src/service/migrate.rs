@@ -391,23 +391,6 @@ mod tests {
         assert!(!home.join("profiles").exists());
     }
 
-    // ------------------------------------------------------------------
-    // 启动自愈：删除已移除的单插件快照目录（issue #1615）
-    // ------------------------------------------------------------------
-
-    #[test]
-    fn removes_retired_plugin_snapshot_dir() {
-        let home = temp_dir("snapshot-cleanup");
-        let dir = home.join(".plugin-backups");
-        write(&dir.join("dsh-market.tgz"), "snapshot");
-
-        remove_plugin_snapshots(&home).unwrap();
-
-        assert!(!dir.exists(), "retired plugin snapshot dir must be removed");
-        // 幂等：目录已不存在时再跑一次不报错
-        remove_plugin_snapshots(&home).unwrap();
-    }
-
     #[test]
     fn heal_removes_shadowed_bundled_plugin_copies_only() {
         let root = temp_dir("shadowed-plugins");

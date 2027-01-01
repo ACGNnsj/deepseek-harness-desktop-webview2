@@ -486,7 +486,7 @@ mod tests {
                 .unwrap_err()
                 .starts_with("CORE_APP_UNSUPPORTED:")
         );
-        let error = ensure_app_core_supported(root.path(), None, None).unwrap_err();
+        let error = ensure_app_core_supported(&RuntimeCaches::default(), root.path(), None, None).unwrap_err();
         assert!(error.contains(&format!("supported {} core series", supported_core_series())), "{error}");
     }
 
