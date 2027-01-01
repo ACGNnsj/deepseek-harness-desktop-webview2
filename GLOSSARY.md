@@ -149,3 +149,13 @@ _Avoid_: window styling helper, chrome config
 **Harness Restart Operation**:
 The tracked multi-phase state machine (`desktop::window::harness::restart`, transitioning through `Leaving` -> `Stopping` -> `Loading`) that coordinates shell navigation back to the bootstrap origin, serialized **Harness Core** shutdown, and target document re-attachment without racing concurrent restart calls.
 _Avoid_: restart slot, reload tracker
+
+### Workflow Supervision & Windows Spawn
+
+**Harness Supervisor**:
+The workflow launch supervision module (`service::workflow::launch::supervise`) that coordinates pre-spawn environment preparation (`prepare`), Unix process-group/log-relay spawning (`unix_spawn`), readiness probing, fatal-report capture, and orderly process-tree teardown across restarts.
+_Avoid_: launch watcher, child monitor
+
+**Process Job**:
+The Windows Job Object wrapper (`service::workflow::win_spawn::ProcessJob`) configured with `KILL_ON_JOB_CLOSE` that binds spawned hidden-console **Harness Core** processes and short-lived probes so parent exit or job drop atomically reaps the entire descendant tree.
+_Avoid_: win32 job handle, console job
