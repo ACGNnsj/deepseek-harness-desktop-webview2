@@ -1,5 +1,3 @@
-import { injectedWindow } from '../tauri-internals'
-
 export interface BridgeableTransferItem extends DataTransferItem {
   __dshEntryBridge?: boolean
 }
@@ -40,6 +38,10 @@ export const dropPathByFile = new WeakMap<File, string>()
 export const dropDirByFile = new WeakMap<File, boolean>()
 
 let firingSyntheticPaste = false
+
+export function isFiringSyntheticPaste(): boolean {
+  return firingSyntheticPaste
+}
 
 export function mimeOf(name: string): string {
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''

@@ -8,6 +8,7 @@ import {
   dropDirByFile,
   dropPathByFile,
   isClipboardPathEntry,
+  isFiringSyntheticPaste,
   mimeOf,
   POINTER_DRAG_PX,
   readTransferData,
@@ -227,7 +228,7 @@ export function installDropBridge(ipc: TauriInternals): void {
   let pasteQueue: Promise<void> = Promise.resolve()
 
   async function resolvePaste(event: ClipboardEvent): Promise<void> {
-    if (firingSyntheticPaste)
+    if (isFiringSyntheticPaste())
       return
     const source = event.clipboardData
     if (!source)

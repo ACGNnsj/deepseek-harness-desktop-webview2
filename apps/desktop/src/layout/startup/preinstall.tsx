@@ -1,6 +1,6 @@
 import type { PluginProcess } from '@/store/modules/plugins'
 import { Xmark } from '@gravity-ui/icons'
-import { Button, Card, Checkbox, ScrollShadow, Spinner, Typography } from '@heroui/react'
+import { Button, Checkbox, ScrollShadow, Spinner, Typography } from '@heroui/react'
 import { useMount } from '@reause/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
