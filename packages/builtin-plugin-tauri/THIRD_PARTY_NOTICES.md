@@ -3,13 +3,12 @@
 ## deepseek-ai/deepseek-harness
 
 - Repository: <https://github.com/deepseek-ai/deepseek-harness>
-- Reference version: `dsh-v0.2.2-rc.2`
-- Reference revision: `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`
+- Reference version: `dsh-v0.4.0-rc.1`
+- Reference revision: `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`
 - Previous documented reference: `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`); alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
 - Source: `source/deepseek-harness`
-- Support policy: recommended core `0.2.2-rc.2`, minimum core `0.2.1-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<./docs/compatibility-0.2.2-rc.2.md>). Earlier version comparisons below are historical, not a current support promise.
+- Support policy: recommended core `0.4.0-rc.1`, minimum core `0.4.0-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<./docs/compatibility-0.4.0-rc.1.md>). Earlier version comparisons below are historical, not a current support promise.
 - License: MIT — Copyright (c) 2026 DeepSeek
-- Additionally bundled: @deepseek-ai/dsh-util-text-search@0.2.3-alpha.2 from the same repository, under the license below.
 
 Derived (upstream → this package):
 
@@ -53,37 +52,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-## farzher/fuzzysort
-
-- Repository: <https://github.com/farzher/fuzzysort>
-- Version: 4.0.2 (ac4d42ec894a2125d78802ec9b5e74e43518d0fc)
-- License: MIT — Copyright (c) 2018 Stephen Kamenar
-- Bundled as a transitive dependency of @deepseek-ai/dsh-util-text-search@0.2.3-alpha.2.
-
-~~~text
-MIT License
-
-Copyright (c) 2018 Stephen Kamenar
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-~~~
 
 ## primer/primitives
 

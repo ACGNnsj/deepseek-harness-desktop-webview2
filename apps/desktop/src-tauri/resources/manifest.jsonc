@@ -3,7 +3,7 @@
     "dsh": {
       // 离线包随包内核、下载目标与更新提示都跟随 pkg 仓库的最新稳定发行版；
       // 清单不再声明「推荐版本」，也没有固定的随包版本。
-      "minimum": "0.2.2-rc.1"
+      "minimum": "0.4.0-rc.1"
     },
     "npm": {
       "version": ">=10.9.4",
@@ -42,7 +42,7 @@
     },
     "dsh": {
       "engine": {
-        "minimum": "0.2.2-rc.1"
+        "minimum": "0.4.0-rc.1"
       },
       "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js",
       "managedRoot": "$AppData/dependencies/dsh",
@@ -102,10 +102,10 @@
         "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-ui"
       },
       {
-        "id": "dsh-tauri-extension",
-        "spec": "dsh-tauri-extension",
-        "name": "DSH Tauri Extension",
-        "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-extension"
+        "id": "dsh-unified-provider",
+        "spec": "dsh-unified-provider@latest",
+        "name": "DSH Unified Provider",
+        "repo": "https://github.com/undsh/dsh-unified-provider"
       },
       {
         "id": "dsh-tauri-archive",
@@ -160,16 +160,15 @@
         "version": "latest"
       },
       {
-        "id": "ds-bot",
-        "spec": "ds-bot",
-        "name": "DS Bot",
+        "id": "dsh-office-kit",
+        "spec": "dsh-office-kit",
+        "name": "DSH Office Kit",
         "description": {
-          "en": "Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
-          "cn": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。"
+          "en": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
+          "cn": "为 DeepSeek Harness 提供 Office 文档、PDF、演示文稿和电子表格处理能力"
         },
-        "repo": "https://github.com/Fei-Craft/DS-Bot",
+        "repo": "https://github.com/hairyf/dsh-office-kit",
         "recommended": true,
-        "new": true,
         "checked": false,
         "version": "latest"
       },
@@ -200,30 +199,16 @@
         "version": "latest"
       },
       {
-        "id": "dsh-office-kit",
-        "spec": "dsh-office-kit",
-        "name": "DSH Office Kit",
+        "id": "ds-bot",
+        "spec": "ds-bot",
+        "name": "DS Bot",
         "description": {
-          "en": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
-          "cn": "为 DeepSeek Harness 提供 Office 文档、PDF、演示文稿和电子表格处理能力"
+          "en": "Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
+          "cn": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。"
         },
-        "repo": "https://github.com/hairyf/dsh-office-kit",
+        "repo": "https://github.com/Fei-Craft/DS-Bot",
         "recommended": true,
         "new": true,
-        "checked": false,
-        "version": "latest"
-      },
-      {
-        "id": "dsh-ops",
-        "spec": "dsh-ops",
-        "name": "DSH Optimize",
-        "description": {
-          "en": "A toolkit for low-level operations in DSH, designed to reduce token usage and task execution time.",
-          "cn": "dsh-ops 底层操作工具插件，旨在减少 Token 消耗与任务耗时。"
-        },
-        "repo": "https://github.com/T-Auto/dsh-ops",
-
-        "recommended": true,
         "checked": false,
         "version": "latest"
       },
@@ -232,8 +217,8 @@
         "spec": "dsh-third-kernel@0.1.0",
         "name": "DSH Third Kernel",
         "description": {
-          "en": "Use local Codex and Claude Code kernels with native model selection, reasoning controls, and DSH session permissions.",
-          "cn": "接入本机已登录的 Codex 与 Claude Code，切换第三方内核会话、模型与推理强度，沿用 DSH 会话权限。"
+          "en": "Use local Codex, Claude Code, and Antigravity (agy) kernels with auto-detection, one-click install/update, guided login, and native model and reasoning-effort switching.",
+          "cn": "接入本机 Codex、Claude Code 与 Antigravity (agy) 三种第三方内核，支持自动识别、一键安装/更新、引导登录，以及原生模型与思考强度切换。"
         },
         "repo": "https://github.com/hairyf/dsh-third-kernel",
         "recommended": false,
@@ -320,15 +305,15 @@
         "version": "latest"
       },
       {
-        "id": "billion-context",
-        "spec": "billion-context",
-        "name": "Billion Context",
+        "id": "dsh-free-search",
+        "spec": "dsh-free-search",
+        "name": "DSH Free Search",
         "description": {
-          "en": "A context-compression plugin for small context windows (a 100K context is enough), token savings (5x fewer tokens), and month-long single sessions (billions of tokens). billion-context is all you need",
-          "cn": "基本稳定可用。上下文压缩插件，兼顾小窗口（100K 上下文足矣）、节省 Token（用量减少至约五分之一）和超长会话（数月级别、几十亿 Token 单会话）。"
+          "en": "Free web search for DeepSeek Harness with 39 built-in engines (21 keyless + 18 keyed), auto routing & fallback, image/scholar search, web settings UI, and standalone MCP server.",
+          "cn": "免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。"
         },
-        "repo": "https://github.com/ranxianglei/billion-context",
-        "recommended": false,
+        "repo": "https://github.com/DDDMUC/dsh-free-search",
+        "recommended": true,
         "checked": false,
         "version": "latest"
       }

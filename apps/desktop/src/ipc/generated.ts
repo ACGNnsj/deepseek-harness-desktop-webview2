@@ -1086,6 +1086,9 @@ async getRuntimeInfo() : Promise<Result<RuntimeInfo, IpcError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getStartupDiagnostics() : Promise<StartupDiagnostics> {
+    return await TAURI_INVOKE("get_startup_diagnostics");
+},
 /**
  * 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
  */
@@ -2177,6 +2180,7 @@ defaultChecked: boolean;
  * 显式声明首次引导不默认勾选（仍可标「推荐」chip，但不预选）
  */
 defaultUnchecked: boolean; installed: boolean; unsupported: boolean }
+export type ProcessExit = { pid: number; exitCode: number | null }
 /**
  * 档案行（序列化 camelCase 给前端）
  */
@@ -2395,6 +2399,8 @@ includeConfig: boolean }
  * 批量快照的单项结果（单项失败不阻断其它项）。
  */
 export type SnapshotResult = { id: string; ok: boolean; error?: string | null }
+export type StartupCore = { id: string; source: string; version: string }
+export type StartupDiagnostics = { activeCore: StartupCore | null; fallbackCore: StartupCore | null; lastExit: ProcessExit | null; serviceLogPath: string; desktopLogPath: string }
 export type Status = "Initial" | "Installing" | "Starting" | "Running" | "Stopped"
 /**
  * 一个被清理过的补丁层。

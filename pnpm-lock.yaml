@@ -44,9 +44,6 @@ catalogs:
     '@choochmeque/tauri-plugin-notifications-api':
       specifier: 0.5.0-rc.18
       version: 0.5.0-rc.18
-    '@deepseek-ai/dsh-util-text-search':
-      specifier: 0.4.0-rc.1
-      version: 0.4.0-rc.1
     '@genapi/core':
       specifier: ^4.1.4
       version: 4.1.4
@@ -66,11 +63,11 @@ catalogs:
       specifier: ^2.5.1
       version: 2.5.1
     dsh-h3:
-      specifier: 0.4.0
-      version: 0.4.0
+      specifier: 0.5.0
+      version: 0.5.0
     dsh-taiwind:
-      specifier: 0.4.1
-      version: 0.4.1
+      specifier: ^0.5.0
+      version: 0.5.0
     fake-indexeddb:
       specifier: ^6.2.9
       version: 6.2.9
@@ -184,6 +181,9 @@ catalogs:
       specifier: 0.4.0-rc.1
       version: 0.4.0-rc.1
     '@deepseek-ai/dsh-util-code-language':
+      specifier: 0.4.0-rc.1
+      version: 0.4.0-rc.1
+    '@deepseek-ai/dsh-util-text-search':
       specifier: 0.4.0-rc.1
       version: 0.4.0-rc.1
     '@deepseek-ai/dsh-util-values':
@@ -487,7 +487,7 @@ overrides:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.10.0': c125d0928d3e1450bbcdc074293b9c634e4c3b3d1858288d225019e9a7ab5f04
   bumpp: 627b49eeda6dc6cd02980dc4aed2477c437b216ace8e1da3b5b729a60ece9640
-  dsh-h3@0.4.0: fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a
+  dsh-h3@0.5.0: fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a
   react-aria@3.53.1: b2b70182854039b570062814856ea1e0bc3baebd27c8379dbc747347f3e23176
 
 importers:
@@ -673,7 +673,7 @@ importers:
         version: 9.0.0
       dsh-taiwind:
         specifier: 'catalog:'
-        version: 0.4.1
+        version: 0.5.0(@deepseek-ai/cordis@4.3.0)
       eslint:
         specifier: catalog:lint
         version: 10.17.0(jiti@2.7.0)(supports-color@8.1.1)
@@ -713,6 +713,9 @@ importers:
       react-test-renderer:
         specifier: catalog:native
         version: 19.3.1(react@19.3.1)
+      semver:
+        specifier: catalog:runtime
+        version: 7.8.6
       shiki:
         specifier: catalog:testing
         version: 4.8.3
@@ -981,7 +984,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1018,7 +1021,7 @@ importers:
     dependencies:
       dsh-taiwind:
         specifier: 'catalog:'
-        version: 0.4.1
+        version: 0.5.0(@deepseek-ai/cordis@4.3.0)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1054,7 +1057,7 @@ importers:
         version: 4.1.4
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3)
       tsdown:
         specifier: catalog:cli
         version: 0.17.4(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)(publint@0.3.25)(synckit@0.11.13)(typescript@6.0.3)
@@ -1066,7 +1069,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1127,7 +1130,7 @@ importers:
         version: 1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(supports-color@8.1.1)(undici@8.14.1)(ws@8.23.4)(zod@4.6.7)
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1138,6 +1141,9 @@ importers:
         specifier: 2.1.2
         version: 2.1.2
     devDependencies:
+      '@deepseek-ai/dsh-util-text-search':
+        specifier: catalog:dsh
+        version: 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)
       '@reause/core':
         specifier: catalog:runtime
         version: 0.1.9(react@19.3.1)
@@ -1161,7 +1167,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1183,7 +1189,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -1256,7 +1262,7 @@ importers:
         version: 2.13.0
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       h3:
         specifier: 2.1.2
         version: 2.1.2
@@ -1271,7 +1277,7 @@ importers:
         version: 1.17.6(idb-keyval@6.3.0)
     devDependencies:
       '@deepseek-ai/dsh-util-text-search':
-        specifier: 'catalog:'
+        specifier: catalog:dsh
         version: 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)
       '@reause/core':
         specifier: catalog:runtime
@@ -1311,7 +1317,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
+        version: 0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -5439,12 +5445,21 @@ packages:
     resolution: {integrity: sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==}
     engines: {node: '>=12'}
 
-  dsh-h3@0.4.0:
-    resolution: {integrity: sha512-5yDacYRE69oMwqD8DKSPsFGbnaedJ8cPY0OCfRltbH3T6XeufWhlw/oz47Df8P28b0+ZhMFPvA5HqXWpLZmWdA==}
-    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0'}
+  dsh-detach@0.1.0:
+    resolution: {integrity: sha512-zclkf19keAWZ6C8v1ixYQbaCzkJuxUr7o4iUqhQ2eTzYO9+bIZkLbjfdDWKkEOdqxe8m2RqaTH5pmAFSiomyeg==}
+    engines: {node: '>=22.18.0'}
+    peerDependencies:
+      '@deepseek-ai/cordis': ^4.2.0
+    peerDependenciesMeta:
+      '@deepseek-ai/cordis':
+        optional: true
+
+  dsh-h3@0.5.0:
+    resolution: {integrity: sha512-ZAAtXqX2QUurR0Pr30ih6UsnTC6t66edSfOwW7PCOyvbUz100LydLQHew08eTgrXXZc6DTnE15f3sXWuB+OoVg==}
+    engines: {dsh: '>=0.3.0-alpha.1 <0.5.0'}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.2.0-alpha.4
-      '@deepseek-ai/dsh-host-webserver': ^0.3.0-alpha.1
+      '@deepseek-ai/dsh-host-webserver': ^0.3.0-alpha.1 || ^0.4.0-rc.1
       '@genapi/shared': ^4.1.4
       typescript: ^5.8.3 || ^6.0.3
     peerDependenciesMeta:
@@ -5453,9 +5468,9 @@ packages:
       typescript:
         optional: true
 
-  dsh-taiwind@0.4.1:
-    resolution: {integrity: sha512-CgKnUY2SWPQltOYxdunOaIPERx8362NOqMdRVhQoGEpFS9dHYVGseuZxDCVXpbdHNxQk0ddflYDfBcal12gzjA==}
-    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
+  dsh-taiwind@0.5.0:
+    resolution: {integrity: sha512-xwANqc2S6En56GA1xzX7YAZXmhFP7AEFYojq4jpQx2rydxqQezX9aX9i7RgGmUN48YSO6udOiRPyF6Hoh+bexw==}
+    engines: {dsh: '>=0.4.0-rc.1 <0.5.0', node: '>=22.18.0'}
 
   dts-resolver@2.1.3:
     resolution: {integrity: sha512-bihc7jPC90VrosXNzK0LTE2cuLP6jr0Ro8jk+kMugHReJVLIpHz/xadeq3MhuwyO4TD4OA3L1Q8pBBFRc08Tsw==}
@@ -11173,7 +11188,7 @@ snapshots:
       debug: 4.4.3(supports-color@8.1.1)
       getenv: 2.0.0
       glob: 13.0.6
-      semver: 7.8.5
+      semver: 7.8.6
       slugify: 1.6.9
       xcode: 3.0.1
       xml2js: 0.6.0
@@ -11261,7 +11276,7 @@ snapshots:
       getenv: 2.0.0
       jimp-compact: 0.16.1
       parse-png: 2.1.0
-      semver: 7.8.5
+      semver: 7.8.6
     transitivePeerDependencies:
       - supports-color
       - typescript
@@ -13334,7 +13349,7 @@ snapshots:
       pathe: 1.1.2
       pkg-types: 1.3.1
       scule: 1.3.0
-      semver: 7.8.5
+      semver: 7.8.6
       std-env: 3.10.0
       yaml: 2.9.1
     transitivePeerDependencies:
@@ -13677,7 +13692,11 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  dsh-h3@0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3):
+  dsh-detach@0.1.0(@deepseek-ai/cordis@4.3.0):
+    optionalDependencies:
+      '@deepseek-ai/cordis': 4.3.0(@deepseek-ai/cordis-plugin-include@1.3.0)(@deepseek-ai/cordis-plugin-loader@1.3.0)
+
+  dsh-h3@0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@5.9.3):
     dependencies:
       '@deepseek-ai/cordis': 4.3.0(@deepseek-ai/cordis-plugin-include@1.3.0)(@deepseek-ai/cordis-plugin-loader@1.3.0)
       '@deepseek-ai/dsh-host-webserver': 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1)
@@ -13689,7 +13708,7 @@ snapshots:
       - crossws
       - ocache
 
-  dsh-h3@0.4.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3):
+  dsh-h3@0.5.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-host-webserver@0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1))(@genapi/shared@4.1.4)(typescript@6.0.3):
     dependencies:
       '@deepseek-ai/cordis': 4.3.0(@deepseek-ai/cordis-plugin-include@1.3.0)(@deepseek-ai/cordis-plugin-loader@1.3.0)
       '@deepseek-ai/dsh-host-webserver': 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@8.1.1)
@@ -13701,11 +13720,14 @@ snapshots:
       - crossws
       - ocache
 
-  dsh-taiwind@0.4.1:
+  dsh-taiwind@0.5.0(@deepseek-ai/cordis@4.3.0):
     dependencies:
       '@tailwindcss/oxide': 4.3.3
+      dsh-detach: 0.1.0(@deepseek-ai/cordis@4.3.0)
       postcss: 8.5.20
       tailwindcss: 4.3.3
+    transitivePeerDependencies:
+      - '@deepseek-ai/cordis'
 
   dts-resolver@2.1.3: {}
 
@@ -14246,7 +14268,7 @@ snapshots:
       '@expo/schema-utils': 57.0.2
       expo: 57.0.26(a8764d041a16a46ae0a1d4df6b8a0f70)
       resolve-from: 5.0.0
-      semver: 7.8.5
+      semver: 7.8.6
 
   expo-camera@57.0.6(@types/emscripten@1.41.6)(expo@57.0.26)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1):
     dependencies:
@@ -16645,7 +16667,7 @@ snapshots:
       react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1)
       react-native-is-edge-to-edge: 1.3.1(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)
       react-native-worklets: 0.10.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1)(supports-color@8.1.1)
-      semver: 7.8.5
+      semver: 7.8.6
 
   react-native-safe-area-context@5.7.0(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1))(react@19.3.1):
     dependencies:
@@ -16691,7 +16713,7 @@ snapshots:
       convert-source-map: 2.0.0
       react: 19.3.1
       react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.4)(react@19.3.1)(supports-color@8.1.1)
-      semver: 7.8.5
+      semver: 7.8.6
     transitivePeerDependencies:
       - supports-color
 

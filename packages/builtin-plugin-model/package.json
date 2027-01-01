@@ -40,7 +40,7 @@
     "src/main.css"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.1"
+    "dsh": ">=0.4.0-rc.1"
   },
   "dsh": {
     "client": {
@@ -69,7 +69,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "prepublishOnly": "pnpm run build",
+    "prepublishOnly": "nr build",
     "start": "tsx src/index.ts",
     "typecheck": "tsc"
   },
@@ -88,6 +88,7 @@
     "h3": "catalog:"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-util-text-search": "catalog:dsh",
     "@reause/core": "catalog:runtime",
     "@types/node": "catalog:types",
     "dsh-tauri-config": "workspace:*",

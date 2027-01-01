@@ -139,7 +139,7 @@ fn read_manifest_dsh_version(
 
 
 mod catalog;
-mod switch;
+pub(crate) mod switch;
 mod cleanup;
 #[cfg(test)]
 mod tests;

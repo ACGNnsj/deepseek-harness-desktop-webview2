@@ -5,18 +5,16 @@ import { applyEntryPatches, parseEntryYaml } from '@deepseek-ai/cordis-plugin-in
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { expect, it, onTestFinished } from 'vitest'
 
-function parsePatch(source: string): PatchOptions[] {
-  return parseEntryYaml(source) as PatchOptions[]
-}
-
 const IDS = ['ui-settings-models', 'dsh-tauri-model']
 const OFFICIAL = [{ id: 'ui-settings-models', name: 'cordis:ui-settings-models' }]
+const BUNDLE_PATCH = readFileSync(new URL('../packages/builtin-plugin-model/cordis.patch.yml', import.meta.url), 'utf8')
 
-async function activate(patch: string): Promise<{ disabled: boolean[], active: number[] }> {
-  const source = readFileSync(new URL('../packages/builtin-plugin-model/cordis.patch.yml', import.meta.url), 'utf8')
+async function createModelLoader(provideProfile = false) {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  ctx.provide('profileContext', { name: 'web' })
+  if (provideProfile) {
+    ctx.provide('profileContext', { name: 'web' })
+  }
   await ctx.plugin(Loader, { baseUrl: import.meta.url }).await()
   const active = [0, 0]
   for (const [index, id] of IDS.entries()) {
@@ -32,15 +30,16 @@ async function activate(patch: string): Promise<{ disabled: boolean[], active: n
     }
   }
   ctx.loader.builtins['dsh-taiwind'] = { apply() {} }
-
-  const { data: entries } = applyEntryPatches(
-    OFFICIAL,
-    [...parsePatch(source), ...parsePatch(patch)],
-    (message) => { throw new Error(message) },
-  )
-  await ctx.loader.root.update(entries.map(entry => ({ ...entry, name: `cordis:${entry.id}` })))
-  await ctx.loader.await()
-  return { disabled: IDS.map(id => ctx.loader.resolve(id).disabled === true), active }
+  const applyPatch = async (patch: PatchOptions[]) => {
+    const { data: entries } = applyEntryPatches(
+      OFFICIAL,
+      [...parseEntryYaml(BUNDLE_PATCH) as PatchOptions[], ...patch],
+      (message) => { throw new Error(message) },
+    )
+    await ctx.loader.root.update(entries.map(entry => ({ ...entry, name: `cordis:${entry.id}` })))
+    await ctx.loader.await()
+  }
+  return { ctx, active, applyPatch }
 }
 
 it.each([
@@ -51,40 +50,18 @@ it.each([
   { state: 'the official page is explicitly enabled', patch: '- id: ui-settings-models\n  disabled: false', expected: [1, 1] },
   { state: 'both are explicitly disabled', patch: '- id: dsh-tauri-model\n  disabled: true\n- id: ui-settings-models\n  disabled: true', expected: [0, 0] },
 ])('model bundle restores the official settings page while the desktop editor is off when $state', async ({ patch, expected }) => {
-  const result = await activate(patch)
-  expect(result.disabled).toEqual(expected.map(count => count === 0))
-  expect(result.active).toEqual(expected)
+  const { ctx, active, applyPatch } = await createModelLoader(true)
+  await applyPatch(parseEntryYaml(patch) as PatchOptions[])
+  expect(IDS.map(id => ctx.loader.resolve(id).disabled === true)).toEqual(expected.map(count => count === 0))
+  expect(active).toEqual(expected)
 })
 
 it('model bundle restores the default stack after an override is removed', async () => {
-  const source = readFileSync(new URL('../packages/builtin-plugin-model/cordis.patch.yml', import.meta.url), 'utf8')
-  const userPatch = parsePatch('- id: dsh-tauri-model\n  disabled: true')
-  const ctx = new Context()
-  onTestFinished(() => ctx.fiber.dispose())
-  await ctx.plugin(Loader, { baseUrl: import.meta.url }).await()
-  const active = [0, 0]
-  for (const [index, id] of IDS.entries()) {
-    ctx.loader.builtins[id] = {
-      apply(scope: Context) {
-        scope.effect(() => {
-          active[index]++
-          return () => {
-            active[index]--
-          }
-        }, 'model test activation')
-      },
-    }
-  }
-  ctx.loader.builtins['dsh-taiwind'] = { apply() {} }
+  const userPatch = parseEntryYaml('- id: dsh-tauri-model\n  disabled: true') as PatchOptions[]
+  const { ctx, active, applyPatch } = await createModelLoader()
 
   for (const [patch, expected] of [[userPatch, [1, 0]], [[] as PatchOptions[], [0, 1]], [userPatch, [1, 0]]] as const) {
-    const { data: entries } = applyEntryPatches(
-      OFFICIAL,
-      [...parsePatch(source), ...patch],
-      (message) => { throw new Error(message) },
-    )
-    await ctx.loader.root.update(entries.map(entry => ({ ...entry, name: `cordis:${entry.id}` })))
-    await ctx.loader.await()
+    await applyPatch(patch)
     expect(active).toEqual(expected)
   }
 

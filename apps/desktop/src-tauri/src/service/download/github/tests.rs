@@ -45,18 +45,20 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn atom_rejects_out_of_range_releases() {
+    fn atom_rejects_out_of_series_releases() {
         let feed = concat!(
             "<feed>",
-            r#"<entry><link href="/x/releases/tag/dsh-1.0.0-123"/></entry>"#,
-            r#"<entry><link href="/x/releases/tag/dsh-0.2.2-rc.0-123"/></entry>"#,
-            r#"<entry><link href="/x/releases/tag/dsh-0.2.1-123"/></entry>"#,
-            r#"<entry><link href="/x/releases/tag/dsh-0.2.2-rc.1-41838008646"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.5.0-123"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.3.0-alpha.0-123"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.2.3-123"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.3.0-rc.4-41838008646"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.4.0-alpha.0-41838008646"/></entry>"#,
+            r#"<entry><link href="/x/releases/tag/dsh-0.4.0-rc.1-41838008646"/></entry>"#,
             "</feed>"
         );
         assert_eq!(
             first_non_preview_tag_from_atom(feed).as_deref(),
-            Some("dsh-0.2.2-rc.1-41838008646")
+            Some("dsh-0.4.0-rc.1-41838008646")
         );
     }
 
@@ -79,23 +81,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn supported_release_tags_cover_02_and_newer_from_rc1() {
+    fn supported_release_tags_stay_within_the_04_series_from_the_manifest_baseline() {
+        let baseline = config::manifest::minimum_dsh_version_bundled()
+            .expect("manifest declares engines.dsh.minimum");
         for tag in [
-            "dsh-0.2.2-rc.1-123",
-            "dsh-0.2.2-rc.10-123",
-            "dsh-0.2.2-123",
-            "src-0.2.2+build.1",
-            "dsh-0.2.3-rc.1-123",
-            "dsh-0.2.3-123",
-            "dsh-0.2.3-alpha.2-45029022450",
-            "dsh-0.3.0-rc.1-48976353676",
+            format!("dsh-{baseline}-123"),
+            "dsh-0.4.0-rc.2-45029022450".to_string(),
+            "dsh-0.4.0-123".to_string(),
+            "dsh-0.4.1-123".to_string(),
+            "src-0.4.1+build.1".to_string(),
         ] {
-            assert!(supported_release_tag(tag), "{tag}");
+            assert!(supported_release_tag(&tag), "{tag}");
         }
         for tag in [
-            "dsh-0.2.1-123",
-            "dsh-0.2.2-alpha.1-123",
-            "dsh-0.2.2-rc.0-123",
+            "dsh-0.2.3-123",
+            "dsh-0.3.0-rc.4-123",
+            "dsh-0.3.0-123",
+            "dsh-0.3.1-123",
+            "dsh-0.4.0-alpha.0-123",
+            "dsh-0.4.0-alpha.1-123",
+            "dsh-0.4.0-alpha.2-45029022450",
+            "dsh-0.5.0-123",
             "dsh-1.0.0-123",
             "invalid",
         ] {
@@ -109,13 +115,16 @@ pub(super) mod tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         for tag in [
-            "dsh-0.2.1-123",
-            "dsh-0.2.2-rc.0-123",
-            "dsh-1.0.0-123",
+            "dsh-0.2.3-123",
+            "dsh-0.3.0-rc.4-123",
+            "dsh-0.3.0-123",
+            "dsh-0.4.0-alpha.0-123",
+            "dsh-0.5.0-123",
             "invalid",
         ] {
             let error = fetch_dsh_pkg_asset(app.handle(), tag, None).await.unwrap_err();
             assert!(error.starts_with("CORE_APP_UNSUPPORTED:"), "{error}");
+            assert!(error.contains(&format!("supported {} core series", crate::service::core::supported_core_series())), "{error}");
         }
     }
 
@@ -282,12 +291,7 @@ pub(super) mod tests {
             .first()
             .expect("manifest declares the promoted baseline");
         assert!(!is_preview_tag(&format!("dsh-{promoted}-41838008646")));
-        let synthetic = ["0.3.0-alpha.4".to_string()];
-        assert!(is_preview_tag("dsh-0.3.0-alpha.4-47535103983"));
-        assert!(!is_preview_tag_with_promoted(
-            "dsh-0.3.0-alpha.4-47535103983",
-            &synthetic
-        ));
+        assert!(is_preview_tag("dsh-0.3.0-alpha.1-41838008646"));
         assert!(is_preview_tag("dsh-0.2.3-alpha.4-47535103983"));
         assert!(is_preview_tag("dsh-0.2.3-alpha.3-46155976809"));
         // rc 不算预览版：pkg 仓库的 rc 发布会正常推送用户更新
@@ -300,35 +304,43 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn release_page_parser_filters_range_preserves_labels_and_deduplicates_links() {
+    fn release_page_parser_filters_series_preserves_labels_and_deduplicates_links() {
         let html = concat!(
-            r#"<a href="/x/releases/tag/dsh-1.0.0-1">Release</a>"#,
-            r#"<a href="/x/releases/tag/dsh-0.2.3-alpha.2-1">Pre-release</a>"#,
-            r#"<a href="/x/releases/tag/dsh-0.2.2-rc.0-1">Release</a>"#,
-            r#"<a href="/x/releases/tag/dsh-0.2.2-rc.2-1">Pre-release</a>"#,
-            r#"<a href="/x/releases/tag/dsh-0.2.2-rc.2-1">same release</a>"#,
-            r#"<a href="/x/releases/tag/dsh-0.2.2-rc.1-2">Release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-1">Release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.3.0-rc.3-1">Release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.2-1">Pre-release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.1-1">Release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.3-1">Release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.4-1">Pre-release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.4-1">same release</a>"#,
+            r#"<a href="/x/releases/tag/dsh-0.4.0-rc.5-1">Release</a>"#,
         );
         let releases = parse_release_list_from_html(html);
-        assert_eq!(releases.len(), 3);
-        assert_eq!(releases[0].tag, "dsh-0.2.3-alpha.2-1");
-        assert!(releases[0].prerelease);
-        assert_eq!(releases[1].tag, "dsh-0.2.2-rc.2-1");
+        assert_eq!(releases.len(), 6);
+        assert!(releases.iter().all(|release| release.tag.starts_with("dsh-0.4.")));
+        assert_eq!(releases[0].tag, "dsh-0.4.0-1");
+        assert!(!releases[0].prerelease);
+        assert_eq!(releases[1].tag, "dsh-0.4.0-rc.2-1");
         assert!(releases[1].prerelease);
-        assert_eq!(releases[2].tag, "dsh-0.2.2-rc.1-2");
+        assert_eq!(releases[2].tag, "dsh-0.4.0-rc.1-1");
         assert!(!releases[2].prerelease);
+        assert_eq!(releases[3].tag, "dsh-0.4.0-rc.3-1");
+        assert!(!releases[3].prerelease);
+        assert_eq!(releases[4].tag, "dsh-0.4.0-rc.4-1");
+        assert!(releases[4].prerelease);
+        assert_eq!(releases[5].tag, "dsh-0.4.0-rc.5-1");
+        assert!(!releases[5].prerelease);
     }
 
     #[test]
     fn non_preview_selection_skips_unsupported_tags_and_preview_labels() {
         let releases = [
-            ("dsh-1.0.0-123", false),
-            ("dsh-0.3.0-rc.1-48976353676", false),
-            ("dsh-0.2.3-alpha.2-45029022450", false),
-            ("dsh-0.2.2-rc.0-123", false),
-            ("dsh-0.2.2-alpha.3-123", false),
-            ("dsh-0.2.2-rc.2-123", true),
-            ("dsh-0.2.2-rc.1-41838008646", false),
+            ("dsh-0.4.0-rc.1-41838008646", false),
+            ("dsh-0.4.0-123", false),
+            ("dsh-0.4.0-rc.2-45029022450", true),
+            ("dsh-0.3.1-alpha.2-45029022450", false),
+            ("dsh-0.3.0-rc.1-41838008646", false),
+            ("dsh-0.4.0-rc.3-123", true),
         ]
         .map(|(tag, prerelease)| DshPkgReleaseMeta {
             tag: tag.to_string(),
@@ -336,15 +348,18 @@ pub(super) mod tests {
         });
         assert_eq!(
             latest_supported_non_preview_tag(&releases),
-            Some("dsh-0.3.0-rc.1-48976353676")
+            Some("dsh-0.4.0-rc.1-41838008646")
         );
-        assert_eq!(latest_supported_non_preview_tag(&releases[..1]), None);
-        assert_eq!(latest_supported_non_preview_tag(&releases[..2]), Some("dsh-0.3.0-rc.1-48976353676"));
-        assert_eq!(latest_supported_non_preview_tag(&releases[2..]), Some("dsh-0.2.2-rc.1-41838008646"));
-        assert_eq!(latest_supported_non_preview_tag(&releases[..7]), Some("dsh-0.3.0-rc.1-48976353676"));
+        assert_eq!(
+            latest_supported_non_preview_tag(&releases[1..2]),
+            Some("dsh-0.4.0-123")
+        );
+        assert_eq!(latest_supported_non_preview_tag(&releases[2..]), None);
         assert_eq!(latest_supported_non_preview_tag(&[]), None);
-        // issue #1611：0.2.3 候选版进核心列表，但不参与更新推送
-        assert!(supported_release_tag("dsh-0.2.3-alpha.2-45029022450"));
+        // 旧 0.3 系列与低于基线的 0.4 alpha 不进入候选；0.4 rc 非预览标签可推送更新
+        assert!(!supported_release_tag("dsh-0.3.1-alpha.2-45029022450"));
+        assert!(!supported_release_tag("dsh-0.4.0-alpha.2-123"));
+        assert!(supported_release_tag("dsh-0.4.0-rc.1-41838008646"));
         assert_eq!(latest_supported_non_preview_tag(&releases[2..3]), None);
     }
 
@@ -353,22 +368,29 @@ pub(super) mod tests {
         // 最新条目是预览版 → 必须跳过，取下一条非预览版（rc）
         let feed = concat!(
             "<feed>",
-            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.2.2-preview.1-32490000001\"/></entry>",
-            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.2.2-rc.1-41838008646\"/></entry>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.4.0-preview.1-32490000001\"/></entry>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.3.0-rc.1-41838008646\"/></entry>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.4.0-rc.1-41838008646\"/></entry>",
             "</feed>"
         );
         assert_eq!(
             first_non_preview_tag_from_atom(feed).as_deref(),
-            Some("dsh-0.2.2-rc.1-41838008646")
+            Some("dsh-0.4.0-rc.1-41838008646")
         );
         // 全部是预览版 → None（调用方按「无可用 release」处理，不推更新）
         let all_preview = concat!(
             "<feed>",
-            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.2.2-preview.1-32490000001\"/></entry>",
-            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.2.2-beta.1-32490000002\"/></entry>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.4.0-preview.1-32490000001\"/></entry>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.4.0-beta.1-32490000002\"/></entry>",
             "</feed>"
         );
         assert_eq!(first_non_preview_tag_from_atom(all_preview), None);
+        let old_only = concat!(
+            "<feed>",
+            "<entry><link rel=\"alternate\" href=\"/x/deepseek-harness-pkg/releases/tag/dsh-0.3.0-rc.1-41838008646\"/></entry>",
+            "</feed>"
+        );
+        assert_eq!(first_non_preview_tag_from_atom(old_only), None);
         // 空 feed → None
         assert_eq!(first_non_preview_tag_from_atom(""), None);
     }

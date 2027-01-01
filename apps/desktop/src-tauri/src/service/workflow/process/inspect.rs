@@ -147,7 +147,7 @@ pub fn is_harness_command_line(cmdline: &str, dsh_bin: &str) -> bool {
 /// 与父进程是否存活无关——垫片/shell 包装层的命令行同样带着入口路径与服务参数，
 /// 因此转发层与其下方的真身会被分别命中，不存在 Windows 的转发层漏杀问题
 /// （debug 构建跳过该分支，只按 `.harness.pid` 标记回收）。
-pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Result<(), String> {
+pub fn terminate_stale_harness_processes<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) -> Result<(), String> {
     #[cfg(not(windows))]
     let owned_pids = owned_harness_pids();
     #[cfg(windows)]

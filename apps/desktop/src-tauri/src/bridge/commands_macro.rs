@@ -127,6 +127,7 @@ macro_rules! with_json_commands {
             crate::bridge::system_os::harness_output_progress,
             crate::bridge::system_os::harness_ownership,
             crate::bridge::system_os::get_runtime_info,
+            crate::bridge::lifecycle::get_startup_diagnostics,
             crate::bridge::system_os::open_in_browser,
             crate::bridge::system_os::copy_login_link,
             crate::bridge::system_os::copy_service_url,

@@ -14,7 +14,7 @@ import { store } from '@/store'
 import { errorCode } from '@/store/modules/plugins/utils'
 import { startCoreDownload } from '@/ui/config/components/core-download-panel.logic'
 import { displayVersion, isUnavailableApp, isUnsupportedLocal } from '@/ui/config/components/core-version-list.logic'
-import { MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
+import { MIN_SUPPORTED_CORE_SERIES, MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
 
@@ -140,22 +140,55 @@ export function useCoreConfig() {
     }
   }
 
+  function showLocalUnsupportedWarning() {
+    toast(t('core.local_unsupported_toast'), {
+      variant: 'warning',
+      description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+      timeout: 10_000,
+    })
+  }
+
+  function showLocalUnavailableWarning() {
+    toast(t('core.local_unavailable_toast'), {
+      variant: 'warning',
+      description: t('core.local_unavailable_hint'),
+      timeout: 10_000,
+    })
+  }
+
+  function handleSwitchError(err: unknown) {
+    const message = err instanceof Error ? err.message : String(err)
+    const code = errorCode(err)
+    if (code === 'CORE_LOCAL_UNSUPPORTED' || message.includes('CORE_LOCAL_UNSUPPORTED')) {
+      showLocalUnsupportedWarning()
+      return
+    }
+    if (code === 'CORE_LOCAL_NOT_FOUND' || message.includes('CORE_LOCAL_NOT_FOUND')) {
+      showLocalUnavailableWarning()
+      return
+    }
+    console.error('[ConfigCore] switch failed:', err)
+    toast(t('core.switch_failed'), {})
+  }
+
   async function activateCore(core: HarnessCore) {
     if (core.active || busy || !core.present || isUnavailableApp(core))
       return
+    if (core.source === 'local' && core.error) {
+      showLocalUnavailableWarning()
+      return
+    }
     if (isUnsupportedLocal(core)) {
-      toast(t('core.local_unsupported_toast'), {
-        variant: 'warning',
-        description: t('core.local_unsupported_hint', { version: MIN_SUPPORTED_CORE_VERSION }),
-        timeout: 10_000,
-      })
+      showLocalUnsupportedWarning()
       return
     }
     try {
       await openDialog({
         status: 'warning',
         title: t('core.switch_confirm_title'),
-        description: t('core.switch_confirm_desc', { version: displayVersion(core) }),
+        description: core.source === 'local'
+          ? `${t('core.switch_confirm_desc', { version: displayVersion(core) })}\n${t('core.switch_local_confirm_hint')}`
+          : t('core.switch_confirm_desc', { version: displayVersion(core) }),
       })
     }
     catch (e) {
@@ -182,8 +215,7 @@ export function useCoreConfig() {
       }
     }
     catch (err) {
-      console.error('[ConfigCore] switch failed:', err)
-      toast(t('core.switch_failed'), {})
+      handleSwitchError(err)
     }
   }
 

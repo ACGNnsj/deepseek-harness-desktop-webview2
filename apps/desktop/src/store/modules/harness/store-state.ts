@@ -65,6 +65,7 @@ export function pluginVersionFailure(error: unknown): string {
 export const runtime = {
   /** 启动流程令牌：boot 并发/重复调用时只采纳最后一次的结果 */
   bootToken: 0,
+  launchAttempt: 0,
   /** 最终健康复核到 ready 提交之间的启动代；退出事件可使该提交失效。 */
   readinessCommitToken: null as number | null,
   /** 首次自动启动去重（React StrictMode 会重复挂载 effect） */

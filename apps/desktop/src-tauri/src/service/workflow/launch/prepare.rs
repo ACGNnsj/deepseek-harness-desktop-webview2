@@ -62,6 +62,8 @@ pub struct LaunchPlan {
     pub(super) ctx: ProfileCtx,
     pub(super) dsh_binary: PathBuf,
     pub(super) core_dir: PathBuf,
+    /// 仅本地核心生效时的包目录，用于补齐 pnpm 隔离布局的 native binding 解析路径。
+    pub(super) local_core_dir: Option<PathBuf>,
     pub(super) profile_root: PathBuf,
     pub(super) dsh_home: PathBuf,
     pub(super) base: PathBuf,
@@ -501,4 +503,24 @@ pub async fn reconcile_and_preflight_plugins(
         return Err(e);
     }
     Ok(())
+}
+
+pub(super) fn append_node_path(existing: Option<&std::ffi::OsStr>, additions: &[PathBuf]) -> Option<std::ffi::OsString> {
+    if additions.is_empty() {
+        return None;
+    }
+    let mut entries: Vec<PathBuf> = existing
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    let mut added = false;
+    for path in additions {
+        if !entries.contains(path) {
+            entries.push(path.clone());
+            added = true;
+        }
+    }
+    added.then(|| std::env::join_paths(entries).ok()).flatten()
 }

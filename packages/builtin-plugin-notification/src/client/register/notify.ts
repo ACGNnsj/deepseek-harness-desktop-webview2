@@ -1,15 +1,14 @@
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { AdapterListProjection, ClientContext } from 'dsh-tauri/client'
 import type { FocusGateInput } from '../service/decision'
-import type { NativeNotificationAction, NotificationKind, PendingInteractionFace, SessionsFace, UiSessionFace } from '../types'
-import { NOTIFICATION_CLICKED_EVENT } from 'dsh-tauri-config/wire'
+import type { NativeNotificationAction, NotificationKind, PendingInteractionFace, SessionsFace, SessionStatusSource } from '../types'
 import { defineRegister, emit, listen } from 'dsh-tauri/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { APPROVE_ACTION_ID, REJECT_ACTION_ID, REPLY_ACTION_ID } from '../constants'
 import { locale } from '../locales'
 import { answerQuestionBatch, approveInteraction, pendingDetail, pendingIdentity, pendingNotificationKind, readPendingInteraction, rejectInteraction } from '../service/approval'
 import { allowPendingNotification, allowTurnNotification, boundText, notificationTag } from '../service/decision'
-import { closeNativeNotifications, disposeNativeNotifications, showNativeNotification } from '../service/native'
+import { closeNativeNotifications, showNativeNotification } from '../service/native'
 import { advanceQuestionWizard, canDriveQuestions, questionWizardStep, syncQuestionWizard } from '../service/question-wizard'
 import { createSoundPlayer } from '../service/sound'
 import { readTurnEnd } from '../service/turn-end'
@@ -22,11 +21,11 @@ const MAX_BODY_CHARS = 400
 /** 会话尚未出现在列表里时，聚焦重试次数与间隔。 */
 const FOCUS_RETRY_LIMIT = 6
 const FOCUS_RETRY_MS = 200
-/** 等待 `uiSession` 服务注册的上限（20 × 250ms = 5s）。 */
+/** 等待 `uiSession:sessionStatus` 服务注册的上限（20 × 250ms = 5s）。 */
 const UI_SESSION_WAIT_LIMIT = 20
 const UI_SESSION_WAIT_MS = 250
 
-/** 单次观察到的会话状态（`uiSession` 缺席时退化为列表里的 running）。 */
+/** 单次观察到的会话状态（`uiSession:sessionStatus` 缺席时退化为列表里的 running）。 */
 interface SessionObservation {
   readonly running: boolean | undefined
   readonly pending: PendingInteractionFace | undefined
@@ -36,7 +35,7 @@ interface SessionObservation {
  * 通知运行时：把客户端状态变化翻译成原生通知。
  *
  * 数据全部来自客户端服务——`sessions.list`（会话标题、当前会话、running 兜底）与
- * `uiSession.sessionStatus`（运行态与待处理交互）。两者都用最小结构面读取，
+ * `uiSession:sessionStatus`（运行态与待处理交互）。两者都用最小结构面读取，
  * 服务缺席时降级而不是报错。
  */
 export const notifyFeature = defineRegister<ClientContext>((controller, ctx, adapter) => {
@@ -53,22 +52,21 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   const seenRunning = new Map<string, boolean | undefined>()
   const seenPending = new Map<string, string | undefined>()
   const timers = new Map<string, () => void>()
+  // 已投递到系统通知中心的通知：tag → 发起它的会话。用户回到该会话时按这张表关掉。
   const delivered = new Map<string, string>()
+  // 正在关闭的 tag：同一批通知不并发重复提交。
   const closing = new Set<string>()
   let sequence = 0
 
   const readSessions = (): SessionsFace | undefined => ctx.get('sessions') as SessionsFace | undefined
-  const readUiSession = (): UiSessionFace | undefined => ctx.get('uiSession') as UiSessionFace | undefined
-  const readStatus = (): UiSessionFace | undefined => {
-    const sessionStatus = ctx.get('uiSession.sessionStatus') as UiSessionFace['sessionStatus'] | undefined
-    if (sessionStatus)
-      return { sessionStatus }
-    const uiSession = readUiSession()
-    if (!uiSession)
+  // 0.2.3-alpha.3 起，未 inject 的服务经 ctx.get 读取可能直接抛错；探测失败时按「没有状态表」降级。
+  const readSessionStatusSource = (): SessionStatusSource | undefined => {
+    try {
+      return ctx.get('uiSession:sessionStatus') as SessionStatusSource | undefined
+    }
+    catch {
       return undefined
-    // 旧 core 从自有描述符读取，避开 traceable 代理把成员访问改道到点号服务。
-    const legacy = Object.getOwnPropertyDescriptor(uiSession, 'sessionStatus')?.value as UiSessionFace['sessionStatus'] | undefined
-    return legacy ? { sessionStatus: legacy } : undefined
+    }
   }
 
   const sessionTitle = (sessionId: string): string => {
@@ -99,7 +97,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   void (async () => {
-    const clicked = await listen<{ sessionId?: string, action?: string, sourceOrigin?: string }>(NOTIFICATION_CLICKED_EVENT, ({ payload }) => {
+    const clicked = await listen<{ sessionId?: string, action?: string, sourceOrigin?: string }>('dsh://notification-clicked', ({ payload }) => {
       if (!controller.isDisposed() && payload.sourceOrigin === location.origin && !payload.action && typeof payload.sessionId === 'string' && payload.sessionId !== '')
         focusSession(payload.sessionId)
     })
@@ -120,7 +118,10 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     await emit('dsh://notification-ready', { sourceOrigin: location.origin })
   })().catch(error => console.error(`[${PLUGIN_ID}] notification listener failed`, error))
 
+  /** 用户回到某个会话即视为已读：把这个会话还挂在系统通知中心里的通知关掉。 */
   const dismissSession = (sessionId: string): void => {
+    if (delivered.size === 0)
+      return
     const tags = [...delivered].filter(([tag, owner]) => owner === sessionId && !closing.has(tag)).map(([tag]) => tag)
     if (tags.length === 0)
       return
@@ -129,22 +130,25 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     void closeNativeNotifications(tags).then((closed) => {
       for (const tag of tags)
         closing.delete(tag)
-      if (closed) {
-        for (const tag of tags)
-          delivered.delete(tag)
-      }
+      // 桥拒绝了就留着记录，用户下次回到这个会话时再试。
+      if (!closed)
+        return
+      for (const tag of tags)
+        delivered.delete(tag)
     })
   }
 
+  /** 窗口回到前台时，用户正停在的那个会话的通知就算已读。 */
   const dismissViewed = (): void => {
-    if (typeof document === 'undefined' || document.visibilityState === 'hidden')
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
       return
     const current = adapter.sessionList()?.current
-    if (current)
-      dismissSession(current)
+    if (!current)
+      return
+    dismissSession(current)
   }
 
-  controller.add(disposeNativeNotifications)
+  // 窗口回到前台就按「用户此刻在看哪个会话」清掉那个会话的通知（issue #1587）。
   if (typeof document !== 'undefined')
     controller.listen('visibilitychange', dismissViewed)
 
@@ -168,23 +172,20 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       if (!accepted || controller.isDisposed())
         return
       delivered.set(tag, sessionId)
-      const viewedNow = typeof document !== 'undefined'
-        && document.visibilityState !== 'hidden'
-        && adapter.sessionList()?.current === sessionId
-      if (!viewedNow || settings.turnComplete === 'always')
-        sound.play(settings.sound, settings.customSound)
+      sound.play(settings.sound, settings.customSound)
+      // 等待投递期间用户可能已经回到这个会话：补一次已读检查。
       dismissViewed()
     })
   }
 
   const approveFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await approveInteraction(readStatus(), sessionId, identity)
+    const result = await approveInteraction(readSessionStatusSource(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] approve from notification failed: ${result.error ?? 'unknown'}`)
   }
 
   const rejectFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await rejectInteraction(readStatus(), sessionId, identity)
+    const result = await rejectInteraction(readSessionStatusSource(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] reject from notification failed: ${result.error ?? 'unknown'}`)
   }
@@ -235,8 +236,8 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
    * 最后一轮才真正提交；整批提交前后都用身份挡掉过期点击。
    */
   async function replyFromNotification(sessionId: string, text: string, identity: string): Promise<void> {
-    const uiSession = readStatus()
-    const pending = readPendingInteraction(uiSession, sessionId)
+    const status = readSessionStatusSource()
+    const pending = readPendingInteraction(status, sessionId)
     if (!pending || (pending.kind !== 'question' && pending.kind !== 'plan-review')) {
       console.warn(`[${PLUGIN_ID}] reply from notification failed: QUESTION_UNAVAILABLE`)
       return
@@ -253,7 +254,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       console.warn(`[${PLUGIN_ID}] question batch ${identity} cannot be completed from notifications, answer it in the session view`)
       return
     }
-    const result = await answerQuestionBatch(uiSession, sessionId, answers, identity)
+    const result = await answerQuestionBatch(status, sessionId, answers, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] reply from notification failed: ${result.error ?? 'unknown'}`)
   }
@@ -272,7 +273,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     if (!changed)
       return
     settle(`${sessionId}:pending`, () => {
-      const current = readStatus()?.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction
+      const current = readSessionStatusSource()?.getSnapshot().get(sessionId)?.pendingInteraction
       if (!current || pendingIdentity(current) !== pendingIdentity(pending))
         return
       const kind = pendingNotificationKind(current)
@@ -331,7 +332,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     settle(`${sessionId}:turn`, () => {
       if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
         return
-      const status = readStatus()?.sessionStatus.getSnapshot().get(sessionId)
+      const status = readSessionStatusSource()?.getSnapshot().get(sessionId)
       const summary = readSessions()?.list.getSnapshot().byId[sessionId]
       if (status ? status.running === true : summary?.running === true)
         return
@@ -347,7 +348,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
         if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
           return
         // 问宿主是异步的，等待期间会话可能又跑起来了：再确认一次，别给正在干活的会话弹「已完成」。
-        const currentStatus = readStatus()?.sessionStatus.getSnapshot().get(sessionId)
+        const currentStatus = readSessionStatusSource()?.getSnapshot().get(sessionId)
         const currentSummary = readSessions()?.list.getSnapshot().byId[sessionId]
         if (currentStatus ? currentStatus.running === true : currentSummary?.running === true)
           return
@@ -389,7 +390,6 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     for (const sessionId of [...seenRunning.keys()]) {
       if (entries.has(sessionId))
         continue
-      dismissSession(sessionId)
       observationTokens.delete(sessionId)
       seenRunning.delete(sessionId)
       seenPending.delete(sessionId)
@@ -402,11 +402,12 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   const observe = (): void => {
+    // 切会话不会改变「窗口是否在前台」，所以这里单独再看一次已读。
     dismissViewed()
     const list = readSessions()?.list.getSnapshot()
     if (!list)
       return
-    const statuses = readStatus()?.sessionStatus.getSnapshot()
+    const statuses = readSessionStatusSource()?.getSnapshot()
     const entries = new Map<string, SessionObservation>()
     for (const sessionId of list.ids) {
       const summary = list.byId[sessionId]
@@ -425,16 +426,16 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   // 会话列表是常驻服务：用它驱动观察，顺带拿到标题与当前会话。
   if (workspaceSource)
     controller.add(workspaceSource.subscribe(observe))
-  const listSource = adapter.sessions?.list ?? readSessions()?.list
+  const listSource = readSessions()?.list
   if (listSource) {
     controller.add(listSource.subscribe(observe))
     observe()
   }
 
-  // `uiSession` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
+  // `uiSession:sessionStatus` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
   let statusAttempts = 0
   const attachStatus = (): void => {
-    const source = readStatus()?.sessionStatus
+    const source = readSessionStatusSource()
     if (!source) {
       if (statusAttempts < UI_SESSION_WAIT_LIMIT && !controller.isDisposed()) {
         statusAttempts += 1

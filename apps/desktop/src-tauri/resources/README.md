@@ -2,10 +2,11 @@
 
 This directory is bundled into the installer as `resources/**`.
 
-The desktop supports the 0.2 core series, starting at `0.2.2-rc.1`.
+The desktop supports the 0.4 core series, starting at `0.4.0-rc.1`.
 Offline bundles select the newest compatible, non-draft, non-preview release
 with uploaded, SHA-256-verifiable asar assets for all supported desktop targets.
 RC tags are accepted unless GitHub marks the release as a prerelease.
+Preview or release-candidate versions that pkg ships as a stable release (currently `0.4.0-rc.1`) are treated as stable.
 
 At runtime, the application downloads everything it needs into the OS user-data
 directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
@@ -56,7 +57,7 @@ mapping entry**.
 
 ```jsonc
 {
-  "engines": { "dsh": { "minimum": "0.2.2-rc.1" } },
+  "engines": { "dsh": { "minimum": "0.4.0-rc.1" } },
   "dependencies": {
     "pnpm": {
       "engine": ">=11.7.0",
@@ -83,7 +84,7 @@ relative path).
 
 | Section | Purpose |
 | ------- | ------- |
-| `engines.dsh.minimum` | Lowest supported core (`0.2.2-rc.1`); only the 0.2 series is supported |
+| `engines.dsh.minimum` | Lowest supported core (`0.4.0-rc.1`); only the 0.4 series is supported |
 | `dependencies` | Dependency mapping spec: entry path per platform, default managed root, whether arbitrary overrides are allowed |
 | `plugins.preset` | Community preset list shown by the first-run wizard / sidebar |
 | `plugins.built-in` | Plugins shipped *with* the installer (auto-installed and auto-healed at startup) |
@@ -119,19 +120,21 @@ in `src-tauri` has to move.
 | --------- | ---------------- |
 | `resources/npm` | npm CLI package (`bin/npm-cli.js` and its JS dependencies) |
 | `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
-| `resources/dsh` | `deepseek-harness-pkg-<platform>.asar` and any accompanying unpacked files |
+| `resources/dsh` | `core.asar` (the unpacked archive renamed) and any accompanying unpacked files |
 | `resources/git` | MinGit, only with the `bundle_git` opt-in |
 
 The action downloads `.asar.zip` assets, verifies the GitHub release SHA-256
-digest, and unpacks them without extracting the asar itself. Names match
-`config::runtime::dsh_core_asar_filename`: Windows x64 uses `windows`,
-Windows ARM64 uses `windows-arm64`, Linux uses `linux` or `linux-arm64`,
-and macOS uses `macos-x64` or `macos-arm64`. Windows ARM64 uses native
-Electron and a matching core; the current Windows release workflow builds x64 only.
+digest, and unpacks them without extracting the asar itself. The download asset
+name keeps its platform suffix (`deepseek-harness-pkg-<platform>.asar.zip`), but
+the unpacked archive is always renamed to `core.asar`
+(`config::runtime::dsh_core_asar_filename`) before it is bundled: the entry path
+under the managed root is already close to the Windows 260-character limit.
+Windows ARM64 uses native Electron and a matching core; the current Windows
+release workflow builds x64 only.
 
 pnpm and optional MinGit use the SHA-256 pins in
 `src-tauri/src/config/constants.rs`. The core tag is resolved from published
-0.2.2 releases with the complete supported asar asset set, without pinning an
+0.4.0 releases with the complete supported asar asset set, without pinning an
 unreleased build. Missing assets or digests exclude a release from selection.
 The action verifies the archive file on disk because its inner entry is read
 through Electron, then rewrites `manifest.jsonc` in the build workspace:
@@ -194,7 +197,7 @@ To propose a new preset plugin, open a PR that adds one entry:
 | `repo`        | yes      | Repository page, opened via the "open repo" button                      |
 | `recommended` | no       | Green "recommended" chip (defaults to `false`)                          |
 | `fix`         | no       | Yellow "fix" chip, checked by default — reserved for Windows minimal-mode fixes (defaults to `false`) |
-| `new`         | no       | Blue "new" chip shown after the status chips in the wizard (defaults to `false`) |
+| `new`         | no       | Yellow "new" chip shown after the status chips in the wizard (defaults to `false`) |
 | `checked`     | no       | Pre-checked in the first-run wizard (defaults to `false`)                |
 | `winOnly`     | no       | Only listed on Windows (defaults to `false`)                            |
 | `version`     | no       | Version-range declaration: a plain string (e.g. `"latest"`) or a matrix of `{ "version": <plugin range>, "dsh": <core range> }` pairs |

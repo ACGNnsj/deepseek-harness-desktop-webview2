@@ -128,8 +128,8 @@ export function dshAssetName(platform, arch) {
   return arch === 'arm64' ? 'deepseek-harness-pkg-macos-arm64.asar.zip' : 'deepseek-harness-pkg-macos-x64.asar.zip'
 }
 
-export function dshArchiveName(platform, arch) {
-  return dshAssetName(platform, arch).replace(/\.zip$/, '')
+export function dshArchiveName() {
+  return 'core.asar'
 }
 
 export function mingitAssetName(arch, version) {
@@ -175,11 +175,9 @@ export function bundleTargets(platform, { withGit = false } = {}) {
   return keys
 }
 
-export function bundleAssets({ platform, arch, constants, dshTag, withGit = false, repo = process.cwd() }) {
-  if (!isSupportedDshVersion(parseVersionFromTag(dshTag), repo)) {
-    const baseline = coreBaseline(repo)
-    throw bundleError(`unsupported core tag ${dshTag}; expected ${baseline.major}.${baseline.minor}.${baseline.patch}${baseline.prerelease === undefined ? '' : ` from ${baseline.prerelease}`}`)
-  }
+export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
+  if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
+    throw bundleError(`unsupported core tag ${dshTag}; expected a supported ${coreSeries()} core (>= ${readManifest().engines.dsh.minimum})`)
   const dshName = dshAssetName(platform, arch)
   const npmName = npmAssetName(constants.npmVersion)
   const assets = {
@@ -195,11 +193,7 @@ export function bundleAssets({ platform, arch, constants, dshTag, withGit = fals
     },
     dsh: {
       name: dshName,
-      url: (() => {
-        if (!constants.dshCoreUrl.includes(DSH_LATEST_DOWNLOAD_SEGMENT))
-          throw bundleError(`dshCoreUrl is missing ${DSH_LATEST_DOWNLOAD_SEGMENT}: ${constants.dshCoreUrl}`)
-        return `${constants.dshCoreUrl.replace(DSH_LATEST_DOWNLOAD_SEGMENT, `releases/download/${dshTag}/`)}${dshName}`
-      })(),
+      url: `${constants.dshCoreUrl.replace(DSH_LATEST_DOWNLOAD_SEGMENT, `releases/download/${dshTag}/`)}${dshName}`,
       sha256: '',
     },
   }
@@ -252,128 +246,125 @@ async function githubJson(url) {
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
   if (token)
     headers.authorization = `Bearer ${token}`
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) })
+  const response = await fetch(url, { headers })
   if (!response.ok)
     throw bundleError(`GitHub API ${url} responded ${response.status}`)
   return response.json()
 }
 
-function isCoreVersionIdentifier(value) {
-  if (value === '')
-    return false
-  for (const char of value) {
-    const digit = char >= '0' && char <= '9'
-    const lower = char >= 'a' && char <= 'z'
-    const upper = char >= 'A' && char <= 'Z'
-    if (!digit && !lower && !upper && char !== '.' && char !== '-')
-      return false
-  }
-  return true
-}
-
-function parseCoreVersion(value) {
-  if (typeof value !== 'string')
-    return null
-  const buildSeparator = value.indexOf('+')
-  if (buildSeparator !== -1 && !isCoreVersionIdentifier(value.slice(buildSeparator + 1)))
-    return null
-  const release = buildSeparator === -1 ? value : value.slice(0, buildSeparator)
-  const prereleaseSeparator = release.indexOf('-')
-  const core = prereleaseSeparator === -1 ? release : release.slice(0, prereleaseSeparator)
-  const prerelease = prereleaseSeparator === -1 ? undefined : release.slice(prereleaseSeparator + 1)
-  if (prerelease !== undefined && !isCoreVersionIdentifier(prerelease))
-    return null
-  const parts = core.split('.')
-  if (parts.length !== 3 || parts.some(part => part === '' || (part.length > 1 && part[0] === '0') || [...part].some(char => char < '0' || char > '9')))
-    return null
-  return {
-    major: Number(parts[0]),
-    minor: Number(parts[1]),
-    patch: Number(parts[2]),
-    prerelease,
-  }
-}
-
-function rcNumber(value) {
-  if (value === undefined || !value.startsWith('rc.'))
-    return null
-  const digits = value.slice(3)
-  if (digits === '' || (digits.length > 1 && digits[0] === '0') || [...digits].some(char => char < '0' || char > '9'))
-    return null
-  return Number(digits)
-}
-
-let coreBaselineVersion = null
-function coreBaseline(repo = process.cwd()) {
-  if (coreBaselineVersion === null || coreBaselineVersion.repo !== repo) {
-    const minimum = readManifest(repo).engines?.dsh?.minimum
-    const parsed = parseCoreVersion(minimum)
-    if (parsed === null)
-      throw bundleError(`manifest engines.dsh.minimum is not a valid version: ${minimum}`)
-    coreBaselineVersion = { repo, raw: minimum, ...parsed }
-  }
-  return coreBaselineVersion
-}
-
 /** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包；取值同随包清单基线。 */
-let promotedPreviewVersions = null
-function promotedVersions(repo = process.cwd()) {
-  const baseline = coreBaseline(repo)
-  if (promotedPreviewVersions === null || promotedPreviewVersions.repo !== repo)
-    promotedPreviewVersions = { repo, versions: new Set([baseline.raw]) }
-  return promotedPreviewVersions.versions
+let promotedPreviewVersions
+function promotedVersions() {
+  if (promotedPreviewVersions === undefined)
+    promotedPreviewVersions = new Set([readManifest().engines.dsh.minimum])
+  return promotedPreviewVersions
 }
 
-function isSupportedDshVersion(version, repo = process.cwd()) {
-  const baseline = coreBaseline(repo)
-  const parsed = parseCoreVersion(version)
-  if (
-    parsed === null
-    || parsed.major !== baseline.major
-    || parsed.minor !== baseline.minor
-    || parsed.patch !== baseline.patch
-  ) {
+function coreSeries(minimum = readManifest().engines?.dsh?.minimum) {
+  const floor = parseDshVersion(minimum)
+  if (floor === null)
+    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
+  return `${floor.major}.${floor.minor}`
+}
+
+function validPrereleaseIdentifier(identifier) {
+  if (!/^[0-9a-z-]+$/i.test(identifier))
+    return false
+  if (!/^\d+$/.test(identifier))
+    return true
+  return identifier === '0' || !identifier.startsWith('0')
+}
+
+function parseDshVersion(version) {
+  if (typeof version !== 'string')
+    return null
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9a-z.-]+))?(?:\+([0-9a-z.-]+))?$/i.exec(version)
+  if (!match)
+    return null
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  if (![major, minor, patch].every(Number.isSafeInteger))
+    return null
+  const prerelease = match[4] === undefined ? [] : match[4].split('.')
+  if (!prerelease.every(validPrereleaseIdentifier))
+    return null
+  if (match[5] !== undefined && !match[5].split('.').every(identifier => /^[0-9a-z-]+$/i.test(identifier)))
+    return null
+  return { major, minor, patch, prerelease }
+}
+
+function compareDshVersions(left, right) {
+  if (left.major !== right.major)
+    return left.major < right.major ? -1 : 1
+  if (left.minor !== right.minor)
+    return left.minor < right.minor ? -1 : 1
+  if (left.patch !== right.patch)
+    return left.patch < right.patch ? -1 : 1
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
+    if (left.prerelease.length === right.prerelease.length)
+      return 0
+    return left.prerelease.length === 0 ? 1 : -1
+  }
+  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index += 1) {
+    const leftId = left.prerelease[index]
+    const rightId = right.prerelease[index]
+    if (leftId === undefined)
+      return -1
+    if (rightId === undefined)
+      return 1
+    const leftNumeric = /^\d+$/.test(leftId)
+    const rightNumeric = /^\d+$/.test(rightId)
+    if (leftNumeric && rightNumeric) {
+      if (leftId.length !== rightId.length)
+        return leftId.length < rightId.length ? -1 : 1
+      if (leftId !== rightId)
+        return leftId < rightId ? -1 : 1
+      continue
+    }
+    if (leftNumeric !== rightNumeric)
+      return leftNumeric ? -1 : 1
+    if (leftId !== rightId)
+      return leftId < rightId ? -1 : 1
+  }
+  return 0
+}
+
+export function isSupportedDshVersion(version, minimum = readManifest().engines?.dsh?.minimum) {
+  const parsed = parseDshVersion(version)
+  if (parsed === null)
+    return false
+  const floor = parseDshVersion(minimum)
+  if (floor === null)
+    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
+  if (parsed.major !== floor.major || parsed.minor !== floor.minor)
+    return false
+  if (parsed.prerelease.length > 0
+    && !promotedVersions().has(version)
+    && parsed.prerelease.some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))) {
     return false
   }
-  if (parsed.prerelease === undefined || promotedVersions(repo).has(version))
-    return true
-  const rc = rcNumber(parsed.prerelease)
-  if (rc === null || baseline.prerelease === undefined)
-    return false
-  const baselineRc = rcNumber(baseline.prerelease)
-  return baselineRc === null || rc >= baselineRc
+  return compareDshVersions(parsed, floor) >= 0
 }
 
-export async function resolveLatestStableDshTag(
-  fetchJson = githubJson,
-  repo = process.env.GITHUB_WORKSPACE || process.cwd(),
-) {
+export async function resolveLatestStableDshTag(fetchJson = githubJson) {
+  const releases = await fetchJson(
+    `https://api.github.com/repos/${DSH_PKG_REPO}/releases?per_page=100`,
+  )
+  if (!Array.isArray(releases))
+    throw bundleError('GitHub releases response is not an array')
   const requiredAssets = ['windows', 'macos', 'linux']
     .flatMap(platform => ['x64', 'arm64'].map(arch => dshAssetName(platform, arch)))
-  const MAX_RELEASE_PAGES = 5
-  const PER_PAGE = 100
-  let release
-  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
-    const releases = await fetchJson(
-      `https://api.github.com/repos/${DSH_PKG_REPO}/releases?per_page=${PER_PAGE}&page=${page}`,
-    )
-    if (!Array.isArray(releases))
-      throw bundleError('GitHub releases response is not an array')
-    release = releases.find((item) => {
-      if (item?.draft === true || item?.prerelease === true)
-        return false
-      const version = parseVersionFromTag(item?.tag_name)
-      return isSupportedDshVersion(version, repo)
-        && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
-          && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
-    })
-    if (release || releases.length < PER_PAGE)
-      break
-  }
-  if (!release) {
-    const baseline = coreBaseline(repo)
-    throw bundleError(`no stable ${baseline.major}.${baseline.minor}.${baseline.patch} ${DSH_PKG_REPO} release with verified asar assets found`)
-  }
+  const release = releases.find((item) => {
+    if (item?.draft === true || item?.prerelease === true)
+      return false
+    const version = parseVersionFromTag(item?.tag_name)
+    return isSupportedDshVersion(version)
+      && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
+        && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
+  })
+  if (!release)
+    throw bundleError(`no supported ${coreSeries()} core ${DSH_PKG_REPO} release with verified asar assets found`)
   return requireString(release.tag_name, 'release tag_name')
 }
 
@@ -423,13 +414,13 @@ async function main() {
   if (args.assets) {
     requirePlatformArch(args)
     const dshTag = requireString(process.env.DSH_TAG || '', 'DSH_TAG environment variable')
-    process.stdout.write(`${toAssetTable(bundleAssets({ platform: args.platform, arch: args.arch, constants, dshTag, withGit: args.withGit, repo }))}\n`)
+    process.stdout.write(`${toAssetTable(bundleAssets({ platform: args.platform, arch: args.arch, constants, dshTag, withGit: args.withGit }))}\n`)
     return
   }
 
   if (args.archive) {
     requirePlatformArch(args)
-    process.stdout.write(`${dshArchiveName(args.platform, args.arch)}\n`)
+    process.stdout.write(`${dshArchiveName()}\n`)
     return
   }
 
@@ -440,7 +431,7 @@ async function main() {
     return
   }
 
-  const dshTag = await resolveLatestStableDshTag(githubJson, repo)
+  const dshTag = await resolveLatestStableDshTag()
   appendOutputs(process.env.GITHUB_OUTPUT, {
     pnpm_version: constants.pnpmVersion,
     mingit_version: constants.mingitVersion,

@@ -67,6 +67,7 @@ export const recoveryActions = {
     if (!shouldAcceptRuntimeExit({
       serviceHealthy: this.serviceHealthy,
       serviceRunning: this.serviceRunning,
+      launching: this.launching,
       readinessCommitPending: runtime.readinessCommitToken === observedToken,
       busyAction: this.busyAction,
       observedToken,
@@ -90,6 +91,7 @@ export const recoveryActions = {
     if (!shouldAcceptRuntimeExit({
       serviceHealthy: this.serviceHealthy,
       serviceRunning: this.serviceRunning,
+      launching: this.launching,
       readinessCommitPending: runtime.readinessCommitToken === observedToken,
       busyAction: this.busyAction,
       observedToken,
@@ -123,6 +125,9 @@ export const recoveryActions = {
     this.webviewAliveKey = null
 
     const error = await attachStartupDiagnostics(new Error(message), true)
+    if (exitToken !== runtime.bootToken)
+      return
+    await this.refreshStartupDiagnostics()
     if (exitToken !== runtime.bootToken)
       return
       // 端口被占用而崩：重启换一个端口即可自愈，不该停在错误页等用户点重试。
@@ -237,6 +242,44 @@ export const recoveryActions = {
     if (token !== runtime.bootToken)
       return
     await this.restart()
+  },
+
+  async refreshStartupDiagnostics() {
+    const token = runtime.bootToken
+    try {
+      const diagnostics = await commands.getStartupDiagnostics()
+      if (token === runtime.bootToken)
+        this.startupDiagnostics = diagnostics
+    }
+    catch (err) {
+      console.error('[Harness] failed to read startup diagnostics:', err)
+      if (token === runtime.bootToken)
+        this.startupDiagnostics = null
+    }
+  },
+
+  async recoverWithFallbackCore() {
+    if (this.busyAction)
+      return
+    const fallback = this.startupDiagnostics?.fallbackCore
+    if (!fallback)
+      return
+    this.busyAction = 'start'
+    this.startupRecoveryError = ''
+    try {
+      await unwrapIpc(commands.setActiveCore(fallback.id))
+    }
+    catch (err) {
+      this.startupRecoveryError = err instanceof Error ? err.message : String(err)
+      this.busyAction = null
+      return
+    }
+    try {
+      await this.boot()
+    }
+    finally {
+      this.busyAction = null
+    }
   },
 
   /** 停止服务并回到停止态界面 */

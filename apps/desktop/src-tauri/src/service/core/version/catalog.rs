@@ -200,6 +200,8 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|c| c.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|b| b.to_string_lossy().into_owned()));
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -220,7 +222,7 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     // 当前要求的核心形态：asar 归档与展开后的目录树是并列的两条正路，只有与设置不符的
@@ -290,8 +292,15 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
             active_rendered = true;
         }
         let removable = !in_place && !slot_active && slot.is_some();
-        let (present, path, dir) =
-            release_row_presence(&active_dir, active_present, slot.as_deref(), in_place);
+        let (present, path, dir) = if slot_active {
+            let s = slot
+                .as_ref()
+                .map(|slot| slot.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (true, s.clone(), s)
+        } else {
+            release_row_presence(&active_dir, active_present, slot.as_deref(), in_place)
+        };
         rows.push(HarnessCore {
             id: format!("app-{tag}"),
             source: CoreSource::App,
@@ -357,11 +366,16 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
                 continue;
             }
             let legacy = is_directory_core(&dir) && (core_asar || name.starts_with(".retired-"));
+            let is_active = source == CoreSource::App && same_dir(&dir, &actual_active);
+            if is_active && !legacy && known_tags.contains(&tag) {
+                continue;
+            }
             if !legacy && (version.is_empty() || !seen_tags.insert(tag.clone())) {
                 continue;
             }
             let orphaned = legacy || (remote_catalog_available && !known_tags.contains(&tag));
-            if !orphaned && !seen_versions.insert(version.clone()) {
+            let duplicate_version = !orphaned && !seen_versions.insert(version.clone());
+            if !is_active && duplicate_version {
                 continue;
             }
             rows.push(HarnessCore {
@@ -376,8 +390,8 @@ pub(super) fn rows_with_release_catalog<R: tauri::Runtime>(
                 path: dir.to_string_lossy().into_owned(),
                 dir: dir.to_string_lossy().into_owned(),
                 present: legacy || installed_asar_slot(&dir, app_handle),
-                active: false,
-                removable: true,
+                active: is_active,
+                removable: !is_active,
                 // 无远程元数据（离线/限流）：预览标记按 tag 命名兜底
                 preview: download::is_preview_tag(&tag),
                 orphaned,
@@ -418,6 +432,9 @@ pub(super) fn rows_with_npm_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|core| core.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
+    let local_version = local.as_ref().map(|core| core.version.as_str());
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -438,7 +455,7 @@ pub(super) fn rows_with_npm_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
@@ -489,6 +506,9 @@ pub(super) fn rows_with_npm_catalog<R: tauri::Runtime>(
             npm_running && recorded.as_deref() == Some(version.as_str()) && installed.is_some();
         if is_active {
             active_rendered = true;
+        }
+        if local_version == Some(version.as_str()) && installed.is_none() {
+            continue;
         }
         let removable = installed.is_some() && !is_active;
         let shown = if is_active { installed.as_ref() } else { slot };

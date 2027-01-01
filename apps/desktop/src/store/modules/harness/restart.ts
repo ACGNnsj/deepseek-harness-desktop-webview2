@@ -175,6 +175,9 @@ export const restartActions = {
     this.inotifyLimitHint = ''
     this.patchLayerHint = ''
     this.heapOomHint = ''
+    this.startupDiagnostics = null
+    this.startupRecoveryError = ''
+    this.launching = false
     recovery.reset()
   },
 

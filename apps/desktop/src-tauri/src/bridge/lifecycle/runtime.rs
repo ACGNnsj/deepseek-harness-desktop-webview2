@@ -113,3 +113,13 @@ pub async fn runtime_ready(app_handle: AppHandle) -> Result<bool, IpcError> {
         .await
         .map_err(IpcError::from)
 }
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_startup_diagnostics(
+    window: crate::Window,
+    app_handle: AppHandle,
+) -> workflow::StartupDiagnostics {
+    let ctx = workflow::instances::ProfileCtx::for_window(&app_handle, window.label());
+    workflow::startup_diagnostics(&ctx, &app_handle)
+}

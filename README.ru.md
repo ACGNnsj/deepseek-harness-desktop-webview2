@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Релиз" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-0.2.1--rc.4-4d6bfe" alt="Рекомендуемый DSH 0.2.1-rc.4" />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1-4d6bfe" alt="Минимальный DSH 0.4.0-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="Лицензия MIT" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Загрузки" />
@@ -39,49 +39,54 @@
   <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
 </p>
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/8e5d703b-8741-48ca-951b-a3ccaedcc531" width="100%" alt="Баннер DSH Desktop" />
-</p>
-
 ## Возможности
 
-- 🪶 **Нативный десктоп** — Tauri 2 (Wry / WebView2) + React 19 + HeroUI 3, встраивание локального интерфейса Harness.
-- 📱 **Дистанционное подключение** — отсканируйте QR-код в приложении Android / iOS, чтобы подключиться к DSH на вашем компьютере через LAN или публичный туннель Cloudflare.
-- 🔄 **Управление средой выполнения** — установка зависимостей, выбор версий ядра и доступ к обновлениям десктопа/ядра.
-- 🧩 **Управление плагинами** — 12 встроенных плагинов, а также установка из локального каталога, отключение встроенных, установка плагинов сообщества, обновления, удаление и детали ошибок.
-- 🗂️ **Конфигурация профилей** — отдельные конфигурации плагинов/настроек с переносом, резервным копированием и клонированием данных профиля в один клик.
-- 💽 **Каталог данных** — выбор места хранения данных при установке (Windows); позже в «Настройках» на Windows, macOS и Linux каталог можно перенести или откатить.
-- ⌨️ **Интеграция с CLI** — управляемые команды `dsh` / `pnpm` через shim-обёртки, а не глобальная установка ядра npm.
-- 🐾 **Десктопные питомцы** — их даёт пресет-плагин `dsh-pet-lite`, см. пресеты ниже.
+- 🪶 **Нативный десктоп** — Rust с командами и ACL Tauri 2; окна и интерфейс отрисовывает встроенный Electron / Chromium runtime (`tauri-runtime-electron`), фронтенд — React 19 + HeroUI 3.
+- 🔄 **Управление средой выполнения и ядром** — переиспользует совместимые локальные тулчейны и при необходимости готовит управляемые npm, pnpm и ядро Harness. Electron runtime также предоставляет Node, отдельная загрузка Node не нужна. Поддерживает выбор версии ядра, переключение формата ASAR / каталог, перенос корня управляемых зависимостей и обновление локального CLI-ядра.
+- 🧩 **Управление плагинами** — 8 встроенных плагинов, установка из локального каталога, отключение встроенных, установка/обновление/удаление плагинов сообщества, детали ошибок и управление пресетами.
+- 🗂️ **Конфигурация профилей** — отдельные конфигурации плагинов/настроек с переносом данных профиля, резервным копированием, клонированием и восстановлением.
+- 💽 **Каталог данных** — просмотр, перенос и откат `$DSH_HOME` в **Конфигурация → Данные**, а также резервные копии профиля и экспорт полного архива восстановления.
+- ⌨️ **Интеграция с CLI** — управляемые команды `dsh` / `pnpm` через shim-обёртки; при необходимости встроенный Electron runtime запускается в режиме Node. Это не глобальная установка ядра через npm.
+- 🖥️ **Настройка моделей** — встроенный плагин моделей настраивает провайдеров, модели и параметры и автоматически дополняет возможности эндпоинта.
+- 🌐 **Удалённый SSH** — встроенный плагин Remote управляет подключениями по SSH, проверкой, установкой в один клик и синхронизацией плагинов / навыков на удалённых машинах.
+- 🔔 **Нативные уведомления** — системные уведомления о завершении хода, запросах разрешений и вопросах с действием «Приблизить» и переходом к сессии по клику.
 - 🎨 **Персонализация** — 8 палитр, локальное масштабирование интерфейса, режим терминала, регулируемая прозрачность и необязательное матовое размытие.
 
 ## Встроенные плагины
 
-Собственные плагины, распространяемые вместе с десктопными ресурсами:
+Собственные плагины, поставляемые с ресурсами десктопа и автоматически проверяемые/восстанавливаемые при запуске; актуальный список задаёт `plugins.built-in` в [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>):
 
-- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — основной плагин: связь десктопа с Harness, адаптеры версий и управление зависимостями плагинов
-- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — интерфейс настроек десктопа, нативные компоненты ядра, темы и палитры
-- [DSH Tauri Worktree](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-worktree) — Git worktrees и checkout на уровне сессии
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — официальный менеджер плагинов, магазин плагинов, Skills и MCP
+- [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — общий слой Tailwind CSS, собираемый из клиентских пакетов всех плагинов
+- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — мост десктопа, нативные функции и точки входа панелей
+- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — боковая панель настроек десктопа, разделы и общие UI-компоненты
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — управление провайдерами моделей с пользовательскими шлюзами, обнаружением моделей и распознаванием речи
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — архивирование и восстановление чата
-- [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — лёгкий пресет-плагин питомца, устанавливается со страницы плагинов
-- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — выбор модели, параметры и автоматическая конфигурация
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — дистанционные подключения к Harness и синхронизация по SSH, а также шаринг локального Harness по LAN или публичному туннелю
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — уведомления и действия диалога
+- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — провайдеры моделей, модели и параметры
+- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — подключения к удалённому Harness по SSH, синхронизация плагинов / навыков и управление удалённым ядром
+- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — нативные уведомления и действия
 
 ## Необязательные пресеты
 
-При установке предлагаются следующие плагины сообщества для установки по требованию.
+Мастер первого запуска предлагает эти пресеты сообщества; их можно снова открыть в **Конфигурация → Плагины → Открыть пресеты**. `checked` — единственный источник предвыбора, `recommended` управляет только меткой «Рекомендуется»:
 
-- [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — боковая панель редактора для каждой сессии
-- [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — офисные документы, PDF, презентации и таблицы
-- [DSH Market](https://github.com/dsh-market/dsh-market) — магазин плагинов сообщества
-- [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — откат диалога и резервные копии рабочей области
-- [DSH IM](https://github.com/xmanrui/dsh-im) — IM-каналы и управление ботами
-- [DSH OPS](https://github.com/T-Auto/dsh-ops) — инструменты низкоуровневых операций для сокращения расхода токенов и времени выполнения задач
-- [Billion Context](https://github.com/ranxianglei/billion-context) — сжатие контекста и восстановление истории
+| Пресет | Описание | Первый запуск |
+| --- | --- | --- |
+| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | Подключить сайт New API как провайдера моделей DSH | Рекомендуется, выбран |
+| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | Правая боковая панель редактора для каждой сессии | Рекомендуется, выбран |
+| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | Откат диалога и резервные копии рабочей области | Рекомендуется, выбран |
+| [DSH Niubash](https://github.com/hairyf/dsh-niub) | Скрыть pwsh в Windows и добавить нативный инструмент Bash (только Windows) | Рекомендуется, выбран |
+| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | Долгоживущая команда ботов с сообщениями между ботами и групповыми чатами | Рекомендуется, не выбран |
+| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | Удалённый доступ P2P / ретрансляция со сквозным шифрованием для веб- и мобильных клиентов | Рекомендуется, не выбран |
+| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Офисные документы, PDF, презентации и таблицы | Рекомендуется, не выбран |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Подключение локальных ядер Codex, Claude Code и Antigravity (agy) с автоопределением, установкой/обновлением в один клик, пошаговым входом и переключением модели и глубины рассуждений | Необязательно |
+| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | Лёгкий плагин питомца на рабочем столе | Необязательно |
+| [DSH IM](https://github.com/xmanrui/dsh-im) | IM-каналы и управление ботами (9 каналов) | Необязательно |
+| [DSH Market](https://github.com/dsh-market/dsh-market) | Магазин плагинов сообщества | Необязательно |
+| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | Интерактивные макеты, графики, формы и другое в ответах | Необязательно |
+| [DSH Context](https://github.com/bowenliang123/dsh-context) | Визуализация и управление контекстом | Необязательно |
+| [DSH Free Search](https://github.com/DDDMUC/dsh-free-search) | Бесплатный веб-поиск для DeepSeek Harness: 39 встроенных движков (21 без ключа и 18 с ключом), автоматическая маршрутизация и резервное переключение, поиск изображений и научных статей, веб-интерфейс настроек и автономный MCP-сервер. | Рекомендуется, не выбран |
 
-Запросите новые или обновлённые пресеты через [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues). Доступные версии подчиняются правилам совместимости с ядром из манифеста.
+Пресеты не входят в число встроенных плагинов; доступные версии определяются диапазонами совместимости с ядром из манифеста. Профиль по умолчанию включает официальный магазин плагинов с индексом по умолчанию. Запросите новые или обновлённые пресеты через [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues).
 
 ## Быстрый старт
 
@@ -89,9 +94,9 @@
 
 | Платформа | Требования | Установщик |
 | --- | --- | --- |
-| Windows | Windows 10+ (встроенный движок Chromium) | x64 `.exe` / `.msi` |
-| macOS | macOS 12+ (встроенный движок Chromium) | Intel / Apple Silicon `.dmg` |
-| Linux | Встроенный движок Chromium | x64 `.AppImage` / `.deb` |
+| Windows | Windows 10+; x64 / ARM64 (встроенный Chromium runtime) | `_x64-setup.exe` / `_x64_en-US.msi`, `_arm64-setup.exe` / `_arm64_en-US.msi` |
+| macOS | macOS 12+; Intel / Apple Silicon | `_x64.dmg` / `_aarch64.dmg` |
+| Linux | x64 / ARM64; встроенный Chromium runtime; потолок glibc 2.35 (сборка на Ubuntu 22.04) | `.AppImage` / `.deb` |
 
 macOS также поддерживает установку через Homebrew:
 
@@ -99,28 +104,18 @@ macOS также поддерживает установку через Homebrew
 brew install dsh-tauri/desktop/deepseek-harness
 ```
 
-- Стандартным установщикам при первом запуске нужен доступ в сеть для загрузки отсутствующих компонентов среды/ядра. Для Git-функций требуется доступный Git.
-- Имена с суффиксом `Bundle` — офлайн-установщики (`_Bundle_*.exe`, `_Bundle_*.deb` и два `_Bundle_*.dmg`).
+- Стандартным установщикам при первом запуске нужен доступ в сеть для загрузки отсутствующих npm, pnpm и ядра. Node предоставляет встроенный Electron runtime, отдельная загрузка больше не нужна. Для Git-функций требуется доступный Git.
+- Имена с суффиксом `Bundle` — офлайн-установщики (`_Bundle_*.exe`, `_Bundle_*.deb` и два `_Bundle_*.dmg`) с npm, pnpm и упакованным ядром dsh; для Git всё ещё нужна системная установка или необязательный MinGit в комплекте.
+- Для UOS 20 / Debian 10 (glibc 2.28, OpenSSL 1.1) на x64 скачайте `_amd64-glibc228.deb`; в этой сборке отключено автообновление в приложении, обновляйтесь повторной загрузкой того же совместимого пакета.
 - Локальное выполнение не полностью офлайн: сервисы моделей, установка плагинов, обновления и предустановленные медиа питомцев по-прежнему могут использовать сеть.
 - Особенности отображения на Linux, Wayland, AppImage и разрешения смотрите в [документации по установке и устранению неполадок](https://dshtauri.mintlify.site/en/help/troubleshooting).
 
 ### Прокси десктопа
 
-- Задайте прокси HTTP, HTTPS, SOCKS5 или SOCKS5H в **Конфигурация → Приложение → Proxy URL**.
-- Действует только для загрузок среды/ядра десктопа, проверок обновлений и метаданных плагинов — не для запросов моделей и сети подпроцессов плагинов.
-- Если поле пусто, используются системные/окружающие настройки. Сохранённые изменения применяются к новым запросам; после этого повторите неудачные загрузки.
+- Задайте прокси HTTP, HTTPS, SOCKS5 или SOCKS5H в **Конфигурация → Окружение → Proxy URL**.
+- Действует для загрузок зависимостей / ядра десктопа, проверок обновлений, метаданных плагинов и подпроцессов Harness и плагинов; запросы десктопа и установка плагинов применяются сразу, процесс Harness — при следующем запуске.
+- Если поле пусто, используются системные/окружающие настройки. Прокси HTTP(S) также действует на запросы внутри Harness; SOCKS5 / SOCKS5H охватывает только десктоп и подпроцессы curl, git, pnpm, а API моделей, MCP, магазин плагинов и собственные запросы плагинов внутри Harness идут напрямую.
 - SOCKS5H разрешает имена целевых хостов через прокси; loopback-соединения остаются прямыми.
-
-## Поддержка мобильных устройств
-
-**DSH Mobile** обращается к Harness на вашем компьютере через LAN или публичный туннель; ядро на телефоне не работает.
-
-- **Android**: скачайте APK на [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases).
-- **iOS**: установите бета-версию по [приглашению TestFlight](https://testflight.apple.com/join/kYXkpnp1), в зависимости от одобрения и свободных мест. Неподписанные IPA в Releases требуют вашей собственной подписи.
-
-Включите шаринг в **Share** на верхней панели десктопа, затем отсканируйте QR-код для сопряжения. Держите компьютер, Harness и любой туннель в сети. Доступ не является доступом только для чтения; не разглашайте QR-код и коды доступа. См. [руководство по мобильному удалённому доступу](https://dshtauri.mintlify.site/en/guides/mobile-remote-access).
-
-Приложение поддерживается только до запуска официального мобильного сервиса. Подробности разработки — в [мобильной спецификации](docs/specs/native.md).
 
 ## Среда выполнения
 
@@ -132,12 +127,11 @@ brew install dsh-tauri/desktop/deepseek-harness
 
 | Текущая база | Версия |
 | --- | --- |
-| Рекомендуемое ядро Harness | `0.2.1-rc.4` |
-| Минимальная поддерживаемая версия ядра | `0.2.1-rc.4`; это не гарантия совместимости с каждым плагином |
+| Минимальная поддерживаемая версия ядра | `0.4.0-rc.1`; поддерживается только ветка 0.4, и это не гарантия совместимости с каждым плагином |
 
-Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
+Фиксированное «рекомендуемое ядро» больше не объявляется; офлайн-пакеты берут последний совместимый стабильный релиз из [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
 
-- Выбор ядра и пресетов следует [манифесту ресурсов](<./apps/desktop/src-tauri/resources/manifest.jsonc>) и объявленным диапазонам версий плагинов, а не обещанию совместимости с произвольными последними релизами upstream.
+- Выбор ядра и пресетов следует [манифесту ресурсов](<./apps/desktop/src-tauri/resources/manifest.jsonc>) и объявленным диапазонам версий плагинов, а не обещанию совместимости с произвольными последними релизами upstream. Ядра поддерживают архивы ASAR (по умолчанию) и локальные каталоги npm; переключается в **Конфигурация → Ядро**.
 - Интеграция с CLI включена по умолчанию в релизе: Windows / macOS / Linux автоматически обновляют PATH. Переоткройте терминал; другим shell-оболочкам всё ещё может потребоваться ручная настройка.
 
 ## Сообщество
@@ -152,7 +146,7 @@ brew install dsh-tauri/desktop/deepseek-harness
 
 ## Разработка
 
-См. [английский гайд по разработке](<./docs/DEVELOPMENT.md>) или [китайский гайд по разработке](<./docs/DEVELOPMENT.zh.md>). Детали по функциям — в [онлайн-документации](https://dshtauri.mintlify.site).
+См. [онлайн-документацию по разработке](https://dshtauri.mintlify.site/en/development/setup) ([структура проекта](https://dshtauri.mintlify.site/en/development/project-structure), [тестирование](https://dshtauri.mintlify.site/en/development/testing) и [релиз](https://dshtauri.mintlify.site/en/development/release)). Детали по функциям — в [онлайн-документации](https://dshtauri.mintlify.site).
 
 ## Примечания
 
@@ -173,6 +167,7 @@ brew install dsh-tauri/desktop/deepseek-harness
 
 - [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) — upstream-платформа агента `dsh`
 - [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) — предварительно собранные дистрибутивы Harness и источник загрузок
+- [electron-rs](https://github.com/hairyf/electron-rs) · [tauri-runtime-electron](https://github.com/hairyf/tauri-runtime-electron) — Electron Rust и Electron-рантайм для Tauri 2
 - [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-tauri/dsh-pet-component) — плагин, ассеты и рендерер питомцев
 - [dsh-plugin-codex-pets](https://github.com/Skylarking/dsh-plugin-codex-pets) · [BongoCat](https://github.com/ayangweb/BongoCat) · [dsh-dafeiyu](https://github.com/QCYTSN/dsh-dafeiyu) · [codex-to-dsh-pet](https://github.com/Signalight/codex-to-dsh-pet) — референсные проекты питомцев
 

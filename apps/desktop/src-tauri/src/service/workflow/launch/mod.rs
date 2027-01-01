@@ -92,6 +92,7 @@ async fn start_with_optional_transition(
 
     let setting = config::get_store_dat_setting(&app_handle);
     // 活动核心的入口：本地核心存在时优先本地（需求 3），否则预打包
+    super::instances::clear_process_exit(ctx);
     let dsh_binary_path = crate::service::core::active_dsh_binary(&app_handle);
 
     if !setting.installed {
@@ -125,7 +126,20 @@ async fn start_with_optional_transition(
     log::info!("Starting Harness service");
     status::set_status(ctx, status::Status::Starting);
     status::emit_status(ctx, &app_handle);
-    launch_with_optional_transition(ctx, app_handle, transition).await?;
+    if let Err(e) = launch_with_optional_transition(ctx, app_handle.clone(), transition).await {
+        if crate::service::core::active_source(&app_handle) == crate::service::core::CoreSource::Local {
+            log::error!(
+                "Harness startup failed with local core active; \
+                 attempting fallback to app-bundled core: {e}"
+            );
+            crate::service::core::set_active(ctx, &app_handle, "app-bundled")
+                .await
+                .ok();
+            crate::service::workflow::status::set_status(ctx, crate::service::workflow::status::Status::Stopped);
+            crate::service::workflow::status::emit_status(ctx, &app_handle);
+        }
+        return Err(e);
+    }
     // 之后由 scheduler/task/tick_check_dsh_process/mod.rs 检测状态
 
     Ok(())
@@ -462,6 +476,9 @@ async fn launch_with_optional_transition(
         ctx: ctx.clone(),
         dsh_binary: dsh_binary_path,
         core_dir: crate::service::core::active_core_dir(&app_handle),
+        local_core_dir: (crate::service::core::active_source(&app_handle)
+            == crate::service::core::CoreSource::Local)
+            .then(|| crate::service::core::active_core_dir(&app_handle)),
         dsh_home,
         base: config::get_base_dir(&app_handle),
         bin_dir: crate::service::cli::get_bin_dir(&app_handle),
