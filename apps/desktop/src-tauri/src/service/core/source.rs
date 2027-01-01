@@ -23,6 +23,13 @@ pub enum CoreSource {
     App,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CoreRef {
+    pub(crate) id: String,
+    pub(crate) source: CoreSource,
+    pub(crate) version: String,
+}
+
 impl CoreSource {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -78,7 +85,7 @@ pub struct HarnessCore {
 /// 基线告警只发一次：`active_source` 在启动、核心列表与插件操作中反复调用。
 static UNSUPPORTED_LOCAL_WARNED: OnceLock<()> = OnceLock::new();
 
-/// 随包插件支持的核心系列：0.2.x 起，下限 0.2.2-rc.1。
+/// 随包插件支持的核心系列：major.minor 与下限均跟随随包清单的 engines.dsh.minimum。
 ///
 /// 只认系列下限（0.x 且 minor ≥ 2）与版本下限，不钉 minor/patch：原先的 `patch == 2` 会在 0.2.3
 /// 发布后把最新正式版整段挡在核心列表之外（issue #1611）；minor 硬钉 2 又会在
@@ -87,12 +94,25 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
     let Ok(actual) = semver::Version::parse(version) else {
         return false;
     };
-    actual.major == 0
-        && actual.minor >= 2
-        && semver::Version::parse("0.2.2-rc.1").is_ok_and(|minimum| actual >= minimum)
+    let Some(series_floor) = config::manifest::minimum_dsh_version_bundled()
+        .and_then(|minimum| semver::Version::parse(&minimum).ok())
+    else {
+        return false;
+    };
+    actual.major == series_floor.major
+        && actual.minor == series_floor.minor
+        && actual >= series_floor
         && baseline
             .and_then(|baseline| semver::Version::parse(baseline).ok())
             .is_none_or(|baseline| actual >= baseline)
+}
+
+/// 随包插件支持的核心系列标签（如 `0.4`），取自随包清单基线。
+pub(crate) fn supported_core_series() -> String {
+    config::manifest::minimum_dsh_version_bundled()
+        .and_then(|minimum| semver::Version::parse(&minimum).ok())
+        .map(|minimum| format!("{}.{}", minimum.major, minimum.minor))
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 /// 预打包核心目录里**实际安装**的引擎版本（不含 `v` 前缀）。
@@ -120,8 +140,9 @@ pub(crate) fn ensure_app_core_supported(
     let version = app_core_version(caches, core_dir, tag);
     if !core_supports_bundled_plugins(version.as_deref().unwrap_or_default(), baseline) {
         return Err(format!(
-            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported core range (minimum {}); {}",
+            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported {} core series (minimum {}); {}",
             version.as_deref().unwrap_or_default(),
+            supported_core_series(),
             baseline.unwrap_or_default(),
             repair_hint(core_dir, version.as_deref(), baseline),
         ));
@@ -148,10 +169,45 @@ fn warn_unsupported_local_core(version: &str, baseline: Option<&str>) {
         return;
     }
     log::warn!(
-        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported core range (minimum {}); using the bundled core instead (issue #596)",
+        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported {} core series (minimum {}); using the bundled core instead (issue #596)",
         version,
+        supported_core_series(),
         baseline.unwrap_or("<unset>"),
     );
+}
+
+fn app_core_matches_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    core_supports_bundled_plugins(
+        app_core_version(
+            &ensure_services(app_handle).caches,
+            &config::get_dsh_install_path(app_handle),
+            recorded_core_identity(app_handle).as_deref(),
+        )
+        .as_deref()
+        .unwrap_or_default(),
+        baseline.as_deref(),
+    )
+}
+
+fn app_core_usable<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    config::core_entry_exists(
+        &ensure_services(app_handle).caches.catalogs,
+        &config::get_dsh_binary_path(app_handle),
+    ) && app_core_matches_baseline(app_handle)
+}
+
+fn resolve_active_source(
+    active_core: Option<&str>,
+    local_usable: bool,
+    app_usable: bool,
+) -> CoreSource {
+    match active_core.and_then(CoreSource::parse) {
+        Some(CoreSource::App) if app_usable => CoreSource::App,
+        Some(CoreSource::Local) if local_usable => CoreSource::Local,
+        _ if local_usable => CoreSource::Local,
+        _ => CoreSource::App,
+    }
 }
 
 /// 当前活动核心来源（需求 3：本地核心存在时优先，除非用户显式选择预打包）。
@@ -175,19 +231,11 @@ pub fn active_source<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CoreSource
             baseline.as_deref(),
         );
     }
-    match setting.active_core.as_deref().and_then(CoreSource::parse) {
-        Some(CoreSource::App) => CoreSource::App,
-        // 显式选择本地但本地已失效/低于基线 → 回退预打包
-        Some(CoreSource::Local) if local_usable => CoreSource::Local,
-        // 未设置（自动）或显式本地不可用：本地可用时优先
-        _ => {
-            if local_usable {
-                CoreSource::Local
-            } else {
-                CoreSource::App
-            }
-        }
-    }
+    resolve_active_source(
+        setting.active_core.as_deref(),
+        local_usable,
+        app_core_usable(app_handle),
+    )
 }
 
 /// 当前活动核心的 dsh 入口（bin.js 绝对路径）。
@@ -200,6 +248,83 @@ pub fn active_dsh_binary<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBu
             .map(|c| c.bin)
             .unwrap_or_else(|| config::get_dsh_binary_path(app_handle)),
         CoreSource::App => config::get_dsh_binary_path(app_handle),
+    }
+}
+
+pub(crate) fn active_core_ref<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CoreRef {
+    let source = active_source(app_handle);
+    let id = match source {
+        CoreSource::Local => "local".to_string(),
+        CoreSource::App if active_is_bundled(app_handle) => "app-bundled".to_string(),
+        CoreSource::App => "app".to_string(),
+    };
+    CoreRef {
+        id,
+        source,
+        version: active_version(app_handle).unwrap_or_default(),
+    }
+}
+
+fn supported_app_core_ref<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    dir: &std::path::Path,
+    id: &str,
+) -> Option<CoreRef> {
+    let caches = &ensure_services(app_handle).caches;
+    if !config::core_entry_exists(&caches.catalogs, &config::dsh_binary_at(dir, app_handle)) {
+        return None;
+    }
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    ensure_app_core_supported(caches, dir, None, baseline.as_deref()).ok()?;
+    let version = app_core_version(caches, dir, None)?;
+    Some(CoreRef {
+        id: id.to_string(),
+        source: CoreSource::App,
+        version,
+    })
+}
+
+/// 当前核心失败时可切换到的另一份可用核心。只在文件与版本基线均可用时返回；
+/// 随包核心优先，其次当前托管的 app 核心。
+pub(crate) fn fallback_core_ref(app_handle: &AppHandle) -> Option<CoreRef> {
+    let active = active_core_ref(app_handle);
+    let active_dir = active_core_dir(app_handle);
+    fallback_core_ref_for(app_handle, &active, &active_dir)
+}
+
+fn fallback_core_ref_for<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    active: &CoreRef,
+    active_dir: &std::path::Path,
+) -> Option<CoreRef> {
+    let bundled = config::dependencies::bundled_core_dir(app_handle)
+        .filter(|dir| !(active.source == CoreSource::App && same_dir(dir, active_dir)))
+        .and_then(|dir| supported_app_core_ref(app_handle, &dir, "app-bundled"));
+    let managed = (active.source == CoreSource::Local).then(|| {
+        let app_root = config::get_dsh_install_path(app_handle);
+        supported_app_core_ref(app_handle, &app_root, "app")
+    }).flatten();
+    select_fallback(&active, bundled, managed)
+}
+
+fn select_fallback(
+    active: &CoreRef,
+    bundled: Option<CoreRef>,
+    managed: Option<CoreRef>,
+) -> Option<CoreRef> {
+    if let Some(core) = bundled {
+        return Some(core);
+    }
+    if active.source == CoreSource::Local {
+        return managed;
+    }
+    None
+}
+
+fn same_dir(left: &std::path::Path, right: &std::path::Path) -> bool {
+    match (dunce::canonicalize(left), dunce::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => dunce::simplified(left) == dunce::simplified(right),
     }
 }
 
@@ -270,17 +395,7 @@ pub fn app_core_meets_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> 
     if active_source(app_handle) != CoreSource::App {
         return true;
     }
-    let baseline = config::manifest::minimum_dsh_version(app_handle);
-    core_supports_bundled_plugins(
-        app_core_version(
-            &ensure_services(app_handle).caches,
-            &config::get_dsh_install_path(app_handle),
-            recorded_core_identity(app_handle).as_deref(),
-        )
-        .as_deref()
-        .unwrap_or_default(),
-        baseline.as_deref(),
-    )
+    app_core_matches_baseline(app_handle)
 }
 
 pub(crate) fn installed_core_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
@@ -329,12 +444,16 @@ mod tests {
         for version in [
             String::default(),
             "unknown".to_string(),
+            "0.3.0-alpha.1".to_string(),
+            "0.3.0-rc.5".to_string(),
+            "0.3.0".to_string(),
             format!("{}.{}.0", parsed.major, parsed.minor.saturating_sub(1)),
             format!("{}.{}.0", parsed.major + 1, parsed.minor),
             "1.0.0".to_string(),
         ] {
             assert!(!core_supports_bundled_plugins(&version, None), "{version}");
         }
+        assert!(supported_core_series().starts_with(&format!("{}.{}", parsed.major, parsed.minor)));
         assert!(!core_supports_bundled_plugins(&minimum, Some(&next)));
         assert!(core_supports_bundled_plugins(&stable, Some(&minimum)));
     }
@@ -367,6 +486,8 @@ mod tests {
                 .unwrap_err()
                 .starts_with("CORE_APP_UNSUPPORTED:")
         );
+        let error = ensure_app_core_supported(root.path(), None, None).unwrap_err();
+        assert!(error.contains(&format!("supported {} core series", supported_core_series())), "{error}");
     }
 
     #[test]
@@ -390,5 +511,98 @@ mod tests {
             app_core_version(&RuntimeCaches::default(), root.path(), Some(&tag)).as_deref(),
             Some(next.as_str())
         );
+    }
+
+    #[test]
+    fn active_source_reuses_local_when_managed_choice_is_unusable() {
+        assert_eq!(resolve_active_source(None, true, false), CoreSource::Local);
+        assert_eq!(resolve_active_source(None, true, true), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("local"), true, true), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("app"), true, false), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("app"), true, true), CoreSource::App);
+        assert_eq!(resolve_active_source(Some("app"), false, true), CoreSource::App);
+        assert_eq!(resolve_active_source(Some("local"), false, true), CoreSource::App);
+        assert_eq!(resolve_active_source(None, false, true), CoreSource::App);
+    }
+
+    fn core(id: &str, source: CoreSource, version: &str) -> CoreRef {
+        CoreRef {
+            id: id.into(),
+            source,
+            version: version.into(),
+        }
+    }
+
+    #[test]
+    fn fallback_prefers_bundled_core_and_only_offers_app_cores_for_local_failures() {
+        let local = core("local", CoreSource::Local, "0.4.0-rc.1");
+        let bundled = core("app-bundled", CoreSource::App, "0.4.0-rc.2");
+        let managed = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(
+            select_fallback(&local, Some(bundled.clone()), Some(managed.clone())),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            select_fallback(&local, None, Some(managed.clone())),
+            Some(managed.clone())
+        );
+        let app = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(select_fallback(&app, None, Some(managed)), None);
+    }
+
+    #[test]
+    fn fallback_uses_the_same_app_root_resolution_as_switching_to_app() {
+        let scratch = tempfile::tempdir().unwrap();
+        let app_data = scratch.path().join("app-data");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(app_data),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app_handle = app.handle();
+        let mapped = scratch.path().join("mapped-app-core");
+        let binary = mapped.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
+        let local = CoreRef {
+            id: "local".into(),
+            source: CoreSource::Local,
+            version: "0.4.0-rc.1".into(),
+        };
+        let write_core = |version: &str| {
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            std::fs::write(&binary, "bin").unwrap();
+            std::fs::write(
+                mapped.join("package.json"),
+                format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+            )
+            .unwrap();
+        };
+        write_core("0.4.0-rc.2");
+        config::dependencies::record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(mapped.clone()),
+        );
+        assert_eq!(config::get_dsh_install_path(app_handle), mapped);
+        let fallback = fallback_core_ref_for(app_handle, &local, scratch.path())
+            .expect("mapped app core must be offered even when default dependencies/dsh is absent");
+        assert_eq!(fallback.id, "app");
+        assert_eq!(fallback.source, CoreSource::App);
+        assert_eq!(fallback.version, "0.4.0-rc.2");
+        assert!(!config::dependencies::managed_root(app_handle, config::dependencies::DEP_DSH).exists());
+        std::fs::remove_file(&binary).unwrap();
+        assert_eq!(fallback_core_ref_for(app_handle, &local, scratch.path()), None);
+        write_core("0.3.0");
+        assert_eq!(fallback_core_ref_for(app_handle, &local, scratch.path()), None);
+        write_core("0.4.0-rc.2");
+        let app_active = CoreRef {
+            id: "app".into(),
+            source: CoreSource::App,
+            version: "0.4.0-rc.2".into(),
+        };
+        assert_eq!(fallback_core_ref_for(app_handle, &app_active, scratch.path()), None);
     }
 }

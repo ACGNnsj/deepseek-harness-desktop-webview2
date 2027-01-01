@@ -34,15 +34,20 @@ pub async fn set_active(
     };
     if id == "local" {
         let Some(core) = local_core(app_handle) else {
-            return Err("CORE_LOCAL_NOT_FOUND: no local core detected".to_string());
+            return Err("CORE_LOCAL_NOT_FOUND: no usable local core detected; install @deepseek-ai/dsh globally with npm or pnpm, then refresh the core list".to_string());
         };
         // 低于最低支持版本的本地核心无法加载随包插件（issue #596）：显式切换同样
         // 拒绝并给出可操作提示，而不是让用户切过去再撞一次启动失败。
         let baseline = config::manifest::minimum_dsh_version(app_handle);
         if !core_supports_bundled_plugins(&core.version, baseline.as_deref()) {
+            let minimum = baseline
+                .or_else(config::manifest::minimum_dsh_version_bundled)
+                .unwrap_or_else(|| "<unset>".to_string());
             return Err(format!(
-                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported core range; install a supported version with npm or select an asar core in Settings > Core",
+                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported {} core series (minimum {}); install a supported version with npm or select an asar core in Settings > Core",
                 core.version,
+                crate::service::core::supported_core_series(),
+                minimum,
             ));
         }
         stop_harness_for_core_switch(ctx, app_handle).await?;
@@ -50,7 +55,7 @@ pub async fn set_active(
             setting.active_core = Some(CoreSource::Local.as_str().to_string());
         });
         // 映射表记录「该依赖由系统环境满足」（`null`），与清单的 `Path | null` 语义一致。
-        config::dependencies::record(app_handle, config::dependencies::DEP_DSH, None);
+        config::dependencies::record_dsh_system(app_handle);
     } else if id == BUNDLED_CORE_ID {
         // 切回随包内核：它始终在安装目录里，只需把 dsh 依赖根指回去。
         let Some(bundled) = config::dependencies::bundled_core_dir(app_handle) else {

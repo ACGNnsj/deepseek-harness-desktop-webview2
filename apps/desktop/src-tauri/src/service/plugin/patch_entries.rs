@@ -685,7 +685,7 @@ mod tests {
 
     fn pnpm_package_dir(store: &Path, name: &str) -> PathBuf {
         store
-            .join(format!("{}@0.3.0-rc.5", name.replace('/', "+")))
+            .join(format!("{}@0.4.0-rc.2", name.replace('/', "+")))
             .join("node_modules")
             .join(name)
     }
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn pnpm_linked_core_entry_resolves_dependency_from_virtual_store() {
         let root = tempfile::tempdir().unwrap();
-        let slot = root.path().join("dependencies.npm").join("0.3.0-rc.5");
+        let slot = root.path().join("dependencies.npm").join("0.4.0-rc.2");
         let profile = root.path().join("profiles").join("web");
         let home = root.path().join("home");
         std::fs::create_dir_all(&profile).unwrap();
@@ -766,7 +766,7 @@ mod tests {
     #[test]
     fn pnpm_linked_core_still_reports_missing_dependency() {
         let root = tempfile::tempdir().unwrap();
-        let slot = root.path().join("dependencies.npm").join("0.3.0-rc.5");
+        let slot = root.path().join("dependencies.npm").join("0.4.0-rc.2");
         let profile = root.path().join("profiles").join("web");
         let home = root.path().join("home");
         std::fs::create_dir_all(&profile).unwrap();

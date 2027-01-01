@@ -23,12 +23,12 @@ export const MINIMUM_DSH_VERSION = __REMOTE_DSH_MINIMUM__
 /**
  * 回退 tag 列表（按新到旧）。必须是真实存在的 release：上游删掉 release 后
  * git tag 仍在，但 `/releases/download/<tag>/<asset>` 会 404，远端安装以 exit 10 收场。
+ *
+ * 0.4.0-rc.1 是 pkg 仓库对应基线的正式发行版，也是最低支持版本；
+ * 更早的 0.2 系列与 0.3.0-alpha.1 不再回退。
  */
 export const FALLBACK_DSH_TAGS = [
-  'dsh-0.2.2-rc.1-43078653398',
-  'dsh-0.2.2-rc.1-43048423223',
-  'dsh-0.2.2-rc.1-42351650673',
-  'dsh-0.2.2-rc.1-42271285252',
+  'dsh-0.4.0-rc.1-52424313973',
 ] as const
 
 export const FALLBACK_DSH_TAG = FALLBACK_DSH_TAGS[0]
@@ -98,11 +98,11 @@ const PREVIEW_MARKERS = ['preview', 'beta', 'alpha', 'canary', 'next'] as const
  */
 const PROMOTED_PREVIEW_VERSIONS = new Set([MINIMUM_DSH_VERSION])
 
-export function isPreviewTag(tag: string, promotedVersions: ReadonlySet<string> = PROMOTED_PREVIEW_VERSIONS): boolean {
+export function isPreviewTag(tag: string): boolean {
   const version = parseVersionFromTag(tag)
   if (version === undefined)
     return false
-  if (promotedVersions.has(version))
+  if (PROMOTED_PREVIEW_VERSIONS.has(version))
     return false
   const pre = version.split('-').slice(1).join('-')
   if (pre === '')

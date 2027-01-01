@@ -1078,6 +1078,9 @@ async harnessOwnership() : Promise<Result<null, IpcError>> {
 /**
  * 运行时/版本/诊断信息（侧边栏展示）
  */
+async getStartupDiagnostics() : Promise<StartupDiagnostics> {
+    return await TAURI_INVOKE("get_startup_diagnostics");
+},
 async getRuntimeInfo() : Promise<Result<RuntimeInfo, IpcError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_runtime_info") };
@@ -2483,3 +2486,7 @@ function __makeEvents__<T extends Record<string, any>>(
 		},
 	);
 }
+
+export type ProcessExit = { pid: number; exitCode: number | null }
+export type StartupCore = { id: string; source: string; version: string }
+export type StartupDiagnostics = { activeCore: StartupCore | null; fallbackCore: StartupCore | null; lastExit: ProcessExit | null; serviceLogPath: string; desktopLogPath: string }

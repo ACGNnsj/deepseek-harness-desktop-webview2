@@ -15,6 +15,9 @@ pub(crate) use install::{
 };
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
+pub(crate) use local::local_core_native_node_paths;
+#[cfg(test)]
+pub(crate) use local::write_test_native_binding;
 pub use local::{local_core_package_dir, update_local_core};
 pub(crate) use native::prepare_native_bridge;
 pub(crate) use runtime::prepare_active_runtime;
@@ -23,9 +26,9 @@ pub use source::{
     CoreSource, HarnessCore, active_core_dir, active_dsh_binary, active_source, active_version,
 };
 pub(crate) use source::{
-    app_core_meets_baseline, app_core_version, core_supports_bundled_plugins,
-    ensure_app_core_supported, installed_core_version, recorded_core_identity,
-    running_npm_root,
+    CoreRef, active_core_ref, app_core_meets_baseline, app_core_version,
+    core_supports_bundled_plugins, ensure_app_core_supported, fallback_core_ref,
+    installed_core_version, recorded_core_identity, running_npm_root, supported_core_series,
 };
 pub(crate) use version::prune_stale_slots;
 pub(crate) use version::switch_format_to;

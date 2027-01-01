@@ -23,6 +23,7 @@ pub(crate) mod win_inspector;
 pub(crate) mod win_spawn;
 
 pub(crate) mod auth;
+mod diagnostics;
 mod daemon;
 mod health;
 pub(crate) mod heap;
@@ -32,6 +33,7 @@ mod process;
 mod runtime;
 mod sweep;
 
+pub use diagnostics::{startup_diagnostics, StartupDiagnostics};
 pub use health::{harness_output_progress, proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;

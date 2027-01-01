@@ -76,6 +76,7 @@ pub(super) fn guest_command_scope_preserves_plugin_actions_and_blocks_shell_cont
         "release_harness_webview",
         "update_harness_webview",
         "install_dependencies",
+        "get_startup_diagnostics",
         "quit_app",
         "set_local_plugin_hmr",
         "open_in_browser",

@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-0.2.1--rc.4-4d6bfe" alt="Recommended DSH 0.2.1-rc.4" />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--rc.1-4d6bfe" alt="Minimum DSH 0.4.0-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -44,43 +44,50 @@
 
 ## 功能
 
-- 🪶 **原生桌面** — Tauri 2（Wry / WebView2）+ React 19 + HeroUI 3，内嵌本地 Harness 界面。
-- 📱 **远程连接** — Android / iOS 移动端扫码连接电脑上的 DSH，支持局域网与 Cloudflare 公网隧道。
-- 🔄 **运行时管理** — 安装依赖、选择内核版本，并提供桌面端与内核更新入口。
-- 🧩 **插件管理** — 12 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载与错误查看。
-- 🗂️ **档案配置** — 分别管理插件与设置，支持一键迁移档案数据、备份、克隆；
-- 💽 **数据目录** — 安装时（Windows）可选择数据存放位置；能在设置里整体迁移与回滚。
-- ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm` 命令行工具，不是全局 npm 内核安装。
-- 🐾 **桌宠** — 由 `dsh-pet-lite` 预设插件提供，见下方「预设插件」。
+- 🪶 **原生桌面** — Rust 与 Tauri 2 的命令、ACL 层，窗口和界面由安装包内置的 Chromium 运行时。
+- 🔄 **运行时与内核管理** — 复用兼容的本地工具链，缺失时准备受管的 npm、pnpm 与 Harness 内核。
+- 🧩 **插件管理** — 支持本地路径安装、内置插件停用、社区插件安装、升级、卸载、错误查看与预设管理。
+- 🗂️ **档案配置** — 分别管理插件与设置，支持档案数据迁移、备份、克隆与还原。
+- 💽 **数据目录** — 在**配置 → 数据**查看、迁移与回滚 `$DSH_HOME`，并提供档案备份与全量恢复归档导出。
+- ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm` 命令支持。
+- 🖥️ **模型配置** — 内置模型插件提供提供商、模型与参数配置，并可自动补全端点能力。
+- 🌐 **远程 SSH** — 内置 Remote 插件管理 SSH 远端机器的连接、测试、一键安装与插件 / 技能同步。
+- 🔔 **原生通知** — 回合完成、权限审批与提问的系统通知，支持在通知中批准并点击返回会话。
 - 🎨 **个性化** — 8 种配色、本机界面缩放、终端模式，以及可调不透明度与可选磨砂模糊。
 
 ## 内置插件
 
-随桌面资源分发的一方插件：
+随桌面资源分发、启动时自动核对并修复缺失副本的一方插件，当前清单以 [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>) 的 `plugins.built-in` 为准：
 
-- [DSH Tauri](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri) — 核心插件，桌面端与 Harness 通信、版本适配器、插件依赖管理
-- [DSH Tauri UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-ui) — 桌面设置界面、原生核心组件、主题与配色
-- [DSH Tauri Worktree](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-worktree) — 会话级 Git 工作树与检出
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-extension) — 官方插件管理、插件市场、Skills 与 MCP
-- [DSH Tauri Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-archive) — 聊天归档与恢复
-- [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — 轻量桌宠预设插件，需在插件页自行安装
-- [DSH Tauri Model](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-model) — 模型选择与参数、自动配置模型
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-remote) — SSH 远端 Harness 连接与同步，并把本机 Harness 分享到局域网或公网隧道
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-notification) — 原生级会话通知与交互操作
+- [DSH Tailwind](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-taiwind) — 共享 Tailwind CSS 样式层，由各插件客户端包统一编译
+- [DSH Tauri](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri) — 桌面桥、原生功能与面板入口
+- [DSH Tauri UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-ui) — 桌面设置侧栏、设置分区与共享 UI 组件
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — 管理多家模型服务商，支持自定义网关、模型发现与语音识别
+- [DSH Tauri Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-archive) — 会话归档与恢复
+- [DSH Tauri Model](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-model) — 模型提供商、模型与参数配置
+- [DSH Tauri Remote](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-remote) — SSH 远端 Harness 连接、插件 / 技能同步与远端内核管理
+- [DSH Tauri Notification](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-notification) — 原生通知与交互操作
 
 ## 可选预设
 
-启动引导提供以下社区插件，可按需安装；
+首次运行引导提供以下社区预设：
 
-- [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — 按会话隔离的右编辑器侧栏
-- [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office 文档、PDF、演示文稿与表格
-- [DSH Market](https://github.com/dsh-market/dsh-market) — 社区插件市场
-- [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — 对话回退与工作区备份
-- [DSH IM](https://github.com/xmanrui/dsh-im) — IM 渠道与机器人管理
-- [DSH OPS](https://github.com/T-Auto/dsh-ops) — 底层操作工具，减少 Token 消耗与任务耗时
-- [Billion Context](https://github.com/ranxianglei/billion-context) — 上下文压缩与历史恢复
-
-新增或更新预设请提交 [Issue](https://github.com/dsh-tauri/deepseek-harness-desktop/issues)；可用版本由清单中的内核兼容规则决定。
+| 预设 | 说明 |
+| --- | --- |
+| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | 把 New API 站点接入 DSH 的模型供应商 |
+| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | 按会话隔离的右编辑器侧栏 |
+| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | 对话回退与工作区备份 |
+| [DSH Niubash](https://github.com/hairyf/dsh-niub) | 隐藏 Windows 的 pwsh，提供原生 Bash 工具（仅 Windows） |
+| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 长期在线的机器人团队、互发消息与群聊 |
+| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 端到端加密的 P2P / 中继远程访问，网页与手机客户端可用 |
+| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 文档、PDF、演示文稿与表格 |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 接入本机 Codex、Claude Code 与 Antigravity (agy) 内核，<br />支持自动识别、一键安装/更新、引导登录与原生模型/思考强度切换 |
+| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 轻量桌宠插件 |
+| [DSH IM](https://github.com/xmanrui/dsh-im) | IM 渠道与机器人管理（9 个渠道） |
+| [DSH Market](https://github.com/dsh-market/dsh-market) | 社区插件市场 |
+| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | 在回复中渲染布局、图表、表单等交互界面 |
+| [DSH Context](https://github.com/bowenliang123/dsh-context) | 上下文可视化与管理 |
+| [DSH Free Search](https://github.com/DDDMUC/dsh-free-search) | 免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。 |
 
 ## 快速开始
 
@@ -88,9 +95,9 @@
 
 | 平台 | 要求 | 安装包 |
 | --- | --- | --- |
-| Windows | Windows 10+（内置 Chromium 内核） | x64 `.exe` / `.msi` |
-| macOS | macOS 12+（内置 Chromium 内核） | Intel / Apple Silicon `.dmg` |
-| Linux | 内置 Chromium 内核 | x64 `.AppImage` / `.deb` |
+| Windows | Windows 10+；x64 / ARM64 | `_x64-setup.exe` / `_x64_en-US.msi`、`_arm64-setup.exe` / `_arm64_en-US.msi` |
+| macOS | macOS 12+；Intel / Apple Silicon | `_x64.dmg` / `_aarch64.dmg` |
+| Linux | x64 / ARM64；glibc 2.35 上限（基于 Ubuntu 22.04 构建） | `.AppImage` / `.deb` |
 
 macOS 也可通过 Homebrew 安装：
 
@@ -98,35 +105,18 @@ macOS 也可通过 Homebrew 安装：
 brew install dsh-tauri/desktop/deepseek-harness
 ```
 
-Fedora 43+（x64 / ARM64）可通过 Copr 仓库安装，升级随 `dnf upgrade` 进行，应用内更新已关闭；想跟进预发布版可改装 `dsh-tauri-beta`（与 `dsh-tauri` 互斥，用 `sudo dnf swap dsh-tauri dsh-tauri-beta` 切换）：
+Fedora 43+（x64 / ARM64）可通过 Copr 仓库安装，升级随 `dnf upgrade` 进行，应用内更新已关闭：
 
 ```bash
 sudo dnf copr enable fairyband/dsh-tauri
 sudo dnf install dsh-tauri        # 正式版
 ```
 
-- 普通安装包首次启动需联网下载缺失的运行时与内核；Git 功能需要可用的 Git。
-- 包含 `Bundle` 后缀为离线安装包（`_Bundle_*.exe`、`_Bundle_*.deb`、两种 `_Bundle_*.dmg`）。
+- 普通安装包首次启动需联网下载缺失的 npm、pnpm 与内核；Node 由随包运行时提供，Git 功能需要可用的 Git。
+- 包含 `Bundle` 后缀为离线安装包（`_Bundle_*`），内置 npm、pnpm 与打包 dsh 内核，首次启动无需联网。
+- 面向统信 UOS 20 / Debian 10 的 x64 用户可下载 `_amd64-glibc228.deb`。
 - 本地运行不等于完全离线：模型服务、插件安装、更新与桌宠预设素材仍可能联网。
 - Linux 显示、Wayland、AppImage 与权限问题的处理见[安装与故障排查文档](https://dshtauri.mintlify.site/zh-CN/help/troubleshooting)。
-
-### 桌面代理
-
-- 在**配置 → 应用 → 代理地址**设置 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理。
-- 仅用于桌面端依赖/内核下载、更新检查及插件元数据，不修改模型请求或插件子进程的网络配置。
-- 留空沿用系统/环境代理；保存后对新请求生效，可重试失败的下载。
-- SOCKS5H 通过代理解析目标域名；本机回环连接始终直连。
-
-## 移动端支持
-
-**DSH Mobile** 通过局域网或公网隧道访问电脑上的 Harness，不在手机运行内核。
-
-- **Android**：从 [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases) 下载 APK。
-- **iOS**：通过 [TestFlight 邀请](https://testflight.apple.com/join/kYXkpnp1)安装测试版，以审核与名额为准；Release 中的未签名 IPA 需自行签名。
-
-在桌面顶部**远程**开启分享，手机扫码配对；电脑、Harness 与所用隧道须在线。远程访问并非只读，请勿公开二维码或访问码，详见[手机远程访问指南](https://dshtauri.mintlify.site/zh-CN/guides/mobile-remote-access)。
-
-移动端仅在官方移动服务推出前维护；开发说明见[移动端规范](docs/specs/native.md)。
 
 ## 运行方式
 
@@ -138,12 +128,9 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 | 当前基线 | 版本 |
 | --- | --- |
-| 推荐 Harness 内核 | `0.2.1-rc.4` |
-| 支持的内核最低版本 | `0.2.1-rc.4`，不保证所有插件兼容 |
+| 支持的内核最低版本 | `0.4.0-rc.1`，仅支持 0.4 系列，不保证所有插件兼容 |
 
-更早内核不再支持；旧兼容记录仅保留历史事实，不代表当前支持范围。
-
-- 内核与预设选择遵循[资源清单](<./apps/desktop/src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。
+- 内核与预设选择遵循[资源清单](<./apps/desktop/src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。核心支持 ASAR 归档（默认）与本地 npm 目录两种格式，可在**配置 → 核心**切换。
 - 正式版默认启用 CLI 集成：Windows / macOS / Linux 自动更新 PATH。需重新打开终端，其他 shell 仍需要手动配置。
 
 ## 交流
@@ -158,7 +145,7 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 ## 开发
 
-参见[中文开发指南](<./docs/DEVELOPMENT.zh.md>)或[英文开发指南](<./docs/DEVELOPMENT.md>)。功能详情见[在线文档](https://dshtauri.mintlify.site)。
+参见[在线开发文档](https://dshtauri.mintlify.site/zh-CN/development/setup)（含[项目结构](https://dshtauri.mintlify.site/zh-CN/development/project-structure)、[测试](https://dshtauri.mintlify.site/zh-CN/development/testing)与[发布](https://dshtauri.mintlify.site/zh-CN/development/release)）。功能详情见[在线文档](https://dshtauri.mintlify.site)。
 
 ## 说明
 
@@ -179,6 +166,7 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 - [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) — 上游 `dsh` agent 平台
 - [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) — 预打包 Harness 发行版与下载源
+- [electron-rs](https://github.com/hairyf/electron-rs) · [tauri-runtime-electron](https://github.com/hairyf/tauri-runtime-electron) — Electron Rust 与 Tauri 2 的 Electron 运行时
 - [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-tauri/dsh-pet-component) — 桌宠插件、素材与渲染组件
 - [dsh-plugin-codex-pets](https://github.com/Skylarking/dsh-plugin-codex-pets) · [BongoCat](https://github.com/ayangweb/BongoCat) · [dsh-dafeiyu](https://github.com/QCYTSN/dsh-dafeiyu) · [codex-to-dsh-pet](https://github.com/Signalight/codex-to-dsh-pet) · [dsh-pet-sticker](https://github.com/PC2005-cloud/dsh-pet-sticker) — 桌宠参考项目
 

@@ -1,6 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { ReadinessProbeResult, StartupPhase } from './readiness'
-import type { HarnessProcessExitedPayload, InstallerState, PatchRepairAction, SetupStatus, SidebarBusyAction } from './types'
+import type { HarnessProcessExitedPayload, InstallerState, PatchRepairAction, SetupStatus, SidebarBusyAction, StartupDiagnostics } from './types'
 
 export interface HarnessState {
   status: SetupStatus
@@ -11,6 +11,9 @@ export interface HarnessState {
   inotifyLimitHint: string
   patchLayerHint: string
   heapOomHint: string
+  startupDiagnostics: StartupDiagnostics | null
+  startupRecoveryError: string
+  launching: boolean
   serviceUrl: string
   webviewSrc: string
   frontendGeneration: number
@@ -58,6 +61,8 @@ export interface HarnessStore extends HarnessState {
   boot: () => Promise<void>
   prepareInstall: (title: string) => void
   failStartup: (err: unknown, token: number) => Promise<void>
+  refreshStartupDiagnostics: () => Promise<void>
+  recoverWithFallbackCore: () => Promise<void>
   fail: (message?: string, logs?: string[], pluginConflictHint?: string, inotifyLimitHint?: string, keepServiceRunning?: boolean, patchLayerHint?: string, heapOomHint?: string) => void
   switchProfile: (id: string) => Promise<void>
   restart: () => Promise<void>

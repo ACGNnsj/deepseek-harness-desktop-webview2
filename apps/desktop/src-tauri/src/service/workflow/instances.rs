@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use serde::Serialize;
+
 use super::status::Status;
 
 #[derive(Default)]
@@ -11,6 +13,13 @@ struct Registry {
 
 pub(super) type LaunchUrl = Arc<Mutex<Option<(u16, String)>>>;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessExit {
+    pub pid: u32,
+    pub exit_code: Option<i64>,
+}
+
 pub(super) struct Instance {
     pub process: Mutex<Option<super::process::OwnedProcess>>,
     pub launch_url: Mutex<LaunchUrl>,
@@ -20,6 +29,7 @@ pub(super) struct Instance {
     pub status: Mutex<Status>,
     pub port: Mutex<Option<u16>>,
     pub output_progress: Mutex<Arc<std::sync::atomic::AtomicU64>>,
+    pub last_exit: Mutex<Option<ProcessExit>>,
 }
 
 impl Instance {
@@ -48,8 +58,31 @@ impl Default for Instance {
             status: Mutex::new(Status::Initial),
             port: Mutex::new(None),
             output_progress: Mutex::new(Arc::new(std::sync::atomic::AtomicU64::new(0))),
+            last_exit: Mutex::new(None),
         }
     }
+}
+
+pub(crate) fn record_process_exit(ctx: &ProfileCtx, exit: ProcessExit) {
+    *ctx.instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(exit);
+}
+
+pub(crate) fn clear_process_exit(ctx: &ProfileCtx) {
+    *ctx.instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+pub(crate) fn last_process_exit(ctx: &ProfileCtx) -> Option<ProcessExit> {
+    ctx.instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 fn registry() -> &'static Mutex<Registry> {

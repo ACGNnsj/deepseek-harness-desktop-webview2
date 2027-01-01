@@ -471,7 +471,17 @@ async fn plan_npm_directory_install<H: ProvisioningHost>(
         };
     }
 
-    let need_install = match (&latest, &latest_version) {
+    let need_install = if state.local_active
+        && state.installed_version.is_some()
+        && state.installed_version.as_deref() == latest_version.as_deref()
+    {
+        log::info!(
+            "Matching local core version available, skipping download: {}",
+            state.installed_version.as_deref().unwrap_or_default()
+        );
+        false
+    } else {
+        match (&latest, &latest_version) {
         (Err(error), _) if state.dsh_files_ok => {
             log::warn!("Failed to check the latest dsh version, keeping local install: {error}");
             false
@@ -480,6 +490,7 @@ async fn plan_npm_directory_install<H: ProvisioningHost>(
         (_, Some(version)) if state.dsh_files_ok => update_version != Some(version.as_str()),
         (_, Some(_)) => true,
         _ => !state.dsh_files_ok,
+        }
     };
     let plan = if need_install {
         CoreInstallPlan::DirectoryCore(latest_version)

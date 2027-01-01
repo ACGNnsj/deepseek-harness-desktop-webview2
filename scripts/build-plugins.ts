@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpat
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
+import semver from 'semver'
 import ts from 'typescript'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -122,7 +123,7 @@ const DOCUMENTATION_EXTENSIONS = /\.md$/i
 const SKILL_DIRECTORY_NAME = 'skills'
 
 /** 仅服务开发/测试/浏览器条件的目录段，需配合守护集判断。 */
-const PRUNE_SEGMENTS = new Set(['src', 'test', 'tests', '__tests__', 'browser'])
+const PRUNE_SEGMENTS = new Set(['src', 'test', 'tests', '__tests__', 'browser', '.history'])
 
 /**
  * Node 侧生效的 exports 条件。同一条件对象内 node / import / require 取并集——不同消费方
@@ -199,11 +200,7 @@ export function verifyRemoteNativeBindings(root: string): void {
   }
 }
 
-export function relativeSpecifiers(source: string): string[] {
-  return moduleSpecifiers(source).filter(specifier => specifier.startsWith('.'))
-}
-
-function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
+function moduleSpecifiers(source: string, optionalRequire?: string, includeDynamic = true): string[] {
   const specifiers: string[] = []
   const file = ts.createSourceFile('runtime.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
   ts.forEachChild(file, visit)
@@ -215,7 +212,7 @@ function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
       target = node.moduleSpecifier
     }
     else if (ts.isCallExpression(node) && (
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
+      (includeDynamic && node.expression.kind === ts.SyntaxKind.ImportKeyword)
       || (ts.isIdentifier(node.expression) && node.expression.text === 'require')
     )) {
       target = node.arguments[0]
@@ -232,6 +229,7 @@ function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
 
 interface PackageManifest {
   name?: string
+  version?: string
   dependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
@@ -240,6 +238,19 @@ interface PackageManifest {
   main?: string
   module?: string
   dsh?: { taiwind?: string }
+}
+
+function barePackageName(specifier: string): string | undefined {
+  if (specifier === '' || specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('node:') || specifier.startsWith('#'))
+    return undefined
+  const parts = specifier.split('/')
+  if (specifier.startsWith('@'))
+    return parts.length >= 2 && parts[1] !== '' ? `${parts[0]}/${parts[1]}` : undefined
+  return parts[0]
+}
+
+function packageNameInScopes(name: string, scopes: readonly string[]): boolean {
+  return scopes.some(scope => name === scope || name.startsWith(`${scope}/`))
 }
 
 interface DeploymentIndex {
@@ -319,11 +330,17 @@ function requiredDependencies(manifest: PackageManifest): string[] {
 }
 
 /** package.json 中 Node 侧会命中的入口；跳过类型/浏览器条件与通配模式。 */
-function entryTargets(manifest: PackageManifest, includeSubpathExports = true): string[] {
+function entryTargets(manifest: PackageManifest, includeSubpathExports: boolean | ((subpath: string) => boolean) = true): string[] {
   const targets: string[] = []
+  const acceptSubpath = (key: string): boolean => {
+    if (key === '.')
+      return true
+    const subpath = key.replace(/^\.\//, '')
+    return typeof includeSubpathExports === 'function' ? includeSubpathExports(subpath) : includeSubpathExports
+  }
   const walk = (value: unknown, root = true): void => {
     if (typeof value === 'string') {
-      if (!value.includes('*') && (includeSubpathExports || root)) {
+      if (!value.includes('*') && (includeSubpathExports === true || root)) {
         targets.push(value.replace(/^\.\//, ''))
       }
       return
@@ -334,7 +351,7 @@ function entryTargets(manifest: PackageManifest, includeSubpathExports = true): 
     const entries = Object.entries(value)
     if (entries.some(([key]) => key.startsWith('.'))) {
       for (const [key, child] of entries) {
-        if (key.startsWith('.') && (includeSubpathExports || key === '.')) {
+        if (key.startsWith('.') && acceptSubpath(key)) {
           walk(child, true)
         }
       }
@@ -359,6 +376,60 @@ function entryTargets(manifest: PackageManifest, includeSubpathExports = true): 
   return targets
 }
 
+function collectExportTargets(value: unknown, star?: string): string[] {
+  const targets: string[] = []
+  const walk = (node: unknown): void => {
+    if (typeof node === 'string') {
+      if (!node.includes('*') || star !== undefined) {
+        const resolved = star === undefined ? node : node.replaceAll('*', star)
+        if (!resolved.includes('*'))
+          targets.push(resolved.replace(/^\.\//, ''))
+      }
+      return
+    }
+    if (node === null || typeof node !== 'object')
+      return
+    const entries = Object.entries(node)
+    const runtime = entries.filter(([key]) => (RUNTIME_CONDITIONS as readonly string[]).includes(key))
+    const selected = runtime.length > 0 ? runtime : entries.filter(([key]) => key === FALLBACK_CONDITION)
+    for (const [, child] of selected)
+      walk(child)
+  }
+  walk(value)
+  return [...new Set(targets)]
+}
+
+function exportTargetsForSubpath(manifest: PackageManifest, subpath: string): string[] | null {
+  const exports = manifest.exports
+  if (exports === null || typeof exports !== 'object')
+    return null
+  const entries = Object.entries(exports).filter(([key]) => key.startsWith('.'))
+  if (entries.length === 0)
+    return null
+  const request = `./${subpath}`
+  const exact = entries.find(([key]) => key === request)
+  if (exact !== undefined)
+    return collectExportTargets(exact[1])
+  let best: { key: string, value: unknown, prefix: string, suffix: string } | undefined
+  for (const [key, value] of entries) {
+    const starAt = key.indexOf('*')
+    if (starAt < 0)
+      continue
+    const prefix = key.slice(0, starAt)
+    const suffix = key.slice(starAt + 1)
+    if (!request.startsWith(prefix) || !request.endsWith(suffix) || request.length < prefix.length + suffix.length)
+      continue
+    // Node PACKAGE_EXPORTS_RESOLVE 的 PATTERN_KEY_COMPARE：先比 * 前缀长度，再比整个模式长度。
+    if (best === undefined || prefix.length > best.prefix.length
+      || (prefix.length === best.prefix.length && key.length > best.key.length)) {
+      best = { key, value, prefix, suffix }
+    }
+  }
+  if (best !== undefined)
+    return collectExportTargets(best.value, request.slice(best.prefix.length, request.length - best.suffix.length))
+  return []
+}
+
 function collectFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) {
@@ -378,7 +449,7 @@ function collectFiles(dir: string, out: string[] = []): string[] {
 }
 
 /** 版权与许可声明必须随包分发，技能子树同样整棵保留，其余说明性文档与 sourcemap、类型声明一律可裁。 */
-export function isNonRuntimeFile(rel: string): boolean {
+function isNonRuntimeFile(rel: string): boolean {
   const name = basename(rel)
   if (ATTRIBUTION_BASENAMES.test(name)) {
     return false
@@ -429,8 +500,12 @@ function relativeTarget(fromDir: string, specifier: string): string | null {
  * import/require 的落点——`debug@4` 的 main 就在 `src/` 下，`@kwsites/file-exists`
  * 的 `dist/index.js` 又 `require('./src')`，只看入口清单会把这些目录整片删掉。
  */
-function pruneNonRuntimeFiles(root: string): number {
+function pruneNonRuntimeFiles(root: string, specifierCache: Map<string, string[]>): number {
   const index = deploymentIndex(root)
+  const dirFiles = new Map<string, string[]>()
+  for (const dir of index.dirs) {
+    dirFiles.set(dir, collectFiles(dir))
+  }
   const inPruneSegment = (rel: string): boolean => {
     const segments = rel.split(sep)
     return segments.some((segment, i) => i < segments.length - 1 && PRUNE_SEGMENTS.has(segment))
@@ -452,59 +527,60 @@ function pruneNonRuntimeFiles(root: string): number {
       files.add(relative(root, path))
     }
   }
-  const entryFiles = new Set<string>()
-  const entryDirs = new Set<string>()
+  const guardedFiles = new Set<string>()
+  const guardedDirs = new Set<string>()
   for (const dir of index.dirs) {
-    guardInto(entryFiles, entryDirs, join(dir, 'package.json'))
+    guardInto(guardedFiles, guardedDirs, join(dir, 'package.json'))
     for (const target of entryTargets(index.manifests.get(dir) as PackageManifest)) {
-      guardInto(entryFiles, entryDirs, relativeTarget(dir, `./${target}`) ?? join(dir, target))
+      guardInto(guardedFiles, guardedDirs, relativeTarget(dir, `./${target}`) ?? join(dir, target))
     }
   }
-  const guardedFiles = new Set(entryFiles)
-  const guardedDirs = new Set(entryDirs)
   const runtimeFiles: Array<{ file: string, rel: string }> = []
-  for (const dir of index.dirs) {
-    for (const file of collectFiles(dir)) {
+  for (const files of dirFiles.values()) {
+    for (const file of files) {
       if (RUNTIME_FILE_PATTERN.test(file)) {
         runtimeFiles.push({ file, rel: relative(root, file) })
       }
     }
   }
-  const scannedSurvivors = new Set<string>()
-  // 收敛到不动点：守护集只能由「自身会存活」的文件贡献。否则被裁目录内的文件会互相
-  // 引用而自我豁免（yaml 的 browser 构建整棵保留）。守护集单调增长，已扫描的存活文件无需重读。
+  const scanned = new Set<string>()
   for (;;) {
-    const prevFilesSize = guardedFiles.size
-    const prevDirsSize = guardedDirs.size
+    const prevFiles = guardedFiles.size
+    const prevDirs = guardedDirs.size
     for (const { file, rel } of runtimeFiles) {
-      if (scannedSurvivors.has(file)) {
+      if (scanned.has(file)) {
         continue
       }
-      if (guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel)) {
-        scannedSurvivors.add(file)
-        for (const specifier of relativeSpecifiers(readFileSync(file, 'utf8'))) {
-          const target = relativeTarget(dirname(file), specifier)
-          if (target !== null) {
-            guardInto(guardedFiles, guardedDirs, target)
-          }
+      if (!(guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel))) {
+        continue
+      }
+      scanned.add(file)
+      let specifiers = specifierCache.get(file)
+      if (!specifiers) {
+        specifiers = moduleSpecifiers(readFileSync(file, 'utf8'))
+        specifierCache.set(file, specifiers)
+      }
+      for (const specifier of specifiers) {
+        if (!specifier.startsWith('.')) {
+          continue
+        }
+        const target = relativeTarget(dirname(file), specifier)
+        if (target !== null) {
+          guardInto(guardedFiles, guardedDirs, target)
         }
       }
     }
-    if (guardedFiles.size === prevFilesSize && guardedDirs.size === prevDirsSize) {
+    if (guardedFiles.size === prevFiles && guardedDirs.size === prevDirs) {
       break
     }
   }
   const removable: string[] = []
-  for (const dir of index.dirs) {
-    for (const file of collectFiles(dir)) {
+  for (const files of dirFiles.values()) {
+    for (const file of files) {
       const rel = relative(root, file)
-      // 技能子树是运行期资源（技能提供者在装载时扫描）：整棵保留，既不看扩展名，
-      // 也不按 src/test/browser 目录段裁剪。
       if (inSkillDirectory(rel)) {
         continue
       }
-      // 非运行期文件无条件裁剪：即便紧邻被守护的代码（如 require('.') 命中的包根），
-      // Node 也不会去加载它们。
       if (isNonRuntimeFile(rel)) {
         removable.push(file)
         continue
@@ -516,8 +592,8 @@ function pruneNonRuntimeFiles(root: string): number {
   }
   for (const file of removable) {
     rmSync(file, { force: true })
+    specifierCache.delete(file)
   }
-  removeEmptyDirectories(root)
   return removable.length
 }
 
@@ -525,29 +601,137 @@ function pruneNonRuntimeFiles(root: string): number {
  * 删除可达闭包之外的包副本。hoisted 布局把嵌套副本的依赖提升到顶层，嵌套副本一旦被
  * 排除就成了孤儿；而声明关系会连锁失效，故反复收敛到不动点。
  */
-function pruneOrphanPackages(root: string, pluginNames: readonly string[]): string[] {
+const OPTIONAL_RUNTIME_SCOPES = ['@earendil-works'] as const
+
+function isRuntimeScopedPackage(root: string, dir: string): boolean {
+  const rel = relative(root, dir)
+  return RUNTIME_PROVIDED_SCOPES.some(scope => !(OPTIONAL_RUNTIME_SCOPES as readonly string[]).includes(scope) && (rel === scope || rel.startsWith(`${scope}${sep}`)))
+}
+
+function nodeEntryFiles(dir: string, manifest: PackageManifest, subpath?: string): string[] {
+  let targets: string[]
+  if (subpath === undefined) {
+    const exports = manifest.exports
+    if (exports !== undefined && exports !== null && typeof exports === 'object' && '.' in exports) {
+      targets = collectExportTargets((exports as Record<string, unknown>)['.'])
+    }
+    else if (exports !== undefined) {
+      targets = collectExportTargets(exports)
+    }
+    else {
+      targets = [manifest.main, manifest.module]
+        .filter((target): target is string => typeof target === 'string' && RUNTIME_FILE_PATTERN.test(target))
+    }
+  }
+  else {
+    const exported = exportTargetsForSubpath(manifest, subpath)
+    if (exported === null)
+      targets = [subpath]
+    else
+      targets = exported
+  }
+  const files: string[] = []
+  for (const target of targets) {
+    if (!RUNTIME_FILE_PATTERN.test(target))
+      continue
+    const resolved = relativeTarget(dir, `./${target}`)
+    if (resolved !== null && statSync(resolved).isFile())
+      files.push(resolved)
+  }
+  return files
+}
+
+function pruneOrphanPackages(root: string, pluginNames: readonly string[], specifierCache: Map<string, string[]>): string[] {
   const removed: string[] = []
   for (;;) {
     const index = deploymentIndex(root)
-    const reachable = new Set<string>()
+    const declaredReachable = new Set<string>()
     const queue: string[] = []
     for (const name of pluginNames) {
       const dir = join(root, name)
       if (index.manifests.has(dir)) {
-        reachable.add(dir)
+        declaredReachable.add(dir)
         queue.push(dir)
       }
     }
     while (queue.length > 0) {
       const dir = queue.pop() as string
       for (const name of reachabilityDependencies(index.manifests.get(dir) as PackageManifest)) {
+        if (RUNTIME_PROVIDED_SCOPES.some(scope => name === scope || name.startsWith(`${scope}/`)))
+          continue
         const target = index.resolveFrom(dir, name)
-        if (target !== null && !reachable.has(target)) {
-          reachable.add(target)
+        if (target !== null && !declaredReachable.has(target)) {
+          declaredReachable.add(target)
           queue.push(target)
         }
       }
     }
+    const runtimeReachable = new Set<string>()
+    const fileQueue: string[] = []
+    const scannedPackages = new Set<string>()
+    const scannedFiles = new Set<string>()
+    const enqueuePackage = (dir: string, subpath?: string): void => {
+      const manifest = index.manifests.get(dir) as PackageManifest
+      for (const file of nodeEntryFiles(dir, manifest, subpath))
+        fileQueue.push(file)
+      if (!scannedPackages.has(dir)) {
+        scannedPackages.add(dir)
+        if (isRuntimeScopedPackage(root, dir)) {
+          for (const name of reachabilityDependencies(manifest)) {
+            if (RUNTIME_PROVIDED_SCOPES.some(scope => name === scope || name.startsWith(`${scope}/`)))
+              continue
+            const target = index.resolveFrom(dir, name)
+            if (target !== null && !declaredReachable.has(target) && !runtimeReachable.has(target)) {
+              runtimeReachable.add(target)
+              enqueuePackage(target)
+            }
+          }
+        }
+      }
+    }
+    for (const dir of declaredReachable)
+      enqueuePackage(dir)
+    while (fileQueue.length > 0) {
+      const file = fileQueue.pop() as string
+      if (scannedFiles.has(file))
+        continue
+      scannedFiles.add(file)
+      let specifiers = specifierCache.get(file)
+      if (!specifiers)
+        specifiers = moduleSpecifiers(readFileSync(file, 'utf8'), undefined, false)
+      for (const specifier of specifiers) {
+        if (specifier.startsWith('.')) {
+          const target = relativeTarget(dirname(file), specifier)
+          if (target !== null && statSync(target).isFile())
+            fileQueue.push(target)
+          continue
+        }
+        const packageName = barePackageName(specifier)
+        if (packageName === undefined)
+          continue
+        if (packageNameInScopes(packageName, OPTIONAL_RUNTIME_SCOPES))
+          continue
+        const target = index.resolveFrom(dirname(file), packageName)
+        if (target === null) {
+          if (packageNameInScopes(packageName, RUNTIME_PROVIDED_SCOPES))
+            throw new Error(`PLUGIN_DEPLOY_RUNTIME_DEPENDENCY_MISSING: ${relative(root, file)} -> ${specifier}`)
+          continue
+        }
+        const subpath = specifier.length > packageName.length + 1 && specifier[packageName.length] === '/'
+          ? specifier.slice(packageName.length + 1)
+          : undefined
+        if (!declaredReachable.has(target) && !runtimeReachable.has(target)) {
+          runtimeReachable.add(target)
+          enqueuePackage(target, subpath)
+        }
+        else {
+          const manifest = index.manifests.get(target) as PackageManifest
+          for (const entry of nodeEntryFiles(target, manifest, subpath))
+            fileQueue.push(entry)
+        }
+      }
+    }
+    const reachable = new Set([...declaredReachable, ...runtimeReachable])
     const orphans = index.dirs.filter(dir => !reachable.has(dir))
     if (orphans.length === 0) {
       return removed
@@ -559,16 +743,41 @@ function pruneOrphanPackages(root: string, pluginNames: readonly string[]): stri
   }
 }
 
+function consumedSubpaths(index: DeploymentIndex, specifierCache: Map<string, string[]>): Map<string, Set<string>> {
+  const consumed = new Map<string, Set<string>>()
+  for (const dir of index.dirs) {
+    for (const file of collectFiles(dir)) {
+      if (!RUNTIME_FILE_PATTERN.test(file))
+        continue
+      let specifiers = specifierCache.get(file)
+      if (!specifiers) {
+        specifiers = moduleSpecifiers(readFileSync(file, 'utf8'))
+        specifierCache.set(file, specifiers)
+      }
+      for (const specifier of specifiers) {
+        const packageName = barePackageName(specifier)
+        if (packageName === undefined)
+          continue
+        const target = index.resolveFrom(dirname(file), packageName)
+        if (target === null || specifier.length <= packageName.length + 1 || specifier[packageName.length] !== '/')
+          continue
+        let set = consumed.get(target)
+        if (!set) {
+          set = new Set()
+          consumed.set(target, set)
+        }
+        set.add(specifier.slice(packageName.length + 1))
+      }
+    }
+  }
+  return consumed
+}
+
 /** 裁剪可能删掉入口之外的内部模块（如 `require('./common')`），逐条验证相对说明符仍可解析。 */
-function verifyRelativeSpecifiers(root: string): number {
-  const index = deploymentIndex(root)
+function verifyRelativeSpecifiers(root: string, index: DeploymentIndex, specifierCache: Map<string, string[]>): number {
   const missing: string[] = []
   let checked = 0
   for (const dir of index.dirs) {
-    const rel = relative(root, dir)
-    if (RUNTIME_PROVIDED_SCOPES.some(scope => rel === scope || rel.startsWith(`${scope}${sep}`))) {
-      continue
-    }
     for (const file of collectFiles(dir)) {
       if (!RUNTIME_FILE_PATTERN.test(file)) {
         continue
@@ -576,7 +785,10 @@ function verifyRelativeSpecifiers(root: string): number {
       const optionalRequire = index.manifests.get(dir)?.name === '@tailwindcss/oxide' && file === join(dir, 'index.js')
         ? './tailwindcss-oxide.wasi.cjs'
         : undefined
-      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)) {
+      const specifiers = optionalRequire
+        ? moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)
+        : (specifierCache.get(file) ?? moduleSpecifiers(readFileSync(file, 'utf8')))
+      for (const specifier of specifiers) {
         if (specifier === 'dsh-h3/genapi' || specifier.startsWith('dsh-h3/genapi/')) {
           throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_REQUIRED: ${relative(root, file)} -> ${specifier}`)
         }
@@ -604,8 +816,8 @@ function verifyRelativeSpecifiers(root: string): number {
   return checked
 }
 
-function verifyDeployedClosure(root: string, pluginNames: readonly string[]): void {
-  const index = deploymentIndex(root)
+function verifyDeployedClosure(root: string, index: DeploymentIndex, pluginNames: readonly string[], specifierCache: Map<string, string[]>): void {
+  const consumed = consumedSubpaths(index, specifierCache)
   for (const dir of index.dirs) {
     const manifest = index.manifests.get(dir) as PackageManifest
     for (const name of requiredDependencies(manifest)) {
@@ -616,13 +828,29 @@ function verifyDeployedClosure(root: string, pluginNames: readonly string[]): vo
         throw new Error(`PLUGIN_DEPLOY_DEPENDENCY_MISSING: ${relative(root, dir)} -> ${name}`)
       }
     }
-    // 第三方传递依赖可能保留指向已不存在文件的子路径 exports（例如 model-bank），
-    // 运行时只消费根入口；仅对随包插件本身严格校验全部 exports 子路径。
-    // 包名始终用 `/` 分隔，Windows 的 path.relative 返回反斜杠，比较前统一分隔符。
-    const packageName = relative(root, dir).split(sep).join('/')
-    for (const target of entryTargets(manifest, pluginNames.includes(packageName))) {
+    const rel = relative(root, dir)
+    const used = consumed.get(dir)
+    // 随包插件本身严格校验全部 exports；第三方传递依赖可能保留未使用的过期子路径
+    // exports（例如 model-bank），仅对其根入口与被部署代码实际消费的子路径做门禁。
+    for (const target of entryTargets(manifest, pluginNames.includes(rel) ? true : subpath => used?.has(subpath) ?? false)) {
       if (relativeTarget(dir, `./${target}`) === null) {
         throw new Error(`PLUGIN_DEPLOY_ENTRY_MISSING: ${relative(root, join(dir, target))}`)
+      }
+    }
+    if (!pluginNames.includes(rel) && used !== undefined) {
+      for (const subpath of used) {
+        const targets = exportTargetsForSubpath(manifest, subpath)
+        if (targets === null) {
+          if (relativeTarget(dir, `./${subpath}`) === null)
+            throw new Error(`PLUGIN_DEPLOY_SUBPATH_MISSING: ${relative(root, join(dir, subpath))}`)
+          continue
+        }
+        if (targets.length === 0)
+          throw new Error(`PLUGIN_DEPLOY_SUBPATH_NOT_EXPORTED: ${relative(root, join(dir, subpath))}`)
+        for (const target of targets) {
+          if (relativeTarget(dir, `./${target}`) === null)
+            throw new Error(`PLUGIN_DEPLOY_ENTRY_MISSING: ${relative(root, join(dir, target))}`)
+        }
       }
     }
   }
@@ -665,24 +893,88 @@ function pruneBuildTools(root: string): void {
   }
 }
 
-export function pruneDeployment(root: string, pluginNames: readonly string[]): void {
-  for (const scope of RUNTIME_PROVIDED_SCOPES) {
-    rmSync(join(root, scope), { recursive: true, force: true })
+/**
+ * 删除嵌套在其它包 node_modules 下的随包插件副本。插件加载器按声明该插件的包的
+ * 目录解析名字，嵌套副本会抢在顶层同名插件前被加载；旧版本残留（如旧 dsh-taiwind
+ * 与当前核心不兼容）会让样式引擎无法激活、设置页失去样式。随包插件只保留顶层一份。
+ */
+function pruneShadowedPluginPackages(root: string, pluginNames: readonly string[]): string[] {
+  const pluginSet = new Set(pluginNames)
+  const removed: string[] = []
+  for (const dir of packageDirs(root)) {
+    const manifestPath = join(dir, 'package.json')
+    if (!existsSync(manifestPath))
+      continue
+    const rel = relative(root, dir)
+    if (!rel.split(sep).includes('node_modules'))
+      continue
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as PackageManifest
+    if (!manifest.name || !pluginSet.has(manifest.name))
+      continue
+    if (!existsSync(join(root, manifest.name, 'package.json')))
+      continue
+    removed.push(rel)
+    rmSync(dir, { recursive: true, force: true })
   }
+  return removed
+}
+
+/**
+ * 随包插件在加载器中按 id 唯一解析：所有声明引用必须落到顶层同一份，且版本满足声明范围。
+ * 嵌套旧副本被裁剪后若顶层版本不兼容，必须在构建期失败，避免带病进安装包。
+ */
+function verifyBundledPluginResolution(root: string, index: DeploymentIndex, pluginNames: readonly string[]): void {
+  const plugins = new Set(pluginNames)
+  for (const name of pluginNames) {
+    if (!index.manifests.has(join(root, name)))
+      throw new Error(`PLUGIN_DEPLOY_PLUGIN_MISSING: ${name}`)
+  }
+  for (const dir of index.dirs) {
+    const rel = relative(root, dir)
+    const manifest = index.manifests.get(dir) as PackageManifest
+    if (plugins.has(manifest.name ?? '') && rel.split(sep).includes('node_modules'))
+      throw new Error(`PLUGIN_DEPLOY_SHADOWED_PLUGIN: ${rel}`)
+    const declarations = [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies]
+    for (const declaration of declarations) {
+      for (const [name, range] of Object.entries(declaration ?? {})) {
+        if (!plugins.has(name))
+          continue
+        const target = index.resolveFrom(dir, name)
+        if (target === null)
+          continue
+        if (target !== join(root, name))
+          throw new Error(`PLUGIN_DEPLOY_SHADOWED_PLUGIN: ${relative(root, target)} shadows ${name} required by ${rel}`)
+        if (semver.validRange(range) === null)
+          continue
+        const version = index.manifests.get(target)?.version
+        if (typeof version !== 'string' || semver.valid(version) === null)
+          throw new Error(`PLUGIN_DEPLOY_VERSION_INVALID: ${name} has no valid version for ${rel} -> ${range}`)
+        if (!semver.satisfies(version, range))
+          throw new Error(`PLUGIN_DEPLOY_VERSION_MISMATCH: ${rel} -> ${name}@${version} does not satisfy ${range}`)
+      }
+    }
+  }
+}
+
+export function pruneDeployment(root: string, pluginNames: readonly string[]): void {
   for (const subtree of DEAD_SUBTREES) {
     rmSync(join(root, subtree), { recursive: true, force: true })
   }
   pruneForeignLibcBindings(root)
   pruneBuildTools(root)
-  const orphans = pruneOrphanPackages(root, pluginNames)
-  const files = pruneNonRuntimeFiles(root)
+  const shadowedPlugins = pruneShadowedPluginPackages(root, pluginNames)
+  const specifierCache = new Map<string, string[]>()
+  const orphans = pruneOrphanPackages(root, pluginNames, specifierCache)
+  const files = pruneNonRuntimeFiles(root, specifierCache)
   for (const name of DEPLOY_METADATA) {
     rmSync(join(root, name), { recursive: true, force: true })
   }
   removeEmptyDirectories(root)
-  verifyDeployedClosure(root, pluginNames)
-  const specifiers = verifyRelativeSpecifiers(root)
-  console.log(`[build:plugins] pruned ${orphans.length} orphan packages and ${files} non-runtime files (${specifiers} relative specifiers verified)`)
+  const finalIndex = deploymentIndex(root)
+  verifyBundledPluginResolution(root, finalIndex, pluginNames)
+  verifyDeployedClosure(root, finalIndex, pluginNames, specifierCache)
+  const specifiers = verifyRelativeSpecifiers(root, finalIndex, specifierCache)
+  console.log(`[build:plugins] pruned ${orphans.length} orphan packages, ${shadowedPlugins.length} shadowed plugin copies and ${files} non-runtime files (${specifiers} relative specifiers verified)`)
 }
 
 function main(): void {

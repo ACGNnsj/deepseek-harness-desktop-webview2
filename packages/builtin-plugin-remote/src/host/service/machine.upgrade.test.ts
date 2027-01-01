@@ -6,25 +6,22 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearHostRuntime, setHostConfig, setMachineDeps } from '../config/runtime'
 import { MachineId } from '../types/index'
-import { FALLBACK_DSH_TAG, listGithubAssets, parseVersionFromTag } from '../utils/version'
+import { listGithubAssets } from '../utils/version'
 import { events } from './events'
 import { machine } from './machine'
 
 vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('../utils/plugins-sync', () => ({ syncBundledPlugins: async () => false }))
-vi.mock('../utils/version', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../utils/version')>()
-  return {
-    ...original,
-    listGithubReleases: async () => [{ tag: original.FALLBACK_DSH_TAG, prerelease: false }],
-    listGithubAssets: vi.fn(async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }]),
-    npmDistMetadata: async () => ({ url: 'https://example.invalid/dsh.tgz', mirrorUrl: 'https://example.invalid/mirror.tgz' }),
-  }
-})
+vi.mock('../utils/version', async importOriginal => ({
+  ...await importOriginal<typeof import('../utils/version')>(),
+  listGithubReleases: async () => [{ tag: 'dsh-0.4.0-rc.1-100', prerelease: false }],
+  listGithubAssets: vi.fn(async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }]),
+  npmDistMetadata: async () => ({ url: 'https://example.invalid/dsh.tgz', mirrorUrl: 'https://example.invalid/mirror.tgz' }),
+}))
 
 const id = MachineId('build')
-const old = '0.1.0'
-const supported = parseVersionFromTag(FALLBACK_DSH_TAG)!
+const old = '0.2.2-rc.5'
+const supported = '0.4.0-rc.1'
 const config: Config = {
   connectTimeoutMs: 1000,
   healthCheckTimeoutMs: 1000,
@@ -78,7 +75,7 @@ function remote(options: {
         expect(command).toContain('REINSTALL=1')
         expect(command).toContain('REMOTE_INSTANCE_STOP_FAILED')
         expect(command).toContain('slot-dsh.lock')
-        hooks?.onData?.(`::dsh download dsh ${supported}\n`)
+        hooks?.onData?.('::dsh download dsh 0.4.0-rc.1\n')
         if (options.installError !== undefined)
           return { code: 10, stdout: '', stderr: options.installError }
         installed = options.afterInstall ?? supported
@@ -192,8 +189,8 @@ describe('远端 SSH 版本恢复 #1764', () => {
     await machine.connect(id)
     expect(actions).toEqual([`package:${old}`, 'install', `package:${supported}`, 'launch', `listener:${supported}`, 'tunnel'])
     expect(statuses.some(status => status.progress?.phase === 'installing' && status.progress.log?.includes('升级'))).toBe(true)
-    expect(statuses.map(status => status.progress)).toContainEqual({ phase: 'installing', item: supported, log: `::dsh download dsh ${supported}\n` })
-    expect(events.since(id).events.filter(event => event.stage === 'download').map(event => event.line)).toEqual([`dsh ${supported}`])
+    expect(statuses.map(status => status.progress)).toContainEqual({ phase: 'installing', item: supported, log: '::dsh download dsh 0.4.0-rc.1\n' })
+    expect(events.since(id).events.filter(event => event.stage === 'download').map(event => event.line)).toEqual(['dsh 0.4.0-rc.1'])
     expect(machine.status(id).state).toBe('connected')
   })
 
@@ -218,8 +215,8 @@ describe('远端 SSH 版本恢复 #1764', () => {
   })
 
   it('旧包不阻塞手动重装，返回磁盘实际版本并自动恢复连接', async () => {
-    const { actions } = remote({ listening: old, afterInstall: '0.3.0-rc.1' })
-    await expect(machine.install(id, { force: true })).resolves.toMatchObject({ dshVersion: '0.3.0-rc.1' })
+    const { actions } = remote({ listening: old, afterInstall: '0.4.0-rc.1' })
+    await expect(machine.install(id, { force: true })).resolves.toMatchObject({ dshVersion: '0.4.0-rc.1' })
     await vi.waitFor(() => expect(machine.status(id).state).toBe('connected'))
     expect(actions[0]).toBe('install')
     expect(actions.filter(action => action === 'install')).toHaveLength(1)

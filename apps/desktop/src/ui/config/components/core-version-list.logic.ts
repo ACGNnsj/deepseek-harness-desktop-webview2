@@ -15,5 +15,7 @@ export function isUnsupportedLocal(core: HarnessCore): boolean {
 }
 
 export function isUnsupportedCore(core: HarnessCore): boolean {
+  if (core.source === 'local' && !core.present)
+    return false
   return isCoreUnsupported(core.version || core.tag)
 }

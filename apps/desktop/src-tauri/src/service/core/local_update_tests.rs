@@ -1,5 +1,3 @@
-use crate::app_services::{ensure_services};
-use crate::app_services::{RuntimeCaches};
 use super::*;
 use crate::config;
 use crate::service::core::source::{CoreSource, active_source};
@@ -57,7 +55,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
                     ""
                 };
                 format!(
-                    "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\n{reject_prefer_online}echo %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.2.2-rc.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.2.2-rc.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
+                    "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\n{reject_prefer_online}echo %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.4.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.4.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
                 )
             } else {
                 let reject_prefer_online = if pm == "pnpm" {
@@ -66,7 +64,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
                     ""
                 };
                 format!(
-                    "#!/bin/sh\nif [ \"$1\" = view ]; then\n{reject_prefer_online} printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.2.2-rc.1\"]\\n'; else printf '\"0.2.2-rc.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
+                    "#!/bin/sh\nif [ \"$1\" = view ]; then\n{reject_prefer_online} printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.4.1\"]\\n'; else printf '\"0.4.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
                 )
             }
         };
@@ -184,7 +182,7 @@ fn local_update_package_manager_child() {
     }
     std::fs::write(
         package.join("package.json"),
-        br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+        br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#,
     )
     .unwrap();
 }
@@ -203,7 +201,6 @@ fn local_update_isolation_child() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .build(context)
         .unwrap();
-    let app_services = ensure_services(app.handle());
     assert!(app.path().app_data_dir().unwrap().starts_with(&scratch));
     let package = fixture_package(&scratch, &case);
     std::fs::create_dir_all(package.join("lib")).unwrap();
@@ -212,14 +209,14 @@ fn local_update_isolation_child() {
         case.as_str(),
         "active-local" | "automatic-local" | "managed-success"
     ) {
-        "0.2.2-rc.1"
+        "0.4.1"
     } else if matches!(
         case.as_str(),
         "unchanged-version" | "missing-version" | "pnpm-success" | "pnpm-v11-success"
     ) {
-        "0.2.0-rc.2"
+        "0.4.0"
     } else if case == "newer-local" {
-        "0.2.3-rc.1"
+        "0.4.2"
     } else {
         "0.1.6"
     };
@@ -228,6 +225,7 @@ fn local_update_isolation_child() {
         format!(r#"{{"name":"@deepseek-ai/dsh","version":"{local_version}"}}"#),
     )
     .unwrap();
+    write_test_native_binding(&package);
     let managed = config::get_dsh_install_path(app.handle());
     assert!(managed.starts_with(&scratch));
     let managed_manifest = if case == "unsupported-app" {
@@ -235,14 +233,14 @@ fn local_update_isolation_child() {
     } else if case == "unreadable-app" {
         b"not json".as_slice()
     } else {
-        br#"{"dependencies":{"@deepseek-ai/dsh":"0.2.2-rc.1"}}"#.as_slice()
+        br#"{"dependencies":{"@deepseek-ai/dsh":"0.4.1"}}"#.as_slice()
     };
     let managed_package = if case == "unsupported-app" {
         br#"{"name":"@deepseek-ai/dsh","version":"0.1.6"}"#.as_slice()
     } else if case == "unreadable-app" {
         b"not json".as_slice()
     } else {
-        br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#.as_slice()
+        br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#.as_slice()
     };
     let mut lib_files = serde_json::json!({});
     if case != "missing-app" {
@@ -272,22 +270,19 @@ fn local_update_isolation_child() {
     if case != "missing-app" {
         archive_bytes.extend_from_slice(b"managed entry");
     }
-    let archive = managed.join(config::dsh_core_asar_filename().unwrap());
+    let archive = managed.join(config::dsh_core_asar_filename());
     std::fs::create_dir_all(&managed).unwrap();
     std::fs::write(&archive, &archive_bytes).unwrap();
     // 入口形状按磁盘事实解析：归档落盘后才能拿到归档内的入口路径。
     let entry = config::get_dsh_binary_path(app.handle());
     assert!(entry.starts_with(&managed));
-    assert_eq!(
-        config::core_entry_exists(&RuntimeCaches::default().catalogs, &entry),
-        case != "missing-app"
-    );
+    assert_eq!(config::core_entry_exists(&entry), case != "missing-app");
     assert_eq!(
         config::get_dsh_version(app.handle()).as_deref(),
         match case.as_str() {
             "unsupported-app" => Some("0.1.6"),
             "unreadable-app" => None,
-            _ => Some("0.2.2-rc.1"),
+            _ => Some("0.4.1"),
         }
     );
     let profile = config::get_dsh_data_path(app.handle()).join("profiles/keep-profile");
@@ -315,10 +310,9 @@ fn local_update_isolation_child() {
     let marker = scratch.join("pm-called");
     tauri::async_runtime::block_on(async {
         if case == "transition-reread" {
-            let guard = workflow::acquire_core_transition(&app_services.workflow).await.unwrap();
+            let guard = workflow::acquire_core_transition().await.unwrap();
             let handle = app.handle().clone();
-            let ctx = crate::service::workflow::instances::ProfileCtx::for_profile("default");
-            let task = tokio::spawn(async move { update_local_core(&ctx, handle).await });
+            let task = tokio::spawn(async move { update_local_core(handle).await });
             tokio::time::sleep(Duration::from_millis(40)).await;
             assert!(
                 !task.is_finished(),
@@ -326,7 +320,7 @@ fn local_update_isolation_child() {
             );
             std::fs::write(
                 package.join("package.json"),
-                br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+                br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#,
             )
             .unwrap();
             config::update_store_dat_setting(app.handle(), |setting| {
@@ -341,8 +335,7 @@ fn local_update_isolation_child() {
             assert!(!marker.exists());
         } else if case == "holds-transition" {
             let handle = app.handle().clone();
-            let ctx = crate::service::workflow::instances::ProfileCtx::for_profile("default");
-            let task = tokio::spawn(async move { update_local_core(&ctx, handle).await });
+            let task = tokio::spawn(async move { update_local_core(handle).await });
             tokio::time::timeout(Duration::from_secs(5), async {
                 while !scratch.join("pm-started").exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -368,26 +361,21 @@ fn local_update_isolation_child() {
             assert!(
                 tokio::time::timeout(
                     Duration::from_millis(40),
-                    workflow::acquire_core_transition(&app_services.workflow)
+                    workflow::acquire_core_transition()
                 )
                 .await
                 .is_err()
             );
             std::fs::write(scratch.join("pm-release"), "release").unwrap();
-            assert_eq!(task.await.unwrap().unwrap(), "0.2.2-rc.1");
+            assert_eq!(task.await.unwrap().unwrap(), "0.4.1");
             let _guard =
-                tokio::time::timeout(Duration::from_secs(1),
-                    workflow::acquire_core_transition(&app_services.workflow))
+                tokio::time::timeout(Duration::from_secs(1), workflow::acquire_core_transition())
                     .await
                     .unwrap()
                     .unwrap();
             assert_eq!(active_source(app.handle()), CoreSource::App);
         } else {
-            let result = update_local_core(
-                &crate::service::workflow::instances::ProfileCtx::for_profile("default"),
-                app.handle().clone(),
-            )
-            .await;
+            let result = update_local_core(app.handle().clone()).await;
             if matches!(
                 case.as_str(),
                 "active-local"
@@ -429,7 +417,7 @@ fn local_update_isolation_child() {
                     error.starts_with("CORE_UPDATE_TARGET_OLDER:"),
                     "{case}: {error}"
                 );
-                assert!(error.contains("0.2.2-rc.1"), "{error}");
+                assert!(error.contains("0.4.1"), "{error}");
                 assert!(
                     !marker.exists(),
                     "refused downgrades must not execute the package manager"
@@ -441,9 +429,9 @@ fn local_update_isolation_child() {
                     error.starts_with("CORE_UPDATE_VERSION_MISMATCH:"),
                     "{case}: {error}"
                 );
-                assert!(error.contains("0.2.2-rc.1"), "{error}");
+                assert!(error.contains("0.4.1"), "{error}");
             } else {
-                assert_eq!(result.unwrap(), "0.2.2-rc.1");
+                assert_eq!(result.unwrap(), "0.4.1");
             }
         }
     });
@@ -461,9 +449,9 @@ fn local_update_isolation_child() {
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap().trim(),
             if matches!(case.as_str(), "pnpm-success" | "pnpm-v11-success") {
-                "add -g @deepseek-ai/dsh@0.2.2-rc.1"
+                "add -g @deepseek-ai/dsh@0.4.1"
             } else {
-                "install -g @deepseek-ai/dsh@0.2.2-rc.1"
+                "install -g @deepseek-ai/dsh@0.4.1"
             }
         );
         assert_eq!(
@@ -478,7 +466,7 @@ fn local_update_isolation_child() {
         } else if case == "missing-version" {
             assert!(local_core(app.handle()).is_none());
         } else {
-            assert_eq!(local_core(app.handle()).unwrap().version, "0.2.2-rc.1");
+            assert_eq!(local_core(app.handle()).unwrap().version, "0.4.1");
         }
     }
     assert_eq!(

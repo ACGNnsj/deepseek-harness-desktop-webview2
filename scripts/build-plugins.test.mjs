@@ -121,36 +121,244 @@ it('tolerates stale subpath exports on a transitive dependency', () => {
     main: 'dist/index.mjs',
     dependencies: { 'model-bank': '1.0.0' },
   }))
-  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'export const ready = true\n')
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\nexport const ready = true\n')
   mkdirSync(join(root, 'model-bank/dist'), { recursive: true })
   writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
     name: 'model-bank',
     exports: {
       '.': { import: './dist/index.mjs' },
+      './modelProviders': { import: './dist/modelProviders.mjs' },
       './stale': { import: './dist/const/missing.mjs' },
     },
   }))
   writeFileSync(join(root, 'model-bank/dist/index.mjs'), 'export const providers = {}\n')
+  writeFileSync(join(root, 'model-bank/dist/modelProviders.mjs'), 'export const modelProviders = {}\n')
 
   expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
   expect(existsSync(join(root, 'model-bank/dist/index.mjs'))).toBe(true)
 })
 
-it('strictly validates missing subpath exports of scoped bundled plugins', () => {
+it('removes nested copies of bundled plugins that would shadow the top-level copy', () => {
   const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
   roots.push(root)
-  const dir = join(root, '@scope/plugin-alpha')
-  mkdirSync(join(dir, 'dist'), { recursive: true })
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({
-    name: '@scope/plugin-alpha',
+  mkdirSync(join(root, 'dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', version: '0.5.0', main: 'index.js' }))
+  writeFileSync(join(root, 'dsh-taiwind/index.js'), 'export const version = "0.5.0"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    main: 'index.js',
+    dependencies: { 'dsh-taiwind': '^0.5.0', 'local-helper': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/index.js'), 'export const provider = true\n')
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/package.json'), JSON.stringify({
+    name: 'dsh-taiwind',
+    version: '0.4.1',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/index.js'), 'export const version = "0.4.1"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/local-helper'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/local-helper/package.json'), JSON.stringify({
+    name: 'local-helper',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/local-helper/index.js'), 'export const helper = true\n')
+
+  pruneDeployment(root, ['dsh-taiwind', 'dsh-unified-provider'])
+
+  expect(existsSync(join(root, 'dsh-taiwind/index.js'))).toBe(true)
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'))).toBe(false)
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/local-helper/index.js'))).toBe(true)
+})
+
+it('rejects a top-level bundled plugin that does not satisfy a declared dependency range', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', version: '0.4.1', main: 'index.js' }))
+  writeFileSync(join(root, 'dsh-taiwind/index.js'), 'export const version = "0.4.1"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/dist'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    version: '0.2.0',
+    main: 'dist/index.js',
+    dependencies: { 'dsh-taiwind': '^0.5.0' },
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/dist/index.js'), 'import "dsh-taiwind"\nexport const provider = true\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/package.json'), JSON.stringify({
+    name: 'dsh-taiwind',
+    version: '0.5.0',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/index.js'), 'export const version = "0.5.0"\n')
+
+  expect(() => pruneDeployment(root, ['dsh-taiwind', 'dsh-unified-provider'])).toThrow(
+    'PLUGIN_DEPLOY_VERSION_MISMATCH: dsh-unified-provider -> dsh-taiwind@0.4.1 does not satisfy ^0.5.0',
+  )
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'))).toBe(false)
+})
+
+it('accepts a workspace protocol range resolved to the top-level bundled plugin', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  for (const [name, dependencies] of [['plugin-alpha', {}], ['plugin-beta', { 'plugin-alpha': 'workspace:*' }]]) {
+    mkdirSync(join(root, name, 'dist'), { recursive: true })
+    writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0', main: 'dist/index.js', dependencies }))
+    writeFileSync(join(root, name, 'dist/index.js'), 'export const ready = true\n')
+  }
+
+  expect(() => pruneDeployment(root, ['plugin-alpha', 'plugin-beta'])).not.toThrow()
+})
+
+it('rejects a consumed subpath export whose target is missing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\n')
+  mkdirSync(join(root, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: { './modelProviders': { import: './dist/modelProviders.mjs' } },
+  }))
+
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+})
+
+it('prefers an exact subpath export over a broader wildcard listed before it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\n')
+  mkdirSync(join(root, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
     exports: {
-      '.': './dist/index.mjs',
-      './client': './dist/missing.mjs',
+      './*': { import: './dist/missing/*.mjs' },
+      './modelProviders': { import: './dist/modelProviders.mjs' },
     },
   }))
-  writeFileSync(join(dir, 'dist/index.mjs'), 'export const ready = true\n')
+  writeFileSync(join(root, 'model-bank/dist/modelProviders.mjs'), 'export const modelProviders = {}\n')
 
-  expect(() => pruneDeployment(root, ['@scope/plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
+})
+
+it('selects the most specific wildcard export and rejects a missing exact target even when a wildcard matches', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/providers/all"\n')
+  mkdirSync(join(root, 'model-bank/dist/providers'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      './*': { import: './dist/missing/*.mjs' },
+      './providers/*': { import: './dist/providers/*.mjs' },
+    },
+  }))
+  writeFileSync(join(root, 'model-bank/dist/providers/all.mjs'), 'export const providers = {}\n')
+
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
+
+  const exactRoot = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(exactRoot)
+  mkdirSync(join(exactRoot, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(exactRoot, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(exactRoot, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\n')
+  mkdirSync(join(exactRoot, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(exactRoot, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      './modelProviders': { import: './dist/missing-exact.mjs' },
+      './*': { import: './dist/*.mjs' },
+    },
+  }))
+  writeFileSync(join(exactRoot, 'model-bank/dist/modelProviders.mjs'), 'export const modelProviders = {}\n')
+
+  expect(() => pruneDeployment(exactRoot, ['plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+})
+
+it('keeps runtime packages imported from plugin host entries but drops unused runtime packages', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'dsh-unified-provider/dist'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    main: './dist/index.js',
+    peerDependencies: { '@deepseek-ai/dsh-experimental-speech-to-text': '^0.3.0-rc.1' },
+    peerDependenciesMeta: { '@deepseek-ai/dsh-experimental-speech-to-text': { optional: true } },
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/dist/index.js'), 'export const apply = () => import("@deepseek-ai/dsh-experimental-speech-to-text")\n')
+  writeFileSync(join(root, 'dsh-unified-provider/dist/client.cjs'), 'import { missing } from "@deepseek-ai/dsh-client-ui-primitives"\n')
+  mkdirSync(join(root, 'dsh-unified-model/dist'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-model/package.json'), JSON.stringify({
+    name: 'dsh-unified-model',
+    main: './dist/index.js',
+    module: './dist/component.js',
+    exports: {
+      '.': {
+        browser: { default: './dist/component.js' },
+        node: { default: './dist/index.js' },
+        default: './dist/component.js',
+      },
+      './client': './dist/client.cjs',
+    },
+  }))
+  writeFileSync(join(root, 'dsh-unified-model/dist/index.js'), 'import { Shared } from "@deepseek-ai/dsh-llm"\nexport { Shared }\n')
+  writeFileSync(join(root, 'dsh-unified-model/dist/component.js'), 'import { missing } from "@deepseek-ai/dsh-client-ui-primitives"\n')
+  writeFileSync(join(root, 'dsh-unified-model/dist/client.cjs'), 'import { missing } from "@deepseek-ai/dsh-client-ui-primitives"\n')
+  for (const name of ['dsh-llm', 'dsh-experimental-speech-to-text']) {
+    mkdirSync(join(root, `@deepseek-ai/${name}/dist`), { recursive: true })
+    writeFileSync(join(root, `@deepseek-ai/${name}/package.json`), JSON.stringify({
+      name: `@deepseek-ai/${name}`,
+      exports: { '.': { import: './dist/index.js' } },
+    }))
+    writeFileSync(join(root, `@deepseek-ai/${name}/dist/index.js`), `export const ${name === 'dsh-llm' ? 'Shared' : 'SpeechTranscriptionError'} = class {}\n`)
+  }
+  mkdirSync(join(root, '@deepseek-ai/unused-runtime'), { recursive: true })
+  writeFileSync(join(root, '@deepseek-ai/unused-runtime/package.json'), JSON.stringify({ name: '@deepseek-ai/unused-runtime', main: 'index.js' }))
+  writeFileSync(join(root, '@deepseek-ai/unused-runtime/index.js'), 'export const unused = true\n')
+  mkdirSync(join(root, '@earendil-works/pi-ai'), { recursive: true })
+  writeFileSync(join(root, '@earendil-works/pi-ai/package.json'), JSON.stringify({ name: '@earendil-works/pi-ai', main: 'index.js' }))
+  writeFileSync(join(root, '@earendil-works/pi-ai/index.js'), 'export const optionalRuntime = true\n')
+
+  expect(() => pruneDeployment(root, ['dsh-unified-model', 'dsh-unified-provider'])).not.toThrow()
+  expect(existsSync(join(root, '@deepseek-ai/dsh-llm/dist/index.js'))).toBe(true)
+  expect(existsSync(join(root, '@deepseek-ai/dsh-experimental-speech-to-text'))).toBe(false)
+  expect(existsSync(join(root, '@deepseek-ai/unused-runtime'))).toBe(false)
+  expect(existsSync(join(root, '@earendil-works/pi-ai'))).toBe(false)
+})
+
+it('rejects a missing runtime package imported by a bundled external plugin host entry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'dsh-unified-provider/dist'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    main: './dist/index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/dist/index.js'), 'import { SpeechTranscriptionError } from "@deepseek-ai/dsh-experimental-speech-to-text"\n')
+
+  expect(() => pruneDeployment(root, ['dsh-unified-provider'])).toThrow('PLUGIN_DEPLOY_RUNTIME_DEPENDENCY_MISSING:')
 })
 
 it('preserves relative runtime targets under prunable directories', () => {

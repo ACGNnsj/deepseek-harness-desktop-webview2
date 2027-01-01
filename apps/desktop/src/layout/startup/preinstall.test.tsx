@@ -32,12 +32,12 @@ const { preinstall, manager } = vi.hoisted(() => ({
 vi.mock('@/store', () => ({ store: { preinstall } }))
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('@reause/core', () => ({ useMount: () => {} }))
-vi.mock('@/hooks/use-listen', () => ({ useListen: () => {}, useTypedListen: () => {} }))
+vi.mock('@/hooks/use-listen', () => ({ useListen: () => {} }))
 vi.mock('@/hooks/use-plugins-manager', () => ({ useDshPluginsManager: () => manager }))
 vi.mock('@/utils/clipboard', () => ({ writeClipboardText: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@/components/ellipsis', () => ({ Ellipsis: ({ children }: { children: ReactNode }) => <span>{children}</span> }))
-vi.mock('@/components/empty', () => ({ Empty: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock('@/components/empty', () => ({ Empty: ({ children, className }: { children: ReactNode, className?: string }) => <div className={className}>{children}</div> }))
 vi.mock('@/components/logs', () => ({ Logs: () => null }))
 vi.mock('@heroui/react', () => ({
   Button: ({ children, 'aria-label': ariaLabel }: { 'children': ReactNode, 'aria-label'?: string }) => <button type="button" aria-label={ariaLabel}>{children}</button>,
@@ -47,7 +47,7 @@ vi.mock('@heroui/react', () => ({
     { Content: ({ children }: { children: ReactNode }) => <>{children}</>, Control: ({ children }: { children: ReactNode }) => <>{children}</>, Indicator: () => null },
   ),
   Chip: ({ children, color }: { children: ReactNode, color?: string }) => <span data-color={color}>{children}</span>,
-  ScrollShadow: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ScrollShadow: ({ children, className, 'data-testid': testId }: { 'children': ReactNode, 'className'?: string, 'data-testid'?: string }) => <div className={className} data-testid={testId}>{children}</div>,
   Spinner: () => null,
   Switch: Object.assign(
     ({ children, isSelected, 'aria-label': ariaLabel }: { 'children'?: ReactNode, 'isSelected'?: boolean, 'aria-label'?: string }) => (
@@ -63,7 +63,7 @@ function plugin(overrides: Partial<PreinstallPlugin> = {}): PreinstallPlugin {
     id: 'dsh-better-sidebar',
     name: 'DSH Better Sidebar',
     description: { en: '', cn: '' },
-    repoUrl: '',
+    repo_url: '',
     recommended: true,
     fix: false,
     new: false,
@@ -75,11 +75,8 @@ function plugin(overrides: Partial<PreinstallPlugin> = {}): PreinstallPlugin {
   }
 }
 
-function chipOf(name: string): Element {
-  const chip = screen.getByText(name).closest('[data-color]')
-  if (!chip)
-    throw new Error(`chip missing: ${name}`)
-  return chip
+function chipOf(name: string): Element | null {
+  return screen.getByText(name).closest('[data-color]')
 }
 
 let i18n: ReturnType<typeof createInstance>
@@ -123,22 +120,7 @@ afterEach(() => {
 })
 
 describe('preinstall 推荐卡片', () => {
-  it.each(['dsh-office-kit'])('推荐预设 %s 首次引导仍标推荐，但不预选', (id) => {
-    const { preset } = readManifest().plugins as { preset: { id: string, name: string, recommended: boolean, checked: boolean }[] }
-    const entry = preset.find(p => p.id === id)!
-    preinstall.plugins = [plugin({
-      id: entry.id,
-      name: entry.name,
-      recommended: entry.recommended,
-      defaultUnchecked: !entry.checked,
-    })]
-    render(<PreinstallSetup />)
-    expect(screen.getByRole('switch', { name: entry.name }).getAttribute('aria-checked')).toBe('false')
-    expect(chipOf('preinstall.recommend')?.getAttribute('data-color')).toBe('success')
-    expect(screen.queryByText('preinstall.confirm')).toBeNull()
-  })
-
-  it.each(['ds-bot', 'ds-harness-remote'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
+  it.each(['ds-bot', 'ds-harness-remote', 'dsh-free-search'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
     const { preset } = readManifest().plugins as { preset: { id: string, recommended: boolean, checked: boolean }[] }
     preinstall.plugins = preset.filter(p => p.id === id).map(p => plugin({
       id: p.id,
@@ -212,7 +194,67 @@ describe('preinstall 推荐卡片', () => {
     expect(screen.queryByText('preinstall.recommend')).toBeNull()
   })
 
-  it('预设描述均为 en/cn 对象，新增标记与清单声明一致', () => {
+  it('dsh-free-search 位于预设数组尾部、标推荐且默认不勾选，Billion Context 已移除', () => {
+    const { preset } = readManifest().plugins as {
+      preset: {
+        id: string
+        spec: string
+        name: string
+        description: { en: string, cn: string }
+        repo: string
+        recommended: boolean
+        checked: boolean
+        version?: string
+      }[]
+    }
+    const ids = preset.map(entry => entry.id)
+    expect(ids.at(-1)).toBe('dsh-free-search')
+    expect(ids.at(-2)).toBe('dsh-context')
+    expect(ids).not.toContain('billion-context')
+
+    const freeSearch = preset.at(-1)!
+    expect(freeSearch).toMatchObject({
+      id: 'dsh-free-search',
+      spec: 'dsh-free-search',
+      name: 'DSH Free Search',
+      repo: 'https://github.com/DDDMUC/dsh-free-search',
+      recommended: true,
+      checked: false,
+      version: 'latest',
+    })
+    expect(freeSearch.description).toEqual({
+      en: 'Free web search for DeepSeek Harness with 39 built-in engines (21 keyless + 18 keyed), auto routing & fallback, image/scholar search, web settings UI, and standalone MCP server.',
+      cn: '免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。',
+    })
+  })
+
+  it('其余预设的推荐、默认勾选与平台限制保持不变', () => {
+    const { preset } = readManifest().plugins as {
+      preset: { id: string, recommended: boolean, checked: boolean, winOnly?: boolean }[]
+    }
+    expect(preset.filter(entry => entry.id !== 'dsh-free-search').map(({ id, recommended, checked, winOnly }) => ({
+      id,
+      recommended,
+      checked,
+      winOnly: winOnly ?? false,
+    }))).toEqual([
+      { id: 'dsh-neartoken', recommended: true, checked: true, winOnly: false },
+      { id: 'dsh-better-sidebar', recommended: true, checked: true, winOnly: false },
+      { id: 'dsh-office-kit', recommended: true, checked: false, winOnly: false },
+      { id: 'ds-harness-remote', recommended: true, checked: false, winOnly: false },
+      { id: 'dsh-rewind-plugin', recommended: true, checked: true, winOnly: false },
+      { id: 'ds-bot', recommended: true, checked: false, winOnly: false },
+      { id: 'dsh-third-kernel', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-niub', recommended: true, checked: true, winOnly: true },
+      { id: '@xmanrui/dsh-im', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-pet-lite', recommended: false, checked: false, winOnly: false },
+      { id: 'dshmarket', recommended: false, checked: false, winOnly: false },
+      { id: '@changfenhuang/dsh-genui', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-context', recommended: false, checked: false, winOnly: false },
+    ])
+  })
+
+  it('预设描述均为 en/cn 对象，仅 ds-bot 与 dsh-niub 标记为新增', () => {
     const { preset } = readManifest().plugins as {
       preset: { id: string, description: { en?: unknown, cn?: unknown }, new?: boolean }[]
     }
@@ -221,16 +263,14 @@ describe('preinstall 推荐卡片', () => {
       expect(typeof entry.description.en === 'string' && entry.description.en.trim() !== '', `${entry.id} 必须提供英文描述`).toBe(true)
       expect(typeof entry.description.cn === 'string' && entry.description.cn.trim() !== '', `${entry.id} 必须提供中文描述`).toBe(true)
     }
-    expect(preset.filter(entry => entry.new).map(entry => entry.id).sort()).toEqual(['ds-bot', 'dsh-niub', 'dsh-office-kit'])
+    expect(preset.filter(entry => entry.new).map(entry => entry.id).sort()).toEqual(['ds-bot', 'dsh-niub'])
   })
 
   it('为 DSH Office Kit 补全中文描述并保留英文描述', () => {
     const { preset } = readManifest().plugins as {
       preset: { id: string, description: { en: string, cn: string } }[]
     }
-    const office = preset.find(entry => entry.id === 'dsh-office-kit')
-    if (!office)
-      throw new Error('dsh-office-kit preset missing')
+    const office = preset.find(entry => entry.id === 'dsh-office-kit')!
     expect(office.description.cn).toContain('Office')
     expect(office.description.en).toContain('Office documents')
   })
@@ -272,12 +312,21 @@ describe('preinstall 推荐卡片', () => {
       new: true,
     })]
     renderSetup()
-    const recommend = chipOf('preinstall.recommend')
-    const fix = chipOf('preinstall.fix')
-    const fresh = chipOf('preinstall.new')
+    const recommend = chipOf('preinstall.recommend')!
+    const fix = chipOf('preinstall.fix')!
+    const fresh = chipOf('preinstall.new')!
     expect(recommend.compareDocumentPosition(fix)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(fix.compareDocumentPosition(fresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(fresh.getAttribute('data-color')).toBe('accent')
+    expect(fresh.getAttribute('data-color')).toBe('warning')
+  })
+
+  it('将 DSH Office Kit 与 DS Bot 交换位置，其余预设相对顺序不变', () => {
+    const { preset } = readManifest().plugins as { preset: { id: string }[] }
+    const ids = preset.map(entry => entry.id)
+    expect(ids.indexOf('dsh-office-kit')).toBeLessThan(ids.indexOf('ds-harness-remote'))
+    expect(ids.indexOf('ds-harness-remote')).toBeLessThan(ids.indexOf('dsh-rewind-plugin'))
+    expect(ids.indexOf('dsh-rewind-plugin')).toBeLessThan(ids.indexOf('ds-bot'))
+    expect(ids.indexOf('ds-bot')).toBeLessThan(ids.indexOf('dsh-third-kernel'))
   })
 
   it('未标记新增的预设不显示新 Chip', () => {

@@ -132,7 +132,15 @@ export const bootActions = {
     }
     try {
       mark('launch-harness')
-      await unwrapIpc(commands.launchHarness())
+      const attempt = ++runtime.launchAttempt
+      this.launching = true
+      try {
+        await unwrapIpc(commands.launchHarness())
+      }
+      finally {
+        if (attempt === runtime.launchAttempt)
+          this.launching = false
+      }
       if (launchToken !== runtime.bootToken)
         return
       mark('launched')
@@ -228,6 +236,9 @@ export const bootActions = {
     // 配置切换触发），避免旧的「启动失败 / Preview」等信息在启动期间闪现。
     // 注意：保留 attempts 计数，连续失败仍能命中「频繁失败」提示。
     clearBootDiagnostics(this)
+    this.startupDiagnostics = null
+    this.startupRecoveryError = ''
+    this.launching = false
     recovery.clear()
     this.status = 'ready'
     let unlistenInstall: UnlistenFn | null = null
@@ -453,6 +464,8 @@ export const bootActions = {
     const lines = [...message.split('\n'), ...(error.logLines ?? error.logs ?? [])]
     await recovery.reviewStartupRecovery(lines, current)
     if (current())
+      await this.refreshStartupDiagnostics()
+    if (current())
       this.fail(error.message, error.logs, error.pluginConflictHint, error.inotifyLimitHint, this.serviceRunning, error.patchLayerHint, error.heapOomHint)
   },
 
@@ -467,6 +480,8 @@ export const bootActions = {
     this.heapOomHint = heapOomHint ?? ''
     this.status = 'error'
     this.serviceRunning = keepServiceRunning
+    if (this.startupDiagnostics === null)
+      void this.refreshStartupDiagnostics()
     if (runtime.restartOperationId !== undefined)
       void this.finishRestartOperation('error')
   },

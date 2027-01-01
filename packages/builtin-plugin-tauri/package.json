@@ -38,7 +38,7 @@
     "dist"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.1"
+    "dsh": ">=0.4.0-rc.1"
   },
   "dsh": {
     "client": {
@@ -54,7 +54,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "prepublishOnly": "pnpm run build",
+    "prepublishOnly": "nr build",
     "start": "tsx src/index.ts",
     "typecheck": "tsc"
   },
@@ -67,7 +67,6 @@
     "unstorage": "catalog:utils"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-util-text-search": "catalog:",
     "@reause/core": "catalog:runtime",
     "@types/lodash-es": "catalog:types",
     "css-render": "catalog:ui",

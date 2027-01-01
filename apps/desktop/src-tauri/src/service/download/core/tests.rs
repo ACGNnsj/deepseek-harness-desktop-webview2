@@ -184,11 +184,11 @@ async fn missing_parent_directory_is_not_an_error_for_staging_sweep() {
 #[tokio::test]
 async fn interrupted_commit_restores_previous_slot_from_backup_without_network() {
     let root = tempfile::tempdir().unwrap();
-    let dest = root.path().join("0.3.0-rc.5");
+    let dest = root.path().join("0.4.0-rc.2");
     let backup = install_backup_path(&dest);
     assert_eq!(
         backup.file_name().unwrap().to_string_lossy(),
-        ".0.3.0-rc.5.backup"
+        ".0.4.0-rc.2.backup"
     );
     fs::create_dir_all(&backup).unwrap();
     fs::write(backup.join("entry.js"), "old working core").unwrap();
@@ -205,7 +205,7 @@ async fn interrupted_commit_restores_previous_slot_from_backup_without_network()
 #[tokio::test]
 async fn interrupted_commit_recovery_waits_for_the_destination_slot_lock() {
     let root = tempfile::tempdir().unwrap();
-    let dest = root.path().join("0.3.0-rc.5");
+    let dest = root.path().join("0.4.0-rc.2");
     let backup = install_backup_path(&dest);
     fs::create_dir_all(&backup).unwrap();
     fs::write(backup.join("entry.js"), "old working core").unwrap();

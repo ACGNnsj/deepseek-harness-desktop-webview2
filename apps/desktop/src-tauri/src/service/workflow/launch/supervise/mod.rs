@@ -277,6 +277,7 @@ pub async fn launch_prepared(
         ctx,
         dsh_binary: dsh_binary_path,
         core_dir,
+        local_core_dir,
         profile_root,
         dsh_home,
         base,
@@ -299,6 +300,24 @@ pub async fn launch_prepared(
     let node_abs = resolve_node_abs(&notifications)?;
 
     let mut envs: HashMap<String, String> = HashMap::new();
+    if let Some(local_core_dir) = local_core_dir.as_deref() {
+        let additions = crate::service::core::local_core_native_node_paths(local_core_dir);
+        if let Some(value) = append_node_path(std::env::var_os("NODE_PATH").as_deref(), &additions)
+        {
+            log::info!(
+                "Added local core native package directories to NODE_PATH: {}",
+                additions
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            envs.insert(
+                "NODE_PATH".to_string(),
+                value.to_string_lossy().into_owned(),
+            );
+        }
+    }
     prepare_launch_env(
         LaunchEnvInput {
             setting: &setting,

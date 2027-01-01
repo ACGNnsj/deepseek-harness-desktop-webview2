@@ -1,5 +1,5 @@
 import type { StartupPhase } from './readiness'
-import type { SetupStatus, SidebarBusyAction } from './types'
+import type { SetupStatus, SidebarBusyAction, StartupDiagnostics } from './types'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { commands, unwrapIpc } from '@/ipc'
@@ -27,6 +27,9 @@ export const harness = defineStore({
     inotifyLimitHint: '',
     patchLayerHint: '',
     heapOomHint: '',
+    startupDiagnostics: null as StartupDiagnostics | null,
+    startupRecoveryError: '',
+    launching: false,
     serviceUrl: 'http://127.0.0.1:3080',
     webviewSrc: '',
     frontendGeneration: 0,
