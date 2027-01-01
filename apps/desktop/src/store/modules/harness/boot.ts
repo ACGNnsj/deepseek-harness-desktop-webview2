@@ -18,13 +18,13 @@ import { errorCode } from '../plugins/utils'
 import { preinstall } from '../preinstall'
 import { recovery } from '../recovery'
 import { setting } from '../setting'
+import { clearBootDiagnostics, commitReadiness } from './boot-commit'
 import {
   PLUGIN_ABSOLUTE_TIMEOUT,
   PLUGIN_ACTIVITY_CHECK_INTERVAL,
   PLUGIN_INACTIVITY_TIMEOUT,
   STARTUP_ABSOLUTE_TIMEOUT,
 } from './constants'
-import { clearBootDiagnostics, commitReadiness } from './boot-commit'
 import { waitForActivityTask } from './readiness'
 
 import {
