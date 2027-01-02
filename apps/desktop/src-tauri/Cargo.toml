@@ -104,7 +104,7 @@ reqwest = { version = "0.13", default-features = false, features = [
   "charset",
   "system-proxy"
 ] }
-zip = "0.6"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 futures-util = "0.3"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 tar = "0.4"

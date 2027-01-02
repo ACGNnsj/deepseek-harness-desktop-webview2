@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 /** tsdown 单条构建配置（宽松面；运行时由 tsdown 校验）。 */
-type TsdownOptions = Record<string, unknown> & { noExternal?: Array<string | RegExp> }
+type TsdownOptions = Record<string, unknown> & {
+  external?: Array<string | RegExp> | ((id: string) => boolean)
+  noExternal?: Array<string | RegExp>
+}
 
 /** 是否处于 watch/dev 模式（dev:plugins → `tsdown --watch` 常驻）：跳过 minify 加速热重建。 */
 const isWatchMode = process.argv.includes('--watch') || process.argv.includes('-w')
@@ -87,8 +90,8 @@ const dshClientInline: Array<string | RegExp> = [
 ]
 
 export function defineDshConfig(options: DshConfigOptions = {}) {
-  const { noExternal: serverNoExternal, ...serverOptions } = options.server ?? {}
-  const { noExternal: clientNoExternal, ...clientOptions } = options.client ?? {}
+  const { noExternal: serverNoExternal, external: serverExternal, ...serverOptions } = options.server ?? {}
+  const { noExternal: clientNoExternal, external: clientExternal, ...clientOptions } = options.client ?? {}
   const serverInline = [...dshInternalInline, ...(serverNoExternal ?? [])]
   const clientInline = [...dshClientInline, ...(clientNoExternal ?? [])]
   const matches = (rules: Array<string | RegExp>, id: string) => rules.some(rule => typeof rule === 'string' ? rule === id : rule.test(id))
@@ -97,13 +100,16 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
     format: 'esm',
     outExtensions: () => ({ js: '.js' }),
     publint: options.publint ?? true,
-    external: dshExternal,
   }
 
   const server: TsdownOptions = {
     ...common,
     ...serverOptions,
-    noExternal: serverInline,
+    deps: {
+      neverBundle: serverExternal ?? dshExternal,
+      alwaysBundle: serverInline,
+      onlyBundle: false,
+    },
     entry: { index: 'src/index.ts' },
     dts: true,
     sourcemap: false,
@@ -117,9 +123,19 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
       // Client bundles are classic scripts consumed by dsh-client-modules.
       // CJS output is required so its exports remain inside the loader factory.
       format: 'cjs',
-      // UnJS 四库内联（模块表不认识的依赖不能留 require，见 dshClientInline 注释）。
-      external: (id: string) => !matches(clientInline, id) && matches(dshExternal, id),
-      noExternal: clientInline,
+      deps: {
+        // UnJS 四库内联（模块表不认识的依赖不能留 require，见 dshClientInline 注释）。
+        neverBundle: clientExternal ?? ((id: string) => !matches(clientInline, id) && matches(dshExternal, id)),
+        alwaysBundle: clientInline,
+        onlyBundle: false,
+        // tsdown 0.23 applies alwaysBundle to DTS bundling by default; keep npm packages
+        // external in `.d.cts` (only inlining private workspace packages) so CJS `export =`
+        // type packages such as `@types/lodash-es` are not re-bundled by rolldown-plugin-dts.
+        dts: {
+          neverBundle: true,
+          alwaysBundle: dshInternalInline,
+        },
+      },
       // CJS must not use `.js` in a `"type": "module"` package — publint would
       // flag the ESM/CJS mismatch. Emit `.cjs` (declarations pair as `.d.cts`).
       outExtensions: () => ({ js: '.cjs' }),

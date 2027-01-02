@@ -6,9 +6,9 @@ describe('defineDshConfig client externals', () => {
     const [, client] = defineDshConfig({
       client: { noExternal: ['@deepseek-ai/dsh-util-text-search'] },
     })
-    const external = client.external as (id: string) => boolean
+    const neverBundle = (client.deps as { neverBundle: (id: string) => boolean }).neverBundle
 
-    expect(external('@deepseek-ai/dsh-util-text-search')).toBe(false)
-    expect(external('@deepseek-ai/dsh-client-ui-primitives')).toBe(true)
+    expect(neverBundle('@deepseek-ai/dsh-util-text-search')).toBe(false)
+    expect(neverBundle('@deepseek-ai/dsh-client-ui-primitives')).toBe(true)
   })
 })

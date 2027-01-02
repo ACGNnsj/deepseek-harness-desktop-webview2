@@ -116,7 +116,7 @@ enum TestEntry {
 
 fn pkg_directory_zip(version: &str, entry: TestEntry) -> Vec<u8> {
     use std::io::{Cursor, Write};
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
     let sharp = r#"'use strict'
 let sharp
@@ -189,7 +189,7 @@ module.exports = sharp
         writer
             .start_file(
                 format!("deepseek-harness-pkg-linux/{path}"),
-                FileOptions::default(),
+                SimpleFileOptions::default(),
             )
             .unwrap();
         writer.write_all(content.as_bytes()).unwrap();
@@ -199,7 +199,7 @@ module.exports = sharp
             writer
                 .start_file(
                     "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js",
-                    FileOptions::default(),
+                    SimpleFileOptions::default(),
                 )
                 .unwrap();
             writer
@@ -210,7 +210,7 @@ module.exports = sharp
             writer
                 .start_file(
                     "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js",
-                    FileOptions::default(),
+                    SimpleFileOptions::default(),
                 )
                 .unwrap();
             writer
@@ -221,7 +221,7 @@ module.exports = sharp
             writer
                 .add_directory(
                     "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js/",
-                    FileOptions::default(),
+                    SimpleFileOptions::default(),
                 )
                 .unwrap();
         }
