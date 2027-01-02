@@ -3,12 +3,12 @@
 ## deepseek-ai/deepseek-harness
 
 - Repository: <https://github.com/deepseek-ai/deepseek-harness>
-- Reference version: `dsh-v0.4.0-rc.1`
-- Reference revision: `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`
+- Reference version: `dsh-v0.4.1-alpha.2`
+- Reference revision: `361c7c02f1cdfd9afb63042cbbdf7f909d127754`
 - Previous documented reference: `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`); alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
 - Source: `source/deepseek-harness`
-- Support policy: recommended core `0.4.0-rc.1`, minimum core `0.4.0-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.4.0-rc.1.md>). Earlier version comparisons below are historical, not a current support promise.
-- Catalog pin: `dsh:` → `0.4.0-rc.1` (`pnpm-workspace.yaml`)
+- Support policy: recommended core `0.4.1-alpha.2`, minimum core `0.4.0-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.4.1-alpha.2.md>). Earlier version comparisons below are historical, not a current support promise.
+- Catalog pin: `dsh:` → `0.4.1-alpha.2` (`pnpm-workspace.yaml`)
 - License: MIT — Copyright (c) 2026 DeepSeek
 - Not copied: the official workspace browser and settings sidebar are extended through official slots, official primitives `Menu` entries and the official sessions / workspaces service surfaces.
 
