@@ -31,6 +31,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
+      - name: Enable Git longpaths on Windows
+        shell: bash
+        run: git config --global core.longpaths true
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
